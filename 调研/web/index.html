@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#202738">
+  <title>Agent Server</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <button class="scrim" id="scrim" aria-label="关闭侧边栏" hidden></button>
+  <aside class="sidebar" id="sidebar" aria-label="对话侧边栏">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Agent Server</span>
+      <button class="icon-button side-close" id="close-sidebar" aria-label="关闭侧边栏" title="关闭侧边栏"><span class="panel-icon" aria-hidden="true"></span></button>
+    </div>
+    <nav class="sidebar-actions" aria-label="对话操作">
+      <button id="new-chat" class="new-chat"><span aria-hidden="true">＋</span> 新对话</button>
+      <button id="open-search" class="search-chat"><span class="search-icon" aria-hidden="true"></span> 搜索对话 <kbd id="search-shortcut">Ctrl K</kbd></button>
+    </nav>
+    <h2 class="history-heading">最近对话</h2>
+    <nav class="history" id="history" aria-label="最近对话"></nav>
+  </aside>
+
+  <main class="workspace">
+    <header class="toolbar">
+      <button class="icon-button" id="open-sidebar" aria-label="打开侧边栏" aria-controls="sidebar" aria-expanded="false" title="打开侧边栏"><span class="panel-icon" aria-hidden="true"></span></button>
+      <div class="provider-field" id="provider-field">
+        <span class="provider-dot" aria-hidden="true"></span>
+        <select id="provider" aria-label="选择对话后端" disabled></select>
+      </div>
+      <span id="current-title" class="current-title" hidden></span>
+      <details class="chat-menu" id="chat-menu" hidden>
+        <summary class="icon-button" aria-label="对话选项" title="对话选项">⋯</summary>
+        <div class="menu-content">
+          <button id="rename-chat">重命名</button>
+          <button id="delete-chat" class="danger">删除对话</button>
+        </div>
+      </details>
+    </header>
+
+    <section id="transcript" class="transcript" aria-label="消息记录" hidden>
+      <div class="messages" id="messages"></div>
+    </section>
+
+    <section class="desk" id="desk">
+      <div class="welcome" id="welcome">
+        <h1>有什么可以帮你？</h1>
+        <p>选择一个后端，开始你的对话。</p>
+      </div>
+      <form id="composer" class="composer">
+        <label for="draft" class="visually-hidden">消息</label>
+        <textarea id="draft" placeholder="输入消息…" rows="1" maxlength="16000"></textarea>
+        <div class="composer-actions">
+          <span class="keyboard-hint">Enter 发送 · Shift + Enter 换行</span>
+          <button id="send-message" class="action-button" type="submit" aria-label="发送消息" title="发送消息" disabled><span class="send-icon" aria-hidden="true"></span></button>
+          <button id="stop-message" class="action-button stop-button" type="button" aria-label="停止生成" title="停止生成" hidden><span class="stop-icon" aria-hidden="true"></span></button>
+        </div>
+      </form>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div class="prompts" id="prompts" aria-label="示例提示">
+        <button type="button" data-prompt="帮我把下面的需求整理成可以执行的任务清单。先问我需要补充哪些信息。">梳理需求 <span aria-hidden="true">↗</span></button>
+        <button type="button" data-prompt="帮我设计一个简单的 REST API。请先列出你需要了解的业务场景。">设计接口 <span aria-hidden="true">↗</span></button>
+        <button type="button" data-prompt="帮我解释一段代码，包括它的用途、输入输出和边界情况。我接下来会贴出代码。">理解代码 <span aria-hidden="true">↗</span></button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="search-dialog" aria-labelledby="search-title">
+    <div class="dialog-heading"><h2 id="search-title">搜索对话</h2><button class="icon-button" data-close aria-label="关闭搜索">×</button></div>
+    <label for="search-input" class="visually-hidden">搜索对话</label>
+    <input id="search-input" type="search" placeholder="搜索标题或聊天内容" autocomplete="off" autofocus>
+    <div id="search-results" class="search-results"></div>
+  </dialog>
+  <dialog id="action-dialog" aria-labelledby="action-title">
+    <form id="action-form">
+      <div class="dialog-heading"><h2 id="action-title"></h2><button class="icon-button" type="button" data-close aria-label="关闭">×</button></div>
+      <p id="action-description"></p>
+      <label for="title-input" class="visually-hidden">对话名称</label>
+      <input id="title-input" type="text" maxlength="100">
+      <div class="dialog-actions"><button type="button" data-close>取消</button><button id="confirm-action" type="submit">确定</button></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
