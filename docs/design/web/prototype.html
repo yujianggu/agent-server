@@ -3,96 +3,2174 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Server Web 初版原型</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; background: light-dark(#f7faf8, #182320); }
-</style>
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; style-src 'unsafe-inline' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; img-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; font-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; media-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; worker-src blob:; connect-src blob: data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>agent-workspace.html</title>
+<style>:root{color-scheme:light dark;background:light-dark(rgb(255 255 255), rgb(24 24 24))}html,body{margin:0}body{box-sizing:border-box;padding:1rem;background:inherit}iframe{display:block;width:100%;max-width:736px;height:calc(100vh - 2rem);margin:0 auto;border:0}</style>
+
 </head>
 <body>
-<section id="agent-workspace-review" aria-label="Agent Server 工作区" data-side="open">
-  <nav class="app-rail" aria-label="一级图标菜单">
-    <div class="rail-main">
-      <button type="button" class="icon rail-action" data-action="expand-sidebar" aria-label="展开二级菜单" data-tooltip="展开二级菜单" aria-controls="agent-review-sidebar" aria-expanded="false" hidden><i data-lucide="panel-left-open" aria-hidden="true">→</i></button>
-      <button type="button" class="icon rail-action" data-area="home" aria-label="首页" data-tooltip="首页" aria-pressed="true"><i data-lucide="house" aria-hidden="true">⌂</i></button>
-      <button type="button" class="icon rail-action" data-area="experts" aria-label="专家" data-tooltip="专家" aria-pressed="false"><i data-lucide="graduation-cap" aria-hidden="true">专</i></button>
-      <button type="button" class="icon rail-action" data-area="project" aria-label="项目" data-tooltip="项目" aria-pressed="false"><i data-lucide="folder" aria-hidden="true">项</i></button>
-      <button type="button" class="icon rail-action" data-area="library" aria-label="资料空间" data-tooltip="资料空间" aria-pressed="false"><i data-lucide="library" aria-hidden="true">▤</i></button>
-      <button type="button" class="icon rail-action" data-area="tasks" aria-label="定时任务" data-tooltip="定时任务" aria-pressed="false"><i data-lucide="calendar-clock" aria-hidden="true">◷</i></button>
-      <button type="button" class="icon rail-action" data-area="plugins" aria-label="插件" data-tooltip="插件" aria-pressed="false"><i data-lucide="blocks" aria-hidden="true">▧</i></button>
-      <div class="rail-explore">
-        <button type="button" class="icon rail-action" data-action="explore" aria-label="探索" data-tooltip="探索" aria-expanded="false" aria-controls="agent-review-explore"><i data-lucide="compass" aria-hidden="true">◇</i></button>
-        <div id="agent-review-explore" class="explore-popover" aria-label="探索应用" hidden>
-          <button type="button" class="row" data-area="project">项目工作区</button>
-        </div>
-      </div>
-    </div>
-  </nav>
-  <aside id="agent-review-sidebar" class="app-side" aria-label="二级菜单">
-    <header class="side-heading">
-      <h3 class="side-title">首页</h3>
-      <div class="side-actions">
-        <button type="button" class="icon" data-action="search-chats" aria-label="搜索聊天" data-tooltip="搜索聊天" aria-haspopup="dialog" aria-controls="chat-search-dialog"><i data-lucide="search" aria-hidden="true">⚲</i></button>
-        <button type="button" class="icon" data-action="collapse-sidebar" aria-label="收起二级菜单" data-tooltip="收起二级菜单" aria-controls="agent-review-sidebar" aria-expanded="true"><i data-lucide="panel-left-close" aria-hidden="true">←</i></button>
-      </div>
-    </header>
-    <div class="side-content"></div>
-  </aside>
-  <dialog class="workspace-dialog" id="chat-search-dialog" aria-labelledby="chat-search-title">
-    <div class="dialog-heading">
-      <h3 id="chat-search-title">搜索聊天</h3>
-      <button type="button" class="dialog-close" aria-label="关闭搜索聊天" data-action="close-chat-search">×</button>
-    </div>
-    <input class="field" type="search" aria-label="聊天标题关键词" placeholder="输入聊天标题关键词" autocomplete="off" autofocus>
-    <p class="hint" role="status" data-search-status></p>
-    <div class="chat-search-results" data-search-results></div>
-  </dialog>
-  <dialog class="workspace-dialog project-dialog" aria-labelledby="project-dialog-title">
-    <div class="dialog-heading">
-      <h3 id="project-dialog-title">创建项目</h3>
-      <button type="button" class="dialog-close" aria-label="关闭创建项目" data-action="cancel-project">×</button>
-    </div>
-    <div class="project-identity">
-      <div class="icon-picker">
-        <span data-picked-mark aria-hidden="true"></span>
-        <select aria-label="选择项目图标" data-project-icon required>
-          <option value="📁">📁 文件夹</option><option value="🛡️">🛡️ 质量安全</option>
-          <option value="🧩">🧩 协作</option><option value="🔬">🔬 研究</option><option value="🚀">🚀 交付</option>
-        </select>
-      </div>
-      <input aria-label="项目名称" placeholder="项目名称" data-project-name maxlength="80" required>
-    </div>
-    <label>项目描述<textarea class="field" data-project-description rows="3" maxlength="500" required></textarea></label>
-    <p role="alert" data-project-error hidden></p>
-    <div class="context"><button type="button" class="action" data-action="cancel-project">取消</button>
-      <button type="button" class="action primary" data-action="create-project">创建项目</button></div>
-  </dialog>
-  <dialog class="workspace-dialog" id="thread-dialog" aria-labelledby="thread-dialog-title">
-    <div class="dialog-heading">
-      <h3 id="thread-dialog-title"></h3>
-      <button type="button" class="dialog-close" aria-label="关闭会话弹窗" data-action="close-thread-dialog">×</button>
-    </div>
-    <div class="thread-dialog-content"></div>
-  </dialog>
-  <main class="app-pane" aria-label="主工作区">
-    <div data-scene></div>
-    <p class="visually-hidden" role="status" data-announcement></p>
-  </main>
-</section>
+<iframe id="codex-visualization" sandbox="allow-scripts" scrolling="no" referrerpolicy="no-referrer" title="agent-workspace.html" data-srcdoc="&lt;!doctype html&gt;
+&lt;html lang=&quot;zh-CN&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width, initial-scale=1&quot;&gt;
+&lt;meta name=&quot;referrer&quot; content=&quot;no-referrer&quot;&gt;
+&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; style-src 'unsafe-inline' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; img-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; font-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; media-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; worker-src blob:; connect-src blob: data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'&quot;&gt;
+&lt;title&gt;agent-workspace.html&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;script type=&quot;application/json&quot; id=&quot;codex-visualization-widget-state&quot;&gt;__CODEX_VISUALIZATION_WIDGET_STATE__&lt;/script&gt;
+&lt;script&gt;(() =&gt; {
+  const root = document.documentElement;
+  const mediaQuery = globalThis.matchMedia(&quot;(prefers-color-scheme: dark)&quot;);
+  const apply = Reflect.apply;
+  const isArray = Array.isArray;
+  const hasOwn = Object.hasOwn;
+  const parentWindow = globalThis.parent;
+  const stringify = JSON.stringify;
+  const parse = JSON.parse;
+  const encode = TextEncoder.prototype.encode.bind(new TextEncoder());
+  const initialStateElement = document.getElementById(
+    &quot;codex-visualization-widget-state&quot;,
+  );
+  const initialGlobals = parse(initialStateElement?.textContent ?? &quot;{}&quot;);
+  initialStateElement?.remove();
+  /** @type {Record&lt;string, unknown&gt; | null} */
+  let state = initialGlobals.widgetState ?? null;
+  const statePersistence = initialGlobals.statePersistence ?? &quot;none&quot;;
+  let nextStateRequestId = 0;
+  /** @type {Map&lt;number, { resolve: () =&gt; void; reject: (error: Error) =&gt; void; timeout: ReturnType&lt;typeof globalThis.setTimeout&gt;; serializedState: string }&gt;} */
+  const pendingStateWrites = new Map();
+  const persistenceError = () =&gt;
+    Object.assign(
+      new Error(&quot;The host could not persist the widget state update&quot;),
+      {
+        code: -32000,
+        data: { code: &quot;widget_state_persistence_failed&quot;, retryable: false },
+      },
+    );
+  /**
+   * @param {object} prototype
+   * @param {string} property
+   */
+  const getPrototypeGetter = (prototype, property) =&gt; {
+    // oxlint-disable-next-line typescript/unbound-method -- invoked through captured Reflect.apply
+    const getter = Object.getOwnPropertyDescriptor(prototype, property)?.get;
+    if (getter == null) {
+      throw new Error(`Missing ${property} getter`);
+    }
+    return getter;
+  };
+  const getMessageData = getPrototypeGetter(MessageEvent.prototype, &quot;data&quot;);
+  const getMessagePorts = getPrototypeGetter(MessageEvent.prototype, &quot;ports&quot;);
+  const getMessageSource = getPrototypeGetter(MessageEvent.prototype, &quot;source&quot;);
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const addHostMessageListener = MessagePort.prototype.addEventListener;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const postHostMessage = MessagePort.prototype.postMessage;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const startHostPort = MessagePort.prototype.start;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before the untrusted fragment runs
+  const stopMessagePropagation = Event.prototype.stopImmediatePropagation;
+  /** @type {MessagePort | null} */
+  let hostPort = null;
+  const postToHost = (type, payload) =&gt; {
+    if (hostPort != null) {
+      apply(postHostMessage, hostPort, [{ type, ...payload }]);
+    }
+  };
+  const openExternal = ({ href }) =&gt; {
+    if (globalThis.navigator.userActivation?.isActive === true) {
+      postToHost(&quot;open-external&quot;, { href });
+    }
+  };
+  const sendFollowUpMessage = ({ context, prompt, title }) =&gt; {
+    if (globalThis.navigator.userActivation?.isActive === true) {
+      postToHost(&quot;follow-up&quot;, { context, prompt, title });
+    }
+    return Promise.resolve();
+  };
+  /**
+   * @param {Record&lt;string, unknown&gt; | ((previous: Record&lt;string, unknown&gt; | null) =&gt; Record&lt;string, unknown&gt;)} next
+   * @returns {Promise&lt;void&gt;}
+   */
+  const setWidgetState = async (next) =&gt; {
+    const nextState = typeof next === &quot;function&quot; ? next(state) : next;
+    if (
+      nextState == null ||
+      typeof nextState !== &quot;object&quot; ||
+      isArray(nextState)
+    ) {
+      throw new TypeError(&quot;Widget state must be a JSON object&quot;);
+    }
+    const inputState = stringify(
+      nextState,
+      (_key, /** @type {unknown} */ value) =&gt; {
+        if (
+          typeof value === &quot;undefined&quot; ||
+          typeof value === &quot;function&quot; ||
+          typeof value === &quot;symbol&quot; ||
+          (typeof value === &quot;number&quot; &amp;&amp; !Number.isFinite(value))
+        ) {
+          throw new TypeError(&quot;Widget state must be a JSON object&quot;);
+        }
+        return value;
+      },
+    );
+    const parsedState = parse(inputState);
+    if (
+      parsedState == null ||
+      typeof parsedState !== &quot;object&quot; ||
+      isArray(parsedState)
+    ) {
+      throw new TypeError(&quot;Widget state must be a JSON object&quot;);
+    }
+    const storedState = {
+      modelContent: null,
+      privateContent: null,
+      ...parsedState,
+    };
+    const serializedState = stringify(storedState);
+    if (encode(serializedState).length &gt; 16 * 1024) {
+      throw new TypeError(
+        &quot;Widget state must be a JSON object of at most 16 KiB&quot;,
+      );
+    }
+    if (
+      hasOwn(storedState, &quot;imageIds&quot;) &amp;&amp;
+      (!isArray(storedState.imageIds) ||
+        storedState.imageIds.some(
+          (/** @type {unknown} */ id) =&gt; typeof id !== &quot;string&quot;,
+        ))
+    ) {
+      throw new TypeError(&quot;Widget state imageIds must be an array of strings&quot;);
+    }
+    if (storedState.imageIds?.length &gt; 0) {
+      throw Object.assign(
+        new TypeError(&quot;Visualization state does not support image attachments&quot;),
+        { code: -32602, data: { code: &quot;images_unsupported&quot; } },
+      );
+    }
+    state = storedState;
+    globalThis.openai.widgetState = state;
+    globalThis.dispatchEvent(
+      new CustomEvent(&quot;openai:set_globals&quot;, {
+        detail: { globals: { widgetState: state } },
+      }),
+    );
+    if (statePersistence === &quot;none&quot;) {
+      throw persistenceError();
+    }
+    const id = ++nextStateRequestId;
+    return new Promise((resolve, reject) =&gt; {
+      const timeout = globalThis.setTimeout(() =&gt; {
+        pendingStateWrites.delete(id);
+        reject(persistenceError());
+      }, 30_000);
+      pendingStateWrites.set(id, { resolve, reject, timeout, serializedState });
+      postToHost(&quot;widget-state-write&quot;, { id, state: serializedState });
+    });
+  };
+  const bindingElement = document.getElementById(&quot;codex-visualization-bindings&quot;);
+  const mockElement = document.getElementById(&quot;codex-connector-mocks&quot;);
+  const fileElement = document.getElementById(&quot;codex-preview-files&quot;);
+  const connectorGlobals = {};
+  if (bindingElement != null || mockElement != null || fileElement != null) {
+    const bindings = parse(bindingElement?.textContent ?? &quot;{}&quot;);
+    bindingElement?.remove();
+    const values = new Map();
+    for (const [name, binding] of Object.entries(bindings)) {
+      if (binding.type === &quot;json&quot;) values.set(name, structuredClone(binding.value));
+    }
+    const pending = [bindings];
+    while (pending.length) {
+      const object = pending.pop();
+      Object.freeze(object);
+      for (const child of Object.values(object)) {
+        if (child !== null &amp;&amp; typeof child === &quot;object&quot;) pending.push(child);
+      }
+    }
+    const updates = [];
+    if (mockElement != null) {
+      const mocks = Object.entries(parse(mockElement.textContent));
+      mockElement.remove();
+      for (const [name, value] of mocks) {
+        values.set(name, value);
+        updates.push({ name, revision: 1, state: &quot;ready&quot;, value: { type: &quot;json&quot;, value } });
+      }
+    }
+    if (fileElement != null) {
+      const files = parse(fileElement.textContent);
+      fileElement.remove();
+      const blobs = new Map();
+      const urls = [];
+      for (const [name, binding] of Object.entries(bindings)) {
+        if (binding.type !== &quot;file&quot; || !hasOwn(files, binding.path)) continue;
+        const file = files[binding.path];
+        let blob = blobs.get(binding.path);
+        if (blob == null) {
+          const bytes = Uint8Array.fromBase64?.(file.base64) ??
+            Uint8Array.from(atob(file.base64), (char) =&gt; char.charCodeAt(0));
+          blob = new Blob([bytes], { type: file.mimeType });
+          blobs.set(binding.path, blob);
+        }
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        values.set(name, { name: file.name, blob, url });
+        updates.push({ name, revision: 1, state: &quot;ready&quot;, value: { type: &quot;file&quot;, ...file } });
+      }
+      globalThis.addEventListener(&quot;pagehide&quot;, (event) =&gt; {
+        // A persisted pagehide can restore this same document and its subscriptions.
+        if (event.persisted) return;
+        for (const url of urls) URL.revokeObjectURL(url);
+        urls.length = 0;
+      });
+    }
+    if (mockElement != null || fileElement != null) connectorGlobals.visualizationData = { updates };
+    connectorGlobals.visualization = {
+      get bindings() {
+        return bindings;
+      },
+      /** @param {string} name @param {(value: unknown) =&gt; void} callback */
+      onData(name, callback) {
+        if (typeof callback !== &quot;function&quot;) {
+          throw new TypeError(&quot;onData requires a callback&quot;);
+        }
+        try {
+          callback(values.get(name));
+        } catch (error) {
+          // oxlint-disable-next-line no-console -- Keep authored callback failures local.
+          console.error(&quot;Live visualization data callback failed&quot;, error);
+        }
+        // A static preview delivers the current value once per subscription.
+        return () =&gt; {};
+      },
+    };
+  }
+  const syncTheme = () =&gt; {
+    const theme = mediaQuery.matches ? &quot;dark&quot; : &quot;light&quot;;
+    root.dataset.theme = theme;
+    globalThis.openai = {
+      ...globalThis.openai,
+      ...connectorGlobals,
+      openExternal,
+      sendFollowUpMessage,
+      setWidgetState,
+      theme,
+      visualizationStyleVariables: {},
+      visualizationTheme: theme,
+      widgetState: state,
+      statePersistence,
+      stateModelContext: &quot;none&quot;,
+    };
+    globalThis.dispatchEvent(
+      new CustomEvent(&quot;openai:set_globals&quot;, {
+        detail: { globals: globalThis.openai },
+      }),
+    );
+  };
+  const sendHeight = () =&gt; {
+    postToHost(&quot;height&quot;, {
+      height: Math.ceil(
+        Math.max(
+          document.body.scrollHeight,
+          document.body.getBoundingClientRect().height,
+        ),
+      ),
+    });
+  };
 
-<style>
+  globalThis.addEventListener(
+    &quot;message&quot;,
+    (event) =&gt; {
+      const data = apply(getMessageData, event, []);
+      const ports = apply(getMessagePorts, event, []);
+      const source = apply(getMessageSource, event, []);
+      if (
+        hostPort != null ||
+        source !== parentWindow ||
+        typeof data !== &quot;object&quot; ||
+        data?.type !== &quot;codex-visualization-initialize&quot; ||
+        !isArray(ports) ||
+        ports.length !== 1
+      ) {
+        return;
+      }
+      apply(stopMessagePropagation, event, []);
+      const nextHostPort = ports[0];
+      try {
+        apply(addHostMessageListener, nextHostPort, [
+          &quot;message&quot;,
+          (event) =&gt; {
+            const data = apply(getMessageData, event, []);
+            if (typeof data === &quot;object&quot; &amp;&amp; data?.type === &quot;measure&quot;) {
+              sendHeight();
+            } else if (
+              typeof data === &quot;object&quot; &amp;&amp;
+              data?.type === &quot;widget-state-result&quot;
+            ) {
+              /** @type {unknown} */
+              const id = data.id;
+              if (typeof id !== &quot;number&quot;) {
+                return;
+              }
+              const pending = pendingStateWrites.get(id);
+              if (pending != null) {
+                pendingStateWrites.delete(id);
+                globalThis.clearTimeout(pending.timeout);
+                if (data.ok === true) {
+                  pending.resolve();
+                } else {
+                  pending.reject(persistenceError());
+                }
+              }
+            }
+          },
+        ]);
+        apply(startHostPort, nextHostPort, []);
+      } catch {
+        return;
+      }
+      hostPort = nextHostPort;
+      for (const [id, { serializedState }] of pendingStateWrites) {
+        postToHost(&quot;widget-state-write&quot;, { id, state: serializedState });
+      }
+      sendHeight();
+    },
+    { capture: true },
+  );
+  document.currentScript?.remove();
+  mediaQuery.addEventListener(&quot;change&quot;, syncTheme);
+  globalThis.addEventListener(&quot;click&quot;, (event) =&gt; {
+    if (event.defaultPrevented) {
+      return;
+    }
+    let element = null;
+    if (event.target instanceof globalThis.Element) {
+      element = event.target;
+    } else if (event.target instanceof globalThis.Node) {
+      element = event.target.parentElement;
+    }
+    const link = element?.closest(&quot;a[href]&quot;);
+    const href = link?.getAttribute(&quot;href&quot;);
+    if (href == null) {
+      return;
+    }
+    if (href.startsWith(&quot;#&quot;)) {
+      let id;
+      try {
+        id = decodeURIComponent(href.slice(1));
+      } catch {
+        return;
+      }
+      const target = id.length === 0 ? root : document.getElementById(id);
+      if (
+        target == null ||
+        globalThis.navigator.userActivation?.isActive !== true
+      ) {
+        return;
+      }
+      event.preventDefault();
+      postToHost(&quot;scroll-to&quot;, {
+        top: target.getBoundingClientRect().top + globalThis.scrollY,
+      });
+      return;
+    }
+    event.preventDefault();
+    openExternal({ href });
+  });
+  new ResizeObserver(sendHeight).observe(document.body);
+  syncTheme();
+})();
+&lt;/script&gt;
+&lt;style&gt;:root {
+  color-scheme: light dark;
+  background-color: var(
+    --background,
+    var(--color-background-primary, light-dark(rgb(255 255 255), rgb(24 24 24)))
+  ) !important;
+
+  /* Agent-facing contract; keep in sync with SKILL.md. */
+  --background: var(
+    --color-background-primary,
+    light-dark(rgb(255 255 255), rgb(24 24 24))
+  );
+  --foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --card: color-mix(in oklab, var(--foreground) 5%, var(--background));
+  --card-foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --popover: var(
+    --color-background-secondary,
+    light-dark(rgb(255 255 255), rgb(45 45 45))
+  );
+  --popover-foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --primary: var(
+    --color-text-info,
+    light-dark(rgb(51 156 255), rgb(131 195 255))
+  );
+  --primary-foreground: var(
+    --color-text-inverse,
+    light-dark(rgb(255 255 255), rgb(13 13 13))
+  );
+  --secondary: var(
+    --color-background-secondary,
+    light-dark(rgb(255 255 255 / 96%), rgb(54 54 54 / 96%))
+  );
+  --secondary-foreground: var(
+    --color-text-primary,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --muted: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --muted-foreground: var(
+    --color-text-secondary,
+    light-dark(rgb(26 28 31 / 49.4%), rgb(255 255 255 / 49.8%))
+  );
+  --accent: var(
+    --color-background-info,
+    light-dark(rgb(229 242 255), rgb(13 39 63))
+  );
+  --accent-foreground: var(
+    --color-text-info,
+    light-dark(rgb(51 156 255), rgb(131 195 255))
+  );
+  --destructive: var(
+    --color-text-warning,
+    light-dark(rgb(226 85 7), rgb(255 133 73))
+  );
+  --border: var(
+    --color-border-secondary,
+    light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%))
+  );
+  --input: var(
+    --color-border-primary,
+    light-dark(
+      rgb(26 28 31 / 11.8%),
+      color-mix(in oklab, rgb(0 0 0) 10%, transparent)
+    )
+  );
+  --ring: var(
+    --color-ring-primary,
+    light-dark(rgb(51 156 255), rgb(131 195 255 / 76%))
+  );
+  --font-size-base: var(--font-text-md-size, 16px);
+  --blue: light-dark(rgb(51 156 255), rgb(51 156 255));
+  --orange: light-dark(rgb(226 85 7), rgb(251 106 34));
+  --green: light-dark(rgb(0 162 64), rgb(64 201 119));
+  --red: light-dark(rgb(224 46 42), rgb(255 103 100));
+  --purple: light-dark(rgb(146 79 247), rgb(173 123 249));
+  --yellow: light-dark(rgb(255 195 0), rgb(255 210 64));
+  --viz-series-1: light-dark(rgb(51 156 255), rgb(131 195 255));
+  --viz-series-2: light-dark(rgb(243 136 59), rgb(245 154 86));
+  --viz-series-3: light-dark(rgb(93 201 119), rgb(116 213 139));
+  --viz-series-4: light-dark(rgb(235 119 177), rgb(240 143 192));
+  --viz-series-5: light-dark(rgb(155 121 236), rgb(170 145 239));
+  --viz-series-6: light-dark(rgb(58 185 177), rgb(90 203 194));
+
+  /* Internal implementation variables; not part of the agent contract. */
+  --font-sans:
+    -apple-system-body, ui-sans-serif, -apple-system, system-ui, &quot;Segoe UI&quot;,
+    Helvetica, &quot;Apple Color Emoji&quot;, Arial, sans-serif, &quot;Segoe UI Emoji&quot;,
+    &quot;Segoe UI Symbol&quot;;
+  --font-mono:
+    ui-monospace, SFMono-Regular, &quot;SF Mono&quot;, Menlo, Consolas, &quot;Liberation Mono&quot;,
+    monospace;
+  --font-size-normal: max(11px, var(--font-size-base));
+  --font-size-tooltip: calc(var(--font-size-base) - 1px);
+  --font-size-small: max(11px, calc(var(--font-size-base) - 2px));
+  --font-size-h1: calc(var(--font-size-normal) * 1.7142857143);
+  --font-size-h2: calc(var(--font-size-normal) * 1.4285714286);
+  --font-size-h3: calc(var(--font-size-normal) * 1.2857142857);
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --icon-size: 16px;
+  --line-height-normal: calc(var(--font-size-normal) * 1.5);
+  --line-height-tooltip: calc(var(--font-size-tooltip) * 1.4285714286);
+  --line-height-small: calc(var(--font-size-small) + 4px);
+  --corner-shape: round;
+  --radius: var(--border-radius-lg, 8px);
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
+  --radius-lg: var(--radius);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-full: 9999px;
+  --shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 8%);
+  --checkmark-image: url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M12.8961 3.64101C13.1297 3.41418 13.4984 3.37523 13.7779 3.56581C14.0571 3.75635 14.1554 4.11331 14.0299 4.41347L13.9615 4.53847L7.71151 13.7045C7.59411 13.8767 7.4063 13.9877 7.19881 14.0072C6.99136 14.0267 6.78564 13.9533 6.63826 13.806L2.88826 10.056L2.79842 9.9457C2.6192 9.67407 2.64927 9.30496 2.88826 9.06581C3.12738 8.82669 3.49647 8.79676 3.76815 8.97597L3.8785 9.06581L7.03084 12.2182L12.8053 3.74941L12.8961 3.64101Z'/%3E%3C/svg%3E&quot;);
+
+  /* Legacy aliases; not part of the current agent contract. */
+  --viz-bg: transparent;
+  --viz-panel: var(--card);
+  --viz-border: var(--border);
+  --viz-text: var(--foreground);
+  --viz-muted: var(--muted-foreground);
+  --viz-accent: var(--primary);
+  --viz-accent-text: var(--primary-foreground);
+  --viz-accent-bg: var(--accent);
+  --viz-font-size: var(--font-size-base);
+  --viz-warning: var(--destructive);
+}
+
+:root[data-theme=&quot;light&quot;] {
+  color-scheme: light;
+}
+
+:root[data-theme=&quot;dark&quot;] {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Keep the floating Page header's clearance inside the scrolling document. */
+html[data-visualize-page-header] {
+  padding-block-start: var(--page-header-clearance);
+  scroll-padding-block-start: var(--page-header-clearance);
+}
+
+html[data-visualize-page-inline-inset] &gt; body {
+  padding-inline: var(--page-content-inline-inset);
+}
+
+html &gt; body {
+  /* Preserve MCP aliases for older inline renderers without creating :root cycles. */
+  --color-background-primary: var(
+    --background,
+    light-dark(rgb(255 255 255), rgb(24 24 24))
+  );
+  --color-text-primary: var(
+    --foreground,
+    light-dark(rgb(26 28 31), rgb(255 255 255))
+  );
+  --color-border-secondary: var(
+    --border,
+    light-dark(rgb(26 28 31 / 8%), rgb(255 255 255 / 8.2%))
+  );
+
+  margin: 0;
+  padding: var(--visualize-paint-gutter, 0px);
+  color: var(--foreground);
+  background: transparent !important;
+  font-family: var(--font-sans) !important;
+  -webkit-font-smoothing: antialiased;
+  font-size: var(--font-size-base);
+  line-height: calc(var(--font-size-base) * 1.625);
+  font-weight: var(--font-weight-normal);
+}
+
+.cursor-interaction {
+  cursor: var(--cursor-interaction, pointer);
+}
+
+a {
+  color: color-mix(in srgb, var(--viz-accent) 80%, var(--viz-text) 20%);
+  cursor: var(--cursor-interaction, pointer);
+  text-decoration: none;
+  text-underline-offset: 2px;
+  font-weight: inherit;
+}
+
+a:is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-thickness: 0.5px;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p {
+  margin-block: 0;
+}
+p,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+li,
+.table {
+  font-family: var(--font-sans);
+}
+
+h1 {
+  font-size: calc(var(--font-size-base) * 1.5);
+  line-height: 1.3333333333;
+}
+
+h2 {
+  font-size: calc(var(--font-size-base) * 1.25);
+  line-height: 1.4;
+}
+h3 {
+  font-size: calc(var(--font-size-base) * 1.125);
+  line-height: 1.5555555556;
+}
+h4 {
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+}
+h5,
+h6 {
+  font-size: var(--font-size-base);
+  line-height: calc(var(--font-size-base) * 1.625);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+b,
+strong,
+th {
+  font-weight: 600;
+}
+
+code:not(pre code) {
+  display: inline;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape);
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  word-break: break-word;
+}
+pre,
+pre code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.table {
+  width: 100%;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: calc(var(--font-size-base) * 0.875);
+  line-height: calc(var(--font-size-base) * 1.625);
+  font-family: var(--font-sans);
+}
+
+.table :is(th, td) {
+  padding-block: 10px;
+  padding-inline: 0 24px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  border-bottom-color: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.table :is(th, td):not(:last-child) {
+  padding-inline-end: calc(var(--font-size-base) * 1.5);
+}
+
+.table-responsive &gt; .table :is(th, td) {
+  overflow-wrap: break-word;
+}
+
+.table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.table :is(caption, thead th) {
+  font-weight: 600;
+}
+
+.table thead :is(th, td) {
+  border-bottom-color: var(--border-strong, var(--input));
+  padding-block: calc(var(--font-size-base) / 2);
+  line-height: var(--font-size-base);
+}
+
+.table tbody tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+.table tbody :is(th, td) {
+  padding-block: calc(var(--font-size-base) * 0.625);
+}
+
+.table.table-sm :is(th, td) {
+  padding-block: 8px;
+}
+
+.table.table-sm :is(th, td):not(:last-child) {
+  padding-inline-end: 16px;
+}
+
+.table :is(.text-end, [align=&quot;right&quot;]) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.table :is(.text-center, [align=&quot;center&quot;]) {
+  text-align: center;
+}
+
+.table .text-nowrap {
+  white-space: nowrap;
+}
+
+#widget {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  background: transparent !important;
+}
+
+.card {
+  min-width: 0;
+  padding: 12px;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  border-radius: var(--radius-2xl);
+  corner-shape: var(--corner-shape);
+  color: var(--card-foreground);
+  background: var(--card);
+}
+
+.widget {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-lg);
+  corner-shape: var(--corner-shape);
+  box-shadow: 0 0 0 0.5px var(--border-strong, var(--border));
+  color: var(--foreground);
+  background: var(--background);
+}
+
+#widget &gt; :not(.card, .widget, .progress) {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+[data-codex-dashboard-annotation-hover],
+[data-codex-dashboard-annotation-hover] * {
+  cursor: var(--codex-dashboard-review-cursor, crosshair) !important;
+}
+
+@supports not (top: anchor(top)) {
+  [data-codex-dashboard-annotation-hover] {
+    outline: 2px dashed var(--blue) !important;
+    outline-offset: -2px;
+  }
+}
+
+[data-codex-dashboard-review-overlay]:popover-open,
+[data-codex-dashboard-note-marker] {
+  all: initial;
+}
+
+[data-dashboard-inspection=&quot;available&quot;]:not(:focus-visible) {
+  outline: none;
+}
+
+[data-dashboard-inspection=&quot;current&quot;],
+[data-codex-dashboard-review-overlay]:popover-open {
+  outline: 2px solid var(--blue);
+  outline-offset: min(
+    3px,
+    calc(var(--dashboard-gap, 16px) / 4),
+    calc(var(--visualize-paint-gutter, 5px) - 2px)
+  );
+}
+
+[data-codex-dashboard-review-overlay]:popover-open {
+  position: fixed;
+  position-anchor: auto;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  position-visibility: anchors-visible;
+  pointer-events: none;
+  /* Annotation targets range from individual table cells to whole blocks. */
+  border-radius: min(var(--radius-2xl), 20%);
+  outline-style: dashed;
+}
+
+[data-codex-dashboard-note-marker] {
+  position: absolute;
+  left: 100%;
+  top: 0;
+  transform: translate(-50%, -50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 50% 50% 50% 3px;
+  background: var(--color-background-info-solid, var(--blue));
+  box-shadow:
+    0 0 0 1px white,
+    0 4px 8px -2px rgb(0 0 0 / 16%);
+}
+
+[data-codex-dashboard-note-marker]:enabled {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+[data-codex-dashboard-note-marker]:enabled:is(:hover, :focus-visible) {
+  scale: 1.08;
+  transform-origin: bottom left;
+}
+
+[data-dashboard-direct-editing]
+  &gt; :is(experimental-dash-block, dash-block)::part(header) {
+  touch-action: auto;
+  user-select: auto;
+}
+
+.tooltip {
+  position: fixed;
+  z-index: 50;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: min(
+    20rem,
+    var(--tooltip-available-width, calc(100vw - 10px)),
+    calc(100vw - 10px)
+  );
+  max-height: min(
+    var(--tooltip-available-height, calc(100vh - 10px)),
+    calc(100vh - 10px)
+  );
+  border: 1px solid var(--border);
+  corner-shape: var(--corner-shape);
+  overflow-wrap: break-word;
+  white-space: normal;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--font-sans);
+  padding: 5px 12px;
+  border-color: color-mix(
+    in oklab,
+    light-dark(var(--primary-foreground), var(--foreground)) 5%,
+    transparent
+  );
+  border-radius: var(--radius-2xl);
+  color: light-dark(var(--primary-foreground), var(--foreground));
+  background: light-dark(var(--foreground), var(--popover));
+  box-shadow: 0 8px 18px rgb(15 23 42 / 20%);
+  letter-spacing: -0.15px;
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+.viz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(180px, 24%), 1fr));
+  gap: 10px;
+}
+
+.viz-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.viz-stat-value {
+  font-size: var(--font-size-h2);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.25;
+}
+
+.viz-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+hr {
+  width: 100%;
+  height: 1px;
+  margin-block: 6px;
+  border: 0;
+  background: var(--border);
+}
+
+.nav {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.progress {
+  display: flex;
+  height: 8px;
+  margin-block: calc((var(--line-height-normal, 1.5em) - 8px) / 2);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+}
+
+.progress-bar:only-child {
+  border-radius: var(--radius-full);
+}
+
+.progress-bar {
+  height: 100%;
+  flex-shrink: 0;
+  border: 0;
+  background: var(--viz-series-1);
+}
+
+.viz-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: color-mix(in srgb, var(--foreground) 40%, var(--muted-foreground));
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-family: var(--font-sans);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 1;
+}
+
+small,
+.text-small {
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+}
+
+.text-muted {
+  color: var(--muted-foreground);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.viz-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.viz-controls &gt; .form-label {
+  display: grid;
+  min-width: min(100%, 260px);
+  flex: 1 1 280px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-bottom: 0;
+}
+
+.viz-controls &gt; .form-label &gt; :is(.form-control, .form-range, .form-select) {
+  grid-column: 1 / -1;
+}
+
+.btn,
+.nav-link,
+.form-check-input,
+.form-control,
+.form-range,
+.form-select {
+  font: inherit;
+}
+
+/* Match inline alignment without overriding a containing flex or grid layout. */
+.btn,
+.nav-link,
+.form-control,
+.form-select,
+.form-range,
+.form-check {
+  vertical-align: middle;
+}
+
+.btn,
+.nav-link {
+  --btn-size: calc(12px + 2 * var(--control-spacing, 12px));
+  appearance: button;
+  display: inline-flex;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px;
+  -webkit-app-region: no-drag;
+  border: 1px solid var(--input);
+  corner-shape: var(--corner-shape);
+  cursor: var(--cursor-interaction, pointer);
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-font-smoothing: inherit;
+  font-family: var(--font-sans);
+  height: fit-content;
+  min-height: var(--btn-size);
+  padding-inline: var(--control-spacing, 12px);
+  border-color: transparent;
+  border-radius: var(--radius-full);
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 18px;
+}
+
+.btn {
+  border-color: var(--border);
+  color: var(--secondary-foreground);
+  background: var(--secondary);
+}
+
+/* Codex Button size=&quot;compact&quot;; appearance stays with the button variant. */
+.btn-sm {
+  --btn-size: 24px;
+  padding-inline: 8px;
+  font-size: calc(var(--font-size-base) * 12 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 12 / 16), 1px);
+  line-height: 16px;
+}
+
+.btn:is(.btn-block, .viz-tile) {
+  inline-size: 100%;
+}
+
+.btn.viz-tile {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+a.btn {
+  cursor: var(--cursor-interaction, pointer);
+  text-decoration: none;
+}
+
+.btn:not(:disabled):hover {
+  background: light-dark(
+    color-mix(in srgb, var(--foreground) 5.5%, transparent),
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
+}
+
+.nav-link:not(:disabled):not([aria-disabled=&quot;true&quot;]):hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+.btn-primary {
+  border-color: var(--border);
+  color: var(--primary-foreground);
+  background: var(--foreground);
+  background-clip: border-box;
+}
+
+.btn-primary .text-muted {
+  color: color-mix(in srgb, var(--primary-foreground) 50%, transparent);
+}
+
+.btn-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--foreground) 80%, transparent);
+  background-clip: border-box;
+}
+
+.btn-ghost {
+  border-color: transparent;
+  color: var(--muted-foreground);
+  background: transparent;
+}
+
+.btn-ghost:not(:disabled):hover {
+  color: var(--muted-foreground);
+  background: light-dark(
+    color-mix(in srgb, var(--foreground) 5.5%, transparent),
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
+}
+
+.nav-pills .nav-link {
+  min-width: 0;
+  border-color: transparent;
+  color: var(--muted-foreground);
+  background: transparent;
+}
+
+.nav-justified .nav-link {
+  flex: 1 1 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.nav-pills .nav-link.active {
+  color: var(--foreground);
+  background: var(--muted);
+}
+
+/* Shared preview chrome; product styles stay inside each variant. */
+.viz-dotted-background {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 14%, transparent) 0.8px,
+    transparent 0.8px
+  );
+  background-position: center;
+  background-size: 16px 16px;
+}
+
+.viz-carousel {
+  position: relative;
+  min-width: 0;
+}
+
+.viz-carousel:has(&gt; .viz-carousel-controls) {
+  min-height: calc(60px + var(--viz-carousel-picker-height, 0px));
+  padding-bottom: 60px;
+}
+
+.viz-carousel &gt; [data-variant][hidden] {
+  display: none !important;
+}
+
+.viz-carousel &gt; [data-variant] {
+  isolation: isolate;
+}
+
+.viz-carousel-controls {
+  --viz-carousel-hover: light-dark(
+    color-mix(in srgb, var(--foreground) 5.4%, transparent),
+    color-mix(in srgb, var(--foreground) 7.8%, transparent)
+  );
+  position: absolute;
+  z-index: 2;
+  bottom: 8px;
+  left: 50%;
+  display: flex;
+  width: max-content;
+  /* Leave room for the host's design-controls launcher at the trailing edge. */
+  max-width: calc(100% - 96px);
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--foreground);
+  background: var(--background);
+  font-family: var(--font-sans);
+  /* Match the settings dropdown chrome independently of the content font size. */
+  font-size: 13px;
+  font-weight: var(--font-weight-normal);
+  line-height: 18px;
+  transform: translateX(-50%);
+  user-select: none;
+}
+
+/* Keep authored mockup button styles out of the shared carousel chrome. */
+.viz-carousel-controls button,
+.viz-carousel-picker &gt; summary {
+  display: flex !important;
+  height: auto !important;
+  min-height: 30px;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px;
+  padding: 0 6px !important;
+  -webkit-app-region: no-drag;
+  border: 0 !important;
+  border-radius: 14px !important;
+  color: inherit !important;
+  background: transparent !important;
+  font: inherit !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.viz-carousel-controls &gt; button,
+.viz-carousel-picker &gt; summary {
+  position: relative;
+  isolation: isolate;
+}
+
+.viz-carousel-controls &gt; button {
+  --icon-size: 16px;
+  width: 30px !important;
+  padding: 0 !important;
+}
+
+.viz-carousel-picker &gt; summary {
+  padding-inline: 12px !important;
+}
+
+.viz-carousel-controls .viz-carousel-caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0;
+  color: inherit;
+  transform: rotate(180deg);
+}
+
+.viz-carousel-controls &gt; button &gt; svg,
+.viz-carousel-controls .viz-carousel-caret,
+.viz-carousel-count {
+  opacity: 0.5;
+}
+
+.viz-carousel-controls &gt; button::before,
+.viz-carousel-picker &gt; summary::before {
+  position: absolute;
+  z-index: -1;
+  inset: 3px;
+  border-radius: 12px;
+  content: &quot;&quot;;
+  pointer-events: none;
+}
+
+.viz-carousel-controls &gt; button:hover::before,
+.viz-carousel-picker &gt; summary:hover::before {
+  background: var(--viz-carousel-hover);
+}
+
+.viz-carousel-controls &gt; button,
+.viz-carousel-controls [data-lucide],
+.viz-carousel-controls .lucide {
+  flex-shrink: 0;
+}
+
+.viz-carousel-picker {
+  min-width: 0;
+}
+
+.viz-carousel-picker &gt; summary {
+  min-width: 0;
+  list-style: none;
+}
+
+.viz-carousel-picker &gt; summary::-webkit-details-marker {
+  display: none;
+}
+
+.viz-carousel-count {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.viz-carousel-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viz-carousel-options {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  max-height: 240px;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  box-shadow: 0 4px 12px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 25%));
+}
+
+.viz-carousel-options &gt; button {
+  border-radius: max(0px, calc(var(--radius-lg) - 5px)) !important;
+  width: 100% !important;
+  min-height: 28px;
+  justify-content: flex-start !important;
+  padding: 4px 8px !important;
+  font-size: var(--font-size-small) !important;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.viz-carousel-options &gt; [aria-current=&quot;true&quot;],
+.viz-carousel-options &gt; button:hover {
+  background: var(--viz-carousel-hover) !important;
+}
+
+.btn:disabled,
+.nav-link:disabled,
+.nav-link[aria-disabled=&quot;true&quot;] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+[data-lucide] {
+  stroke-width: 1.6;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--foreground);
+}
+
+.form-control {
+  display: block;
+  width: 100%;
+  padding: 0 8px;
+  outline: none;
+  border: 1px solid var(--input);
+  corner-shape: var(--corner-shape);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  padding-inline: calc(4px + var(--control-spacing, 12px) / 2);
+  border-color: var(--input);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--popover) 96%, transparent);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 1.4285714286;
+}
+.form-control:is(
+  [type=&quot;file&quot;],
+  [type=&quot;date&quot;],
+  [type=&quot;datetime-local&quot;],
+  [type=&quot;month&quot;],
+  [type=&quot;week&quot;],
+  [type=&quot;color&quot;]
+) {
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  line-height: 18px;
+}
+.form-control:is(
+  [type=&quot;date&quot;],
+  [type=&quot;datetime-local&quot;],
+  [type=&quot;month&quot;],
+  [type=&quot;week&quot;]
+) {
+  padding-inline: var(--control-spacing, 12px);
+}
+
+.form-control::placeholder {
+  color: var(--muted-foreground);
+}
+
+.form-control[type=&quot;file&quot;] {
+  overflow: hidden;
+  cursor: var(--cursor-interaction, pointer);
+  padding: 0;
+}
+
+.form-control[type=&quot;file&quot;]::file-selector-button {
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--input);
+  color: var(--secondary-foreground);
+  background: var(--secondary);
+  cursor: inherit;
+  font: inherit;
+  min-height: calc(10px + 2 * var(--control-spacing, 12px));
+  padding-inline: var(--control-spacing, 12px);
+  margin-inline-end: var(--control-spacing, 12px);
+}
+
+.form-control[type=&quot;file&quot;]:not(:disabled):hover::file-selector-button {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--secondary));
+}
+
+.form-control-color[type=&quot;color&quot;] {
+  width: 40px;
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  padding: 3px;
+  cursor: var(--cursor-interaction, pointer);
+}
+
+.form-control-color[type=&quot;color&quot;]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.form-control-color[type=&quot;color&quot;]::-webkit-color-swatch {
+  border: 0;
+  border-radius: calc(var(--radius-lg) - 4px);
+  corner-shape: var(--corner-shape);
+}
+
+textarea.form-control {
+  height: auto;
+  resize: vertical;
+  min-height: 96px;
+  padding: 8px 10px;
+}
+
+.form-control:focus-visible {
+  border-color: var(--ring);
+  box-shadow: none;
+}
+.form-control:disabled {
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  opacity: 1;
+}
+.form-control[aria-invalid=&quot;true&quot;] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 20%, transparent);
+}
+
+.form-control:disabled,
+.form-select:disabled {
+  cursor: not-allowed;
+}
+
+.form-select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: fit-content;
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  margin: 0;
+  /* The secondary icon role is 14px at compact density and 16px at web density. */
+  --icon-size: calc(10px + var(--control-spacing, 12px) / 2);
+  /* Settings dropdowns retain a 12px inset and a 4px text-to-chevron gap. */
+  padding: 0 calc(16px + var(--icon-size)) 0 12px;
+  outline: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  corner-shape: var(--corner-shape);
+  color: var(--foreground);
+  background-color: var(--secondary);
+  background-image:
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.6px),
+      var(--muted-foreground) calc(50% - 0.6px) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    ),
+    linear-gradient(
+      135deg,
+      transparent calc(50% - 0.6px),
+      var(--muted-foreground) calc(50% - 0.6px) calc(50% + 0.6px),
+      transparent calc(50% + 0.6px)
+    );
+  background-position:
+    calc(100% - 12px - var(--icon-size) / 2) 50%,
+    calc(100% - 12px - var(--icon-size) * 0.18) 50%;
+  background-repeat: no-repeat;
+  background-size: calc(var(--icon-size) * 0.32) calc(var(--icon-size) * 0.32);
+  cursor: var(--cursor-interaction, default);
+  font-size: calc(var(--font-size-base) * 14 / 16);
+  font-size: round(nearest, calc(var(--font-size-base) * 14 / 16), 1px);
+  font-weight: var(--font-weight-normal);
+  line-height: 18px;
+}
+
+.form-select :is(option, optgroup) {
+  color: var(--popover-foreground);
+  background-color: var(--popover);
+}
+
+.form-select :is(option, optgroup):disabled {
+  color: var(--muted-foreground);
+}
+
+.form-select:not(:disabled):hover {
+  background-color: light-dark(
+    color-mix(in srgb, var(--foreground) 5.5%, transparent),
+    color-mix(in srgb, var(--foreground) 8%, transparent)
+  );
+}
+
+.form-select:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.form-select:disabled {
+  opacity: 0.4;
+}
+
+.form-check {
+  display: flex;
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  align-items: center;
+  gap: 6px;
+}
+
+.form-check-input {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid var(--input);
+  color: var(--primary-foreground);
+  background-color: transparent;
+  cursor: var(--cursor-interaction, default);
+  transition:
+    background-color 150ms,
+    border-color 150ms,
+    box-shadow 150ms;
+}
+
+.form-check:not(.form-switch) .form-check-input[type=&quot;checkbox&quot;] {
+  corner-shape: round;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  width: calc(10px + var(--control-spacing, 12px) / 2);
+  height: calc(10px + var(--control-spacing, 12px) / 2);
+  border-color: var(--border-strong, var(--input));
+  border-radius: calc(var(--radius-sm) / 2);
+  background-color: transparent;
+  color: var(--foreground);
+}
+
+.form-check:not(.form-switch)
+  .form-check-input:not(:disabled):not(:checked):hover {
+  background-color: var(--card);
+}
+
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;checkbox&quot;]:is(:checked, :indeterminate) {
+  border-color: var(--border-strong, var(--input));
+  background-color: color-mix(in srgb, var(--popover) 96%, transparent);
+}
+
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;checkbox&quot;]:checked::before {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--primary-foreground);
+  content: &quot;&quot;;
+  mask: var(--checkmark-image) center / 12px 12px no-repeat;
+  background-color: var(--foreground);
+}
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;checkbox&quot;]:indeterminate::before {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 65%;
+  height: 6.65%;
+  margin: auto;
+  border-radius: var(--radius-full);
+  background: var(--foreground);
+  mask: none;
+  content: &quot;&quot;;
+}
+
+.form-check-input[type=&quot;radio&quot;] {
+  border-radius: var(--radius-full);
+  width: 16px;
+  height: 16px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+.form-check-input[type=&quot;radio&quot;]:checked {
+  border: 0;
+  background: radial-gradient(
+    circle,
+    var(--primary-foreground) 0 3px,
+    var(--foreground) 3px
+  );
+  box-shadow: none;
+}
+
+.form-check:not(.form-switch) .form-check-input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.form-check:not(.form-switch) .form-check-input[type=&quot;checkbox&quot;]:focus-visible {
+  border-color: var(--ring);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.form-check:not(.form-switch) .form-check-input:disabled {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.form-check:not(.form-switch) .form-check-input:disabled + .form-check-label {
+  cursor: not-allowed;
+}
+.form-check:not(.form-switch) .form-check-input[type=&quot;radio&quot;]:disabled,
+.form-check:not(.form-switch)
+  .form-check-input[type=&quot;radio&quot;]:disabled
+  + .form-check-label {
+  opacity: 0.5;
+}
+
+.form-switch .form-check-input:disabled,
+.form-switch .form-check-input:disabled + .form-check-label {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.form-check-label {
+  color: var(--foreground);
+  cursor: var(--cursor-interaction, default);
+}
+
+.form-switch .form-check-input {
+  position: relative;
+  width: 32px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  box-shadow: none;
+  transition: background-color 200ms cubic-bezier(0, 0, 0.2, 1);
+}
+
+.form-switch .form-check-input::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid light-dark(var(--primary-foreground), var(--foreground));
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+  content: &quot;&quot;;
+  transform: translate(2px, -50%);
+  transition: transform 200ms cubic-bezier(0, 0, 0.2, 1);
+  border-color: #fff;
+  background: #fff;
+}
+
+.form-switch .form-check-input:checked {
+  background: var(--blue);
+}
+
+.form-switch .form-check-input:checked::before {
+  transform: translate(14px, -50%);
+}
+
+.form-switch .form-check-input:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+  outline: none;
+}
+
+.form-range {
+  appearance: none;
+  display: block;
+  width: 100%;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  accent-color: var(--primary);
+  height: calc(12px + 2 * var(--control-spacing, 12px));
+  min-height: calc(12px + 2 * var(--control-spacing, 12px));
+  outline: none;
+  border-radius: var(--radius-full);
+  color: var(--foreground);
+  background: transparent;
+}
+
+.form-range::-webkit-slider-runnable-track {
+  background: var(--form-range-track, var(--border));
+  height: 2px;
+  border-radius: var(--radius-full);
+}
+
+.form-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  margin-top: -9px;
+  border-color: transparent;
+  background: currentColor;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Outline the native track and thumb, preserving the larger input hit area. */
+.form-range:focus-visible::-webkit-slider-runnable-track {
+  outline: 2px auto Highlight;
+  outline-color: -webkit-focus-ring-color;
+}
+
+.form-range::-moz-range-track {
+  background: var(--form-range-track, var(--border));
+  height: 2px;
+  border-radius: var(--radius-full);
+}
+
+.form-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  border-color: transparent;
+  background: currentColor;
+  box-shadow: var(--shadow-sm);
+}
+
+.form-range:focus-visible::-moz-range-thumb {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+.form-range:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.btn:not(.btn-primary, .viz-tile):is(
+  [aria-pressed=&quot;true&quot;],
+  [aria-selected=&quot;true&quot;],
+  .is-selected
+) {
+  border-color: transparent;
+  color: var(--primary-foreground);
+  background: var(--blue);
+}
+
+.btn.viz-tile:is([aria-pressed=&quot;true&quot;], [aria-selected=&quot;true&quot;], .is-selected) {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.btn:focus-visible,
+.nav-link:focus-visible {
+  outline-offset: 2px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.viz-carousel-controls :is(button, summary):focus-visible {
+  outline: 2px solid var(--ring) !important;
+  outline-offset: 2px !important;
+}
+
+/* Web recipes are the default, including on renderers without inline style queries. */
+@supports (border-radius: if(style(--corner-shape: round): 1px; else: 2px)) {
+  /* Match the host's proportional text-sm scale at every text preference. */
+  .tooltip,
+  .viz-badge,
+  .btn,
+  .nav-link,
+  .form-control,
+  .form-select {
+    font-size: if(
+      style(--corner-shape: round): round(
+          nearest,
+          calc(var(--font-size-base) * 14 / 16),
+          1px
+        );
+        else: round(nearest, calc(var(--font-size-base) * 13 / 14), 1px)
+    );
+  }
+
+  .btn-sm {
+    font-size: if(
+      style(--corner-shape: round): round(
+          nearest,
+          calc(var(--font-size-base) * 12 / 16),
+          1px
+        );
+        else: round(nearest, calc(var(--font-size-base) * 12 / 14), 1px)
+    );
+  }
+
+  .btn,
+  .nav-link,
+  .form-select {
+    border-radius: if(
+      style(--corner-shape: round): var(--radius-full); else: var(--radius-lg)
+    );
+  }
+
+  .form-check:not(.form-switch) .form-check-input[type=&quot;checkbox&quot;] {
+    border-radius: if(
+      style(--corner-shape: round): calc(var(--radius-sm) / 2);
+        else: calc(var(--radius-lg) * 0.4)
+    );
+  }
+
+  .tooltip {
+    font-weight: if(
+      style(--corner-shape: round): 600; else: var(--font-weight-normal)
+    );
+  }
+}
+
+@media (pointer: coarse) {
+  .viz-carousel:has(&gt; .viz-carousel-controls) {
+    min-height: calc(76px + var(--viz-carousel-picker-height, 0px));
+    padding-bottom: 76px;
+  }
+
+  .btn,
+  .nav-link,
+  .viz-carousel-controls button,
+  .viz-carousel-picker &gt; summary,
+  .form-control,
+  .form-select {
+    --btn-size: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Keep small-screen WebKit from zooming when a text field receives focus. */
+  .form-control,
+  .form-select {
+    font-size: max(16px, calc(var(--font-size-base) * 14 / 16));
+    font-size: max(
+      16px,
+      round(nearest, calc(var(--font-size-base) * 14 / 16), 1px)
+    );
+  }
+  .form-control:is(
+    [type=&quot;file&quot;],
+    [type=&quot;date&quot;],
+    [type=&quot;datetime-local&quot;],
+    [type=&quot;month&quot;],
+    [type=&quot;week&quot;],
+    [type=&quot;time&quot;],
+    [type=&quot;color&quot;]
+  ) {
+    height: 44px;
+    min-height: 44px;
+    font-size: max(16px, calc(var(--font-size-base) * 14 / 16));
+    font-size: max(
+      16px,
+      round(nearest, calc(var(--font-size-base) * 14 / 16), 1px)
+    );
+  }
+
+  .form-control[type=&quot;file&quot;]::file-selector-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .form-control-color[type=&quot;color&quot;] {
+    width: 44px;
+    height: 44px;
+  }
+
+  .form-control:is(
+    [type=&quot;date&quot;],
+    [type=&quot;datetime-local&quot;],
+    [type=&quot;month&quot;],
+    [type=&quot;time&quot;],
+    [type=&quot;week&quot;]
+  ) {
+    min-width: 0;
+    max-width: 100%;
+    padding-block: 8px;
+  }
+
+  .form-check {
+    min-height: 44px;
+    padding-inline: 15px;
+  }
+
+  .form-check-input {
+    position: relative;
+  }
+
+  .form-check-input::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    content: &quot;&quot;;
+    transform: translate(-50%, -50%);
+  }
+
+  .form-check-label {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .form-range {
+    height: 44px;
+    touch-action: pan-y;
+  }
+}
+
+svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+#widget &gt; svg {
+  width: 100%;
+}
+
+/* Model-authored chart rules can otherwise stretch icons after these styles load. */
+svg.lucide {
+  display: block;
+  width: var(--icon-size) !important;
+  height: var(--icon-size) !important;
+  flex: none;
+  margin: 0 !important;
+  stroke-width: 1.6;
+}
+
+.text-warning,
+.text-destructive {
+  color: var(--destructive);
+}
+
+html:where([data-visualize-live]) &gt; body {
+  line-height: var(--font-line-height-base);
+}
+
+:where(html[data-visualize-live]) table,
+:where(html[data-visualize-live]) .table {
+  font: inherit;
+}
+
+:where(html[data-visualize-live]) small,
+:where(html[data-visualize-live]) .text-small {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+:where(html[data-visualize-live]) .table thead :is(th, td) {
+  line-height: inherit;
+}
+
+html&gt;body{padding:0}&lt;/style&gt;
+&lt;style id=&quot;codex-visualization-host-theme&quot;&gt;
+:root {}
+&lt;/style&gt;
+&lt;script&gt;
+(() =&gt; {
+  // Host colors are defaults; later authored styles can give the same names
+  // their own meaning (for example, --muted as a chart's label color).
+  const hostStyles = document.getElementById(&quot;codex-visualization-host-theme&quot;);
+  const hostStyle = hostStyles.sheet.cssRules[0].style;
+  // Typography, geometry and interaction cursors still follow the host.
+  const styleForProperty = (property) =&gt;
+    /^--(?:font-|radius|corner-shape$|control-spacing$|cursor-interaction$|icon-size$|page-content-inline-inset$|page-header-clearance$|visualize-paint-gutter$)/.test(property)
+      ? document.documentElement.style
+      : hostStyle;
+  const initialGlobals =
+    globalThis.__codexVisualizationInitialGlobals ?? globalThis.openai;
+  delete globalThis.__codexVisualizationInitialGlobals;
+  if (initialGlobals?.statePersistence != null) {
+    globalThis.openai ??= {};
+    globalThis.openai.statePersistence = initialGlobals.statePersistence;
+    globalThis.openai.stateModelContext = initialGlobals.stateModelContext ?? &quot;none&quot;;
+  }
+  if (!true) {
+    return;
+  }
+  let appliedProperties = [];
+  const applyHostStyleVariables = (styleVariables) =&gt; {
+    if (styleVariables == null || typeof styleVariables !== &quot;object&quot;) {
+      return;
+    }
+    document.documentElement.toggleAttribute(
+      &quot;data-visualize-page-inline-inset&quot;, typeof styleVariables[&quot;--page-content-inline-inset&quot;] === &quot;string&quot;,
+    );
+    document.documentElement.toggleAttribute(
+      &quot;data-visualize-page-header&quot;, typeof styleVariables[&quot;--page-header-clearance&quot;] === &quot;string&quot;,
+    );
+    document.documentElement.toggleAttribute(
+      &quot;data-visualize-live&quot;, typeof styleVariables[&quot;--font-line-height-base&quot;] === &quot;string&quot;,
+    );
+    for (const property of appliedProperties) {
+      styleForProperty(property).removeProperty(property);
+    }
+    appliedProperties = [];
+    for (const [property, value] of Object.entries(styleVariables)) {
+      if (property.startsWith(&quot;--&quot;) &amp;&amp; typeof value === &quot;string&quot;) {
+        styleForProperty(property).setProperty(property, value);
+        appliedProperties.push(property);
+      }
+    }
+  };
+
+  const syncHostStyles = (globals) =&gt; {
+    applyHostStyleVariables(globals?.visualizationStyleVariables);
+    if (globals?.visualizationTheme != null) {
+      hostStyles.dataset.visualizationTheme = globals.visualizationTheme;
+    }
+    const sandboxDocument = globalThis.frameElement?.ownerDocument;
+    if (sandboxDocument != null &amp;&amp; globals?.visualizationTheme != null) {
+      let colorSchemeMeta = sandboxDocument.querySelector(
+        'meta[name=&quot;color-scheme&quot;]',
+      );
+      if (colorSchemeMeta == null) {
+        colorSchemeMeta = sandboxDocument.createElement(&quot;meta&quot;);
+        colorSchemeMeta.name = &quot;color-scheme&quot;;
+        sandboxDocument.head.appendChild(colorSchemeMeta);
+      }
+      colorSchemeMeta.content = globals.visualizationTheme;
+      sandboxDocument.documentElement.style.colorScheme =
+        globals.visualizationTheme;
+      // Paint the host surface behind transparent saved visualization documents.
+      sandboxDocument.documentElement.style.backgroundColor =
+        hostStyle.getPropertyValue(&quot;--background&quot;);
+    }
+  };
+
+  syncHostStyles(initialGlobals);
+  globalThis.addEventListener(&quot;openai:set_globals&quot;, (event) =&gt; {
+    syncHostStyles(event.detail?.globals);
+  });
+})();
+&lt;/script&gt;
+
+
+
+
+
+
+
+&lt;section id=&quot;agent-workspace-review&quot; aria-label=&quot;Agent Server 工作区&quot; data-side=&quot;open&quot;&gt;
+  &lt;nav class=&quot;app-rail&quot; aria-label=&quot;一级图标菜单&quot;&gt;
+    &lt;div class=&quot;rail-main&quot;&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-action=&quot;expand-sidebar&quot; aria-label=&quot;展开二级菜单&quot; data-tooltip=&quot;展开二级菜单&quot; aria-controls=&quot;agent-review-sidebar&quot; aria-expanded=&quot;false&quot; hidden&gt;&lt;i data-lucide=&quot;panel-left-open&quot; aria-hidden=&quot;true&quot;&gt;→&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;home&quot; aria-label=&quot;首页&quot; data-tooltip=&quot;首页&quot; aria-pressed=&quot;true&quot;&gt;&lt;i data-lucide=&quot;house&quot; aria-hidden=&quot;true&quot;&gt;⌂&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;experts&quot; aria-label=&quot;专家&quot; data-tooltip=&quot;专家&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;graduation-cap&quot; aria-hidden=&quot;true&quot;&gt;专&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;project&quot; aria-label=&quot;项目&quot; data-tooltip=&quot;项目&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;folder&quot; aria-hidden=&quot;true&quot;&gt;项&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;library&quot; aria-label=&quot;资料空间&quot; data-tooltip=&quot;资料空间&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;library&quot; aria-hidden=&quot;true&quot;&gt;▤&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;tasks&quot; aria-label=&quot;定时任务&quot; data-tooltip=&quot;定时任务&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;calendar-clock&quot; aria-hidden=&quot;true&quot;&gt;◷&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;plugins&quot; aria-label=&quot;插件&quot; data-tooltip=&quot;插件&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;blocks&quot; aria-hidden=&quot;true&quot;&gt;▧&lt;/i&gt;&lt;/button&gt;
+      &lt;div class=&quot;rail-explore&quot;&gt;
+        &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-action=&quot;explore&quot; aria-label=&quot;探索&quot; data-tooltip=&quot;探索&quot; aria-expanded=&quot;false&quot; aria-controls=&quot;agent-review-explore&quot;&gt;&lt;i data-lucide=&quot;compass&quot; aria-hidden=&quot;true&quot;&gt;◇&lt;/i&gt;&lt;/button&gt;
+        &lt;div id=&quot;agent-review-explore&quot; class=&quot;explore-popover&quot; aria-label=&quot;探索应用&quot; hidden&gt;
+          &lt;button type=&quot;button&quot; class=&quot;row&quot; data-area=&quot;project&quot;&gt;项目工作区&lt;/button&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+    &lt;div class=&quot;rail-account&quot;&gt;
+      &lt;div class=&quot;rail-usage&quot;&gt;
+        &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-action=&quot;usage-summary&quot; aria-label=&quot;Token 用量&quot; data-tooltip=&quot;Token 用量&quot; aria-expanded=&quot;false&quot; aria-controls=&quot;agent-usage-summary&quot;&gt;&lt;i data-lucide=&quot;circle-gauge&quot; aria-hidden=&quot;true&quot;&gt;◴&lt;/i&gt;&lt;/button&gt;
+        &lt;section id=&quot;agent-usage-summary&quot; class=&quot;usage-summary&quot; aria-label=&quot;Token 用量摘要&quot; hidden&gt;&lt;/section&gt;
+      &lt;/div&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;users&quot; aria-label=&quot;用户管理&quot; data-tooltip=&quot;用户管理&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;users-round&quot; aria-hidden=&quot;true&quot;&gt;人&lt;/i&gt;&lt;/button&gt;
+    &lt;/div&gt;
+  &lt;/nav&gt;
+  &lt;aside id=&quot;agent-review-sidebar&quot; class=&quot;app-side&quot; aria-label=&quot;二级菜单&quot;&gt;
+    &lt;header class=&quot;side-heading&quot;&gt;
+      &lt;h3 class=&quot;side-title&quot;&gt;首页&lt;/h3&gt;
+      &lt;div class=&quot;side-actions&quot;&gt;
+        &lt;button type=&quot;button&quot; class=&quot;icon&quot; data-action=&quot;search-chats&quot; aria-label=&quot;搜索聊天&quot; data-tooltip=&quot;搜索聊天&quot; aria-haspopup=&quot;dialog&quot; aria-controls=&quot;chat-search-dialog&quot;&gt;&lt;i data-lucide=&quot;search&quot; aria-hidden=&quot;true&quot;&gt;⚲&lt;/i&gt;&lt;/button&gt;
+        &lt;button type=&quot;button&quot; class=&quot;icon&quot; data-action=&quot;collapse-sidebar&quot; aria-label=&quot;收起二级菜单&quot; data-tooltip=&quot;收起二级菜单&quot; aria-controls=&quot;agent-review-sidebar&quot; aria-expanded=&quot;true&quot;&gt;&lt;i data-lucide=&quot;panel-left-close&quot; aria-hidden=&quot;true&quot;&gt;←&lt;/i&gt;&lt;/button&gt;
+      &lt;/div&gt;
+    &lt;/header&gt;
+    &lt;div class=&quot;side-content&quot;&gt;&lt;/div&gt;
+  &lt;/aside&gt;
+  &lt;dialog class=&quot;workspace-dialog&quot; id=&quot;chat-search-dialog&quot; aria-labelledby=&quot;chat-search-title&quot;&gt;
+    &lt;div class=&quot;dialog-heading&quot;&gt;
+      &lt;h3 id=&quot;chat-search-title&quot;&gt;搜索聊天&lt;/h3&gt;
+      &lt;button type=&quot;button&quot; class=&quot;dialog-close&quot; aria-label=&quot;关闭搜索聊天&quot; data-action=&quot;close-chat-search&quot;&gt;×&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;input class=&quot;field&quot; type=&quot;search&quot; aria-label=&quot;聊天标题关键词&quot; placeholder=&quot;输入聊天标题关键词&quot; autocomplete=&quot;off&quot; autofocus&gt;
+    &lt;p class=&quot;hint&quot; role=&quot;status&quot; data-search-status&gt;&lt;/p&gt;
+    &lt;div class=&quot;chat-search-results&quot; data-search-results&gt;&lt;/div&gt;
+  &lt;/dialog&gt;
+  &lt;dialog class=&quot;workspace-dialog project-dialog&quot; aria-labelledby=&quot;project-dialog-title&quot;&gt;
+    &lt;div class=&quot;dialog-heading&quot;&gt;
+      &lt;h3 id=&quot;project-dialog-title&quot;&gt;创建项目&lt;/h3&gt;
+      &lt;button type=&quot;button&quot; class=&quot;dialog-close&quot; aria-label=&quot;关闭创建项目&quot; data-action=&quot;cancel-project&quot;&gt;×&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div class=&quot;project-identity&quot;&gt;
+      &lt;div class=&quot;icon-picker&quot;&gt;
+        &lt;span data-picked-mark aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;
+        &lt;select aria-label=&quot;选择项目图标&quot; data-project-icon required&gt;
+          &lt;option value=&quot;📁&quot;&gt;📁 文件夹&lt;/option&gt;&lt;option value=&quot;🛡️&quot;&gt;🛡️ 质量安全&lt;/option&gt;
+          &lt;option value=&quot;🧩&quot;&gt;🧩 协作&lt;/option&gt;&lt;option value=&quot;🔬&quot;&gt;🔬 研究&lt;/option&gt;&lt;option value=&quot;🚀&quot;&gt;🚀 交付&lt;/option&gt;
+        &lt;/select&gt;
+      &lt;/div&gt;
+      &lt;input aria-label=&quot;项目名称&quot; placeholder=&quot;项目名称&quot; data-project-name maxlength=&quot;80&quot; required&gt;
+    &lt;/div&gt;
+    &lt;label&gt;项目描述&lt;textarea class=&quot;field&quot; data-project-description rows=&quot;3&quot; maxlength=&quot;500&quot; required&gt;&lt;/textarea&gt;&lt;/label&gt;
+    &lt;p role=&quot;alert&quot; data-project-error hidden&gt;&lt;/p&gt;
+    &lt;div class=&quot;context&quot;&gt;&lt;button type=&quot;button&quot; class=&quot;action&quot; data-action=&quot;cancel-project&quot;&gt;取消&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;action primary&quot; data-action=&quot;create-project&quot;&gt;创建项目&lt;/button&gt;&lt;/div&gt;
+  &lt;/dialog&gt;
+  &lt;dialog class=&quot;workspace-dialog&quot; id=&quot;thread-dialog&quot; aria-labelledby=&quot;thread-dialog-title&quot;&gt;
+    &lt;div class=&quot;dialog-heading&quot;&gt;
+      &lt;h3 id=&quot;thread-dialog-title&quot;&gt;&lt;/h3&gt;
+      &lt;button type=&quot;button&quot; class=&quot;dialog-close&quot; aria-label=&quot;关闭会话弹窗&quot; data-action=&quot;close-thread-dialog&quot;&gt;×&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;div class=&quot;thread-dialog-content&quot;&gt;&lt;/div&gt;
+  &lt;/dialog&gt;
+  &lt;main class=&quot;app-pane&quot; aria-label=&quot;主工作区&quot;&gt;
+    &lt;div data-scene&gt;&lt;/div&gt;
+    &lt;p class=&quot;visually-hidden&quot; role=&quot;status&quot; data-announcement&gt;&lt;/p&gt;
+  &lt;/main&gt;
+&lt;/section&gt;
+
+&lt;style&gt;
 #agent-workspace-review {
   color-scheme: light dark;
-  --ink: light-dark(#182b29, #e5eeeb);
-  --dim: light-dark(#526762, #a8bcb5);
-  --line: light-dark(#d7e4df, #3b504b);
-  --surface: light-dark(#ffffff, #202d2a);
-  --canvas: light-dark(#f7faf8, #182320);
-  --panel: light-dark(#eaf2ee, #24342f);
+  --ink: light-dark(#222222, #f1f1f1);
+  --dim: light-dark(#626262, #ababab);
+  --line: light-dark(#dedede, #3d3d3d);
+  --surface: light-dark(#ffffff, #252525);
+  --canvas: light-dark(#ffffff, #1b1b1b);
+  --panel: light-dark(#f5f5f5, #2a2a2a);
   --focus: light-dark(#267b66, #8ce0bb);
   --brand: light-dark(#216b58, #9ce4c6);
   --on-brand: light-dark(#ffffff, #17382d);
-  --highlight: light-dark(#d9ece3, #314e42);
+  --highlight: light-dark(#ededed, #343434);
   --rail: light-dark(#183d37, #132a25);
   --on-rail: #e1f4ed;
   display: grid;
@@ -100,7 +2178,7 @@
   min-block-size: 590px;
   background: var(--canvas);
   color: var(--ink);
-  font: 14px/1.55 system-ui, "PingFang SC", sans-serif;
+  font: 14px/1.55 system-ui, &quot;PingFang SC&quot;, sans-serif;
 }
 #agent-workspace-review [hidden] { display: none !important; }
 #agent-workspace-review * { box-sizing: border-box; }
@@ -113,16 +2191,18 @@
 #agent-workspace-review :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #agent-workspace-review .app-rail {
   background: var(--rail); color: var(--on-rail);
-  padding: 14px 8px; display: flex; justify-content: center;
+  padding: 14px 8px; display: flex; flex-direction: column;
 }
-#agent-workspace-review .rail-main { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+#agent-workspace-review .rail-main, #agent-workspace-review .rail-account { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+#agent-workspace-review .rail-account { margin-top: auto; padding-top: 10px; }
+#agent-workspace-review .rail-usage { position: relative; }
 #agent-workspace-review .icon {
   border: 0; background: transparent; display: grid; place-items: center;
   width: 35px; height: 35px; padding: 0; border-radius: 8px;
 }
 #agent-workspace-review .rail-action { width: 42px; height: 42px; }
-#agent-workspace-review .rail-action[aria-pressed="true"],
-#agent-workspace-review .rail-action[aria-expanded="true"],
+#agent-workspace-review .rail-action[aria-pressed=&quot;true&quot;],
+#agent-workspace-review .rail-action[aria-expanded=&quot;true&quot;],
 #agent-workspace-review .rail-action:hover { background: #ffffff26; }
 #agent-workspace-review .icon svg { width: 19px; height: 19px; }
 #agent-workspace-review .icon i { font: 21px/1 system-ui, sans-serif; }
@@ -131,11 +2211,22 @@
   position: absolute; z-index: 4; top: 0; left: calc(100% + 8px); width: 134px;
   padding: 5px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px;
 }
+#agent-workspace-review .usage-summary {
+  position: absolute; z-index: 5; left: calc(100% + 8px); bottom: 0; width: 244px;
+  padding: 13px; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .12);
+}
+#agent-workspace-review .usage-summary .usage-facts { margin: 10px 0 3px; }
+#agent-workspace-review .usage-facts { display: grid; gap: 10px; margin: 0; }
+#agent-workspace-review .usage-facts &gt; div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#agent-workspace-review .usage-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#agent-workspace-review .usage-summary .row { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0; }
+#agent-workspace-review .management-list .item { display: flex; gap: 6px 12px; flex-wrap: wrap; justify-content: space-between; align-items: baseline; }
 #agent-workspace-review .app-side {
-  --side-hover: light-dark(#e7ebed, #343b3b);
-  --side-current: light-dark(#dfe7e9, #3b4647);
+  --side-hover: light-dark(#ebebeb, #2e2e2e);
+  --side-current: light-dark(#e3e3e3, #3b3b3b);
   --side-row-height: 34px;
-  padding: 9px; background: light-dark(#f3f6f7, #222829); border-right: 1px solid var(--line); min-width: 0;
+  padding: 9px; background: light-dark(#f7f7f7, #222222); border-right: 1px solid var(--line); min-width: 0;
 }
 #agent-workspace-review .app-side .row, #agent-workspace-review .app-side summary {
   padding: 5px 8px; min-height: var(--side-row-height); border-radius: 8px;
@@ -146,13 +2237,13 @@
 #agent-workspace-review .app-side summary::-webkit-details-marker { display: none; }
 #agent-workspace-review .app-side :is(.row:not(.chat-link), summary):hover,
 #agent-workspace-review .app-side .chat-row:is(:hover, :focus-within) { background: var(--side-hover); }
-#agent-workspace-review .app-side .row:not(.chat-link)[aria-current="page"],
-#agent-workspace-review .app-side .chat-row:has(.chat-link[aria-current="page"]) { background: var(--side-current); }
-#agent-workspace-review .app-side .row[aria-current="page"] { font-weight: 600; }
-#agent-workspace-review .app-side .group-heading, #agent-workspace-review .home-nav > details { margin-top: 15px; }
+#agent-workspace-review .app-side .row:not(.chat-link)[aria-current=&quot;page&quot;],
+#agent-workspace-review .app-side .chat-row:has(.chat-link[aria-current=&quot;page&quot;]) { background: var(--side-current); }
+#agent-workspace-review .app-side .row[aria-current=&quot;page&quot;] { font-weight: 600; }
+#agent-workspace-review .app-side .group-heading, #agent-workspace-review .home-nav &gt; details { margin-top: 15px; }
 #agent-workspace-review .app-side .group-heading { padding: 5px 8px; color: var(--dim); font-size: 14px; font-weight: 400; }
 #agent-workspace-review .group-disclosure::after { content: '›'; }
-#agent-workspace-review details[open] > .group-disclosure::after { transform: rotate(90deg); }
+#agent-workspace-review details[open] &gt; .group-disclosure::after { transform: rotate(90deg); }
 #agent-workspace-review .app-side .folder-summary { color: var(--ink); }
 #agent-workspace-review .side-children { padding-left: 24px; }
 #agent-workspace-review .home-nav .show-more { color: var(--dim); }
@@ -162,8 +2253,8 @@
 #agent-workspace-review .chat-row:hover .chat-tools, #agent-workspace-review .chat-row:focus-within .chat-tools { display: flex; }
 #agent-workspace-review .chat-tools button { background: transparent; border: 0; min-width: 27px; min-height: 29px; }
 @media (hover: none) { #agent-workspace-review .chat-tools { display: flex; } }
-#agent-workspace-review[data-side="closed"] { grid-template-columns: 62px minmax(0, 1fr); }
-#agent-workspace-review[data-side="closed"] .app-side { display: none; }
+#agent-workspace-review[data-side=&quot;closed&quot;] { grid-template-columns: 62px minmax(0, 1fr); }
+#agent-workspace-review[data-side=&quot;closed&quot;] .app-side { display: none; }
 #agent-workspace-review .side-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding: 0 2px 6px 8px; border-bottom: 1px solid var(--line); }
 #agent-workspace-review .side-heading .side-title { font-size: 15px; font-weight: 650; }
 #agent-workspace-review .side-actions { display: flex; align-items: center; }
@@ -173,7 +2264,7 @@
   display: block; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent;
   text-align: left; overflow-wrap: anywhere;
 }
-#agent-workspace-review .row:where(:hover, [aria-current="page"]) { background: var(--highlight); }
+#agent-workspace-review .row:where(:hover, [aria-current=&quot;page&quot;]) { background: var(--highlight); }
 #agent-workspace-review .workspace-dialog { position: fixed; inset: 0; margin: auto; width: min(520px, calc(100% - 24px)); max-height: 95%; overflow: auto; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 20px; padding: 18px 20px; }
 #agent-workspace-review .workspace-dialog[open] { display: grid; gap: 12px; }
 #agent-workspace-review .chat-search-results { display: grid; gap: 3px; max-height: min(45vh, 360px); overflow: auto; padding: 2px; }
@@ -183,7 +2274,7 @@
 #agent-workspace-review .dialog-heading h3 { font-size: 20px; }
 #agent-workspace-review .dialog-close { border: 0; background: transparent; min-width: 32px; min-height: 32px; color: var(--dim); font-size: 19px; }
 #agent-workspace-review .project-identity { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 12px; min-height: 40px; }
-#agent-workspace-review .project-identity:focus-within, #agent-workspace-review .project-dialog:not(:focus-within) .project-identity { border-color: light-dark(#367aff, #82afff); }
+#agent-workspace-review .project-identity:focus-within, #agent-workspace-review .project-dialog:not(:focus-within) .project-identity { border-color: var(--focus); }
 #agent-workspace-review .icon-picker { position: relative; display: grid; place-items: center; flex: 0 0 40px; border-right: 1px solid var(--line); }
 #agent-workspace-review .icon-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 #agent-workspace-review .icon-picker:focus-within { background: var(--panel); border-radius: 11px 0 0 11px; }
@@ -199,7 +2290,7 @@
 #agent-workspace-review .project-dialog label { display: grid; gap: 8px; }
 #agent-workspace-review .project-dialog[open] { gap: 15px; }
 #agent-workspace-review .project-dialog .context { justify-content: flex-end; }
-#agent-workspace-review .workspace-dialog::backdrop { background: rgb(10 30 25 / .35); }
+#agent-workspace-review .workspace-dialog::backdrop { background: rgb(0 0 0 / .34); }
 #agent-workspace-review .field {
   width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 7px 8px;
 }
@@ -215,19 +2306,19 @@
   justify-self: center; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
 }
-#agent-workspace-review .work-mode-strip > * {
+#agent-workspace-review .work-mode-strip &gt; * {
   display: grid; place-items: center; min-width: 72px; min-height: 32px;
   padding: 4px 14px; border: 0; border-radius: 8px;
 }
 #agent-workspace-review .work-mode-strip button { background: transparent; color: var(--dim); opacity: .75; }
-#agent-workspace-review .work-mode-strip [aria-current="true"] { color: var(--brand); background: var(--surface); font-weight: 650; }
+#agent-workspace-review .work-mode-strip [aria-current=&quot;true&quot;] { color: var(--brand); background: var(--surface); font-weight: 650; }
 #agent-workspace-review .work-start { display: grid; align-self: center; gap: 24px; min-width: 0; }
 #agent-workspace-review .work-start h2 { text-align: center; font-weight: 570; }
 #agent-workspace-review .work-composer .composer { position: relative; border-radius: 16px; }
 #agent-workspace-review .work-composer .composer textarea { min-height: 96px; }
 #agent-workspace-review .work-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-#agent-workspace-review .work-controls > .work-choice { justify-self: end; }
-#agent-workspace-review .work-controls > .primary { padding: 0; width: 36px; height: 36px; display: grid; place-items: center; }
+#agent-workspace-review .work-controls &gt; .work-choice { justify-self: end; }
+#agent-workspace-review .work-controls &gt; .primary { padding: 0; width: 36px; height: 36px; display: grid; place-items: center; }
 #agent-workspace-review .work-icon { display: inline-grid; place-items: center; flex: 0 0 16px; font-style: normal; }
 #agent-workspace-review .work-icon svg, #agent-workspace-review svg.work-icon { width: 16px; height: 16px; }
 #agent-workspace-review .work-context {
@@ -266,7 +2357,7 @@
 #agent-workspace-review .thread-heading { padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--line); }
 #agent-workspace-review .thread-heading h2 { font-size: clamp(18px, 2.4vw, 23px); }
 #agent-workspace-review .thread-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
-#agent-workspace-review .thread-title > .work-icon { color: var(--brand); }
+#agent-workspace-review .thread-title &gt; .work-icon { color: var(--dim); }
 #agent-workspace-review .thread-actions, #agent-workspace-review .reply-actions { display: flex; align-items: center; gap: 3px; }
 #agent-workspace-review .thread-actions { margin-inline-start: auto; flex-shrink: 0; }
 #agent-workspace-review .thread-actions .icon:hover, #agent-workspace-review .reply-actions .icon:hover { background: var(--highlight); }
@@ -295,7 +2386,7 @@
   background: transparent; text-align: left;
 }
 #agent-workspace-review .thread-tool-row:not(:disabled):hover { background: var(--highlight); }
-#agent-workspace-review .thread-tool-row .work-icon { color: var(--brand); }
+#agent-workspace-review .thread-tool-row .work-icon { color: var(--dim); }
 #agent-workspace-review .thread-tool-row .hint { font-size: 12px; overflow-wrap: anywhere; }
 #agent-workspace-review .reply-attachments { display: flex; flex-wrap: wrap; gap: 6px; max-height: 62px; overflow-y: auto; }
 #agent-workspace-review .attachment-chip {
@@ -307,7 +2398,7 @@
 #agent-workspace-review .attachment-message { margin-top: 6px; font-size: 12px; }
 #agent-workspace-review .thread-provider { justify-self: end; color: var(--dim); }
 #agent-workspace-review .reply-actions { margin-top: 8px; color: var(--dim); }
-#agent-workspace-review .reply-actions [aria-pressed="true"] { background: var(--highlight); color: var(--brand); }
+#agent-workspace-review .reply-actions [aria-pressed=&quot;true&quot;] { background: var(--highlight); color: var(--brand); }
 #agent-workspace-review .reply-actions .icon { width: 30px; height: 30px; }
 #agent-workspace-review .thread-dialog-content { display: grid; gap: 10px; }
 #agent-workspace-review .thread-dialog-content textarea { resize: vertical; }
@@ -362,18 +2453,20 @@
 #agent-workspace-review .project-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 #agent-workspace-review .project-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 #agent-workspace-review .project-tab { background: transparent; padding: 9px 7px; min-height: 44px; border: 0; border-bottom: 2px solid transparent; color: var(--dim); }
-#agent-workspace-review .project-tab[aria-selected="true"] { color: var(--brand); border-bottom-color: var(--brand); font-weight: 650; }
+#agent-workspace-review .project-tab[aria-selected=&quot;true&quot;] { color: var(--brand); border-bottom-color: var(--brand); font-weight: 650; }
 #agent-workspace-review .project-panel { display: grid; gap: 12px; }
 #agent-workspace-review .project-description { white-space: pre-wrap; }
 #agent-workspace-review .member-row { display: flex; justify-content: space-between; gap: 12px; padding-block: 9px; border-bottom: 1px solid var(--line); }
 #agent-workspace-review .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 650px) {
-  #agent-workspace-review, #agent-workspace-review[data-side="closed"] { grid-template: auto auto 1fr / minmax(0,1fr); min-block-size: 520px; }
-  #agent-workspace-review[data-side="closed"] { grid-template-rows: auto 1fr; }
-  #agent-workspace-review .app-rail { position: relative; justify-content: start; padding: 5px 8px; }
-  #agent-workspace-review .rail-explore { position: static; }
-  #agent-workspace-review .rail-main { flex-direction: row; flex-wrap: wrap; gap: 1px; }
+  #agent-workspace-review, #agent-workspace-review[data-side=&quot;closed&quot;] { grid-template: auto auto 1fr / minmax(0,1fr); min-block-size: 520px; }
+  #agent-workspace-review[data-side=&quot;closed&quot;] { grid-template-rows: auto 1fr; }
+  #agent-workspace-review .app-rail { position: relative; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 5px 8px; }
+  #agent-workspace-review .rail-explore, #agent-workspace-review .rail-usage { position: static; }
+  #agent-workspace-review .rail-main, #agent-workspace-review .rail-account { flex-direction: row; flex-wrap: wrap; gap: 1px; }
+  #agent-workspace-review .rail-account { margin: 0 0 0 auto; padding: 0; }
   #agent-workspace-review .explore-popover { top: calc(100% + 5px); left: auto; right: 0; }
+  #agent-workspace-review .usage-summary { top: calc(100% + 5px); bottom: auto; left: auto; right: 8px; }
   #agent-workspace-review .app-side { border-right: 0; border-bottom: 1px solid var(--line); }
   #agent-workspace-review .app-pane { padding: 16px 12px; }
   #agent-workspace-review .new-chat-workspace { min-height: 350px; gap: 24px; }
@@ -386,22 +2479,22 @@
 }
 @media (pointer: coarse) {
   #agent-workspace-review .thread-tool-row { min-height: 44px; }
-  #agent-workspace-review .work-choice select, #agent-workspace-review .work-controls > .primary { min-height: 44px; }
-  #agent-workspace-review .work-controls > .primary { min-width: 44px; }
+  #agent-workspace-review .work-choice select, #agent-workspace-review .work-controls &gt; .primary { min-height: 44px; }
+  #agent-workspace-review .work-controls &gt; .primary { min-width: 44px; }
   #agent-workspace-review .app-side { --side-row-height: 44px; }
   #agent-workspace-review .icon, #agent-workspace-review .action, #agent-workspace-review .pill, #agent-workspace-review .row { min-height: 44px; }
   #agent-workspace-review .icon { min-width: 44px; }
 }
-</style>
+&lt;/style&gt;
 
-<script>
-(() => {
+&lt;script&gt;
+(() =&gt; {
   const root = document.getElementById('agent-workspace-review');
   const sidebar = root.querySelector('.side-content');
   const sidebarTitle = root.querySelector('.side-title');
-  const expandSidebar = root.querySelector('[data-action="expand-sidebar"]');
-  const collapseSidebar = root.querySelector('[data-action="collapse-sidebar"]');
-  const searchChats = root.querySelector('[data-action="search-chats"]');
+  const expandSidebar = root.querySelector('[data-action=&quot;expand-sidebar&quot;]');
+  const collapseSidebar = root.querySelector('[data-action=&quot;collapse-sidebar&quot;]');
+  const searchChats = root.querySelector('[data-action=&quot;search-chats&quot;]');
   const searchDialog = root.querySelector('#chat-search-dialog');
   const searchInput = searchDialog.querySelector('input');
   const searchStatus = searchDialog.querySelector('[data-search-status]');
@@ -409,16 +2502,29 @@
   const threadDialog = root.querySelector('#thread-dialog');
   const scene = root.querySelector('[data-scene]');
   const explore = root.querySelector('.explore-popover');
+  const usageTrigger = root.querySelector('[data-action=&quot;usage-summary&quot;]');
+  const usageSummary = root.querySelector('#agent-usage-summary');
   const announcement = root.querySelector('[data-announcement]');
   const navigation = [];
   const compact = matchMedia('(max-width: 650px)');
-  const areaTitles = { home: '首页', library: '资料空间', tasks: '定时任务', plugins: '插件', experts: '专家', project: '项目' };
+  const areaTitles = { home: '首页', library: '资料空间', tasks: '定时任务', plugins: '插件', experts: '专家', project: '项目', usage: 'Token 用量', users: '用户管理' };
   const categories = {
     library: ['全部', '你的条目', '与你共享', '知识库', '最近', '回收站'],
     tasks: ['任务列表', '已暂停'],
     plugins: ['插件', '技能', '已安装'],
-    experts: ['全部专家', '质量安全', '研发协作']
+    experts: ['全部专家', '质量安全', '研发协作'],
+    usage: ['用量概览', '按后端'],
+    users: ['全部用户', '管理员', '普通成员']
   };
+  const demoUsage = {
+    weeklyLimit: 62500,
+    backends: [['Codex', 1500], ['Claude', 700], ['DeepSeek', 300]]
+  };
+  const demoUsers = [
+    { name: '林青', role: '管理员', state: '已启用' },
+    { name: '周宁', role: '普通成员', state: '已启用' },
+    { name: '陈川', role: '普通成员', state: '待激活' }
+  ];
   const demo = {
     library: [
       { title: '质量制度知识库', text: '收录巡检、验收和整改相关资料。', excerpt: '整改记录须包含责任人、计划完成日期和复查结论。复查通过后，由复查人填写关闭说明。', groups: ['你的条目', '知识库', '最近'], badge: '知识库' },
@@ -462,7 +2568,7 @@
       ['claude', 'Claude Agent SDK', '怎样划分 SDK 适配边界？', '把上游调用集中在适配器内，由应用层消费统一的回合事件。'],
       ['plugins', '插件和技能', '插件入口放在哪里？', '一级菜单进入插件目录，工作会话中选择本次需要的插件。'],
       ['build', '整理 Codex App Server 构建步骤', '怎样组织构建说明？', '按环境准备、构建、启动和验证整理步骤。']
-    ].map(([id, title, question, answer]) => ({ id, title, project: 'agent-server', mode: '工作', provider: 'Codex', expert: '',
+    ].map(([id, title, question, answer]) =&gt; ({ id, title, project: 'agent-server', mode: '工作', provider: 'Codex', expert: '',
       messages: [{ question, answer, status: '已完成' }] })),
     { id: 'quality', title: '质量周报校对', expert: '质量工单专家', project: '质量与安全', mode: '工作', provider: 'Codex',
       messages: [{ question: '梳理周报中待复查的事项。', answer: '建议按事项、责任人和复查日期整理，先确认三条待完成项。', status: '已完成' }] },
@@ -476,7 +2582,7 @@
   const projectDescription = projectDialog.querySelector('[data-project-description]');
   const projectError = projectDialog.querySelector('[data-project-error]');
   const pinnedProjects = new Set(['质量与安全']);
-  const selections = Object.fromEntries(Object.entries(categories).map(([key, choices]) => [key, choices[0]]));
+  const selections = Object.fromEntries(Object.entries(categories).map(([key, choices]) =&gt; [key, choices[0]]));
   const lastDetail = {};
   const drafts = new Map();
   const draftFiles = new Map();
@@ -509,19 +2615,26 @@
   }
   function closeExplore(restoreFocus = false) {
     explore.hidden = true;
-    const trigger = root.querySelector('[data-action="explore"]');
+    const trigger = root.querySelector('[data-action=&quot;explore&quot;]');
     trigger.setAttribute('aria-expanded', 'false');
     if (restoreFocus) trigger.focus();
   }
+  function setUsageSummary(open, returnFocus = false) {
+    usageSummary.hidden = !open;
+    usageTrigger.setAttribute('aria-expanded', String(open));
+    if (open) usageSummary.querySelector('button').focus();
+    else if (returnFocus) usageTrigger.focus();
+  }
   function go(area, { chat = '', detail = lastDetail[area] || '', tab = '基本信息', record = true } = {}) {
-    if (record && (area !== view.area || chat !== view.chat || detail !== view.detail)) navigation.push({ ...view });
+    if (record &amp;&amp; (area !== view.area || chat !== view.chat || detail !== view.detail)) navigation.push({ ...view });
     Object.assign(view, { area, chat, detail, tab });
     lastDetail[area] = detail;
     closeExplore();
+    setUsageSummary(false);
     render();
   }
   function getChat() {
-    return conversations.find(chat => chat.id === view.chat);
+    return conversations.find(chat =&gt; chat.id === view.chat);
   }
   function openConversation(id) {
     go('home', { chat: id, detail: '' });
@@ -541,7 +2654,7 @@
     return element;
   }
   function sidebarCreation(label, action, symbol) {
-    const entry = sidebarRow(label, action, undefined, action === 'new' && !view.chat);
+    const entry = sidebarRow(label, action, undefined, action === 'new' &amp;&amp; !view.chat);
     const icon = node('span', 'entry-sign', symbol);
     icon.setAttribute('aria-hidden', 'true');
     entry.classList.add('side-entry');
@@ -553,7 +2666,7 @@
     group.open = expandedGroups.has(key);
     const summary = node('summary', folder ? 'folder-summary' : 'group-disclosure', label);
     if (folder) summary.prepend(projectMark({ icon: '📁' }));
-    summary.addEventListener('click', () => {
+    summary.addEventListener('click', () =&gt; {
       if (group.open) expandedGroups.delete(key);
       else expandedGroups.add(key);
     });
@@ -583,24 +2696,24 @@
     return row;
   }
   function activeChats() {
-    return conversations.filter(chat => !archivedChats.has(chat.id))
-      .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    return conversations.filter(chat =&gt; !archivedChats.has(chat.id))
+      .sort((a, b) =&gt; (b.updated || 0) - (a.updated || 0));
   }
   function renderHomeSidebar() {
     const nav = node('div', 'home-nav');
     const active = activeChats();
     nav.append(sidebarCreation('新聊天', 'new', '✎'));
-    const pins = active.filter(chat => pinnedChats.has(chat.id));
+    const pins = active.filter(chat =&gt; pinnedChats.has(chat.id));
     if (pins.length) nav.append(node('h3', 'group-heading', '置顶'), ...pins.map(chatRow));
     const projects = homeGroup('projects', '项目');
     for (const project of demo.project) {
       const folder = homeGroup('project:' + project.title, project.title, true);
       const list = node('div', 'side-children');
-      const chats = active.filter(chat => chat.project === project.title);
+      const chats = active.filter(chat =&gt; chat.project === project.title);
       const expanded = expandedThreads.has(project.title);
       list.append(...(expanded ? chats : chats.slice(0, 5)).map(chatRow));
       if (!chats.length) list.append(sidebarRow('在项目中开始对话', 'project-chat', project.title));
-      if (chats.length > 5) {
+      if (chats.length &gt; 5) {
         const more = sidebarRow(expanded ? '收起显示' : '展开显示', 'more-chats', project.title);
         more.classList.add('show-more');
         more.setAttribute('aria-expanded', String(expanded));
@@ -622,8 +2735,8 @@
   }
   function renderChatSearch() {
     const keyword = searchInput.value.trim().toLocaleLowerCase();
-    const matches = activeChats().filter(chat => chat.title.toLocaleLowerCase().includes(keyword));
-    const rows = matches.map(chat => {
+    const matches = activeChats().filter(chat =&gt; chat.title.toLocaleLowerCase().includes(keyword));
+    const rows = matches.map(chat =&gt; {
       const result = button(chat.title, 'row', 'open-chat-result', chat.id);
       if (chat.project) result.append(node('span', 'hint', chat.project));
       return result;
@@ -633,7 +2746,7 @@
     searchResults.replaceChildren(...rows);
   }
   searchInput.addEventListener('input', renderChatSearch);
-  searchInput.addEventListener('keydown', event => {
+  searchInput.addEventListener('keydown', event =&gt; {
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
     searchDialog.close();
@@ -647,12 +2760,12 @@
       const pinnedLinks = node('div', 'side-children');
       for (const name of pinnedProjects) pinnedLinks.append(sidebarRow(name, 'detail', name, view.detail === name));
       sidebar.append(sidebarCreation('新建项目', 'new-project', '+'),
-        sidebarRow('置顶项目', 'category', '置顶项目', !view.detail && selections.project === '置顶项目'));
+        sidebarRow('置顶项目', 'category', '置顶项目', !view.detail &amp;&amp; selections.project === '置顶项目'));
       if (pinnedProjects.size) sidebar.append(pinnedLinks);
-      sidebar.append(sidebarRow('全部项目', 'category', '全部项目', !view.detail && selections.project === '全部项目'));
+      sidebar.append(sidebarRow('全部项目', 'category', '全部项目', !view.detail &amp;&amp; selections.project === '全部项目'));
       return;
     }
-    sidebar.append(...categories[view.area].map(category => sidebarRow(category, 'category', category, selections[view.area] === category)));
+    sidebar.append(...categories[view.area].map(category =&gt; sidebarRow(category, 'category', category, selections[view.area] === category)));
   }
   function workIcon(name, fallback) {
     const icon = node('i', 'work-icon', fallback);
@@ -668,7 +2781,7 @@
     if (placeholder) select.add(new Option(placeholder, ''));
     for (const value of values) select.add(new Option(value, value));
     select.value = preferences[name];
-    select.addEventListener('change', () => { preferences[name] = select.value; });
+    select.addEventListener('change', () =&gt; { preferences[name] = select.value; });
     if (icon) wrapper.append(workIcon(icon, fallback));
     wrapper.append(select);
     return wrapper;
@@ -681,12 +2794,12 @@
     trigger.append(workIcon(icon, fallback));
     const options = node('div', 'work-more-options');
     more.append(trigger, options);
-    more.addEventListener('keydown', event => {
+    more.addEventListener('keydown', event =&gt; {
       if (event.key !== 'Escape' || !more.open) return;
       more.open = false;
       trigger.focus();
     });
-    more.addEventListener('focusout', event => {
+    more.addEventListener('focusout', event =&gt; {
       if (!more.contains(event.relatedTarget)) more.open = false;
     });
     return { more, trigger, options };
@@ -705,13 +2818,13 @@
     search.placeholder = '搜索资料库文件';
     search.setAttribute('aria-label', '搜索资料库文件');
     const list = node('div', 'chat-search-results');
-    const files = demo.library.filter(entry => entry.badge === '文件');
+    const files = demo.library.filter(entry =&gt; entry.badge === '文件');
     function renderResults() {
       const query = search.value.trim().toLocaleLowerCase();
-      const results = files.filter(file => file.title.toLocaleLowerCase().includes(query));
-      list.replaceChildren(...results.map(file => {
+      const results = files.filter(file =&gt; file.title.toLocaleLowerCase().includes(query));
+      list.replaceChildren(...results.map(file =&gt; {
         const row = button(file.title, 'row', '');
-        row.addEventListener('click', () => {
+        row.addEventListener('click', () =&gt; {
           threadDialog.close();
           onChoose([file.title]);
         });
@@ -729,22 +2842,22 @@
     const list = node('div', 'chat-search-results');
     const defaultLabel = !chat ? '不指定专家' : chat.expert ? '沿用会话专家 · ' + chat.expert : '沿用会话设置';
     const selected = chat ? replyExperts.get(chat.id) || '' : preferences.expert;
-    for (const [label, value] of [[defaultLabel, ''], ...demo.experts.map(expert => [expert.title, expert.title])]) {
+    for (const [label, value] of [[defaultLabel, ''], ...demo.experts.map(expert =&gt; [expert.title, expert.title])]) {
       const row = sidebarRow(label, '', value, value === selected);
-      row.addEventListener('click', () => {
+      row.addEventListener('click', () =&gt; {
         threadDialog.close();
         onChoose(value);
       });
       list.append(row);
     }
     showThreadDialog('选择专家', list);
-    list.querySelector('[aria-current="page"]').focus();
+    list.querySelector('[aria-current=&quot;page&quot;]').focus();
   }
   function composerMore(chat, onChooseFiles, onChooseExpert) {
     const { more, trigger, options } = iconDisclosure('添加工具与附件', 'plus', '+', 'composer-more');
     options.setAttribute('role', 'group');
     options.setAttribute('aria-label', '聊天工具与附件');
-    more.addEventListener('toggle', () => {
+    more.addEventListener('toggle', () =&gt; {
       if (!more.open) return;
       const box = more.closest('.composer').getBoundingClientRect();
       const available = box.top - Math.max(0, root.getBoundingClientRect().top) - 12;
@@ -754,14 +2867,14 @@
     picker.type = 'file';
     picker.multiple = true;
     picker.hidden = true;
-    picker.addEventListener('change', () => {
-      onChooseFiles([...picker.files].map(file => file.name));
+    picker.addEventListener('change', () =&gt; {
+      onChooseFiles([...picker.files].map(file =&gt; file.name));
       picker.value = '';
     });
     const tools = [
-      ['添加照片和文件', '从计算机选择', 'paperclip', '⌇', () => picker.click()],
-      ['从资料库添加', '浏览并搜索文件', 'library', '▤', () => browseComposerLibrary(onChooseFiles)],
-      ['选择专家', chat ? '为本轮消息指定专家' : '为新会话指定专家', 'user-round', '♙', () => browseComposerExperts(chat, onChooseExpert)],
+      ['添加照片和文件', '从计算机选择', 'paperclip', '⌇', () =&gt; picker.click()],
+      ['从资料库添加', '浏览并搜索文件', 'library', '▤', () =&gt; browseComposerLibrary(onChooseFiles)],
+      ['选择专家', chat ? '为本轮消息指定专家' : '为新会话指定专家', 'user-round', '♙', () =&gt; browseComposerExperts(chat, onChooseExpert)],
       ['创建图像', '生成图像', 'image', '▧'],
       ['添加浏览器标签页', '引用已打开的标签页', 'panels-top-left', '▣'],
       ['网页搜索', '查找实时信息', 'globe', '◎'],
@@ -777,7 +2890,7 @@
       row.disabled = !activate;
       row.append(workIcon(icon, fallback), node('span', '', label), node('span', 'hint', description));
       if (!activate) row.setAttribute('aria-label', label + '（预览中不可用）');
-      if (activate) row.addEventListener('click', () => {
+      if (activate) row.addEventListener('click', () =&gt; {
         more.open = false;
         trigger.focus();
         activate();
@@ -795,21 +2908,21 @@
     input.setAttribute('aria-label', '消息');
     const draftKey = chat?.id || 'new';
     input.value = drafts.get(draftKey) || '';
-    input.addEventListener('input', () => drafts.set(draftKey, input.value));
+    input.addEventListener('input', () =&gt; drafts.set(draftKey, input.value));
 
-    const expert = chat ? null : workChoice('专家', 'expert', demo.experts.map(item => item.title),
+    const expert = chat ? null : workChoice('专家', 'expert', demo.experts.map(item =&gt; item.title),
       { placeholder: '专家', icon: 'user-round', fallback: '♙' });
     const controls = node('div', 'work-controls');
     const attachments = node('div', 'reply-attachments');
-    const renderDraftContext = () => {
+    const renderDraftContext = () =&gt; {
       const files = draftFiles.get(draftKey) || [];
-      const selectedExpert = chat && replyExperts.get(chat.id);
-      const items = files.map(file => [file, () => draftFiles.set(draftKey, files.filter(name => name !== file))]);
-      if (selectedExpert) items.unshift(['专家 · ' + selectedExpert, () => replyExperts.delete(chat.id)]);
-      const chips = items.map(([value, removeContext]) => {
+      const selectedExpert = chat &amp;&amp; replyExperts.get(chat.id);
+      const items = files.map(file =&gt; [file, () =&gt; draftFiles.set(draftKey, files.filter(name =&gt; name !== file))]);
+      if (selectedExpert) items.unshift(['专家 · ' + selectedExpert, () =&gt; replyExperts.delete(chat.id)]);
+      const chips = items.map(([value, removeContext]) =&gt; {
         const chip = node('div', 'attachment-chip');
         const remove = iconAction('移除 ' + value, 'x', '×', '');
-        remove.addEventListener('click', () => {
+        remove.addEventListener('click', () =&gt; {
           removeContext();
           renderDraftContext();
           input.focus({ preventScroll: true });
@@ -823,12 +2936,12 @@
       attachments.hidden = !chips.length;
       refreshHomeIcons();
     };
-    const chooseFiles = files => {
+    const chooseFiles = files =&gt; {
       draftFiles.set(draftKey, [...new Set([...(draftFiles.get(draftKey) || []), ...files])]);
       renderDraftContext();
       input.focus({ preventScroll: true });
     };
-    const chooseExpert = name => {
+    const chooseExpert = name =&gt; {
       if (!chat) {
         preferences.expert = name;
         expert.querySelector('select').value = name;
@@ -842,14 +2955,14 @@
     controls.append(composerMore(chat, chooseFiles, chooseExpert),
       chat ? node('span', 'thread-provider', chat.provider) : workChoice('后端', 'provider', ['Codex', 'Claude', 'DeepSeek']));
     renderDraftContext();
-    const running = Boolean(chat && generations.has(chat.id));
+    const running = Boolean(chat &amp;&amp; generations.has(chat.id));
     const send = button(running ? '停止生成' : '发送', 'action primary', running ? 'stop' : 'send');
     send.setAttribute('aria-label', running ? '停止生成' : '发送');
     send.replaceChildren(running ? workIcon('square', '■') : workIcon('arrow-up', '↑'));
     if (!running) {
-      send.addEventListener('click', () => sendMessage(input.value.trim()));
-      input.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !compact.matches) {
+      send.addEventListener('click', () =&gt; sendMessage(input.value.trim()));
+      input.addEventListener('keydown', event =&gt; {
+        if (event.key === 'Enter' &amp;&amp; !event.shiftKey &amp;&amp; !event.isComposing &amp;&amp; event.keyCode !== 229 &amp;&amp; !compact.matches) {
           event.preventDefault();
           sendMessage(input.value.trim());
         }
@@ -860,11 +2973,11 @@
     if (chat) return box;
     const context = node('div', 'work-context');
     context.append(
-      workChoice('项目', 'project', demo.project.map(item => item.title), { placeholder: '选择项目', icon: 'folder', fallback: '▱' }),
+      workChoice('项目', 'project', demo.project.map(item =&gt; item.title), { placeholder: '选择项目', icon: 'folder', fallback: '▱' }),
       expert,
-      workChoice('文件', 'file', demo.library.filter(item => item.badge === '文件').map(item => item.title),
+      workChoice('文件', 'file', demo.library.filter(item =&gt; item.badge === '文件').map(item =&gt; item.title),
         { placeholder: '文件', icon: 'files', fallback: '▤' }),
-      workChoice('插件', 'plugin', demo.plugins.filter(item => item.groups.includes('已安装')).map(item => item.title),
+      workChoice('插件', 'plugin', demo.plugins.filter(item =&gt; item.groups.includes('已安装')).map(item =&gt; item.title),
         { placeholder: '插件', icon: 'blocks', fallback: '▧' })
     );
     const workComposer = node('div', 'work-composer');
@@ -872,10 +2985,11 @@
     return workComposer;
   }
   function atThreadEnd(feed) {
-    return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 32;
+    return feed.scrollHeight - feed.scrollTop - feed.clientHeight &lt; 32;
   }
-  function showThreadDialog(title, content) {
+  function showThreadDialog(title, content, closeLabel = '关闭会话弹窗') {
     threadDialog.querySelector('h3').textContent = title;
+    threadDialog.querySelector('[data-action=&quot;close-thread-dialog&quot;]').setAttribute('aria-label', closeLabel);
     threadDialog.querySelector('.thread-dialog-content').replaceChildren(content);
     if (!threadDialog.open) threadDialog.showModal();
   }
@@ -889,7 +3003,7 @@
     const copy = button('复制文本', 'action', '');
     const status = node('p', 'hint');
     status.setAttribute('role', 'status');
-    copy.addEventListener('click', async () => {
+    copy.addEventListener('click', async () =&gt; {
       try {
         await navigator.clipboard.writeText(value);
         status.textContent = '已复制';
@@ -928,12 +3042,12 @@
       counts.hidden = Boolean(result.reverted);
       undo.textContent = result.reverted ? '恢复' : '撤销';
     }
-    undo.addEventListener('click', () => {
+    undo.addEventListener('click', () =&gt; {
       result.reverted = !result.reverted;
       update();
     });
     const inspect = button('查看变更', 'action', '');
-    inspect.addEventListener('click', () => {
+    inspect.addEventListener('click', () =&gt; {
       const diff = node('div', 'result-diff');
       diff.append(node('h4', '', result.file), node('code', '', '− ' + result.before), node('code', '', '+ ' + result.after));
       showThreadDialog('文件变更预览', diff);
@@ -946,7 +3060,7 @@
   function replyActions(turn) {
     const row = node('div', 'reply-actions');
     const copy = iconAction('复制回复', 'copy', '⧉', '');
-    copy.addEventListener('click', async () => {
+    copy.addEventListener('click', async () =&gt; {
       try {
         await navigator.clipboard.writeText(turn.answer);
         copy.setAttribute('aria-label', '已复制回复');
@@ -957,12 +3071,12 @@
     });
     const useful = iconAction('有帮助', 'thumbs-up', '＋', '');
     const unhelpful = iconAction('没有帮助', 'thumbs-down', '−', '');
-    const update = () => {
+    const update = () =&gt; {
       useful.setAttribute('aria-pressed', String(turn.feedback === 'useful'));
       unhelpful.setAttribute('aria-pressed', String(turn.feedback === 'unhelpful'));
     };
     for (const [control, value] of [[useful, 'useful'], [unhelpful, 'unhelpful']]) {
-      control.addEventListener('click', () => {
+      control.addEventListener('click', () =&gt; {
         turn.feedback = turn.feedback === value ? '' : value;
         update();
       });
@@ -985,11 +3099,11 @@
     if (running) answer.dataset.streamText = '';
     if (turn.answer || running) reply.append(answer);
     if (turn.result) reply.append(resultCard(turn.result));
-    if (!running && turn.answer) reply.append(replyActions(turn));
+    if (!running &amp;&amp; turn.answer) reply.append(replyActions(turn));
     return reply;
   }
   function renderChatThread(chat, cameFromProject) {
-    const firstPreview = scene.childElementCount === 0 && chat.id === 'workspace-detail';
+    const firstPreview = scene.childElementCount === 0 &amp;&amp; chat.id === 'workspace-detail';
     const previousFeed = scene.querySelector('.thread-feed');
     const followsLatest = previousFeed?.dataset.chat !== chat.id || atThreadEnd(previousFeed);
     const header = node('header', 'section-top thread-heading');
@@ -1001,12 +3115,12 @@
     const pin = sidebarRow(pinnedChats.has(chat.id) ? '取消置顶聊天' : '置顶聊天', 'pin-chat', chat.id);
     options.append(pin, sidebarRow('归档聊天', 'archive-chat', chat.id));
     const share = iconAction('分享会话', 'share', '↗', '');
-    share.addEventListener('click', () => {
-      const messages = chat.messages.map(turn => '用户\n' + turn.question + '\n\n助手\n' + turn.answer);
+    share.addEventListener('click', () =&gt; {
+      const messages = chat.messages.map(turn =&gt; '用户\n' + turn.question + '\n\n助手\n' + turn.answer);
       showCopyableText('分享会话文本', [chat.title, ...messages].join('\n\n'));
     });
     const info = iconAction('会话信息', 'list', '≡', '');
-    info.addEventListener('click', () => showThreadDialog('会话信息', threadMetadata(chat)));
+    info.addEventListener('click', () =&gt; showThreadDialog('会话信息', threadMetadata(chat)));
     if (cameFromProject) toolbar.append(button('返回项目', 'action', 'back'));
     toolbar.append(more, share, info);
     header.append(identity, toolbar);
@@ -1034,11 +3148,11 @@
     const body = node('div', 'thread-body');
     const latest = iconAction('回到最新消息', 'arrow-down', '↓', '');
     latest.classList.add('jump-latest');
-    latest.addEventListener('click', () => {
+    latest.addEventListener('click', () =&gt; {
       feed.scrollTop = feed.scrollHeight;
       footer.querySelector('textarea').focus({ preventScroll: true });
     });
-    const updateJump = () => { latest.hidden = atThreadEnd(feed); };
+    const updateJump = () =&gt; { latest.hidden = atThreadEnd(feed); };
     feed.addEventListener('scroll', updateJump);
     body.append(feed, latest);
     const thread = node('div', 'chat-thread');
@@ -1051,7 +3165,7 @@
   function renderHome() {
     const chat = getChat();
     const previous = navigation.at(-1);
-    const cameFromProject = previous?.area === 'project' && previous.detail;
+    const cameFromProject = previous?.area === 'project' &amp;&amp; previous.detail;
     if (chat) return renderChatThread(chat, cameFromProject);
     const workspace = node('div', 'new-chat-workspace');
     const modes = node('div', 'work-mode-strip');
@@ -1067,7 +3181,7 @@
     modes.append(chatMode, workMode);
     const start = node('div', 'work-start');
     start.append(node('h2', '', '我们要做什么？'), composer());
-    if (cameFromProject && preferences.project === previous.detail) {
+    if (cameFromProject &amp;&amp; preferences.project === previous.detail) {
       const context = node('div', 'context');
       context.append(button('返回项目', 'action', 'back'));
       start.prepend(context);
@@ -1103,19 +3217,19 @@
     for (const choice of choices) field.add(new Option(choice, choice));
     const add = button(actionLabel, 'action', 'add-selection');
     add.disabled = true;
-    field.addEventListener('change', () => { add.disabled = !field.value; });
-    add.addEventListener('click', () => {
+    field.addEventListener('change', () =&gt; { add.disabled = !field.value; });
+    add.addEventListener('click', () =&gt; {
       if (!choices.includes(field.value)) return;
       onAdd(field.value);
       renderCollection();
-      scene.querySelector('[aria-selected="true"]').focus();
+      scene.querySelector('[aria-selected=&quot;true&quot;]').focus();
     });
     controls.append(field, add);
     panel.append(controls);
   }
   function renderProject(project) {
-    const chats = conversations.filter(chat => chat.project === project.title && !archivedChats.has(chat.id))
-      .sort((left, right) => (right.updated || 0) - (left.updated || 0));
+    const chats = conversations.filter(chat =&gt; chat.project === project.title &amp;&amp; !archivedChats.has(chat.id))
+      .sort((left, right) =&gt; (right.updated || 0) - (left.updated || 0));
     const header = node('div', 'section-top');
     const identity = node('div', 'project-title');
     identity.append(projectMark(project), node('h2', '', project.title));
@@ -1158,7 +3272,7 @@
       } else if (label === '项目资料') {
         if (!project.resources.length) panel.append(node('p', 'hint', '从资料空间关联文件或知识库，为项目讨论准备参考资料。'));
         for (const name of project.resources) {
-          const resource = demo.library.find(entry => entry.title === name);
+          const resource = demo.library.find(entry =&gt; entry.title === name);
           const row = node('article', 'item');
           row.append(node('strong', '', name), node('p', 'hint', resource.badge + ' · ' + resource.text));
           const controls = node('div', 'context');
@@ -1166,17 +3280,17 @@
           row.append(controls);
           panel.append(row);
         }
-        addPicker(panel, demo.library.map(entry => entry.title).filter(name => !project.resources.includes(name)),
-          '选择资料空间条目', '关联资料', name => { project.resources = [...project.resources, name]; });
+        addPicker(panel, demo.library.map(entry =&gt; entry.title).filter(name =&gt; !project.resources.includes(name)),
+          '选择资料空间条目', '关联资料', name =&gt; { project.resources = [...project.resources, name]; });
       } else {
         for (const [name, role] of project.members) {
           const row = node('div', 'member-row');
           row.append(node('span', '', name), node('span', 'hint', role));
           panel.append(row);
         }
-        if (project.members.some(([name, role]) => name === '我' && role === '创建者')) {
-          const available = ['林青', '陈川', '周宁'].filter(person => !project.members.some(([name]) => name === person));
-          addPicker(panel, available, '选择工作区成员', '添加成员', name => { project.members = [...project.members, [name, '成员']]; });
+        if (project.members.some(([name, role]) =&gt; name === '我' &amp;&amp; role === '创建者')) {
+          const available = ['林青', '陈川', '周宁'].filter(person =&gt; !project.members.some(([name]) =&gt; name === person));
+          addPicker(panel, available, '选择工作区成员', '添加成员', name =&gt; { project.members = [...project.members, [name, '成员']]; });
         }
       }
       if (label === '基本信息' || label === '聊天信息') {
@@ -1187,7 +3301,7 @@
       tabs.append(tab);
       panels.push(panel);
     }
-    tabs.addEventListener('keydown', event => {
+    tabs.addEventListener('keydown', event =&gt; {
       const items = [...tabs.children];
       const i = items.indexOf(event.target);
       const count = items.length;
@@ -1200,12 +3314,12 @@
   }
   function renderCollection() {
     const entries = demo[view.area];
-    const current = entries.find(item => item.title === view.detail);
+    const current = entries.find(item =&gt; item.title === view.detail);
     if (current) {
       if (view.area === 'project') return renderProject(current);
       const heading = node('div', 'section-top');
       heading.append(node('h2', '', current.title));
-      if (view.area === 'library' && navigation.at(-1)?.area === 'project') {
+      if (view.area === 'library' &amp;&amp; navigation.at(-1)?.area === 'project') {
         heading.append(button('返回项目', 'action', 'back'));
       } else {
         heading.append(button('返回列表', 'action', 'list'));
@@ -1219,7 +3333,7 @@
     }
     const selection = selections[view.area];
     const showAll = ['全部', '全部专家', '全部项目'].includes(selection);
-    const results = entries.filter(item => showAll || (view.area === 'project' ? pinnedProjects.has(item.title) : item.groups.includes(selection)));
+    const results = entries.filter(item =&gt; showAll || (view.area === 'project' ? pinnedProjects.has(item.title) : item.groups.includes(selection)));
     const list = node('div', 'item-list');
     for (const entry of results) {
       const card = button('', 'item', 'detail', entry.title);
@@ -1231,15 +3345,80 @@
     if (!results.length) list.append(node('p', 'hint', selection === '置顶项目' ? '暂无置顶项目。打开项目详情，点击「置顶项目」即可添加。' : '此分类暂无内容'));
     scene.replaceChildren(node('h2', '', selection || areaTitles[view.area]), list);
   }
+  const formatTokens = new Intl.NumberFormat('zh-CN');
+  function usageFacts(entries) {
+    const facts = node('dl', 'usage-facts');
+    for (const [label, value] of entries) {
+      const row = node('div');
+      row.append(node('dt', '', label), node('dd', '', value));
+      facts.append(row);
+    }
+    return facts;
+  }
+  function usageTotals() {
+    const used = demoUsage.backends.reduce((total, [, amount]) =&gt; total + amount, 0);
+    const remaining = demoUsage.weeklyLimit - used;
+    return { used, remaining, percent: Math.round(100 * remaining / demoUsage.weeklyLimit) };
+  }
+  function fillUsageSummary() {
+    const { percent } = usageTotals();
+    usageSummary.replaceChildren(
+      node('p', 'hint', '额度来源 · 工作区示例额度'),
+      usageFacts([['每周限额', '剩余 ' + percent + '%'], ['额度', formatTokens.format(demoUsage.weeklyLimit) + ' Token']]),
+      sidebarRow('管理用量', 'manage-usage')
+    );
+  }
+  function renderUsage() {
+    const selection = selections.usage;
+    const content = node('div', 'item');
+    if (selection === '按后端') {
+      content.append(usageFacts(demoUsage.backends.map(([name, amount]) =&gt; [name, formatTokens.format(amount) + ' Token'])));
+    } else {
+      const { used, remaining } = usageTotals();
+      content.append(usageFacts([
+        ['每周限额', formatTokens.format(demoUsage.weeklyLimit) + ' Token'],
+        ['本周已用', formatTokens.format(used) + ' Token'],
+        ['本周剩余', formatTokens.format(remaining) + ' Token']
+      ]));
+    }
+    scene.replaceChildren(node('h2', '', selection), node('p', 'hint', '工作区示例用量'), content);
+  }
+  function renderUsers() {
+    const group = selections.users;
+    const search = node('input', 'field');
+    search.type = 'search';
+    search.placeholder = '搜索用户姓名';
+    search.setAttribute('aria-label', '搜索用户姓名');
+    const list = node('div', 'item-list management-list');
+    function filter() {
+      const term = search.value.trim().toLocaleLowerCase();
+      const matches = demoUsers.filter(user =&gt; (group === '全部用户' || user.role === group)
+        &amp;&amp; user.name.toLocaleLowerCase().includes(term));
+      list.replaceChildren(...matches.map(user =&gt; {
+        const row = button('', 'item', 'inspect-user', user.name);
+        row.append(node('strong', '', user.name), node('span', 'hint', [user.role, user.state].join(' · ')));
+        return row;
+      }));
+      if (!matches.length) list.append(node('p', 'hint', '没有匹配的用户'));
+    }
+    search.addEventListener('input', filter);
+    filter();
+    scene.replaceChildren(node('h2', '', group === '全部用户' ? '用户管理' : group),
+      node('p', 'hint', '示例用户'), search, list);
+  }
   function render() {
-    for (const entry of root.querySelectorAll('.rail-main > [data-area]')) entry.setAttribute('aria-pressed', String(entry.dataset.area === view.area));
+    for (const entry of root.querySelectorAll('.app-rail button[data-area][aria-pressed]')) {
+      entry.setAttribute('aria-pressed', String(entry.dataset.area === view.area));
+    }
     renderSidebar();
     if (view.area === 'home') renderHome();
+    else if (view.area === 'usage') renderUsage();
+    else if (view.area === 'users') renderUsers();
     else renderCollection();
   }
   function sendMessage(question) {
     let chat = getChat();
-    if (!question || (chat && generations.has(chat.id))) return;
+    if (!question || (chat &amp;&amp; generations.has(chat.id))) return;
     const isNewChat = !chat;
     const draftKey = chat?.id || 'new';
     if (!chat) {
@@ -1258,9 +3437,9 @@
     const fragments = ['我会按目标和已有资料整理。', expert ? '当前使用' + expert + '。' : '',
       '\n\n1. 提取待处理事项。', '\n2. 标注缺失信息和负责人。', '\n3. 汇总为可复查的清单。'].filter(Boolean);
     let index = 0;
-    const timer = setInterval(() => {
+    const timer = setInterval(() =&gt; {
       turn.answer += fragments[index++];
-      if (index >= fragments.length) {
+      if (index &gt;= fragments.length) {
         finishGeneration(chat.id, '已完成');
       } else if (view.chat === chat.id) {
         const feed = scene.querySelector('.thread-feed');
@@ -1276,7 +3455,7 @@
     else render();
     const feed = scene.querySelector('.thread-feed');
     feed.scrollTop = feed.scrollHeight;
-    scene.querySelector('[data-action="stop"]')?.focus();
+    scene.querySelector('[data-action=&quot;stop&quot;]')?.focus();
   }
   function finishGeneration(chat, status) {
     const generation = generations.get(chat);
@@ -1289,7 +3468,7 @@
     if (view.chat === chat) {
       const active = document.activeElement;
       const typing = active.matches('.composer textarea');
-      const wasStopping = active.matches('[data-action="stop"]');
+      const wasStopping = active.matches('[data-action=&quot;stop&quot;]');
       render();
       if (typing || wasStopping) {
         const input = scene.querySelector('textarea');
@@ -1301,7 +3480,7 @@
 
   function createProject() {
     const name = projectName.value.trim();
-    if (!name || demo.project.some(item => item.title === name)) {
+    if (!name || demo.project.some(item =&gt; item.title === name)) {
       projectError.textContent = name ? '这个项目名称已在使用，请换一个名称。' : '请输入项目名称。';
       projectError.hidden = false;
       projectName.setAttribute('aria-invalid', 'true');
@@ -1321,15 +3500,15 @@
     projectDialog.close();
     go('project', { detail: name });
     if (compact.matches) setSide(false);
-    scene.querySelector('[role="tab"][aria-selected="true"]').focus();
+    scene.querySelector('[role=&quot;tab&quot;][aria-selected=&quot;true&quot;]').focus();
   }
-  projectDialog.addEventListener('input', () => {
+  projectDialog.addEventListener('input', () =&gt; {
     projectError.hidden = true;
     projectName.removeAttribute('aria-invalid');
     projectDescription.removeAttribute('aria-invalid');
   });
-  projectName.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+  projectName.addEventListener('keydown', event =&gt; {
+    if (event.key === 'Enter' &amp;&amp; !event.isComposing &amp;&amp; event.keyCode !== 229) {
       event.preventDefault();
       createProject();
     }
@@ -1339,7 +3518,7 @@
   }
   projectIcon.addEventListener('change', showSelectedIcon);
   const actions = {
-    'new-project': () => {
+    'new-project': () =&gt; {
       projectIcon.selectedIndex = 0;
       showSelectedIcon();
       projectName.value = '';
@@ -1350,108 +3529,126 @@
       projectDialog.showModal();
       projectName.focus();
     },
-    'cancel-project': () => projectDialog.close(),
+    'cancel-project': () =&gt; projectDialog.close(),
     'create-project': createProject,
-    'project-tab': label => {
+    'project-tab': label =&gt; {
       view.tab = label;
       renderCollection();
-      scene.querySelector('[role="tab"][aria-selected="true"]').focus();
+      scene.querySelector('[role=&quot;tab&quot;][aria-selected=&quot;true&quot;]').focus();
     },
-    'pin-project': name => {
+    'pin-project': name =&gt; {
       if (pinnedProjects.has(name)) pinnedProjects.delete(name);
       else pinnedProjects.add(name);
       render();
-      scene.querySelector('[data-action="pin-project"]').focus();
+      scene.querySelector('[data-action=&quot;pin-project&quot;]').focus();
     },
-    'expand-sidebar': () => {
+    'expand-sidebar': () =&gt; {
       setSide(true);
       collapseSidebar.focus();
     },
-    'collapse-sidebar': () => {
+    'collapse-sidebar': () =&gt; {
       setSide(false);
       expandSidebar.focus();
     },
-    back: () => {
+    back: () =&gt; {
       const previous = navigation.pop();
       if (previous) go(previous.area, { ...previous, record: false });
     },
-    explore: () => {
+    explore: () =&gt; {
       if (!explore.hidden) return closeExplore(true);
+      setUsageSummary(false);
       explore.hidden = false;
-      root.querySelector('[data-action="explore"]').setAttribute('aria-expanded', 'true');
+      root.querySelector('[data-action=&quot;explore&quot;]').setAttribute('aria-expanded', 'true');
       explore.querySelector('button').focus();
     },
-    new: () => newConversation({ project: '', expert: '' }),
-    'search-chats': () => {
+    'usage-summary': () =&gt; {
+      closeExplore();
+      setUsageSummary(usageSummary.hidden, true);
+    },
+    'manage-usage': () =&gt; {
+      go('usage', { detail: '' });
+      const heading = scene.querySelector('h2');
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    },
+    'inspect-user': name =&gt; {
+      const user = demoUsers.find(entry =&gt; entry.name === name);
+      if (user) showThreadDialog(user.name, usageFacts([['角色', user.role], ['状态', user.state]]), '关闭用户详情');
+    },
+    new: () =&gt; newConversation({ project: '', expert: '' }),
+    'search-chats': () =&gt; {
       searchInput.value = '';
       renderChatSearch();
       searchDialog.showModal();
       searchInput.focus();
     },
-    'close-chat-search': () => searchDialog.close(),
-    'close-thread-dialog': () => threadDialog.close(),
-    'open-chat-result': id => {
+    'close-chat-search': () =&gt; searchDialog.close(),
+    'close-thread-dialog': () =&gt; threadDialog.close(),
+    'open-chat-result': id =&gt; {
       searchDialog.close();
       openConversation(id);
       scene.querySelector('textarea').focus();
     },
-    'more-chats': name => {
+    'more-chats': name =&gt; {
       if (expandedThreads.has(name)) expandedThreads.delete(name);
       else expandedThreads.add(name);
       renderSidebar();
-      [...sidebar.querySelectorAll('[data-action="more-chats"]')].find(row => row.dataset.value === name)?.focus();
+      [...sidebar.querySelectorAll('[data-action=&quot;more-chats&quot;]')].find(row =&gt; row.dataset.value === name)?.focus();
     },
-    'pin-chat': (id, control) => {
+    'pin-chat': (id, control) =&gt; {
       if (pinnedChats.has(id)) pinnedChats.delete(id);
       else pinnedChats.add(id);
       renderSidebar();
       if (control.closest('.thread-menu')) {
         control.textContent = pinnedChats.has(id) ? '取消置顶聊天' : '置顶聊天';
       } else {
-        [...sidebar.querySelectorAll('.chat-link')].find(row => row.dataset.value === id && row.offsetWidth)?.focus();
+        [...sidebar.querySelectorAll('.chat-link')].find(row =&gt; row.dataset.value === id &amp;&amp; row.offsetWidth)?.focus();
       }
       announcement.textContent = pinnedChats.has(id) ? '聊天已置顶' : '已取消置顶';
     },
-    'archive-chat': id => {
+    'archive-chat': id =&gt; {
       archivedChats.add(id);
       undoArchive = id;
       if (view.chat === id) go('home', { detail: '' });
       else renderSidebar();
-      sidebar.querySelector('[data-action="undo-archive"]')?.focus();
+      sidebar.querySelector('[data-action=&quot;undo-archive&quot;]')?.focus();
       announcement.textContent = '聊天已归档';
     },
-    'undo-archive': id => {
+    'undo-archive': id =&gt; {
       archivedChats.delete(id);
       undoArchive = '';
       renderSidebar();
       announcement.textContent = '聊天已恢复';
     },
     conversation: openConversation,
-    category: name => {
+    category: name =&gt; {
       selections[view.area] = name;
       go(view.area, { detail: '' });
+      [...sidebar.querySelectorAll('[data-action=&quot;category&quot;]')]
+        .find(entry =&gt; entry.dataset.value === name)?.focus({ preventScroll: true });
     },
-    detail: name => go(view.area, { detail: name }),
-    list: () => go(view.area, { detail: '' }),
-    expert: name => newConversation({ expert: name }),
-    'project-chat': name => newConversation({ project: name }),
-    'open-resource': name => go('library', { detail: name }),
-    'ask-resource': name => {
+    detail: name =&gt; go(view.area, { detail: name }),
+    list: () =&gt; go(view.area, { detail: '' }),
+    expert: name =&gt; newConversation({ expert: name }),
+    'project-chat': name =&gt; newConversation({ project: name }),
+    'open-resource': name =&gt; go('library', { detail: name }),
+    'ask-resource': name =&gt; {
       const project = view.detail;
       newConversation({ project, expert: '' });
-      const resource = demo.library.find(entry => entry.title === name);
+      const resource = demo.library.find(entry =&gt; entry.title === name);
       actions.suggest('请结合《' + name + '》，整理' + project + '需要跟进的事项。\n\n资料摘录\n' + resource.excerpt);
     },
-    suggest: text => {
+    suggest: text =&gt; {
       const input = scene.querySelector('textarea');
       input.value = text;
       drafts.set('new', text);
       input.focus();
     },
-    stop: () => finishGeneration(view.chat, '已停止')
+    stop: () =&gt; finishGeneration(view.chat, '已停止')
   };
 
-  root.addEventListener('click', event => {
+  root.addEventListener('click', event =&gt; {
+    if (!usageSummary.hidden &amp;&amp; !event.target.closest('.rail-usage')) setUsageSummary(false);
     const control = event.target.closest('button');
     if (!control) return;
     if (control.dataset.area) {
@@ -1460,21 +3657,930 @@
       return;
     }
     actions[control.dataset.action]?.(control.dataset.value, control);
-    if (control.dataset.action !== 'explore' && !explore.hidden) closeExplore();
+    if (control.dataset.action !== 'explore' &amp;&amp; !explore.hidden) closeExplore();
   });
-  root.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !explore.hidden) closeExplore(true);
+  root.addEventListener('keydown', event =&gt; {
+    if (event.key === 'Escape' &amp;&amp; !usageSummary.hidden) setUsageSummary(false, true);
+    if (event.key === 'Escape' &amp;&amp; !explore.hidden) closeExplore(true);
   });
-  compact.addEventListener('change', event => setSide(!event.matches));
+  usageTrigger.closest('.rail-usage').addEventListener('focusout', event =&gt; {
+    if (!event.currentTarget.contains(event.relatedTarget)) setUsageSummary(false);
+  });
+  compact.addEventListener('change', event =&gt; setSide(!event.matches));
   setSide(!compact.matches);
+  fillUsageSummary();
   render();
 })();
-</script>
-<script>
-document.addEventListener('pointerover', event => {
-  const control = event.target.closest('[data-tooltip]');
-  if (control) control.title = control.dataset.tooltip;
-});
+&lt;/script&gt;
+
+
+
+
+&lt;style&gt;
+html, body {
+  scrollbar-width: none !important;
+}
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none !important; }
+&lt;/style&gt;
+&lt;script&gt;
+(() =&gt; {
+  let positioningReady = window.FloatingUIDOM
+    ? Promise.resolve(window.FloatingUIDOM)
+    : null;
+  const loadScript = (src) =&gt; new Promise((resolve, reject) =&gt; {
+    const script = document.createElement(&quot;script&quot;);
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () =&gt; {
+      script.remove();
+      reject(new Error(&quot;Could not load tooltip positioning&quot;));
+    };
+    document.head.appendChild(script);
+  });
+  const loadPositioning = async () =&gt; {
+    const domUrl = &quot;https://unpkg.com/@floating-ui/dom@1.7.4/dist/floating-ui.dom.umd.min.js&quot;;
+    const preload = document.createElement(&quot;link&quot;);
+    preload.rel = &quot;preload&quot;;
+    preload.as = &quot;script&quot;;
+    preload.href = domUrl;
+    document.head.appendChild(preload);
+    try {
+      if (window.FloatingUICore == null) {
+        await loadScript(&quot;https://unpkg.com/@floating-ui/core@1.7.3/dist/floating-ui.core.umd.min.js&quot;);
+      }
+      await loadScript(domUrl);
+      return window.FloatingUIDOM;
+    } finally {
+      preload.remove();
+    }
+  };
+  const getPositioning = () =&gt; positioningReady ??= loadPositioning().catch((error) =&gt; {
+    positioningReady = null;
+    throw error;
+  });
+  const tooltipPlacements = new Set([&quot;top&quot;, &quot;right&quot;, &quot;bottom&quot;, &quot;left&quot;]);
+  const tooltipId = `codex-visualization-tooltip-${
+    window.crypto?.randomUUID?.() ?? Date.now().toString(36)
+  }`;
+  const tooltipGap = 5;
+  const hoverDelay = 700;
+  const skipDelay = 300;
+  let activeTrigger = null;
+  let pendingTrigger = null;
+  let tooltip = null;
+  let openTimeout = null;
+  let autoUpdateCleanup = null;
+  let positionRequest = 0;
+  let skipDelayUntil = 0;
+  let lastPointerWasTouch = false;
+  let pinnedByTouch = false;
+
+  const getTrigger = (event) =&gt; {
+    for (const target of event.composedPath()) {
+      if (target?.nodeType === Node.ELEMENT_NODE) {
+        const trigger = target.closest(&quot;[data-tooltip]&quot;);
+        if (trigger) return trigger;
+      }
+    }
+    return null;
+  };
+  const containsTarget = (trigger, target) =&gt;
+    target?.nodeType != null &amp;&amp; trigger.contains(target);
+  const getContent = (trigger) =&gt;
+    trigger.getAttribute(&quot;data-tooltip&quot;)?.trim() ?? &quot;&quot;;
+  const getPlacement = (trigger) =&gt; {
+    const placement = trigger.getAttribute(&quot;data-tooltip-placement&quot;);
+    return tooltipPlacements.has(placement) ? placement : &quot;top&quot;;
+  };
+  const getTooltip = () =&gt; {
+    if (tooltip == null) {
+      tooltip = document.createElement(&quot;div&quot;);
+      tooltip.id = tooltipId;
+      tooltip.className = &quot;tooltip&quot;;
+      tooltip.setAttribute(&quot;role&quot;, &quot;tooltip&quot;);
+    }
+    return tooltip;
+  };
+  const setDescribedBy = (trigger, described) =&gt; {
+    const ids = new Set(
+      (trigger.getAttribute(&quot;aria-describedby&quot;) ?? &quot;&quot;)
+        .split(/\s+/)
+        .filter(Boolean),
+    );
+    if (described) {
+      ids.add(tooltipId);
+    } else {
+      ids.delete(tooltipId);
+    }
+    if (ids.size === 0) {
+      trigger.removeAttribute(&quot;aria-describedby&quot;);
+    } else {
+      trigger.setAttribute(&quot;aria-describedby&quot;, [...ids].join(&quot; &quot;));
+    }
+  };
+  const clearOpenTimeout = () =&gt; {
+    if (openTimeout != null) {
+      window.clearTimeout(openTimeout);
+      openTimeout = null;
+    }
+    pendingTrigger = null;
+  };
+  const closeTooltip = (activateSkipDelay = true) =&gt; {
+    clearOpenTimeout();
+    pinnedByTouch = false;
+    positionRequest += 1;
+    autoUpdateCleanup?.();
+    autoUpdateCleanup = null;
+    if (activeTrigger == null) {
+      return;
+    }
+    setDescribedBy(activeTrigger, false);
+    activeTrigger = null;
+    tooltip?.remove();
+    if (activateSkipDelay) {
+      skipDelayUntil = Date.now() + skipDelay;
+    }
+  };
+  const updatePosition = (trigger, floating, { computePosition, flip, offset, shift, size }) =&gt; {
+    const request = ++positionRequest;
+    void computePosition(trigger, floating, {
+      middleware: [
+        offset(tooltipGap),
+        flip({ padding: tooltipGap }),
+        shift({ padding: tooltipGap }),
+        size({
+          padding: tooltipGap,
+          apply({ availableHeight, availableWidth, elements }) {
+            elements.floating.style.setProperty(
+              &quot;--tooltip-available-width&quot;,
+              `${Math.max(0, availableWidth)}px`,
+            );
+            elements.floating.style.setProperty(
+              &quot;--tooltip-available-height&quot;,
+              `${Math.max(0, availableHeight)}px`,
+            );
+          },
+        }),
+      ],
+      placement: getPlacement(trigger),
+      strategy: &quot;fixed&quot;,
+    })
+      .then(({ x, y }) =&gt; {
+        if (activeTrigger !== trigger || request !== positionRequest) {
+          return;
+        }
+        const scale = window.devicePixelRatio || 1;
+        floating.style.transform = `translate(${Math.round(x * scale) / scale}px, ${Math.round(y * scale) / scale}px)`;
+        floating.style.visibility = &quot;visible&quot;;
+      })
+      .catch(() =&gt; {
+        if (activeTrigger === trigger &amp;&amp; request === positionRequest) {
+          closeTooltip(false);
+        }
+      });
+  };
+  const openTooltip = (trigger) =&gt; {
+    const content = getContent(trigger);
+    if (!trigger.isConnected || content.length === 0) {
+      return;
+    }
+    clearOpenTimeout();
+    if (activeTrigger === trigger) {
+      return;
+    }
+    closeTooltip();
+    const floating = getTooltip();
+    floating.textContent = content;
+    floating.style.visibility = &quot;hidden&quot;;
+    floating.style.transform = &quot;translate(0, 0)&quot;;
+    document.body.appendChild(floating);
+    activeTrigger = trigger;
+    setDescribedBy(trigger, true);
+    const request = positionRequest;
+    void getPositioning().then((positioning) =&gt; {
+      if (request !== positionRequest || !trigger.isConnected) return;
+      autoUpdateCleanup = positioning.autoUpdate(trigger, floating, () =&gt; {
+        updatePosition(trigger, floating, positioning);
+      });
+    }).catch(() =&gt; {
+      if (request === positionRequest) closeTooltip(false);
+    });
+  };
+  const requestOpen = (trigger, immediate = false) =&gt; {
+    if (
+      getContent(trigger).length === 0 ||
+      activeTrigger === trigger ||
+      pendingTrigger === trigger
+    ) {
+      return;
+    }
+    clearOpenTimeout();
+    pendingTrigger = trigger;
+    const delay =
+      immediate || activeTrigger != null || Date.now() &lt; skipDelayUntil
+        ? 0
+        : hoverDelay;
+    if (delay === 0) {
+      openTooltip(trigger);
+      return;
+    }
+    openTimeout = window.setTimeout(() =&gt; {
+      openTimeout = null;
+      pendingTrigger = null;
+      openTooltip(trigger);
+    }, delay);
+  };
+  const handlePointerOpen = (event) =&gt; {
+    if (event.pointerType === &quot;touch&quot;) {
+      return;
+    }
+    const trigger = getTrigger(event);
+    if (trigger == null || containsTarget(trigger, event.relatedTarget)) {
+      return;
+    }
+    requestOpen(trigger);
+  };
+  const handlePointer = (event) =&gt; {
+    lastPointerWasTouch =
+      event.type === &quot;pointerdown&quot; &amp;&amp; event.pointerType === &quot;touch&quot;;
+  };
+  const handleTouchClick = (event) =&gt; {
+    const isTouch = event.pointerType === &quot;touch&quot; || lastPointerWasTouch;
+    lastPointerWasTouch = false;
+    if (!isTouch || event.detail === 0) {
+      return;
+    }
+    const trigger = getTrigger(event);
+    if (
+      trigger == null ||
+      !trigger.isConnected ||
+      getContent(trigger).length === 0 ||
+      (pinnedByTouch &amp;&amp; activeTrigger === trigger)
+    ) {
+      if (pinnedByTouch) {
+        closeTooltip();
+      }
+      return;
+    }
+    openTooltip(trigger);
+    pinnedByTouch = activeTrigger === trigger;
+    window.setTimeout(() =&gt; {
+      if (activeTrigger === trigger &amp;&amp; !trigger.isConnected) {
+        closeTooltip(false);
+      }
+    }, 0);
+  };
+  const handleLeave = (event) =&gt; {
+    if (pinnedByTouch) {
+      return;
+    }
+    const trigger = getTrigger(event);
+    if (trigger == null || containsTarget(trigger, event.relatedTarget)) {
+      return;
+    }
+    if (activeTrigger === trigger || pendingTrigger === trigger) {
+      closeTooltip();
+    }
+  };
+  const handleFocusIn = (event) =&gt; {
+    const trigger = getTrigger(event);
+    if (trigger?.matches(&quot;:focus-visible&quot;)) {
+      requestOpen(trigger, true);
+    }
+  };
+  const handleKeyDown = (event) =&gt; {
+    if (event.key === &quot;Escape&quot;) {
+      closeTooltip();
+    }
+  };
+  const handleContextMenu = (event) =&gt; {
+    lastPointerWasTouch = false;
+    const trigger = getTrigger(event);
+    if (activeTrigger === trigger || pendingTrigger === trigger) {
+      closeTooltip();
+    }
+  };
+  const handlers = {
+    pointerover: handlePointerOpen,
+    pointerdown: handlePointer,
+    pointercancel: handlePointer,
+    click: handleTouchClick,
+    pointerout: handleLeave,
+    focusin: handleFocusIn,
+    focusout: handleLeave,
+    keydown: handleKeyDown,
+    contextmenu: handleContextMenu,
+  };
+  const roots = new Map();
+  const handledEvents = new WeakSet();
+  const handleEvent = (event) =&gt; {
+    if (handledEvents.has(event)) return;
+    handledEvents.add(event);
+    handlers[event.type](event);
+  };
+  const discoverRoots = (node) =&gt; {
+    if (node.shadowRoot) listen(node.shadowRoot);
+    for (const element of node.querySelectorAll(&quot;*&quot;)) {
+      if (element.shadowRoot) listen(element.shadowRoot);
+    }
+  };
+  const listen = (root) =&gt; {
+    if (roots.has(root)) return;
+    for (const type of Object.keys(handlers)) root.addEventListener(type, handleEvent);
+    const observer = new window.MutationObserver((records) =&gt; {
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          if (node.nodeType === Node.ELEMENT_NODE) discoverRoots(node);
+        }
+      }
+      for (const [root, cleanup] of roots) {
+        if (root.host &amp;&amp; !root.host.isConnected) {
+          cleanup();
+          roots.delete(root);
+        }
+      }
+      if (activeTrigger &amp;&amp; !activeTrigger.isConnected) closeTooltip(false);
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    roots.set(root, () =&gt; {
+      observer.disconnect();
+      for (const type of Object.keys(handlers)) root.removeEventListener(type, handleEvent);
+    });
+    discoverRoots(root);
+  };
+  const destroy = () =&gt; {
+    closeTooltip(false);
+    lastPointerWasTouch = false;
+    for (const cleanup of roots.values()) cleanup();
+    roots.clear();
+    tooltip = null;
+  };
+
+  // Events between children of one shadow root never reach the document.
+  listen(document);
+  window.addEventListener(&quot;pagehide&quot;, destroy, { once: true });
+})();
+&lt;/script&gt;
+&lt;script id=&quot;codex-visualization-tabs&quot;&gt;
+(() =&gt; {
+  const selector = '.nav[role=&quot;tablist&quot;] [role=&quot;tab&quot;]';
+  const disabled = ':disabled,[aria-disabled=&quot;true&quot;]';
+  const selectTab = (selected) =&gt; {
+    const panelId = selected.getAttribute(&quot;aria-controls&quot;);
+    for (const tab of selected.closest('[role=&quot;tablist&quot;]').querySelectorAll('[role=&quot;tab&quot;]')) {
+      const active = tab === selected;
+      tab.classList.toggle(&quot;active&quot;, active);
+      tab.setAttribute(&quot;aria-selected&quot;, String(active));
+      const id = tab.getAttribute(&quot;aria-controls&quot;);
+      const panel = id &amp;&amp; document.getElementById(id);
+      if (panel != null) {
+        panel.hidden = id !== panelId;
+        if (!panel.hidden &amp;&amp; selected.id) {
+          panel.setAttribute(&quot;aria-labelledby&quot;, selected.id);
+        }
+      }
+    }
+  };
+  const interact = (event) =&gt; {
+    const tab = event.target?.closest?.(selector);
+    if (event.defaultPrevented || tab == null || tab.matches(disabled)) {
+      return;
+    }
+    if (event.type === &quot;click&quot;) {
+      selectTab(tab);
+      return;
+    }
+    const tabs = Array.from(
+      tab.closest('[role=&quot;tablist&quot;]').querySelectorAll('[role=&quot;tab&quot;]'),
+    ).filter((candidate) =&gt; !candidate.matches(disabled));
+    const current = tabs.indexOf(tab);
+    let next;
+    if (event.key === &quot;ArrowRight&quot; || event.key === &quot;ArrowDown&quot;) {
+      next = (current + 1) % tabs.length;
+    } else if (event.key === &quot;ArrowLeft&quot; || event.key === &quot;ArrowUp&quot;) {
+      next = (current + tabs.length - 1) % tabs.length;
+    } else if (event.key === &quot;Home&quot;) {
+      next = 0;
+    } else if (event.key === &quot;End&quot;) {
+      next = tabs.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    tabs[next].focus();
+    selectTab(tabs[next]);
+  };
+
+  for (const list of document.querySelectorAll('.nav[role=&quot;tablist&quot;]')) {
+    const selected =
+      list.querySelector('[role=&quot;tab&quot;][aria-selected=&quot;true&quot;]') ??
+      list.querySelector('[role=&quot;tab&quot;].active') ??
+      list.querySelector('[role=&quot;tab&quot;]');
+    if (selected != null) {
+      selectTab(selected);
+    }
+  }
+  document.addEventListener(&quot;click&quot;, interact);
+  document.addEventListener(&quot;keydown&quot;, interact);
+  window.addEventListener(&quot;pagehide&quot;, () =&gt; {
+    document.removeEventListener(&quot;click&quot;, interact);
+    document.removeEventListener(&quot;keydown&quot;, interact);
+  }, { once: true });
+})();
+&lt;/script&gt;
+&lt;script id=&quot;codex-visualization-carousel&quot;&gt;
+  (() =&gt; {
+    for (const root of document.querySelectorAll(&quot;.viz-carousel&quot;)) {
+      const panels = Array.from(
+        root.querySelectorAll(&quot;:scope &gt; [data-variant]&quot;),
+      );
+      if (panels.length === 0) {
+        continue;
+      }
+      root.setAttribute(&quot;role&quot;, &quot;group&quot;);
+      panels.forEach((panel, index) =&gt; {
+        panel.hidden = index !== 0;
+        panel.setAttribute(&quot;role&quot;, &quot;group&quot;);
+        if (!panel.hasAttribute(&quot;aria-label&quot;)) {
+          panel.setAttribute(&quot;aria-label&quot;, panel.dataset.variant);
+        }
+      });
+      root.dataset.activeVariant = panels[0].dataset.variant;
+      if (panels.length === 1) {
+        continue;
+      }
+
+      const controls = document.createElement(&quot;div&quot;);
+      controls.className = &quot;viz-carousel-controls&quot;;
+      // Portable copy of the settings dropdown's legacy glyph; no 14px icon-package preset matches it.
+      // https://github.com/openai/openai/blob/master/codex/codex-apps/webview/src/icons/chevron.svg
+      controls.innerHTML = `
+      &lt;button type=&quot;button&quot; class=&quot;viz-carousel-previous cursor-interaction&quot;&gt;&lt;i data-lucide=&quot;chevron-left&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;
+      &lt;details class=&quot;viz-carousel-picker&quot;&gt;
+        &lt;summary class=&quot;cursor-interaction&quot;&gt;
+          &lt;span class=&quot;viz-carousel-count tabular-nums&quot;&gt;&lt;/span&gt;
+          &lt;span class=&quot;viz-carousel-name&quot;&gt;&lt;/span&gt;
+          &lt;svg class=&quot;viz-carousel-caret&quot; width=&quot;14&quot; height=&quot;14&quot; viewBox=&quot;0 0 20 21&quot; fill=&quot;none&quot; aria-hidden=&quot;true&quot; focusable=&quot;false&quot;&gt;
+            &lt;path d=&quot;M15.2793 7.71101C15.539 7.45131 15.961 7.45131 16.2207 7.71101C16.4804 7.97071 16.4804 8.39272 16.2207 8.65242L10.4707 14.4024C10.211 14.6621 9.78902 14.6621 9.52932 14.4024L3.77932 8.65242L3.69436 8.54792C3.52385 8.28979 3.55205 7.93828 3.77932 7.71101C4.00659 7.48374 4.3581 7.45554 4.61623 7.62605L4.72073 7.71101L10 12.9903L15.2793 7.71101Z&quot; fill=&quot;currentColor&quot; stroke=&quot;currentColor&quot; stroke-width=&quot;0.6&quot; /&gt;
+          &lt;/svg&gt;
+        &lt;/summary&gt;
+        &lt;div class=&quot;viz-carousel-options&quot;&gt;&lt;/div&gt;
+      &lt;/details&gt;
+      &lt;button type=&quot;button&quot; class=&quot;viz-carousel-next cursor-interaction&quot;&gt;&lt;i data-lucide=&quot;chevron-right&quot; aria-hidden=&quot;true&quot;&gt;&lt;/i&gt;&lt;/button&gt;`;
+      const previous = controls.querySelector(&quot;.viz-carousel-previous&quot;);
+      const next = controls.querySelector(&quot;.viz-carousel-next&quot;);
+      const picker = controls.querySelector(&quot;.viz-carousel-picker&quot;);
+      const summary = picker.querySelector(&quot;summary&quot;);
+      const count = controls.querySelector(&quot;.viz-carousel-count&quot;);
+      const name = controls.querySelector(&quot;.viz-carousel-name&quot;);
+      const options = controls.querySelector(&quot;.viz-carousel-options&quot;);
+      const status = document.createElement(&quot;span&quot;);
+      status.className = &quot;sr-only&quot;;
+      status.setAttribute(&quot;role&quot;, &quot;status&quot;);
+      status.setAttribute(&quot;aria-live&quot;, &quot;polite&quot;);
+      status.setAttribute(&quot;aria-atomic&quot;, &quot;true&quot;);
+      previous.setAttribute(
+        &quot;aria-label&quot;,
+        root.dataset.previousLabel ?? &quot;Previous variant&quot;,
+      );
+      next.setAttribute(&quot;aria-label&quot;, root.dataset.nextLabel ?? &quot;Next variant&quot;);
+
+      let active = 0;
+      let mousePointerId = null;
+      let summaryPointerHandled = false;
+      summary.addEventListener(&quot;pointerdown&quot;, (event) =&gt; {
+        summaryPointerHandled =
+          event.pointerType === &quot;mouse&quot; &amp;&amp; event.button === 0 &amp;&amp; !event.ctrlKey;
+        if (!summaryPointerHandled) {
+          return;
+        }
+        event.preventDefault();
+        summary.focus({ preventScroll: true });
+        picker.open = !picker.open;
+        mousePointerId = picker.open ? event.pointerId : null;
+      });
+      summary.addEventListener(&quot;click&quot;, (event) =&gt; {
+        if (summaryPointerHandled &amp;&amp; event.detail &gt; 0) {
+          event.preventDefault();
+        }
+      });
+      const choices = panels.map((panel, index) =&gt; {
+        const choice = document.createElement(&quot;button&quot;);
+        choice.type = &quot;button&quot;;
+        choice.className = &quot;cursor-interaction&quot;;
+        choice.textContent = panel.dataset.variant;
+        choice.addEventListener(&quot;click&quot;, () =&gt; {
+          select(index);
+          summary.focus();
+        });
+        choice.addEventListener(&quot;pointerup&quot;, (event) =&gt; {
+          if (
+            picker.open &amp;&amp;
+            event.pointerType === &quot;mouse&quot; &amp;&amp;
+            event.button === 0 &amp;&amp;
+            event.pointerId === mousePointerId
+          ) {
+            choice.click();
+          }
+        });
+        options.appendChild(choice);
+        return choice;
+      });
+      const select = (index) =&gt; {
+        const changed = active !== index;
+        active = index;
+        panels.forEach((panel, position) =&gt; {
+          panel.hidden = position !== active;
+          choices[position].setAttribute(
+            &quot;aria-current&quot;,
+            String(position === active),
+          );
+        });
+        root.dataset.activeVariant = panels[active].dataset.variant;
+        count.textContent = `${active + 1} / ${panels.length}`;
+        name.textContent = panels[active].dataset.variant;
+        picker.open = false;
+        mousePointerId = null;
+        if (changed) {
+          status.textContent = `${count.textContent}: ${name.textContent}`;
+        }
+      };
+      previous.addEventListener(&quot;click&quot;, () =&gt;
+        select((active + panels.length - 1) % panels.length),
+      );
+      next.addEventListener(&quot;click&quot;, () =&gt;
+        select((active + 1) % panels.length),
+      );
+      picker.addEventListener(&quot;keydown&quot;, (event) =&gt; {
+        if (event.key === &quot;Escape&quot; &amp;&amp; picker.open) {
+          event.preventDefault();
+          picker.open = false;
+          mousePointerId = null;
+          summary.focus();
+          return;
+        }
+        if (event.altKey || event.ctrlKey || event.metaKey) {
+          return;
+        }
+        const index = choices.indexOf(document.activeElement);
+        let nextIndex;
+        if (event.key === &quot;ArrowDown&quot;) {
+          nextIndex = index &lt; 0 ? active : (index + 1) % choices.length;
+        } else if (event.key === &quot;ArrowUp&quot;) {
+          nextIndex = index &lt; 0 ? active : (index + choices.length - 1) % choices.length;
+        } else if (picker.open &amp;&amp; event.key === &quot;Home&quot;) {
+          nextIndex = 0;
+        } else if (picker.open &amp;&amp; event.key === &quot;End&quot;) {
+          nextIndex = choices.length - 1;
+        } else {
+          return;
+        }
+        event.preventDefault();
+        picker.open = true;
+        choices[nextIndex].focus();
+      });
+      picker.addEventListener(&quot;focusout&quot;, (event) =&gt; {
+        if (!picker.contains(event.relatedTarget)) {
+          picker.open = false;
+          mousePointerId = null;
+        }
+      });
+      const dismiss = (event) =&gt; {
+        if (!summary.contains(event.target)) {
+          mousePointerId = null;
+        }
+        if (!picker.contains(event.target)) {
+          picker.open = false;
+        }
+      };
+      const endPointerSelection = () =&gt; {
+        mousePointerId = null;
+      };
+      const sizePicker = () =&gt; {
+        root.style.setProperty(
+          &quot;--viz-carousel-picker-height&quot;,
+          `${picker.open ? options.offsetHeight : 0}px`,
+        );
+      };
+      picker.addEventListener(&quot;toggle&quot;, sizePicker);
+      window.addEventListener(&quot;resize&quot;, sizePicker);
+      document.addEventListener(&quot;pointerdown&quot;, dismiss);
+      document.addEventListener(&quot;pointerup&quot;, endPointerSelection);
+      document.addEventListener(&quot;pointercancel&quot;, endPointerSelection);
+      window.addEventListener(&quot;blur&quot;, endPointerSelection);
+      window.addEventListener(
+        &quot;pagehide&quot;,
+        () =&gt; {
+          document.removeEventListener(&quot;pointerdown&quot;, dismiss);
+          document.removeEventListener(&quot;pointerup&quot;, endPointerSelection);
+          document.removeEventListener(&quot;pointercancel&quot;, endPointerSelection);
+          window.removeEventListener(&quot;blur&quot;, endPointerSelection);
+          window.removeEventListener(&quot;resize&quot;, sizePicker);
+        },
+        { once: true },
+      );
+      root.append(controls, status);
+      select(0);
+    }
+  })();
+&lt;/script&gt;
+&lt;script id=&quot;codex-visualization-lucide&quot; async src=&quot;https://unpkg.com/lucide@1.17.0/dist/umd/lucide.js&quot;&gt;&lt;/script&gt;
+&lt;script&gt;
+(() =&gt; {
+  const initialize = () =&gt; {
+    globalThis.lucide?.createIcons({ attrs: { width: 16, height: 16 } });
+  };
+  if (globalThis.lucide != null) {
+    initialize();
+    return;
+  }
+  document
+    .getElementById(&quot;codex-visualization-lucide&quot;)
+    ?.addEventListener(&quot;load&quot;, initialize, { once: true });
+})();
+&lt;/script&gt;
+
+&lt;/body&gt;
+&lt;/html&gt;
+"></iframe>
+
+<script>(() => {
+  const frame = document.getElementById("codex-visualization");
+  if (!(frame instanceof HTMLIFrameElement)) {
+    return;
+  }
+  const isShare = document.documentElement.classList.contains(
+    "visualization-share-root",
+  );
+  let viewportHeight = globalThis.innerHeight;
+  let sizeFingerprint = null;
+  let sizeWriteTimeout;
+  let lastSize = null;
+  let pendingSize = null;
+  const storageKey = `codex:visualization-widget-state-v2:${JSON.stringify([
+    globalThis.location.pathname,
+    globalThis.location.search,
+  ])}`;
+  const sizeStorageKey = `${storageKey}:share-size-v1`;
+  const parseState = (serializedState) => {
+    if (
+      typeof serializedState !== "string" ||
+      new TextEncoder().encode(serializedState).length > 16 * 1024
+    ) {
+      throw new TypeError(
+        "Widget state must be a JSON object of at most 16 KiB",
+      );
+    }
+    /** @type {unknown} */
+    const state = JSON.parse(serializedState);
+    if (
+      state == null ||
+      typeof state !== "object" ||
+      Array.isArray(state) ||
+      ("imageIds" in state &&
+        (!Array.isArray(state.imageIds) || state.imageIds.length > 0))
+    ) {
+      throw new TypeError("Widget state must be a JSON object");
+    }
+    const storedState = { modelContent: null, privateContent: null, ...state };
+    const canonicalState = JSON.stringify(
+      storedState,
+      (_key, /** @type {unknown} */ value) => {
+        if (typeof value === "number" && !Number.isFinite(value)) {
+          throw new TypeError("Widget state must contain finite numbers");
+        }
+        return value;
+      },
+    );
+    if (new TextEncoder().encode(canonicalState).length > 16 * 1024) {
+      throw new TypeError(
+        "Widget state must be a JSON object of at most 16 KiB",
+      );
+    }
+    return storedState;
+  };
+  let storage = null;
+  let state = null;
+  try {
+    const localStorage = globalThis.localStorage;
+    const probeKey = `${storageKey}:probe`;
+    localStorage.setItem(probeKey, "1");
+    localStorage.removeItem(probeKey);
+    storage = localStorage;
+    const savedState = storage.getItem(storageKey);
+    if (savedState != null) {
+      try {
+        state = parseState(savedState);
+      } catch {
+        // Invalid saved state does not disable future writes.
+      }
+    }
+  } catch {
+    storage = null;
+  }
+  const persistSize = () => {
+    globalThis.clearTimeout(sizeWriteTimeout);
+    if (pendingSize == null) {
+      return;
+    }
+    try {
+      storage?.setItem(sizeStorageKey, pendingSize);
+    } catch {
+      // A denied or full cache must not affect the visualization.
+    }
+    pendingSize = null;
+  };
+  if (isShare) {
+    globalThis.addEventListener("pagehide", persistSize);
+  }
+  const initialGlobals = {
+    widgetState: state,
+    statePersistence: storage == null ? "none" : "local",
+  };
+
+  const channel = new MessageChannel();
+  channel.port1.addEventListener("message", (event) => {
+    const data = event.data;
+    if (typeof data !== "object" || data == null) {
+      return;
+    }
+    if (data.type === "widget-state-write") {
+      if (!Number.isSafeInteger(data.id) || data.id <= 0) {
+        return;
+      }
+      let ok = false;
+      try {
+        if (storage != null) {
+          const state = parseState(data.state);
+          storage.setItem(storageKey, JSON.stringify(state));
+          ok = true;
+        }
+      } catch {
+        // Storage denial, quota limits, and invalid state return a failed receipt.
+      }
+      channel.port1.postMessage({
+        type: "widget-state-result",
+        id: data.id,
+        ok,
+      });
+      return;
+    }
+    if (data.type === "height") {
+      const height = data.height;
+      if (
+        typeof height !== "number" ||
+        !Number.isFinite(height) ||
+        height < 0
+      ) {
+        return;
+      }
+      if (height <= 10_000) {
+        const width = isShare && storage != null ? frame.clientWidth : null;
+        frame.style.height = Math.ceil(height) + "px";
+        if (isShare && storage != null) {
+          const size = JSON.stringify({
+            fingerprint: sizeFingerprint,
+            width,
+            viewportHeight: globalThis.innerHeight,
+            dark: globalThis.matchMedia("(prefers-color-scheme: dark)").matches,
+            scale: globalThis.devicePixelRatio,
+            height: Math.ceil(height),
+          });
+          if (size !== lastSize) {
+            lastSize = size;
+            pendingSize = size;
+            globalThis.clearTimeout(sizeWriteTimeout);
+            sizeWriteTimeout = globalThis.setTimeout(persistSize, 100);
+          }
+        }
+      }
+      if (isShare) {
+        // Keep unusually tall content accessible without accepting an unbounded height.
+        if (height > 10_000 && Number.parseFloat(frame.style.height) === 0) {
+          frame.style.removeProperty("height");
+        }
+        frame.scrolling = height > 10_000 ? "auto" : "no";
+        document.documentElement.classList.add("visualization-share-ready");
+      }
+      return;
+    }
+    if (data.type === "scroll-to") {
+      const top = data.top;
+      if (
+        typeof top === "number" &&
+        Number.isFinite(top) &&
+        top >= 0 &&
+        globalThis.navigator.userActivation?.isActive === true
+      ) {
+        globalThis.scrollTo({
+          top: Math.ceil(
+            globalThis.scrollY + frame.getBoundingClientRect().top + top,
+          ),
+        });
+      }
+      return;
+    }
+    if (data.type === "open-external") {
+      const rawHref = data.href;
+      if (typeof rawHref !== "string") {
+        return;
+      }
+      let href;
+      try {
+        const url = new URL(rawHref, document.baseURI);
+        if (url.protocol !== "https:") {
+          return;
+        }
+        href = url.href;
+      } catch {
+        return;
+      }
+      if (globalThis.navigator.userActivation?.isActive === true) {
+        const anchor = document.createElement("a");
+        anchor.href = href;
+        anchor.rel = "noopener noreferrer";
+        anchor.target = "_blank";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+      return;
+    }
+    if (data.type === "follow-up") {
+      const prompt = data.prompt;
+      if (
+        typeof prompt !== "string" ||
+        globalThis.navigator.userActivation?.isActive !== true
+      ) {
+        return;
+      }
+      const title = data.title;
+      globalThis.prompt(typeof title === "string" ? title : prompt, prompt);
+    }
+  });
+  channel.port1.start();
+  const srcdoc = frame.dataset.srcdoc;
+  if (srcdoc == null) {
+    return;
+  }
+  globalThis.addEventListener("resize", () => {
+    const height = Number.parseFloat(frame.style.height);
+    if (!isShare && (!Number.isFinite(height) || height <= viewportHeight)) {
+      frame.style.removeProperty("height");
+    }
+    viewportHeight = globalThis.innerHeight;
+    channel.port1.postMessage({ type: "measure" });
+  });
+  frame.addEventListener(
+    "load",
+    () => {
+      frame.contentWindow?.postMessage(
+        { type: "codex-visualization-initialize" },
+        "*",
+        [channel.port2],
+      );
+    },
+    { once: true },
+  );
+  // Match the trusted bootstrap element, not the same text in an authored title.
+  const frameHtml = srcdoc.replace(
+    '<script type="application/json" id="codex-visualization-widget-state">__CODEX_VISUALIZATION_WIDGET_STATE__<\/script>',
+    () =>
+      '<script type="application/json" id="codex-visualization-widget-state">' +
+      JSON.stringify(initialGlobals).replaceAll("<", "\\u003c") +
+      "<\/script>",
+  );
+  if (isShare && storage != null) {
+    // Fingerprint the rendered document, including restored widget state, without
+    // storing its content. This is a layout cache, not a security identity.
+    let hash = 5381;
+    for (let index = 0; index < frameHtml.length; index += 1) {
+      hash = (hash * 33 + frameHtml.charCodeAt(index)) % 4_294_967_296;
+    }
+    sizeFingerprint = hash.toString(36);
+    try {
+      const size = JSON.parse(storage.getItem(sizeStorageKey) ?? "null");
+      if (
+        size?.fingerprint === sizeFingerprint &&
+        size.width === frame.clientWidth &&
+        size.viewportHeight === globalThis.innerHeight &&
+        size.dark ===
+          globalThis.matchMedia("(prefers-color-scheme: dark)").matches &&
+        size.scale === globalThis.devicePixelRatio &&
+        typeof size.height === "number" &&
+        Number.isFinite(size.height) &&
+        size.height >= 0 &&
+        size.height <= 10_000
+      ) {
+        frame.style.height = size.height + "px";
+      }
+    } catch {
+      // Ignore missing or invalid cache entries and measure the live frame.
+    }
+  }
+  frame.srcdoc = frameHtml;
+  delete frame.dataset.srcdoc;
+})();
 </script>
 </body>
 </html>
