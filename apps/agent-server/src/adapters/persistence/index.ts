@@ -1,0 +1,49 @@
+import type { ContinueInput, NewConversationInput, Submission } from '@agent-server/protocol'
+import type { TurnRepository } from '../../modules/turns/ports/turn-repository.js'
+import { ConversationQueries } from './conversations.js'
+import { openDatabase } from './database.js'
+import type { Database, DatabaseOptions } from './database.js'
+import { ExecutionJobs } from './executions.js'
+import type { Actor } from './model.js'
+import { submit } from './submissions.js'
+
+export { StoreError } from './model.js'
+export type { Actor, Execution } from './model.js'
+
+export class Store extends ConversationQueries implements TurnRepository {
+  private readonly jobs: ExecutionJobs
+
+  constructor(private readonly adapter: Database) {
+    super(adapter)
+    this.jobs = new ExecutionJobs(adapter)
+  }
+
+  submit(
+    actor: Actor,
+    key: string,
+    input: NewConversationInput | ContinueInput,
+    conversationId?: string,
+    validate?: () => Promise<void>,
+  ): Promise<Submission> {
+    return submit(this.adapter, actor, key, input, conversationId, validate)
+  }
+
+  get claim() { return this.jobs.claim.bind(this.jobs) }
+  get renew() { return this.jobs.renew.bind(this.jobs) }
+  get recover() { return this.jobs.recover.bind(this.jobs) }
+  get bindThread() { return this.jobs.bindThread.bind(this.jobs) }
+  get beginDispatch() { return this.jobs.beginDispatch.bind(this.jobs) }
+  get bindTurn() { return this.jobs.bindTurn.bind(this.jobs) }
+  get delta() { return this.jobs.delta.bind(this.jobs) }
+  get replace() { return this.jobs.replace.bind(this.jobs) }
+  get finish() { return this.jobs.finish.bind(this.jobs) }
+  get stop() { return this.jobs.stop.bind(this.jobs) }
+
+  close(): Promise<void> {
+    return this.adapter.close()
+  }
+}
+
+export async function openStore(options: DatabaseOptions = {}): Promise<Store> {
+  return new Store(await openDatabase(options))
+}

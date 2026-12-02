@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest'
+import { continueSchema, conversationEventSchema, newConversationSchema, viewStateSchema } from '../src/index.js'
+
+const id = 'e7ac4ebe-2bfa-42e2-8812-26ee99a21a8e'
+
+describe('homepage protocol', () => {
+  it('keeps submitted text and rejects blank or unrecognized input', () => {
+    expect(newConversationSchema.parse({ providerId: 'codex', text: '  工作\n' }).text).toBe('  工作\n')
+    expect(newConversationSchema.safeParse({ providerId: 'codex', text: '  ' }).success).toBe(false)
+    expect(newConversationSchema.safeParse({ providerId: 'codex', text: '任务', ownerId: id }).success).toBe(false)
+  })
+
+  it('rejects mixed retry and message submissions', () => {
+    expect(continueSchema.safeParse({ retryOfTurnId: id, text: '新消息' }).success).toBe(false)
+    expect(continueSchema.parse({ retryOfTurnId: id })).toEqual({ retryOfTurnId: id })
+    expect(viewStateSchema.parse({ archived: false })).toEqual({ archived: false })
+    expect(viewStateSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('ties event payload types to event names and requires positive sequence numbers', () => {
+    const occurredAt = new Date().toISOString()
+    const event = { conversationId: id, turnId: id, seq: 1, occurredAt, type: 'message.delta', data: { messageId: id, text: '好', sequence: 2, createdAt: occurredAt } }
+    expect(conversationEventSchema.parse(event)).toEqual(event)
+    expect(conversationEventSchema.safeParse({ ...event, type: 'turn.finished' }).success).toBe(false)
+    expect(conversationEventSchema.safeParse({ ...event, seq: 0 }).success).toBe(false)
+  })
+})

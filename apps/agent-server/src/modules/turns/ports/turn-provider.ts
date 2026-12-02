@@ -1,0 +1,33 @@
+export interface ProviderInput {
+  threadId: string | null
+  text: string
+  instruction: string | null
+  clientUserMessageId: string
+  signal: AbortSignal
+  bindThread(threadId: string): Promise<void>
+  beforeDispatch(): Promise<void>
+  bindTurn(turnId: string): Promise<void>
+  delta(text: string): Promise<void>
+  replace(text: string): Promise<void>
+}
+
+export interface TurnProvider {
+  run(input: ProviderInput): Promise<void>
+  reconcile?(input: ProviderReconcileInput): Promise<void>
+  close?(): Promise<void>
+}
+
+export interface ProviderReconcileInput {
+  threadId: string
+  providerTurnId: string | null
+  clientUserMessageId: string
+  bindTurn(turnId: string): Promise<void>
+  replace(text: string): Promise<void>
+}
+
+export class ProviderFailure extends Error {
+  constructor(readonly code: string, readonly outcome: 'known' | 'unknown' = 'known') {
+    super(code)
+    this.name = 'ProviderFailure'
+  }
+}

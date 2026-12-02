@@ -1,0 +1,13 @@
+# Agent Server
+
+Web 工作区通过 Agent Server 创建会话、执行任务和恢复历史。首个执行适配器接入 Codex App Server。
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+打开 `http://127.0.0.1:8787`。真实执行需要本机安装并登录 Codex CLI。使用 `AGENT_PROVIDER=mock npm start` 可体验本地模拟会话。
+
+[本地开发与验收](docs/development/本地开发.md) · [首页前后端设计](docs/design/web/首页前后端设计.md) · [数据模型](docs/design/data/数据模型与归属.md) · [Codex App Server 接入](docs/design/integrations/codex-app-server.md)

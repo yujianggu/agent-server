@@ -1,0 +1,272 @@
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type Ref, type KeyboardEvent } from 'react'
+import {
+  ArrowUp, Braces, File, Folder, Globe, GraduationCap, Image, Library, Paperclip, PenLine, Plus, Puzzle,
+  Square, Terminal, X,
+} from 'lucide-react'
+import { attachmentExtensions, attachmentSizeLimit, type HomeOptions, type Turn } from '@agent-server/protocol'
+import { api, errorText } from '../../api/client'
+import { ContextPicker, type Choice, type PickerKind } from './ContextPicker'
+import type { Draft } from './draft'
+
+interface ComposerProps {
+  projectBound: boolean
+  inputRef?: Ref<HTMLTextAreaElement>
+  draft: Draft
+  change: (update: (value: Draft) => Draft) => void
+  options?: HomeOptions
+  optionsLoading: boolean
+  optionsError: string
+  reloadOptions: () => void
+  detail: boolean
+  conversationProject?: string | null
+  defaultExpert?: string | null
+  active?: Turn | null
+  submitting: boolean
+  pending: boolean
+  error?: string
+  send: () => void
+  stop?: () => void
+}
+
+export function Composer(props: ComposerProps) {
+  const { draft, change, options, detail, active, pending, submitting, error } = props
+  const [open, setOpen] = useState(false)
+  const [menuBounds, setMenuBounds] = useState<{ height: number; below: boolean }>()
+  const previousFocus = useRef<HTMLElement | null>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const [picker, setPicker] = useState<PickerKind>()
+  const [uploading, setUploading] = useState(false)
+  const [contextError, setContextError] = useState('')
+  const form = useRef<HTMLFormElement>(null)
+  const plus = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const menuId = useId()
+  const experts = options?.experts ?? []
+  const projects = options?.projects ?? []
+  const plugins = options?.plugins ?? []
+  const selectedProject = draft.projectId ?? props.conversationProject ?? undefined
+  const selectedExpert = draft.expertId ?? props.defaultExpert ?? undefined
+  const fileCapability = options?.capabilities.files ?? false
+  const libraryCapability = options?.capabilities.library ?? false
+  const pluginCapability = options?.capabilities.plugins ?? false
+  const staleContext = !!options && (
+    !!draft.projectId && !projects.some((choice) => choice.id === draft.projectId) ||
+    !!draft.expertId && !experts.some((choice) => choice.id === draft.expertId) ||
+    draft.pluginIds.some((id) => !plugins.some((choice) => choice.id === id)) ||
+    draft.fileRefs.some(({ kind }) => kind === 'attachment' ? !fileCapability : !libraryCapability)
+  )
+  const canSend = !props.optionsLoading && !uploading && (pending || (!staleContext &&
+    options?.available && !!draft.text.trim()))
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const updateBounds = () => {
+      const box = form.current?.getBoundingClientRect()
+      if (!box) return
+      const scrollTop = form.current?.closest('.new-scroll')?.getBoundingClientRect().top ?? 0
+      const above = box.top - scrollTop - 14
+      const below = window.innerHeight - box.bottom - 14
+      const placeBelow = above < 118 && below > above
+      setMenuBounds({ height: Math.max(40, placeBelow ? below : above), below: placeBelow })
+    }
+    updateBounds()
+    menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+    window.addEventListener('resize', updateBounds)
+    form.current?.closest('.new-scroll')?.addEventListener('scroll', updateBounds)
+    return () => {
+      window.removeEventListener('resize', updateBounds)
+      form.current?.closest('.new-scroll')?.removeEventListener('scroll', updateBounds)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !form.current?.contains(event.target)) setOpen(false)
+    }
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        plus.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+
+  function pick(kind: PickerKind) {
+    previousFocus.current = open ? plus.current : document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setOpen(false)
+    setContextError('')
+    setPicker(kind)
+  }
+
+  function choose(value?: Choice) {
+    setContextError('')
+    if (picker === 'project') change((current) => ({ ...current, projectId: value?.id }))
+    if (picker === 'expert') change((current) => ({ ...current, expertId: value?.id }))
+    if (picker === 'plugin' && value) change((current) => ({ ...current,
+      pluginIds: current.pluginIds.includes(value.id)
+        ? current.pluginIds.filter((id) => id !== value.id) : [...current.pluginIds, value.id],
+    }))
+    if (picker === 'library' && value) {
+      const selected = draft.fileRefs.some(({ kind, id }) => kind === 'library' && id === value.id)
+      if (!selected && draft.fileRefs.length >= 4) {
+        setContextError('每条消息最多添加 4 个文件')
+        return
+      }
+      change((current) => ({ ...current, fileRefs: selected
+        ? current.fileRefs.filter(({ kind, id }) => kind !== 'library' || id !== value.id)
+        : [...current.fileRefs, { ...value, kind: 'library' }],
+      }))
+    }
+  }
+
+  function upload() {
+    setOpen(false)
+    input.current?.click()
+  }
+
+  async function addFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (!files.length) return
+    if (draft.fileRefs.length + files.length > 4) {
+      setContextError('每条消息最多添加 4 个文件')
+      return
+    }
+    if (files.some((file) => file.size > attachmentSizeLimit)) {
+      setContextError('每个文件最大 32 KiB')
+      return
+    }
+    setContextError('')
+    setUploading(true)
+    try {
+      for (const file of files) {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const content = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
+        const result = await api.upload(file.name, content)
+        change((current) => ({ ...current, fileRefs: [...current.fileRefs, { id: result.id, name: result.name, kind: 'attachment' }] }))
+      }
+    } catch (failure) {
+      setContextError(errorText(failure, '文件上传失败'))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (canSend && !submitting && !active) {
+      setOpen(false)
+      props.send()
+    }
+  }
+
+  function enter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      event.currentTarget.form?.requestSubmit()
+    }
+  }
+
+  function contextHint(items: Choice[], id?: string) {
+    if (!id) return ''
+    return items.find((item) => item.id === id)?.name ?? '已选项不可用'
+  }
+
+  const menuItems = [
+    { icon: Paperclip, label: '添加照片和文件', hint: '从计算机上传文本文件', disabled: !fileCapability || uploading, click: upload },
+    { icon: Library, label: '从资料库添加', hint: '浏览可访问的文件', disabled: !libraryCapability || uploading, click: () => pick('library') },
+    { icon: GraduationCap, label: '选择专家', hint: '为本次任务指定专家', disabled: !options, click: () => pick('expert') },
+    { icon: Image, label: '创建图像', hint: '', disabled: true },
+    { icon: Globe, label: '添加浏览器标签页', hint: '', disabled: true },
+    { icon: Globe, label: '网页搜索', hint: '', disabled: true },
+    { icon: PenLine, label: '绘图', hint: '', disabled: true },
+    { icon: Braces, label: 'GitHub', hint: '', disabled: true },
+    { icon: Globe, label: 'Chrome', hint: '', disabled: true },
+    { icon: Terminal, label: 'Gmail', hint: '', disabled: true },
+    { icon: Puzzle, label: 'Template Creator', hint: '', disabled: true },
+  ]
+
+  return <div className="work-composer">
+    <form className="composer" ref={form} onSubmit={submit}>
+      {open && <div className="composer-menu" id={menuId} aria-label="工具与附件" ref={menu}
+        data-below={menuBounds?.below}
+        style={{ '--composer-menu-space': menuBounds ? menuBounds.height + 'px' : undefined } as CSSProperties}>
+        {menuItems.map(({ icon: Icon, label, hint, disabled, click }) => <button key={label} className="composer-menu-item"
+          type="button" disabled={disabled} onClick={click}>
+          <Icon size={17} /><span>{label}</span>{hint && <small>{hint}</small>}
+        </button>)}
+      </div>}
+      {!!draft.fileRefs.length && <div className="attachment-list">
+        {draft.fileRefs.map((file) => <span key={file.kind + file.id} className="attachment-chip">
+          <File size={15} /><span>{file.name}</span>
+          <button className="icon-button" type="button" aria-label={'移除 ' + file.name}
+            onClick={() => change((current) => ({
+              ...current, fileRefs: current.fileRefs.filter(({ kind, id }) => kind !== file.kind || id !== file.id),
+            }))}><X size={14} /></button>
+        </span>)}
+      </div>}
+      <textarea ref={props.inputRef} value={draft.text} onChange={(event) => {
+        const text = event.target.value
+        change((current) => ({ ...current, text }))
+      }} onKeyDown={enter} rows={detail ? 2 : 3} maxLength={40000}
+        placeholder={detail ? '继续和 Codex 一起工作…' : '交给 Codex 一项工作…'}
+        aria-label={detail ? '输入消息' : '输入工作任务'} />
+      <div className="composer-controls">
+        <button type="button" className={'icon-button plus' + (open ? ' selected' : '')} ref={plus}
+          onClick={() => setOpen((value) => !value)} aria-label="添加工具与附件" title="添加工具与附件"
+          aria-expanded={open} aria-controls={open ? menuId : undefined}><Plus size={23} /></button>
+        {detail && selectedExpert && <button type="button" className="context-button selected-expert"
+          onClick={() => pick('expert')}><GraduationCap size={17} />{contextHint(experts, selectedExpert)}</button>}
+        <span className="composer-spacer" />
+        {uploading && <small role="status">正在上传</small>}
+        <span className="provider-label"><Terminal size={15} />Codex</span>
+        {active ? <button type="button" className="send-button" aria-label="停止生成" title="停止生成"
+          disabled={active.status === 'stopping' || submitting} onClick={props.stop}>
+          <Square size={15} fill="currentColor" />
+        </button> : <button type="submit" className="send-button" aria-label="发送" title="发送"
+          disabled={!canSend || submitting}><ArrowUp size={21} /></button>}
+      </div>
+      <input ref={input} type="file" hidden tabIndex={-1} multiple
+        accept={attachmentExtensions.join(',')}
+        onChange={(event) => void addFiles(event)} />
+    </form>
+    {!detail && <div className="context-bar" aria-label="工作上下文">
+      <button type="button" className="context-button" onClick={() => pick('project')} disabled={!options || props.projectBound}
+        title={props.projectBound ? '会话将创建在此项目中' : undefined}>
+        <Folder size={17} /><span>{contextHint(projects, selectedProject) || '选择项目'}</span>
+      </button>
+      <button type="button" className="context-button" onClick={() => pick('expert')} disabled={!options}>
+        <GraduationCap size={18} /><span>{contextHint(experts, selectedExpert) || '专家'}</span>
+      </button>
+      <button type="button" className="context-button" onClick={fileCapability ? upload : () => pick('library')}
+        disabled={uploading || !fileCapability && !libraryCapability}><File size={17} />文件</button>
+      <button type="button" className="context-button" onClick={() => pick('plugin')} disabled={!pluginCapability}>
+        <Puzzle size={17} /><span>{draft.pluginIds.length ? '插件 · ' + draft.pluginIds.length : '插件'}</span>
+      </button>
+    </div>}
+    {staleContext && <p className="composer-note" role="alert">所选上下文已不可用，请调整后再发送。</p>}
+    {(contextError || error) && <p className="composer-note" role="alert">{contextError || error}</p>}
+    {props.optionsError && <p className="composer-note" role="alert">{props.optionsError}{' '}
+      <button className="text-button" type="button" onClick={props.reloadOptions}>重试</button></p>}
+    {!props.optionsError && options && !options.available && <p className="composer-note" role="status">Codex 当前不可用。</p>}
+    {pending && !submitting && <div className="pending-submission">
+      <button type="button" className="text-button" onClick={props.send} disabled={!!active}>确认原提交结果</button>
+      <small>你可以继续编辑草稿。</small>
+    </div>}
+    {picker && <ContextPicker kind={picker} close={() => {
+      setPicker(undefined)
+      requestAnimationFrame(() => previousFocus.current?.focus())
+    }} choose={choose}
+      items={picker === 'project' ? projects : picker === 'expert' ? experts : plugins}
+      selected={picker === 'project' ? (selectedProject ? [selectedProject] : []) : picker === 'expert'
+        ? (draft.expertId ? [draft.expertId] : []) : picker === 'plugin' ? draft.pluginIds
+          : draft.fileRefs.filter(({ kind }) => kind === 'library').map(({ id }) => id)} />}
+  </div>
+}

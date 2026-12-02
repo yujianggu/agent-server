@@ -6,7 +6,11 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; style-src 'unsafe-inline' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; img-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; font-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; media-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; worker-src blob:; connect-src blob: data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>agent-workspace.html</title>
-<style>:root{color-scheme:light dark;background:light-dark(rgb(255 255 255), rgb(24 24 24))}html,body{margin:0}body{box-sizing:border-box;padding:1rem;background:inherit}iframe{display:block;width:100%;max-width:736px;height:calc(100vh - 2rem);margin:0 auto;border:0}</style>
+<style>
+  :root { color-scheme: light dark; background: light-dark(#fff, #1b1b1b); }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  #codex-visualization { display: block; width: 100%; height: 100dvh !important; border: 0; }
+</style>
 
 </head>
 <body>
@@ -18,6 +22,7 @@
 &lt;meta name=&quot;referrer&quot; content=&quot;no-referrer&quot;&gt;
 &lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; style-src 'unsafe-inline' blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; img-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; font-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; media-src blob: data: https://persistent.oaistatic.com/plugins/visualize/ https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com; worker-src blob:; connect-src blob: data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'&quot;&gt;
 &lt;title&gt;agent-workspace.html&lt;/title&gt;
+&lt;style&gt;:root { --workspace-height: 100dvh; }&lt;/style&gt;
 &lt;/head&gt;
 &lt;body&gt;
 &lt;script type=&quot;application/json&quot; id=&quot;codex-visualization-widget-state&quot;&gt;__CODEX_VISUALIZATION_WIDGET_STATE__&lt;/script&gt;
@@ -2084,15 +2089,15 @@ html&gt;body{padding:0}&lt;/style&gt;
 &lt;section id=&quot;agent-workspace-review&quot; aria-label=&quot;Agent Server 工作区&quot; data-side=&quot;open&quot;&gt;
   &lt;nav class=&quot;app-rail&quot; aria-label=&quot;一级图标菜单&quot;&gt;
     &lt;div class=&quot;rail-main&quot;&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-action=&quot;expand-sidebar&quot; aria-label=&quot;展开二级菜单&quot; data-tooltip=&quot;展开二级菜单&quot; aria-controls=&quot;agent-review-sidebar&quot; aria-expanded=&quot;false&quot; hidden&gt;&lt;i data-lucide=&quot;panel-left-open&quot; aria-hidden=&quot;true&quot;&gt;→&lt;/i&gt;&lt;/button&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;home&quot; aria-label=&quot;首页&quot; data-tooltip=&quot;首页&quot; aria-pressed=&quot;true&quot;&gt;&lt;i data-lucide=&quot;house&quot; aria-hidden=&quot;true&quot;&gt;⌂&lt;/i&gt;&lt;/button&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;experts&quot; aria-label=&quot;专家&quot; data-tooltip=&quot;专家&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;graduation-cap&quot; aria-hidden=&quot;true&quot;&gt;专&lt;/i&gt;&lt;/button&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;project&quot; aria-label=&quot;项目&quot; data-tooltip=&quot;项目&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;folder&quot; aria-hidden=&quot;true&quot;&gt;项&lt;/i&gt;&lt;/button&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;library&quot; aria-label=&quot;资料空间&quot; data-tooltip=&quot;资料空间&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;library&quot; aria-hidden=&quot;true&quot;&gt;▤&lt;/i&gt;&lt;/button&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;tasks&quot; aria-label=&quot;定时任务&quot; data-tooltip=&quot;定时任务&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;calendar-clock&quot; aria-hidden=&quot;true&quot;&gt;◷&lt;/i&gt;&lt;/button&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;plugins&quot; aria-label=&quot;插件&quot; data-tooltip=&quot;插件&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;blocks&quot; aria-hidden=&quot;true&quot;&gt;▧&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-action=&quot;expand-sidebar&quot; aria-label=&quot;展开二级菜单&quot; data-tooltip=&quot;展开二级菜单&quot; aria-controls=&quot;agent-review-sidebar&quot; aria-expanded=&quot;false&quot; hidden&gt;&lt;i data-lucide=&quot;panel-left-open&quot; aria-hidden=&quot;true&quot;&gt;→&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;home&quot; aria-label=&quot;首页&quot; data-tooltip=&quot;首页&quot; aria-pressed=&quot;true&quot;&gt;&lt;i data-lucide=&quot;house&quot; aria-hidden=&quot;true&quot;&gt;⌂&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;experts&quot; aria-label=&quot;专家&quot; data-tooltip=&quot;专家&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;graduation-cap&quot; aria-hidden=&quot;true&quot;&gt;专&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;project&quot; aria-label=&quot;项目&quot; data-tooltip=&quot;项目&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;folder&quot; aria-hidden=&quot;true&quot;&gt;项&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;library&quot; aria-label=&quot;资料空间&quot; data-tooltip=&quot;资料空间&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;library&quot; aria-hidden=&quot;true&quot;&gt;▤&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;tasks&quot; aria-label=&quot;定时任务&quot; data-tooltip=&quot;定时任务&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;calendar-clock&quot; aria-hidden=&quot;true&quot;&gt;◷&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;plugins&quot; aria-label=&quot;插件&quot; data-tooltip=&quot;插件&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;blocks&quot; aria-hidden=&quot;true&quot;&gt;▧&lt;/i&gt;&lt;/button&gt;
       &lt;div class=&quot;rail-explore&quot;&gt;
-        &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-action=&quot;explore&quot; aria-label=&quot;探索&quot; data-tooltip=&quot;探索&quot; aria-expanded=&quot;false&quot; aria-controls=&quot;agent-review-explore&quot;&gt;&lt;i data-lucide=&quot;compass&quot; aria-hidden=&quot;true&quot;&gt;◇&lt;/i&gt;&lt;/button&gt;
+        &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-action=&quot;explore&quot; aria-label=&quot;探索&quot; data-tooltip=&quot;探索&quot; aria-expanded=&quot;false&quot; aria-controls=&quot;agent-review-explore&quot;&gt;&lt;i data-lucide=&quot;compass&quot; aria-hidden=&quot;true&quot;&gt;◇&lt;/i&gt;&lt;/button&gt;
         &lt;div id=&quot;agent-review-explore&quot; class=&quot;explore-popover&quot; aria-label=&quot;探索应用&quot; hidden&gt;
           &lt;button type=&quot;button&quot; class=&quot;row&quot; data-area=&quot;project&quot;&gt;项目工作区&lt;/button&gt;
         &lt;/div&gt;
@@ -2100,10 +2105,10 @@ html&gt;body{padding:0}&lt;/style&gt;
     &lt;/div&gt;
     &lt;div class=&quot;rail-account&quot;&gt;
       &lt;div class=&quot;rail-usage&quot;&gt;
-        &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-action=&quot;usage-summary&quot; aria-label=&quot;Token 用量&quot; data-tooltip=&quot;Token 用量&quot; aria-expanded=&quot;false&quot; aria-controls=&quot;agent-usage-summary&quot;&gt;&lt;i data-lucide=&quot;circle-gauge&quot; aria-hidden=&quot;true&quot;&gt;◴&lt;/i&gt;&lt;/button&gt;
+        &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-action=&quot;usage-summary&quot; aria-label=&quot;Token 用量&quot; data-tooltip=&quot;Token 用量&quot; aria-expanded=&quot;false&quot; aria-controls=&quot;agent-usage-summary&quot;&gt;&lt;i data-lucide=&quot;circle-gauge&quot; aria-hidden=&quot;true&quot;&gt;◴&lt;/i&gt;&lt;/button&gt;
         &lt;section id=&quot;agent-usage-summary&quot; class=&quot;usage-summary&quot; aria-label=&quot;Token 用量摘要&quot; hidden&gt;&lt;/section&gt;
       &lt;/div&gt;
-      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-area=&quot;users&quot; aria-label=&quot;用户管理&quot; data-tooltip=&quot;用户管理&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;users-round&quot; aria-hidden=&quot;true&quot;&gt;人&lt;/i&gt;&lt;/button&gt;
+      &lt;button type=&quot;button&quot; class=&quot;icon rail-action&quot; data-tooltip-placement=&quot;right&quot; data-area=&quot;users&quot; aria-label=&quot;用户管理&quot; data-tooltip=&quot;用户管理&quot; aria-pressed=&quot;false&quot;&gt;&lt;i data-lucide=&quot;users-round&quot; aria-hidden=&quot;true&quot;&gt;人&lt;/i&gt;&lt;/button&gt;
     &lt;/div&gt;
   &lt;/nav&gt;
   &lt;aside id=&quot;agent-review-sidebar&quot; class=&quot;app-side&quot; aria-label=&quot;二级菜单&quot;&gt;
@@ -2173,9 +2178,11 @@ html&gt;body{padding:0}&lt;/style&gt;
   --highlight: light-dark(#ededed, #343434);
   --rail: light-dark(#183d37, #132a25);
   --on-rail: #e1f4ed;
+  --layout-height: var(--workspace-height, 640px);
   display: grid;
   grid-template-columns: 62px clamp(230px, 30vw, 320px) minmax(0, 1fr);
-  min-block-size: 590px;
+  grid-template-rows: minmax(0, 1fr);
+  block-size: var(--layout-height);
   background: var(--canvas);
   color: var(--ink);
   font: 14px/1.55 system-ui, &quot;PingFang SC&quot;, sans-serif;
@@ -2202,8 +2209,11 @@ html&gt;body{padding:0}&lt;/style&gt;
 }
 #agent-workspace-review .rail-action { width: 42px; height: 42px; }
 #agent-workspace-review .rail-action[aria-pressed=&quot;true&quot;],
-#agent-workspace-review .rail-action[aria-expanded=&quot;true&quot;],
-#agent-workspace-review .rail-action:hover { background: #ffffff26; }
+#agent-workspace-review .rail-action[aria-expanded=&quot;true&quot;] { background: #ffffff27; }
+@media (hover: hover) {
+  #agent-workspace-review .rail-action:hover { color: white; background: #ffffff19; }
+  #agent-workspace-review .rail-action:is([aria-pressed=&quot;true&quot;], [aria-expanded=&quot;true&quot;]):hover { background: #ffffff38; }
+}
 #agent-workspace-review .icon svg { width: 19px; height: 19px; }
 #agent-workspace-review .icon i { font: 21px/1 system-ui, sans-serif; }
 #agent-workspace-review .rail-explore { position: relative; }
@@ -2226,7 +2236,13 @@ html&gt;body{padding:0}&lt;/style&gt;
   --side-hover: light-dark(#ebebeb, #2e2e2e);
   --side-current: light-dark(#e3e3e3, #3b3b3b);
   --side-row-height: 34px;
-  padding: 9px; background: light-dark(#f7f7f7, #222222); border-right: 1px solid var(--line); min-width: 0;
+  display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0;
+  padding: 9px; background: light-dark(#f7f7f7, #222222); border-right: 1px solid var(--line);
+}
+#agent-workspace-review .side-content {
+  min-width: 0; min-height: 0; padding: 3px;
+  overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;
+  scrollbar-width: thin; scrollbar-color: light-dark(#a3a3a3, #686868) transparent;
 }
 #agent-workspace-review .app-side .row, #agent-workspace-review .app-side summary {
   padding: 5px 8px; min-height: var(--side-row-height); border-radius: 8px;
@@ -2244,7 +2260,12 @@ html&gt;body{padding:0}&lt;/style&gt;
 #agent-workspace-review .app-side .group-heading { padding: 5px 8px; color: var(--dim); font-size: 14px; font-weight: 400; }
 #agent-workspace-review .group-disclosure::after { content: '›'; }
 #agent-workspace-review details[open] &gt; .group-disclosure::after { transform: rotate(90deg); }
-#agent-workspace-review .app-side .folder-summary { color: var(--ink); }
+#agent-workspace-review .app-side .folder-summary { color: var(--ink); padding-right: 34px; }
+#agent-workspace-review .home-project-folder { position: relative; }
+#agent-workspace-review .project-compose { position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; border: 0; background: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  #agent-workspace-review .home-project-folder:not(:hover):not(:focus-within) .project-compose { opacity: 0; }
+}
 #agent-workspace-review .side-children { padding-left: 24px; }
 #agent-workspace-review .home-nav .show-more { color: var(--dim); }
 #agent-workspace-review .chat-row { display: flex; align-items: center; border-radius: 8px; min-width: 0; }
@@ -2294,7 +2315,10 @@ html&gt;body{padding:0}&lt;/style&gt;
 #agent-workspace-review .field {
   width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 7px 8px;
 }
-#agent-workspace-review .app-pane { min-width: 0; padding: 29px clamp(14px, 3.6vw, 42px); }
+#agent-workspace-review .app-pane {
+  min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
+  padding: 29px clamp(14px, 3.6vw, 42px);
+}
 #agent-workspace-review [data-scene] { display: grid; gap: 18px; max-width: 720px; margin-inline: auto; min-width: 0; }
 #agent-workspace-review h2, #agent-workspace-review h3, #agent-workspace-review p { margin: 0; overflow-wrap: anywhere; }
 #agent-workspace-review h2 { font-size: clamp(23px, 3vw, 33px); line-height: 1.3; letter-spacing: -.025em; }
@@ -2346,10 +2370,10 @@ html&gt;body{padding:0}&lt;/style&gt;
 #agent-workspace-review .work-suggestion-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 #agent-workspace-review .work-suggestion-list .item { align-content: start; }
 #agent-workspace-review .chat-thread {
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 460px;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 240px;
 }
 #agent-workspace-review .app-pane:has(.chat-thread) {
-  display: grid; padding: 0; min-height: 0;
+  display: grid; grid-template-rows: minmax(0, 1fr); padding: 0;
 }
 #agent-workspace-review [data-scene]:has(.chat-thread) {
   width: 100%; max-width: none; margin: 0; min-height: 0;
@@ -2458,16 +2482,24 @@ html&gt;body{padding:0}&lt;/style&gt;
 #agent-workspace-review .project-description { white-space: pre-wrap; }
 #agent-workspace-review .member-row { display: flex; justify-content: space-between; gap: 12px; padding-block: 9px; border-bottom: 1px solid var(--line); }
 #agent-workspace-review .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (min-width: 651px) and (max-height: 560px) {
+  #agent-workspace-review .app-rail { padding-block: 8px; }
+  #agent-workspace-review .rail-main, #agent-workspace-review .rail-account { gap: 3px; }
+  #agent-workspace-review .rail-action { height: 34px; }
+}
 @media (max-width: 650px) {
-  #agent-workspace-review, #agent-workspace-review[data-side=&quot;closed&quot;] { grid-template: auto auto 1fr / minmax(0,1fr); min-block-size: 520px; }
-  #agent-workspace-review[data-side=&quot;closed&quot;] { grid-template-rows: auto 1fr; }
+  #agent-workspace-review, #agent-workspace-review[data-side=&quot;closed&quot;] { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
+  #agent-workspace-review[data-side=&quot;closed&quot;] { grid-template-rows: auto minmax(0, 1fr); }
   #agent-workspace-review .app-rail { position: relative; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 5px 8px; }
   #agent-workspace-review .rail-explore, #agent-workspace-review .rail-usage { position: static; }
   #agent-workspace-review .rail-main, #agent-workspace-review .rail-account { flex-direction: row; flex-wrap: wrap; gap: 1px; }
   #agent-workspace-review .rail-account { margin: 0 0 0 auto; padding: 0; }
   #agent-workspace-review .explore-popover { top: calc(100% + 5px); left: auto; right: 0; }
   #agent-workspace-review .usage-summary { top: calc(100% + 5px); bottom: auto; left: auto; right: 8px; }
-  #agent-workspace-review .app-side { border-right: 0; border-bottom: 1px solid var(--line); }
+  #agent-workspace-review .app-side {
+    max-height: min(245px, calc(var(--layout-height) * .36));
+    border-right: 0; border-bottom: 1px solid var(--line);
+  }
   #agent-workspace-review .app-pane { padding: 16px 12px; }
   #agent-workspace-review .new-chat-workspace { min-height: 350px; gap: 24px; }
   #agent-workspace-review .work-suggestion-list { grid-template-columns: 1fr; }
@@ -2720,7 +2752,12 @@ html&gt;body{padding:0}&lt;/style&gt;
         list.append(more);
       }
       folder.append(list);
-      projects.append(folder);
+      const projectRow = node('div', 'home-project-folder');
+      const create = button('✎', 'project-compose', 'project-chat', project.title);
+      create.setAttribute('aria-label', '在' + project.title + '中新建聊天');
+      create.title = '新建聊天';
+      projectRow.append(folder, create);
+      projects.append(projectRow);
     }
     const recent = homeGroup('recent', '最近');
     if (active.length) recent.append(...active.map(chatRow));

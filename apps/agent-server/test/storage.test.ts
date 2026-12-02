@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { test } from 'vitest'
+import { openDatabase } from '../src/adapters/persistence/database.js'
+import { openStore, Store, StoreError } from '../src/adapters/persistence/index.js'
+
+const actor = { workspaceId: 'workspace', userId: 'owner' }
+const other = { workspaceId: 'workspace', userId: 'other' }
+const project = { id: '3395c649-a2bb-4be2-8274-6984827c1dbd', name: 'Agent Server' }
+const newConversation = { text: '测试回合', providerId: 'codex' as const, projectId: project.id }
+
+function matchesCode(code: string) {
+  return (error: unknown) => error instanceof StoreError && error.code === code
+}
+
+test('submissions are atomic and idempotent, even across concurrent requests', async (t) => {
+  const store = await openStore({})
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const [first, duplicate] = await Promise.all([
+    store.submit(actor, 'initial', newConversation),
+    store.submit(actor, 'initial', newConversation),
+  ])
+  assert.deepEqual(first, duplicate)
+  await assert.rejects(store.submit(actor, 'initial', { ...newConversation, text: '另一个请求' }), matchesCode('IDEMPOTENCY_CONFLICT'))
+  const page = await store.list(actor, { limit: 10 })
+  assert.equal(page.items.length, 1)
+  const detail = await store.detail(actor, first.conversationId, 20)
+  assert.deepEqual(detail.messages.map(({ text }) => text), [newConversation.text])
+  assert.equal(detail.activeTurn?.id, first.turnId)
+  await assert.rejects(store.submit(actor, 'next', { text: '继续' }, first.conversationId), (error) =>
+    matchesCode('TURN_ACTIVE')(error) && (error as StoreError).activeTurnId === first.turnId)
+})
+
+test('only owner and authorized project member can access a conversation and its views', async (t) => {
+  const store = await openStore({})
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  await store.ensureLocalActor(other)
+  const first = await store.submit(actor, 'first', newConversation)
+  await assert.rejects(store.submit(other, 'foreign', newConversation), matchesCode('FORBIDDEN'))
+  await assert.rejects(store.detail(other, first.conversationId, 20), matchesCode('NOT_FOUND'))
+  await assert.rejects(store.events(other, first.conversationId, 0), matchesCode('NOT_FOUND'))
+  await assert.rejects(store.viewState(other, first.conversationId, { pinned: true }), matchesCode('NOT_FOUND'))
+  assert.deepEqual(await store.projects(other), [])
+  assert.equal((await store.list(other, { limit: 10 })).items.length, 0)
+})
+
+test('recent, project, pin and title search consistently filter archived conversations', async (t) => {
+  const store = await openStore({})
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const first = await store.submit(actor, 'first', newConversation)
+  const second = await store.submit(actor, 'second', { ...newConversation, text: 'another 100% keyword' })
+  const pageOne = await store.list(actor, { view: 'project', projectId: project.id, limit: 1 })
+  const pageTwo = await store.list(actor, { view: 'project', projectId: project.id, cursor: pageOne.nextCursor!, limit: 1 })
+  assert.deepEqual(new Set([...pageOne.items, ...pageTwo.items].map(({ id }) => id)), new Set([first.conversationId, second.conversationId]))
+  assert.deepEqual((await store.list(actor, { q: '%', limit: 10 })).items.map(({ id }) => id), [second.conversationId])
+  await store.viewState(actor, first.conversationId, { pinned: true })
+  await store.viewState(actor, first.conversationId, { archived: true })
+  assert.equal((await store.list(actor, { view: 'pinned', limit: 10 })).items.length, 0)
+  assert.equal((await store.list(actor, { q: '测试', limit: 10 })).items.length, 0)
+  assert.equal((await store.detail(actor, first.conversationId, 20)).conversation.archived, true)
+  const restored = await store.viewState(actor, first.conversationId, { archived: false })
+  assert.equal(restored.pinned, true)
+  assert.equal((await store.list(actor, { view: 'pinned', limit: 10 })).items[0]?.id, first.conversationId)
+})
+
+test('retry preserves the input message and failed reply, and details use the persisted stream cursor', async (t) => {
+  const store = await openStore({})
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const first = await store.submit(actor, 'first', newConversation)
+  const original = (await store.claim('worker', 10_000))!
+  await store.bindThread(original, 'upstream-thread')
+  await store.beginDispatch(original)
+  await store.bindTurn(original, 'upstream-turn')
+  await store.delta(original, 'partial')
+  await store.finish(original, 'failed', 'UPSTREAM_UNAVAILABLE', 'unknown')
+  const retry = await store.submit(actor, 'retry', { retryOfTurnId: first.turnId }, first.conversationId)
+  assert.equal(retry.messageId, first.messageId)
+  assert.notEqual(retry.turnId, first.turnId)
+  const next = (await store.claim('worker', 10_000))!
+  assert.equal(next.threadId, 'upstream-thread')
+  await store.beginDispatch(next)
+  await store.delta(next, 'o')
+  const interim = await store.detail(actor, first.conversationId, 20)
+  await store.delta(next, 'k')
+  await store.replace(next, 'okay')
+  await store.finish(next, 'completed', undefined, 'known')
+  await store.finish(next, 'failed', 'late')
+  await store.delta(next, 'late')
+  const events = await store.events(actor, first.conversationId, interim.cursor)
+  assert.deepEqual(events.map(({ type }) => type), ['message.delta', 'message.updated', 'turn.finished'])
+  assert.deepEqual(events.map(({ seq }) => seq), [interim.cursor + 1, interim.cursor + 2, interim.cursor + 3])
+  const latest = await store.detail(actor, first.conversationId, 1)
+  assert.deepEqual(latest.messages.map(({ text }) => text), ['okay'])
+  assert.equal(latest.activeTurn, null)
+  assert.deepEqual((await store.messages(actor, first.conversationId, latest.nextCursor!, 20)).items.map(({ text }) => text), [newConversation.text, 'partial'])
+})
+
+test('stop closes queued jobs and reports a durable stopping request for active jobs', async (t) => {
+  const store = await openStore({})
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const queued = await store.submit(actor, 'queued', newConversation)
+  assert.equal((await store.stop(actor, queued.conversationId, queued.turnId)).status, 'stopped')
+  assert.equal(await store.claim('worker', 10_000), null)
+  const active = await store.submit(actor, 'active', { text: '下一轮' }, queued.conversationId)
+  const job = (await store.claim('worker', 10_000))!
+  await assert.rejects(store.beginDispatch(job), matchesCode('PROVIDER_THREAD_UNBOUND'))
+  await store.bindThread(job, 'stored-thread')
+  await store.beginDispatch(job)
+  assert.equal((await store.stop(actor, active.conversationId, active.turnId)).status, 'stopping')
+  assert.equal(await store.renew(job, 10_000), 'stopping')
+  await store.finish(job, 'stopped', undefined, 'known')
+  assert.equal((await store.stop(actor, active.conversationId, active.turnId)).status, 'stopped')
+})
+
+test('restart reclaims an expired undispatched job, then fences an expired dispatched job', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'agent-storage-'))
+  let store = await openStore({ dataDir })
+  try {
+    await store.ensureLocalActor(actor, [project])
+    const first = await store.submit(actor, 'first', newConversation)
+    const previous = (await store.claim('disconnected', 50))!
+    await store.bindThread(previous, 'persistent-thread')
+    await delay(70)
+    await store.close()
+    store = await openStore({ dataDir })
+    await store.recover()
+    const retry = (await store.claim('next', 500))!
+    assert.equal(retry.turnId, first.turnId)
+    assert.ok(retry.leaseVersion > previous.leaseVersion)
+    assert.equal(retry.threadId, 'persistent-thread')
+    assert.equal(retry.recovery, undefined)
+    await store.beginDispatch(retry)
+    await store.bindTurn(retry, 'persistent-turn')
+    await store.delta(retry, 'saved')
+    await store.delta(previous, 'late')
+    await delay(520)
+    await store.recover()
+    const recovery = (await store.claim('reconcile', 10_000))!
+    assert.deepEqual(recovery.recovery, { providerTurnId: 'persistent-turn' })
+    assert.ok(recovery.leaseVersion > retry.leaseVersion)
+    assert.equal(await store.claim('other', 1000), null)
+    await assert.rejects(store.beginDispatch(recovery), matchesCode('LEASE_LOST'))
+    await store.delta(retry, 'late')
+    await store.finish(retry, 'completed')
+    await store.finish(recovery, 'failed', 'PROVIDER_OUTCOME_UNKNOWN', 'unknown')
+    const detail = await store.detail(actor, first.conversationId, 20)
+    assert.deepEqual(detail.messages.map(({ text }) => text), [newConversation.text, 'saved'])
+    assert.equal(detail.turns.at(-1)?.status, 'failed')
+    assert.equal(detail.turns.at(-1)?.outcome, 'unknown')
+    assert.equal((await store.events(actor, first.conversationId, 0)).filter(({ type }) => type === 'turn.started').length, 1)
+  } finally {
+    await store.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('publishes the accepted user message and preserves ordered file references across retry', async (t) => {
+  const store = await openStore()
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor)
+  const fileRefs = [
+    { kind: 'library' as const, id: 'eb68b205-f7e1-44b1-b886-ac42565bdcab' },
+    { kind: 'attachment' as const, id: 'ed035d16-9e2c-4334-9d9b-4d21eafd1732' },
+  ]
+  const draft = { text: 'read these', providerId: 'codex' as const, fileRefs }
+  let validations = 0
+  const first = await store.submit(actor, 'first', draft, undefined, async () => { validations += 1 })
+  await assert.doesNotReject(store.submit(actor, 'first', draft, undefined, async () => {
+    throw new Error('resource was revoked')
+  }))
+  assert.equal(validations, 1)
+  const events = await store.events(actor, first.conversationId, 0)
+  assert.equal(events[0]?.type, 'message.updated')
+  if (events[0]?.type === 'message.updated') assert.deepEqual(events[0].data.message.fileRefs, fileRefs)
+  assert.equal(events[1]?.type, 'turn.queued')
+  const job = (await store.claim('first-attempt', 10_000))!
+  assert.deepEqual(job.fileRefs, fileRefs)
+  await store.finish(job, 'failed')
+  const attempt = await store.submit(actor, 'retry', { retryOfTurnId: first.turnId }, first.conversationId)
+  const retried = (await store.claim('second-attempt', 10_000))!
+  assert.equal(retried.userMessageId, attempt.messageId)
+  assert.deepEqual(retried.fileRefs, fileRefs)
+  assert.equal((await store.events(actor, first.conversationId, 0)).filter(({ type }) => type === 'message.updated').length, 1)
+  assert.equal((await store.events(actor, first.conversationId, 0)).filter(({ type }) => type === 'turn.queued').length, 2)
+})
+
+test('revocation after claim blocks dispatch and closes access to replay', async (t) => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const first = await store.submit(actor, 'first', newConversation)
+  const job = (await store.claim('worker', 10_000))!
+  await store.bindThread(job, 'bound-thread')
+  await database.transaction((tx) => tx.rows(`
+    UPDATE project_memberships SET active = false
+    WHERE workspace_id = $1 AND user_id = $2 AND project_id = $3
+  `, [actor.workspaceId, actor.userId, project.id]))
+  await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
+  await assert.rejects(store.events(actor, first.conversationId, 0), matchesCode('NOT_FOUND'))
+  assert.equal((await store.list(actor, { limit: 10 })).items.length, 0)
+})
+
+test('resource validation failure rolls back submissions and lets the same request succeed later', async (t) => {
+  const store = await openStore()
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  await assert.rejects(store.submit(actor, 'waiting', newConversation, undefined, async () => {
+    throw new StoreError('ATTACHMENT_NOT_READY', 409)
+  }), matchesCode('ATTACHMENT_NOT_READY'))
+  assert.deepEqual((await store.list(actor, { limit: 10 })).items, [])
+  assert.equal(await store.claim('worker', 1_000), null)
+  const accepted = await store.submit(actor, 'waiting', newConversation)
+  assert.equal((await store.detail(actor, accepted.conversationId, 20)).activeTurn?.status, 'queued')
+})
+
+test('replay rejects cursors behind the retained event watermark and accepts the watermark itself', async (t) => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const first = await store.submit(actor, 'first', newConversation)
+  await database.transaction(async (tx) => {
+    await tx.rows('DELETE FROM conversation_events WHERE conversation_id = $1 AND seq <= 1', [first.conversationId])
+    await tx.rows('UPDATE conversations SET events_pruned_through_seq = 1 WHERE id = $1', [first.conversationId])
+  })
+  await assert.rejects(store.events(actor, first.conversationId, 0), matchesCode('CURSOR_EXPIRED'))
+  await assert.rejects(store.events(actor, first.conversationId, 3), matchesCode('INVALID_CURSOR'))
+  assert.deepEqual((await store.events(actor, first.conversationId, 1)).map(({ seq }) => seq), [2])
+})

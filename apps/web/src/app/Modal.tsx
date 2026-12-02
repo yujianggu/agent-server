@@ -1,0 +1,24 @@
+import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+
+export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const headingId = useId()
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
+
+  return <dialog ref={ref} className="modal" aria-labelledby={headingId}
+    onCancel={(event) => { event.preventDefault(); close() }}
+    onClick={(event) => { if (event.target === event.currentTarget) close() }}>
+    <section className="modal-body">
+      <header className="modal-header">
+        <h2 id={headingId}>{title}</h2>
+        <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={close}><X size={20} /></button>
+      </header>
+      {children}
+    </section>
+  </dialog>
+}

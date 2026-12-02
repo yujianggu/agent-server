@@ -1,0 +1,86 @@
+import { mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { CodexProvider, MockProvider } from './adapters/providers/index.js'
+import { createAttachmentService } from './adapters/attachments/text-files.js'
+import { createAgentServer } from './server.js'
+import { openStore } from './adapters/persistence/index.js'
+
+const localActor = {
+  workspaceId: '76655413-8e84-42e2-8d82-2e32f340bd6c',
+  userId: 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1',
+}
+
+const localProjects = [
+  { id: 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7', name: 'agent-server' },
+  { id: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', name: '研发协作' },
+]
+
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
+
+function settingInteger(name: string, fallback: number, max: number) {
+  const value = process.env[name]
+  if (value === undefined) return fallback
+  const parsed = Number(value)
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed > max) throw new Error(`${name} is invalid`)
+  return parsed
+}
+
+function runtimePath(name: string, defaultPath: string) {
+  return resolve(repoRoot, process.env[name] ?? defaultPath)
+}
+
+async function main() {
+  const port = settingInteger('PORT', 8787, 65535)
+  const host = process.env.HOST ?? '127.0.0.1'
+  if (host !== '127.0.0.1' && host !== '::1' && host !== 'localhost') {
+    throw new Error('The local identity runtime requires a loopback HOST')
+  }
+  const publicOrigin = process.env.AGENT_PUBLIC_ORIGIN
+  if (publicOrigin && new URL(publicOrigin).origin !== publicOrigin) throw new Error('AGENT_PUBLIC_ORIGIN must be an origin')
+
+  const providerMode = process.env.AGENT_PROVIDER ?? 'codex'
+  if (providerMode !== 'codex' && providerMode !== 'mock') throw new Error('AGENT_PROVIDER must be codex or mock')
+  const executionRoot = runtimePath('AGENT_EXECUTION_ROOT', '.agent-server/workspace')
+  const dataDir = runtimePath('AGENT_DATA_DIR', providerMode === 'mock' ? '.agent-server/mock-data' : '.agent-server/data')
+  await mkdir(executionRoot, { recursive: true, mode: 0o700 })
+  await mkdir(dataDir, { recursive: true, mode: 0o700 })
+  const provider = providerMode === 'mock'
+    ? new MockProvider({ delayMs: settingInteger('AGENT_MOCK_DELAY_MS', 150, 10_000) })
+    : new CodexProvider({ cwd: executionRoot, command: process.env.CODEX_APP_SERVER_BIN, model: process.env.AGENT_CODEX_MODEL })
+  const attachments = createAttachmentService({
+    root: runtimePath('AGENT_ATTACHMENT_DIR', `${dataDir}.attachments`),
+    libraryRoot: process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined,
+    libraryWorkspaceId: localActor.workspaceId,
+  })
+  const store = await openStore({ databaseUrl: process.env.DATABASE_URL, dataDir })
+  const app = createAgentServer({
+    store, provider, attachments, publicOrigin,
+    identity: () => localActor,
+    webRoot: runtimePath('AGENT_WEB_ROOT', 'apps/web/dist'),
+    report(event, fields) { console.error(JSON.stringify({ event, ...fields })) },
+  })
+
+  try {
+    await store.ensureLocalActor(localActor, localProjects)
+    const origin = await app.start(port, host)
+    console.log(`Agent Server listening at ${origin} (${providerMode})`)
+  } catch (error) {
+    await app.close()
+    throw error
+  }
+
+  function halt() {
+    void app.close().catch(() => {
+      console.error('Agent Server shutdown failed')
+      process.exitCode = 1
+    })
+  }
+  process.once('SIGINT', halt)
+  process.once('SIGTERM', halt)
+}
+
+void main().catch(error => {
+  console.error(error instanceof Error ? `Agent Server could not start (${error.name})` : 'Agent Server could not start')
+  process.exitCode = 1
+})

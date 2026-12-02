@@ -1,0 +1,26 @@
+{
+  "name": "@agent-server/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run test"
+  },
+  "dependencies": {
+    "@agent-server/protocol": "0.1.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0"
+  },
+  "devDependencies": {
+    "@types/istanbul-lib-instrument": "^1.7.8",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "istanbul-lib-instrument": "^6.0.3",
+    "vite": "^6.4.0"
+  }
+}

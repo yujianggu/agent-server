@@ -1,0 +1,99 @@
+import { expect, test, type Page } from './fixture'
+
+const conversationPath = /\/c\/[\w-]+$/
+const send = (page: Page) => page.getByRole('button', { name: '发送', exact: true }).click()
+
+test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
+  await page.goto('/')
+  const text = '整理首页开发计划'
+  await page.getByRole('textbox', { name: '输入工作任务' }).fill(text)
+  await send(page)
+  await expect(page).toHaveURL(conversationPath)
+  await expect(page.getByRole('article', { name: 'Codex 回复' })).toContainText('这是本地模拟回复')
+  await expect(page.getByRole('button', { name: '停止生成', exact: true })).toBeHidden()
+  const url = page.url()
+  await page.reload()
+  await expect(page.getByRole('article', { name: '你的消息' })).toContainText(text)
+  const followUp = '列出计划的第一步'
+  await page.getByRole('textbox', { name: '输入消息' }).fill(followUp)
+  await send(page)
+  await expect(page).toHaveURL(url)
+  await expect(page.getByRole('article', { name: '你的消息' }).last()).toContainText(followUp)
+  await expect(page.getByRole('article', { name: 'Codex 回复' }).last()).toContainText(followUp)
+  await expect(page.getByRole('button', { name: '停止生成', exact: true })).toBeHidden()
+})
+
+test('停止生成后返回首页，从聊天搜索重开详情', async ({ page }) => {
+  await page.goto('/')
+  const text = '查找停止生成的会话'
+  await page.getByRole('textbox', { name: '输入工作任务' }).fill(text)
+  await send(page)
+  await expect(page).toHaveURL(conversationPath)
+  const url = page.url()
+  const stop = page.getByRole('button', { name: '停止生成', exact: true })
+  await stop.click()
+  await expect(stop).toBeHidden()
+  await expect.poll(async () => {
+    const response = await page.request.get(url.replace('/c/', '/api/v1/conversations/'))
+    return (await response.json()).data?.turns[0]?.status
+  }).toBe('stopped')
+  await page.getByRole('link', { name: '新聊天', exact: true }).click()
+  await page.getByRole('button', { name: '搜索聊天', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '搜索聊天' })
+  await dialog.getByRole('textbox').fill(text)
+  await dialog.getByRole('link', { name: text }).click()
+  await expect(page).toHaveURL(url)
+  await expect(page.getByText(text, { exact: true }).last()).toBeVisible()
+})
+
+test('选择项目和专家，上传资料后置顶或归档会话', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '收起二级菜单' }).click()
+  await expect(page.getByRole('complementary', { name: '首页菜单' })).toBeHidden()
+  await page.getByRole('button', { name: '展开二级菜单' }).click()
+  await page.getByRole('button', { name: '选择项目', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '研发协作', exact: true }).click()
+  await page.getByLabel('工作上下文').getByRole('button', { name: '专家', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '文档整理', exact: true }).click()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# 工作记录'),
+  })
+  await expect(page.getByRole('button', { name: '移除 notes.md' })).toBeVisible()
+  const title = '归纳工作记录'
+  await page.getByRole('textbox', { name: '输入工作任务' }).fill(title)
+  await send(page)
+  await expect(page).toHaveURL(conversationPath)
+  await expect(page.getByRole('article', { name: 'Codex 回复' })).toContainText('本轮已应用所选专家')
+  await page.getByLabel('会话更多操作').click()
+  await page.getByRole('button', { name: '置顶', exact: true }).click()
+  const pinned = page.getByRole('region', { name: '置顶' }).getByRole('link', { name: title })
+  await expect(pinned).toBeVisible()
+  await page.getByLabel('会话更多操作').click()
+  await page.getByRole('button', { name: '归档', exact: true }).last().click()
+  await expect(pinned).toBeHidden()
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(pinned).toBeVisible()
+})
+
+test('从项目目录右侧新建聊天，保留首页草稿并把会话归入所选项目', async ({ page }) => {
+  await page.goto('/')
+  const input = page.getByRole('textbox', { name: '输入工作任务' })
+  await input.fill('首页未发送的草稿')
+  const folder = page.getByRole('complementary', { name: '首页菜单' }).getByRole('button', { name: '研发协作', exact: true })
+  await folder.hover()
+  const shortcut = page.getByRole('button', { name: '在研发协作中新建聊天' })
+  await expect(shortcut).toBeVisible({ timeout: 1500 })
+  await shortcut.click()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('')
+  await expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByLabel('工作上下文').getByRole('button', { name: '研发协作' })).toBeDisabled()
+  const title = '项目目录快捷会话'
+  await input.fill(title)
+  await send(page)
+  await expect(page).toHaveURL(conversationPath)
+  await folder.click()
+  await expect(page.getByRole('link', { name: title, exact: true })).toBeVisible()
+  await page.getByRole('link', { name: '新聊天', exact: true }).click()
+  await expect(input).toHaveValue('首页未发送的草稿')
+})
