@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Folder, Info, MoreHorizontal, Pin, PinOff, Share } from 'lucide-react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Folder, Info, MoreHorizontal, Pin, PinOff, Save, Share } from 'lucide-react'
 import type { Conversation, ConversationDetail, Message } from '@agent-server/protocol'
 import { Modal } from '../../app/Modal'
 
@@ -92,7 +92,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
 
 interface ScrollPosition { atBottom: boolean; top: number }
 
-export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier, retry, canRetry, positions, notify }: {
+export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier, retry, canRetry, positions, notify, empty, saveReply }: {
   view: ConversationDetail
   connecting: boolean
   loadingEarlier: boolean
@@ -101,6 +101,8 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   canRetry: boolean
   positions: Map<string, ScrollPosition>
   notify: (text: string) => void
+  empty?: ReactNode
+  saveReply?: (message: Message) => Promise<void>
 }) {
   const id = view.conversation.id
   const feed = useRef<HTMLDivElement>(null)
@@ -157,12 +159,14 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   return <section className="thread-feed-area" aria-label="会话消息">
     <div className="thread-feed" ref={feed} onScroll={detectBottom}>
       <div className="reading-column">
+        {!view.messages.length && empty}
         {view.nextCursor && <button className="older-button text-button" type="button"
           onClick={() => void showEarlier()} disabled={loadingEarlier}>{loadingEarlier ? '正在加载…' : '加载更早消息'}</button>}
         {view.messages[0] && <time className="thread-date" dateTime={view.messages[0].createdAt}>
           {new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(view.messages[0].createdAt))}
         </time>}
-        {view.messages.map((message) => <MessageItem key={message.id} message={message} notify={notify} />)}
+        {view.messages.map((message) => <MessageItem key={message.id} message={message} notify={notify}
+          saveReply={active?.id === message.turnId ? undefined : saveReply} />)}
         {active && <p className="turn-status" role="status">
           <span className="status-dot" />
           {active.status === 'queued' ? '等待执行' : active.status === 'stopping' ? '正在停止…' : 'Codex 正在处理'}
@@ -181,8 +185,11 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   </section>
 }
 
-function MessageItem({ message, notify }: { message: Message; notify: (text: string) => void }) {
+function MessageItem({ message, notify, saveReply }: {
+  message: Message; notify: (text: string) => void; saveReply?: (message: Message) => Promise<void>
+}) {
   const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   async function copy() {
     try {
@@ -191,6 +198,13 @@ function MessageItem({ message, notify }: { message: Message; notify: (text: str
     } catch {
       notify('无法访问剪贴板')
     }
+  }
+
+  async function save() {
+    if (!saveReply || saving) return
+    setSaving(true)
+    try { await saveReply(message) }
+    finally { setSaving(false) }
   }
 
   return message.role === 'user'
@@ -210,6 +224,10 @@ function MessageItem({ message, notify }: { message: Message; notify: (text: str
       {message.text && <button className="icon-button copy-message" type="button" onClick={() => void copy()}
         aria-label={copied ? '已复制回复' : '复制回复'} title={copied ? '已复制回复' : '复制回复'}>
         {copied ? <Check size={16} /> : <Copy size={16} />}
+      </button>}
+      {message.text && saveReply && <button className="icon-button copy-message" type="button" disabled={saving} onClick={() => void save()}
+        aria-label="保存回复到模型存储空间" title="保存回复到模型存储空间">
+        <Save size={16} />
       </button>}
     </article>
 }

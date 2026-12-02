@@ -1,14 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { PanelLeftOpen, Search, X } from 'lucide-react'
-import type { Conversation, Home, HomeOptions, Project } from '@agent-server/protocol'
-import { api, ApiError, errorText } from '../api/client'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, MessageCircle, Minus, PanelLeftOpen, Search, X } from 'lucide-react'
+import type { Conversation, Home, HomeOptions, LibraryItem, Message, Project, ProjectFilePreview, ScheduledTask } from '@agent-server/protocol'
+import { api, ApiError, currentSessionRevision, errorText } from '../api/client'
+import { AuthBoundary } from '../features/auth/AuthBoundary'
 import { Composer } from '../features/chat/Composer'
 import { ConversationFeed, ConversationHeader } from '../features/chat/ConversationView'
-import { createSubmission, emptyDraft, finalizeSubmission, type Draft, type Submission } from '../features/chat/draft'
+import { createSubmission, draftFromLibraryItem, draftFromProjectFile, emptyDraft, finalizeSubmission, type Draft, type Submission } from '../features/chat/draft'
+import '../features/chat/library-chat.css'
 import { NewConversation } from '../features/chat/NewConversation'
+import { libraryReplyInput } from '../features/chat/reply-file'
 import { useConversation } from '../features/chat/useConversation'
 import { SearchDialog } from '../features/conversations/SearchDialog'
 import { Sidebar } from '../features/conversations/Sidebar'
+import { isLibraryRoute, libraryApi, libraryDirectoryUrl, libraryRoute, librarySpaceUrl, LibrarySidebar, LibraryWorkspace, useLibraryDirectory } from '../features/library'
+import { CreateProjectDialog, isProjectRoute, projectUrl, ProjectSidebar, ProjectWorkspace, useProjects } from '../features/projects'
+import { PluginWorkspace } from '../features/plugins/PluginWorkspace'
+import { taskRoute, taskUrl } from '../features/tasks/model'
+import { TaskEditor } from '../features/tasks/TaskEditor'
+import { TaskSidebar } from '../features/tasks/TaskSidebar'
+import { TaskHeader, TaskOverview } from '../features/tasks/TaskWorkspace'
+import { useTasks } from '../features/tasks/useTasks'
 import { conversationUrl, PrimaryRail } from './navigation'
 
 const narrowScreen = '(max-width: 760px)'
@@ -30,11 +41,14 @@ function locationRoute() {
 function draftScope(route: string) {
   const id = conversationIdFrom(route)
   if (id) return id
+  const spaceId = isLibraryRoute(route) ? libraryRoute(route).spaceId : undefined
+  if (spaceId) return `new:library:${spaceId}`
   const project = new URL(route, window.location.origin).searchParams.get('project')
   return project ? 'new:' + project : 'new'
 }
 
 function initialDraft(scope: string): Draft {
+  if (scope.startsWith('new:library:')) return { ...emptyDraft, librarySpaceId: scope.slice('new:library:'.length) }
   return scope.startsWith('new:') ? { ...emptyDraft, projectId: scope.slice(4) } : emptyDraft
 }
 
@@ -44,35 +58,69 @@ interface Notification {
 }
 
 export function App() {
+  return <AuthBoundary>{(accountButton, workspaceKey) => <WorkspaceApp accountButton={accountButton} workspaceKey={workspaceKey} />}</AuthBoundary>
+}
+
+function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNode; workspaceKey: string }) {
   const [route, setRoute] = useState(locationRoute)
   const currentRoute = useRef(route)
   const routeRevision = useRef(0)
-  const id = conversationIdFrom(route)
-  const scope = draftScope(route)
+  const recentProjectRoute = useRef(projectUrl())
+  const recentTaskRoute = useRef(taskUrl())
+  const inPlugins = /^\/plugins\/?$/.test(route.split('?')[0] ?? '')
+  const inProjects = isProjectRoute(route)
+  const inLibrary = isLibraryRoute(route)
+  const scheduleRoute = taskRoute(route)
+  const inTasks = scheduleRoute !== null
+  const taskId = scheduleRoute?.[1]
+  const tasks = useTasks(inTasks, taskId)
+  const taskDetail = tasks.selected?.data
+  const id = taskDetail?.task.conversationId ?? conversationIdFrom(route)
+  const scope = id ?? draftScope(route)
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(narrowScreen).matches)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [createProjectAt, setCreateProjectAt] = useState<number>()
+  const [taskEditor, setTaskEditor] = useState<{ task?: ScheduledTask; openedAt: number }>()
   const [home, setHome] = useState<Home>()
   const [homeError, setHomeError] = useState('')
   const [sidebarRevision, setSidebarRevision] = useState(0)
+  const [pendingProjectPins, setPendingProjectPins] = useState<ReadonlySet<string>>(() => new Set())
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [pending, setPending] = useState<Record<string, Submission | undefined>>({})
   const [sending, setSending] = useState<Record<string, boolean>>({})
   const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({})
   const [notice, setNotice] = useState<Notification>()
+  const [minimizedChats, setMinimizedChats] = useState<Record<string, string | null | undefined>>({})
+  const minimizedChatsRef = useRef(minimizedChats)
+  const [lastLibraryChats, setLastLibraryChats] = useState<Record<string, string>>({})
+  const chatFloat = useRef<HTMLButtonElement>(null)
   const locks = useRef(new Set<string>())
   const scrollPositions = useRef(new Map<string, { atBottom: boolean; top: number }>())
   const reopen = useRef<HTMLButtonElement>(null)
+  const projectMenu = useRef<HTMLElement>(null)
+  const workspaceMain = useRef<HTMLElement>(null)
+  const projectDirectory = useProjects(inProjects)
   const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier } = useConversation(id)
   const draft = drafts[scope] ?? initialDraft(scope)
   const projectId = current?.conversation.projectId ?? draft.projectId
-  const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId)
+  const spaceId = current?.conversation.librarySpaceId ?? draft.librarySpaceId
+  const librarySection = inLibrary || !!spaceId
+  const libraryDirectory = useLibraryDirectory(librarySection)
+  const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId, spaceId)
   const active = current?.activeTurn
+
+  useEffect(() => {
+    if (inProjects) recentProjectRoute.current = route
+    if (inTasks) recentTaskRoute.current = route
+  }, [inProjects, inTasks, route])
 
   useEffect(() => {
     const onPop = () => {
       currentRoute.current = locationRoute()
       routeRevision.current++
+      setCreateProjectAt(undefined)
+      setTaskEditor(undefined)
       setRoute(currentRoute.current)
     }
     const onShortcut = (event: KeyboardEvent) => {
@@ -106,17 +154,33 @@ export function App() {
     return () => clearTimeout(timer)
   }, [notice])
 
-  function navigate(path: string) {
+  function navigate(path: string, keepSidebarOpen = false) {
     if (path !== currentRoute.current) {
       window.history.pushState({}, '', path)
       currentRoute.current = path
       routeRevision.current++
+      setCreateProjectAt(undefined)
+      setTaskEditor(undefined)
       setRoute(path)
     }
-    if (window.matchMedia(narrowScreen).matches) setSidebarOpen(false)
+    if (!keepSidebarOpen && window.matchMedia(narrowScreen).matches) setSidebarOpen(false)
   }
 
-  function newProjectChat(project: Project) {
+  function newProjectChat(project: Project, file?: ProjectFilePreview) {
+    if (file) {
+      const key = 'new:' + project.id
+      const previous = drafts[key] ?? initialDraft(key)
+      const next = draftFromProjectFile(previous, project, file)
+      updateDraft(key, () => next)
+      const fileAttached = file.kind === 'catalog'
+        ? next.fileRefs.some(({ kind, id }) => kind === 'library-version' && id === file.versionId)
+        : next.fileRefs.some(({ kind, id }) => kind === 'library' && id === file.id)
+      if (file.kind === 'catalog') {
+        if (!fileAttached) notify('当前无法加入这份资料。请检查文件权限和附件数量。')
+      } else if (!fileAttached && next.text === previous.text) notify('草稿已满。请删减内容后再引用这份资料。')
+      else if (!fileAttached) notify('已填入资料摘录。附件已达上限。')
+      else if (next.text === previous.text) notify('已添加资料。草稿字数已达上限。')
+    }
     navigate('/?' + new URLSearchParams({ project: project.id }))
     requestAnimationFrame(() => composerInput.current?.focus())
   }
@@ -126,8 +190,42 @@ export function App() {
     requestAnimationFrame(() => reopen.current?.focus())
   }
 
+  function openProjectSidebar() {
+    setSidebarOpen(true)
+    requestAnimationFrame(() => projectMenu.current?.focus())
+  }
+
+  function openWorkspacePage(path: string) {
+    navigate(path)
+    if (window.matchMedia(narrowScreen).matches) {
+      requestAnimationFrame(() => workspaceMain.current?.focus({ preventScroll: true }))
+    }
+  }
+
   function reloadHome() {
     setSidebarRevision((value) => value + 1)
+  }
+
+  function projectsChanged() {
+    projectDirectory.directory.reload()
+    reloadHome()
+  }
+
+  async function changeProjectPin(id: string, pinned: boolean) {
+    if (pendingProjectPins.has(id)) return
+    setPendingProjectPins((previous) => new Set([...previous, id]))
+    try {
+      const updated = await api.pinProject(id, pinned)
+      projectDirectory.applyPin(id, updated.pinned)
+    } catch (failure) {
+      notify(errorText(failure, '置顶状态保存失败，请重试'))
+    } finally {
+      setPendingProjectPins((previous) => new Set([...previous].filter((projectId) => projectId !== id)))
+    }
+  }
+
+  function openCreateProject() {
+    setCreateProjectAt(routeRevision.current)
   }
 
   function updateDraft(key: string, update: (value: Draft) => Draft) {
@@ -136,6 +234,59 @@ export function App() {
 
   function notify(text: string) {
     setNotice({ text })
+  }
+
+  async function saveLibraryReply(message: Message) {
+    const revision = currentSessionRevision()
+    const title = current?.conversation.title ?? '会话回复'
+    try {
+      const source = (await libraryApi.sources()).find(({ kind }) => kind === 'model')
+      if (revision !== currentSessionRevision()) return
+      if (!source) { notify('模型存储空间当前不可用。'); return }
+      const input = libraryReplyInput(source.id, title, message.text)
+      if (!input) { notify('仅可保存非空且大小不超过 32 KiB 的回复。'); return }
+      await libraryApi.add(input, 'reply-' + message.id)
+      if (revision === currentSessionRevision()) notify('已将回复保存到模型存储空间。')
+    } catch (failure) {
+      if (revision === currentSessionRevision()) notify(errorText(failure, '保存回复失败'))
+    }
+  }
+
+  function minimizeLibraryChat(target: string, conversation: string | null | undefined) {
+    const next = { ...minimizedChatsRef.current, [target]: conversation }
+    minimizedChatsRef.current = next
+    setMinimizedChats(next)
+  }
+
+  function returnToLibrary(target: string, minimize: boolean) {
+    if (id) setLastLibraryChats((previous) => ({ ...previous, [target]: id }))
+    if (minimize) minimizeLibraryChat(target, id ?? null)
+    navigate(librarySpaceUrl(target))
+    if (minimize) requestAnimationFrame(() => chatFloat.current?.focus())
+  }
+
+  function restoreLibraryChat(target: string) {
+    const conversation = minimizedChatsRef.current[target]
+    minimizeLibraryChat(target, undefined)
+    if (conversation) navigate(conversationUrl(conversation))
+    else requestAnimationFrame(() => composerInput.current?.focus())
+  }
+
+  function useLibraryItem(item: LibraryItem) {
+    if (!item.canUseInChat || !item.versionId) return
+    const minimizedChat = spaceId ? minimizedChatsRef.current[spaceId] : undefined
+    const key = minimizedChat || (spaceId ? scope : 'new')
+    const previous = drafts[key] ?? initialDraft(key)
+    const next = draftFromLibraryItem(previous, item)
+    if (next === previous && !previous.fileRefs.some(({ kind, id }) => kind === 'library-version' && id === item.versionId)) {
+      notify('每条消息最多添加 4 个文件')
+      return
+    }
+    if (next !== previous) updateDraft(key, (current) => draftFromLibraryItem(current, item))
+    if (spaceId) {
+      if (minimizedChat !== undefined) restoreLibraryChat(spaceId)
+    } else navigate('/')
+    requestAnimationFrame(() => composerInput.current?.focus())
   }
 
   async function setView(conversation: Conversation, state: { pinned?: boolean; archived?: boolean }) {
@@ -176,15 +327,25 @@ export function App() {
           return next === emptyDraft ? initialDraft(scope) : next
         })
       }
-      const stillOnScope = draftScope(currentRoute.current) === scope
-      if (submission.newConversation && stillOnScope && navigationRevision === routeRevision.current) {
+      const stillOnScope = draftScope(currentRoute.current) === scope || (inTasks && currentRoute.current === route)
+      const sentSpace = submission.newConversation ? submission.draft.librarySpaceId : undefined
+      const wasMinimized = !!sentSpace && minimizedChatsRef.current[sentSpace] !== undefined
+      if (sentSpace) {
+        setLastLibraryChats((previous) => ({ ...previous, [sentSpace]: result.conversationId }))
+        if (wasMinimized) minimizeLibraryChat(sentSpace, result.conversationId)
+      }
+      if (submission.newConversation && !wasMinimized && stillOnScope && navigationRevision === routeRevision.current) {
         navigate(conversationUrl(result.conversationId))
       }
-      if (!submission.newConversation && stillOnScope) refresh()
+      if (!submission.newConversation && stillOnScope) {
+        refresh()
+        if (inTasks && retryOf) tasks.reload()
+      }
       reloadHome()
     } catch (failure) {
       const unknown = !(failure instanceof ApiError) || failure.status >= 500
-      setPending((previous) => ({ ...previous, [scope]: unknown ? submission : undefined }))
+      const needsConfirmation = unknown || (existing && failure instanceof ApiError && failure.code === 'AUTH_CONTEXT_CHANGED')
+      setPending((previous) => ({ ...previous, [scope]: needsConfirmation ? submission : undefined }))
       const message = unknown ? '未确认提交结果。请使用原提交继续确认。' : errorText(failure)
       setSubmitErrors((previous) => ({ ...previous, [scope]: message }))
       if (failure instanceof ApiError && failure.code === 'TURN_ACTIVE' && id) refresh()
@@ -200,7 +361,7 @@ export function App() {
     setSending((previous) => ({ ...previous, [scope]: true }))
     try {
       await api.stop(id, active.id)
-      if (conversationIdFrom(currentRoute.current) === id) refresh()
+      if (conversationIdFrom(currentRoute.current) === id || (inTasks && currentRoute.current === route)) refresh()
     } catch (failure) {
       notify(errorText(failure, '停止请求失败，请重试'))
     } finally {
@@ -209,42 +370,107 @@ export function App() {
     }
   }
 
+  function tasksChanged() {
+    tasks.reload()
+    reloadHome()
+  }
+
+  function openTaskEditor(task?: ScheduledTask) {
+    setTaskEditor({ task, openedAt: routeRevision.current })
+  }
+
   const composer = <Composer inputRef={composerInput} projectBound={scope.startsWith('new:')} key={scope} draft={draft} change={(update) => updateDraft(scope, update)}
     options={options} optionsLoading={optionsLoading} optionsError={optionsError} reloadOptions={reloadOptions}
-    detail={!!id} conversationProject={current?.conversation.projectId} defaultExpert={current?.conversation.defaultExpertId}
+    detail={!!id} conversationProject={current?.conversation.projectId} defaultExpert={current?.conversation.defaultExpertId} librarySpaceId={spaceId}
     active={active} submitting={!!sending[scope]} pending={!!pending[scope]} error={submitErrors[scope]}
     send={() => void submit()} stop={() => void stop()} />
   const project = home?.projects.find((item) => item.id === projectId)?.name
   const expert = options?.experts.find((item) => item.id === current?.conversation.defaultExpertId)?.name
+  const projectPin = { pending: pendingProjectPins, status: projectDirectory.pinStatus, change: changeProjectPin }
+  const lastLibraryChat = spaceId ? lastLibraryChats[spaceId] : undefined
+  const spaceChat = spaceId ? (minimizedChats[spaceId] !== undefined && !id
+    ? <button type="button" className="library-chat-float" aria-label="恢复聊天" title="恢复聊天"
+      ref={chatFloat} onClick={() => restoreLibraryChat(spaceId)}><MessageCircle size={22} /></button>
+    : <section className="library-chat-dock" aria-label="资料空间聊天">
+      <header className="library-chat-dock-header">
+        <span><MessageCircle size={15} />{id ? '空间会话' : '在此资料空间发起聊天'}</span>
+        <div>
+          {!id && lastLibraryChat && <button type="button" className="text-button"
+            onClick={() => navigate(conversationUrl(lastLibraryChat))}>继续上次聊天</button>}
+          <button type="button" className="icon-button" aria-label="最小化聊天" title="最小化聊天"
+            onClick={() => returnToLibrary(spaceId, true)}><Minus size={17} /></button>
+        </div>
+      </header>
+      {composer}
+    </section>) : undefined
 
   return <div className={'workspace' + (sidebarOpen ? ' sidebar-open' : '')}>
-    <PrimaryRail onHome={() => navigate('/')} />
-    <Sidebar home={home} active={id} newChatActive={scope === 'new'} navigation={navigate} newProjectChat={newProjectChat} search={() => setSearchOpen(true)}
-      revision={sidebarRevision} collapse={closeSidebar} changeView={(conversation, state) => void setView(conversation, state)} />
+    <PrimaryRail section={inPlugins ? 'plugins' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'home'}
+      onLibrary={() => navigate(libraryDirectoryUrl())} onPlugins={() => navigate('/plugins')} onHome={() => navigate('/')}
+      onProjects={() => navigate(recentProjectRoute.current)} onTasks={() => navigate(recentTaskRoute.current)} accountButton={accountButton} />
+    {inPlugins ? <PluginWorkspace workspaceKey={workspaceKey} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} /> : <>
+    {inProjects
+      ? <ProjectSidebar route={route} {...projectDirectory.directory} navigate={openWorkspacePage} browse={(path) => navigate(path, true)}
+        collapse={closeSidebar} create={openCreateProject} menuRef={projectMenu} pin={projectPin} />
+      : inTasks ? <TaskSidebar items={tasks.directory?.data} error={tasks.directory?.error} selectedId={taskId}
+        navigate={openWorkspacePage} collapse={closeSidebar} create={() => openTaskEditor()} retry={tasks.reload} />
+      : librarySection ? <LibrarySidebar route={inLibrary || !spaceId ? route : librarySpaceUrl(spaceId)} directory={libraryDirectory}
+        navigate={navigate} collapse={closeSidebar} />
+      : <Sidebar home={home} active={id} newChatActive={scope === 'new'} navigation={navigate} newProjectChat={newProjectChat}
+        search={() => setSearchOpen(true)} revision={sidebarRevision} collapse={closeSidebar}
+        changeView={(conversation, state) => void setView(conversation, state)} />}
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={closeSidebar} />}
-    <main className="workspace-main">
+    <main className="workspace-main" ref={workspaceMain} tabIndex={inProjects || inTasks ? -1 : undefined}>
       {!sidebarOpen && <div className="restore-tools">
         <button type="button" className="icon-button" aria-label="展开二级菜单" title="展开二级菜单"
           aria-expanded="false" onClick={() => setSidebarOpen(true)} ref={reopen}><PanelLeftOpen size={19} /></button>
-        <button type="button" className="icon-button" aria-label="搜索聊天" title="搜索聊天"
-          onClick={() => setSearchOpen(true)}><Search size={18} /></button>
+        {!inProjects && !inTasks && !librarySection && <button type="button" className="icon-button" aria-label="搜索聊天" title="搜索聊天"
+          onClick={() => setSearchOpen(true)}><Search size={18} /></button>}
       </div>}
-      {id ? current ? <>
-        <ConversationHeader key={id} conversation={current.conversation} project={project} expert={expert} view={current}
-          changeView={(state) => void setView(current.conversation, state)} notify={notify} />
+      {taskDetail && <TaskHeader key={taskDetail.task.id} detail={taskDetail} turns={current?.turns} active={!!active}
+        edit={() => openTaskEditor(taskDetail.task)} changed={tasksChanged} error={tasks.selected?.error} />}
+      {inProjects ? <ProjectWorkspace route={route} navigate={navigate} sidebarOpen={sidebarOpen}
+        openSidebar={openProjectSidebar} browse={(path) => { navigate(path, true); openProjectSidebar() }}
+        pin={projectPin} revision={sidebarRevision} startChat={newProjectChat} create={openCreateProject} />
+        : inLibrary ? <LibraryWorkspace route={route} directory={libraryDirectory} navigate={navigate}
+          chat={spaceChat} onChat={useLibraryItem} />
+        : inTasks && !taskDetail ? taskId ? <div className="workspace-message">
+          {tasks.selected?.error ? <><p role="alert">{tasks.selected.error}</p>
+            <button className="solid-button" type="button" onClick={tasks.reload}>重新加载</button></> : <p role="status">正在打开任务…</p>}
+        </div> : <TaskOverview items={tasks.directory?.data} error={tasks.directory?.error} navigate={openWorkspacePage}
+          create={() => openTaskEditor()} retry={tasks.reload} />
+        : id ? current ? <>
+        {spaceId && <button type="button" className="library-chat-back text-button" onClick={() => returnToLibrary(spaceId, false)}>
+          <ArrowLeft size={16} />返回资料
+        </button>}
+        {!inTasks && <ConversationHeader key={'header:' + id} conversation={current.conversation} project={project} expert={expert} view={current}
+          changeView={(state) => void setView(current.conversation, state)} notify={notify} />}
         <ConversationFeed key={id} view={current} connecting={connecting} loadingEarlier={loadingEarlier}
           positions={scrollPositions.current} loadEarlier={loadEarlier} notify={notify} retry={(turnId) => void submit(turnId)}
-          canRetry={!sending[scope] && !pending[scope] && !!options?.available} />
-        <footer className="thread-footer"><div className="reading-width">{composer}</div></footer>
+          canRetry={!sending[scope] && !pending[scope] && !!options?.available} saveReply={saveLibraryReply}
+          empty={inTasks ? <p className="task-feed-empty">运行结果会出现在这个会话中。</p> : undefined} />
+        <footer className="thread-footer"><div className="reading-width">{spaceChat ?? composer}</div></footer>
       </> : <div className="workspace-message">
         {conversationError ? <><p role="alert">{conversationError}</p>
           <button className="solid-button" type="button" onClick={refresh}>重新加载</button></> : <p role="status">正在打开会话…</p>}
       </div> : <NewConversation composer={composer}
         suggest={(text) => updateDraft(scope, (current) => ({ ...current, text }))} />}
     </main>
-    {homeError && <div className="home-error" role="alert">{homeError} <button className="text-button" type="button"
+    </>}
+    {!inPlugins && !inProjects && !inTasks && !librarySection && homeError && <div className="home-error" role="alert">{homeError} <button className="text-button" type="button"
       onClick={reloadHome}>重试</button></div>}
     {searchOpen && <SearchDialog close={() => setSearchOpen(false)} navigate={navigate} recent={home?.recent ?? []} />}
+    {inProjects && createProjectAt !== undefined && <CreateProjectDialog close={() => setCreateProjectAt(undefined)} created={(created) => {
+      projectsChanged()
+      reloadOptions()
+      if (createProjectAt === routeRevision.current) navigate(projectUrl(created.id))
+    }} />}
+    {inTasks && taskEditor && <TaskEditor task={taskEditor.task} close={() => setTaskEditor(undefined)} saved={(saved) => {
+      tasksChanged()
+      if (routeRevision.current !== taskEditor.openedAt) return
+      setTaskEditor(undefined)
+      if (!taskEditor.task) openWorkspacePage(taskUrl(saved.id))
+    }} />}
     {notice && <div className="notice" role="status"><span>{notice.text}</span>
       {notice.action && <button className="text-button" type="button" onClick={notice.action}>撤销</button>}
       <button className="icon-button" type="button" aria-label="关闭提示" onClick={() => setNotice(undefined)}><X size={16} /></button>
@@ -252,22 +478,22 @@ export function App() {
   </div>
 }
 
-function useOptions(projectId?: string | null) {
-  const [request, setRequest] = useState<{ options?: HomeOptions; error: string; projectId?: string | null }>()
+function useOptions(projectId?: string | null, librarySpaceId?: string) {
+  const [request, setRequest] = useState<{ options?: HomeOptions; error: string; projectId?: string | null; librarySpaceId?: string }>()
   const [revision, setRevision] = useState(0)
   const reload = useCallback(() => setRevision((value) => value + 1), [])
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     setRequest(undefined)
-    api.options(projectId ?? undefined, signal).then(
-      (options) => { if (!signal.aborted) setRequest({ options, error: '', projectId }) },
+    api.options(projectId ?? undefined, signal, librarySpaceId).then(
+      (options) => { if (!signal.aborted) setRequest({ options, error: '', projectId, librarySpaceId }) },
       (failure: unknown) => {
-        if (!signal.aborted) setRequest({ error: errorText(failure, '执行选项加载失败'), projectId })
+        if (!signal.aborted) setRequest({ error: errorText(failure, '执行选项加载失败'), projectId, librarySpaceId })
       },
     )
     return () => controller.abort()
-  }, [projectId, revision])
-  const current = request?.projectId === projectId ? request : undefined
+  }, [projectId, librarySpaceId, revision])
+  const current = request?.projectId === projectId && request?.librarySpaceId === librarySpaceId ? request : undefined
   return { options: current?.options, error: current?.error ?? '', loading: !current, reload }
 }

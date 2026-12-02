@@ -1,5 +1,6 @@
 import type { Conversation, ConversationEvent, FileRef, Message, Turn } from '@agent-server/protocol'
 import type { Transaction } from './database.js'
+import { authorizeSpace } from './library-access.js'
 
 import { ServiceError as StoreError } from '../../service-error.js'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
@@ -14,6 +15,7 @@ export type ConversationRow = {
   workspace_id: string
   owner_id: string
   project_id: string | null
+  library_space_id: string | null
   title: string
   provider_id: 'codex'
   default_expert_id: string | null
@@ -47,6 +49,7 @@ export function conversation(row: ConversationRow): Conversation {
     id: row.id,
     title: row.title,
     projectId: row.project_id,
+    ...(row.library_space_id ? { librarySpaceId: row.library_space_id } : {}),
     providerId: row.provider_id,
     defaultExpertId: row.default_expert_id,
     pinned: row.pinned_at !== null,
@@ -93,12 +96,18 @@ export const fileRefsQuery = `
 export const visiblePredicate = `
   c.workspace_id = $1 AND c.owner_id = $2
   AND EXISTS (
-    SELECT 1 FROM workspace_memberships w
+    SELECT 1 FROM workspace_memberships w JOIN users u ON u.id = w.user_id AND u.active
       WHERE w.workspace_id = c.workspace_id AND w.user_id = c.owner_id AND w.active
   )
   AND (c.project_id IS NULL OR EXISTS (
     SELECT 1 FROM project_memberships p
       WHERE p.workspace_id = c.workspace_id AND p.project_id = c.project_id AND p.user_id = c.owner_id AND p.active
+  ))
+  AND (c.library_space_id IS NULL OR EXISTS (
+    SELECT 1 FROM library_space_memberships membership
+    JOIN library_spaces space ON (space.workspace_id, space.id) = (membership.workspace_id, membership.space_id)
+    WHERE space.workspace_id = c.workspace_id AND space.id = c.library_space_id AND space.archived_at IS NULL
+      AND membership.user_id = c.owner_id AND membership.active
   ))
 `
 
@@ -125,20 +134,22 @@ export async function visibleConversation(
   return row
 }
 
-export async function checkAccess(tx: Transaction, actor: Actor, projectId: string | null): Promise<void> {
+export async function checkAccess(tx: Transaction, actor: Actor, projectId: string | null, librarySpaceId?: string | null): Promise<void> {
   const member = await tx.rows(`
-    SELECT 1 FROM workspace_memberships
-    WHERE workspace_id = $1 AND user_id = $2 AND active
+    SELECT 1 FROM workspace_memberships w JOIN users u ON u.id = w.user_id AND u.active
+    WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.active
     FOR SHARE
   `, [actor.workspaceId, actor.userId])
   if (member.length === 0) throw new StoreError('FORBIDDEN', 403)
-  if (projectId === null) return
-  const project = await tx.rows(`
-    SELECT 1 FROM project_memberships
-    WHERE workspace_id = $1 AND user_id = $2 AND project_id = $3 AND active
-    FOR SHARE
-  `, [actor.workspaceId, actor.userId, projectId])
-  if (project.length === 0) throw new StoreError('FORBIDDEN', 403)
+  if (projectId !== null) {
+    const project = await tx.rows(`
+      SELECT 1 FROM project_memberships
+      WHERE workspace_id = $1 AND user_id = $2 AND project_id = $3 AND active
+      FOR SHARE
+    `, [actor.workspaceId, actor.userId, projectId])
+    if (project.length === 0) throw new StoreError('FORBIDDEN', 403)
+  }
+  if (librarySpaceId) await authorizeSpace(tx, actor, librarySpaceId)
 }
 
 type EventPayload = { [Event in ConversationEvent as Event['type']]: Event['data'] }

@@ -17,7 +17,10 @@ const types: Record<string, string> = {
 }
 
 function webPath(pathname: string) {
-  if (pathname === '/' || /^\/c\/[0-9a-f-]{36}$/.test(pathname)) return 'index.html'
+  if (pathname === '/' || /^\/plugins\/?$/.test(pathname) || pathname === '/login' || /^\/c\/[0-9a-f-]{36}$/.test(pathname)) return 'index.html'
+  if (/^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/tasks(?:\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
   if (/^\/assets\/[A-Za-z0-9_./-]+$/.test(pathname) && pathname.split('/').every(part => part !== '..' && part !== '.')) return pathname.slice(1)
   if (/^\/(favicon\.ico|favicon\.svg)$/.test(pathname)) return pathname.slice(1)
   throw new HttpError('NOT_FOUND', 404)
@@ -39,10 +42,10 @@ export async function serveWeb(root: string | undefined, url: URL, request: Inco
   response.writeHead(200, {
     'Content-Type': type,
     'Content-Length': info.size,
-    'Cache-Control': relativePath.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Cache-Control': url.pathname === '/login' ? 'no-store' : relativePath.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
     'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Referrer-Policy': url.pathname === '/login' ? 'no-referrer' : 'strict-origin-when-cross-origin',
   })
   if (request.method === 'HEAD') response.end()
   else await pipeline(createReadStream(file), response)

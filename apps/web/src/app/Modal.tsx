@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
-export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Modal({ title, close, children, className = '' }: { title: string; close: () => void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null)
   const headingId = useId()
   useEffect(() => {
@@ -10,7 +10,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
     return () => dialog?.close()
   }, [])
 
-  return <dialog ref={ref} className="modal" aria-labelledby={headingId}
+  return <dialog ref={ref} className={('modal ' + className).trim()} aria-labelledby={headingId}
     onCancel={(event) => { event.preventDefault(); close() }}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <section className="modal-body">

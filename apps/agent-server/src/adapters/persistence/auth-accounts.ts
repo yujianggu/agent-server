@@ -1,0 +1,251 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { hash, verify } from '@node-rs/argon2'
+import {
+  normalizeAccountPassword, normalizeLoginEmail, parseNewAccountPassword,
+  type Account, type AccountIdentity, type AccountInvite, type AccountToken, type AccountWorkspace,
+  type AuthAccounts, type ExternalIdentity, type PasswordIdentity,
+} from '../../modules/auth/accounts.js'
+import type { Database, Transaction } from './database.js'
+
+// The library defaults to Argon2id. Keep the work factors explicit.
+const passwordHashOptions = { memoryCost: 19 * 1024, timeCost: 2, parallelism: 1 }
+const oneTimeTokenPattern = /^[A-Za-z0-9_-]{43}$/
+const inviteLifetimeMs = 48 * 60 * 60 * 1000
+const resetLifetimeMs = 30 * 60 * 1000
+
+type GrantKind = 'invite' | 'reset'
+type Grant = { email: string; user_id: string | null; workspace_id: string | null; display_name: string }
+type Credential = PasswordIdentity & { passwordHash: string }
+
+class InviteConflict extends Error {}
+
+function tokenDigest(token: string) {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function grantDetails(now: Date, lifetimeMs: number): AccountToken {
+  return { token: randomBytes(32).toString('base64url'), expiresAt: new Date(now.getTime() + lifetimeMs) }
+}
+
+function validExternalIdentity({ issuer, subject }: ExternalIdentity) {
+  return issuer.length > 0 && issuer.length <= 2048 && /^[\x20-\x7e]{1,255}$/.test(subject)
+}
+
+async function lockActiveAccount(tx: Transaction, userId: string, authVersion?: number) {
+  const [user] = await tx.rows(`
+    SELECT id FROM users WHERE id = $1 AND active AND ($2::integer IS NULL OR auth_version = $2) FOR UPDATE
+  `, [userId, authVersion ?? null])
+  return Boolean(user)
+}
+
+export function createDatabaseAccounts(database: Database, options: { now?: () => Date } = {}): AuthAccounts {
+  const now = options.now ?? (() => new Date())
+  let dummyPasswordHash: Promise<string> | undefined
+
+  async function passwordVersionMatches(userId: string, version: number, authVersion?: number) {
+    const [match] = await database.transaction((tx) => tx.rows(`
+      SELECT 1 FROM local_credentials c JOIN users u ON u.id = c.user_id
+      WHERE c.user_id = $1 AND c.version = $2 AND u.active
+        AND ($3::integer IS NULL OR u.auth_version = $3)
+    `, [userId, version, authVersion ?? null]))
+    return Boolean(match)
+  }
+
+  async function verifiedPassword(password: string, lookup: { email: string } | { userId: string }): Promise<PasswordIdentity | null> {
+    const normalized = normalizeAccountPassword(password)
+    if (!normalized) return null
+    const [row] = await database.transaction((tx) => tx.rows<Credential>(`
+      SELECT c.user_id AS "userId", c.password_hash AS "passwordHash", c.version, u.auth_version AS "authVersion"
+      FROM local_credentials c JOIN users u ON u.id = c.user_id
+      WHERE (c.email = $1 OR c.user_id = $2) AND u.active
+    `, 'email' in lookup ? [lookup.email, null] : [null, lookup.userId]))
+    dummyPasswordHash ??= hash(randomBytes(32), passwordHashOptions)
+    const fallback = await dummyPasswordHash
+    const passwordMatches = await verify(row?.passwordHash ?? fallback, normalized)
+    if (!row || !passwordMatches || !(await passwordVersionMatches(row.userId, row.version, row.authVersion))) return null
+    return { userId: row.userId, version: row.version, authVersion: row.authVersion }
+  }
+
+  async function pendingGrant(tx: Transaction, digest: string, kind: GrantKind) {
+    const [grant] = await tx.rows<Grant>(`
+      SELECT email, user_id, workspace_id, display_name FROM auth_account_tokens
+      WHERE token_digest = $1 AND kind = $2 AND consumed_at IS NULL AND expires_at > $3
+    `, [digest, kind, now()])
+    return grant
+  }
+
+  async function createInvite({ email: input, workspaceId, userId, displayName }: AccountInvite) {
+    const email = normalizeLoginEmail(input)
+    if (!email || (displayName?.trim().length ?? 0) > 100) return null
+    const grant = grantDetails(now(), inviteLifetimeMs)
+    return database.transaction(async (tx) => {
+      if (userId !== undefined && !(await lockActiveAccount(tx, userId))) return null
+      const [issued] = await tx.rows(`
+        INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, workspace_id, display_name, expires_at)
+        SELECT $1, 'invite', $2, $3, w.id, $5, $6 FROM workspaces w
+        WHERE w.id = $4 AND NOT EXISTS (SELECT 1 FROM local_credentials WHERE email = $2 OR user_id = $3)
+        RETURNING token_digest
+      `, [tokenDigest(grant.token), email, userId ?? null, workspaceId, displayName?.trim() ?? '', grant.expiresAt])
+      return issued ? grant : null
+    })
+  }
+
+  async function acceptInvite(token: string, password: string) {
+    if (!oneTimeTokenPattern.test(token)) return null
+    const digest = tokenDigest(token)
+    const pending = await database.transaction((tx) => pendingGrant(tx, digest, 'invite'))
+    if (!pending?.workspace_id) return null
+    const passwordHash = await hash(parseNewAccountPassword(password), passwordHashOptions)
+    try {
+      return await database.transaction(async (tx) => {
+        if (pending.user_id && !(await lockActiveAccount(tx, pending.user_id))) return null
+        const [grant] = await tx.rows<Grant>(`
+          UPDATE auth_account_tokens SET consumed_at = $2
+          WHERE token_digest = $1 AND kind = 'invite' AND consumed_at IS NULL AND expires_at > $2
+          RETURNING email, user_id, workspace_id, display_name
+        `, [digest, now()])
+        if (!grant?.workspace_id) return null
+        const userId = grant.user_id ?? randomUUID()
+        const displayName = grant.display_name || grant.email.split('@')[0]
+        if (!grant.user_id) {
+          await tx.rows('INSERT INTO users (id, display_name) VALUES ($1, $2)', [userId, displayName])
+        } else {
+          await tx.rows("UPDATE users SET display_name = $2 WHERE id = $1 AND display_name = ''", [userId, displayName])
+        }
+        const [credential] = await tx.rows(`
+          INSERT INTO local_credentials (user_id, email, password_hash) VALUES ($1, $2, $3)
+          ON CONFLICT DO NOTHING RETURNING user_id
+        `, [userId, grant.email, passwordHash])
+        if (!credential) throw new InviteConflict()
+        await tx.rows(`
+          INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
+          ON CONFLICT (workspace_id, user_id) DO NOTHING
+        `, [grant.workspace_id, userId])
+        const [membership] = await tx.rows(`
+          SELECT 1 FROM workspace_memberships WHERE workspace_id = $1 AND user_id = $2 AND active
+        `, [grant.workspace_id, userId])
+        if (!membership) throw new InviteConflict()
+        return { userId }
+      })
+    } catch (error) {
+      if (error instanceof InviteConflict) return null
+      throw error
+    }
+  }
+
+  async function createReset(input: string) {
+    const email = normalizeLoginEmail(input)
+    if (!email) return null
+    const grant = grantDetails(now(), resetLifetimeMs)
+    return database.transaction(async (tx) => {
+      const [credential] = await tx.rows<{ user_id: string }>('SELECT user_id FROM local_credentials WHERE email = $1', [email])
+      if (!credential || !(await lockActiveAccount(tx, credential.user_id))) return null
+      await tx.rows(`
+        INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, expires_at)
+        VALUES ($1, 'reset', $2, $3, $4)
+      `, [tokenDigest(grant.token), email, credential.user_id, grant.expiresAt])
+      return grant
+    })
+  }
+
+  async function resetPassword(token: string, password: string) {
+    if (!oneTimeTokenPattern.test(token)) return null
+    const digest = tokenDigest(token)
+    const pending = await database.transaction((tx) => pendingGrant(tx, digest, 'reset'))
+    if (!pending?.user_id) return null
+    const userId = pending.user_id
+    const passwordHash = await hash(parseNewAccountPassword(password), passwordHashOptions)
+    return database.transaction(async (tx) => {
+      if (!(await lockActiveAccount(tx, userId)) || !(await pendingGrant(tx, digest, 'reset'))) return null
+      const [updated] = await tx.rows(`
+        UPDATE local_credentials SET password_hash = $2, version = version + 1
+        WHERE user_id = $1 AND email = $3 RETURNING user_id
+      `, [userId, passwordHash, pending.email])
+      if (!updated) return null
+      await tx.rows('UPDATE users SET auth_version = auth_version + 1 WHERE id = $1', [userId])
+      await tx.rows(`
+        UPDATE auth_account_tokens SET consumed_at = $2 WHERE user_id = $1 AND kind = 'reset' AND consumed_at IS NULL
+      `, [userId, now()])
+      return { userId }
+    })
+  }
+
+  return {
+    async activeUser(userId) {
+      const [user] = await database.transaction((tx) => tx.rows<Account>(`
+        SELECT id, display_name AS "displayName", auth_version AS "authVersion" FROM users WHERE id = $1 AND active
+      `, [userId]))
+      return user ?? null
+    },
+    workspaces(userId) {
+      return database.transaction((tx) => tx.rows<AccountWorkspace>(`
+        SELECT w.id, w.name FROM workspaces w JOIN workspace_memberships m ON m.workspace_id = w.id
+        JOIN users u ON u.id = m.user_id WHERE m.user_id = $1 AND m.active AND u.active ORDER BY w.name, w.id
+      `, [userId]))
+    },
+    async hasWorkspace(userId, workspaceId) {
+      const [membership] = await database.transaction((tx) => tx.rows(`
+        SELECT 1 FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.user_id = $1 AND m.workspace_id = $2 AND m.active AND u.active
+      `, [userId, workspaceId]))
+      return Boolean(membership)
+    },
+    async hasLocalPassword(userId) {
+      const [credential] = await database.transaction((tx) => tx.rows(`
+        SELECT 1 FROM local_credentials c JOIN users u ON u.id = c.user_id WHERE c.user_id = $1 AND u.active
+      `, [userId]))
+      return Boolean(credential)
+    },
+    async authenticatePassword(email, password) {
+      const normalized = normalizeLoginEmail(email)
+      return normalized ? verifiedPassword(password, { email: normalized }) : null
+    },
+    passwordVersionMatches,
+    async verifyUserPassword(userId, password) {
+      return Boolean(await verifiedPassword(password, { userId }))
+    },
+    createInvite,
+    acceptInvite,
+    createReset,
+    resetPassword,
+    setUserActive(userId, active) {
+      return database.transaction(async (tx) => {
+        const [updated] = await tx.rows(`
+          UPDATE users SET active = $2, auth_version = auth_version + 1
+          WHERE id = $1 AND active IS DISTINCT FROM $2 RETURNING id
+        `, [userId, active])
+        if (!updated) {
+          const [existing] = await tx.rows('SELECT id FROM users WHERE id = $1', [userId])
+          return Boolean(existing)
+        }
+        if (!active) {
+          await tx.rows('UPDATE auth_account_tokens SET consumed_at = $2 WHERE user_id = $1 AND consumed_at IS NULL', [userId, now()])
+        }
+        return true
+      })
+    },
+    async bindExternalIdentity({ issuer, subject, userId, authVersion }) {
+      if (!validExternalIdentity({ issuer, subject })) return false
+      return database.transaction(async (tx) => {
+        if (!(await lockActiveAccount(tx, userId, authVersion))) return false
+        await tx.rows(`
+          INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3)
+          ON CONFLICT (issuer, subject) DO NOTHING
+        `, [issuer, subject, userId])
+        const [binding] = await tx.rows<{ user_id: string }>(`
+          SELECT user_id FROM external_identities WHERE issuer = $1 AND subject = $2
+        `, [issuer, subject])
+        return binding?.user_id === userId
+      })
+    },
+    async resolveExternalIdentity(identity) {
+      if (!validExternalIdentity(identity)) return null
+      const [user] = await database.transaction((tx) => tx.rows<AccountIdentity>(`
+        SELECT u.id AS "userId", u.auth_version AS "authVersion"
+        FROM external_identities i JOIN users u ON u.id = i.user_id
+        WHERE i.issuer = $1 AND i.subject = $2 AND u.active
+      `, [identity.issuer, identity.subject]))
+      return user ?? null
+    },
+  }
+}

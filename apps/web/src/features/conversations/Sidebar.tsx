@@ -67,7 +67,7 @@ function ConversationRow({ conversation, active, navigation, changeView }: {
   navigation: Navigate
   changeView: SidebarProps['changeView']
 }) {
-  return <div className={'conversation-row' + (active ? ' selected' : '')}>
+  return <div className={'sidebar-row conversation-row' + (active ? ' selected' : '')}>
     <InternalLink href={conversationUrl(conversation.id)} navigate={navigation} title={conversation.title}
       aria-current={active ? 'page' : undefined}>{conversation.title}</InternalLink>
     <div className="row-actions">

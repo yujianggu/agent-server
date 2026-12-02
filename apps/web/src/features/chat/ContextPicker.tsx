@@ -9,12 +9,13 @@ export type Choice = { id: string; name: string }
 const pickerTitle = { project: '选择项目', expert: '选择专家', plugin: '选择插件', library: '从资料库添加' }
 const pickerIcon = { project: Folder, expert: GraduationCap, plugin: Puzzle, library: File }
 
-export function ContextPicker({ kind, close, items = [], selected, choose }: {
+export function ContextPicker({ kind, close, items = [], selected, choose, librarySpaceId }: {
   kind: PickerKind
   close: () => void
   items?: Choice[]
   selected: string[]
   choose: (value?: Choice) => void
+  librarySpaceId?: string
 }) {
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -27,14 +28,14 @@ export function ContextPicker({ kind, close, items = [], selected, choose }: {
     if (kind === 'project' || kind === 'expert') close()
   }
 
-  return <Modal title={pickerTitle[kind]} close={close}>
+  return <Modal title={kind === 'library' && librarySpaceId ? '从当前资料空间添加' : pickerTitle[kind]} close={close}>
     <label className="search-field">
       <Search size={18} />
       <input ref={input} value={query} onChange={(event) => setQuery(event.target.value)}
         aria-label="筛选列表" placeholder="搜索" maxLength={200} />
     </label>
     <div className="dialog-results">
-      {kind === 'library' ? <LibraryChoices query={query} selected={selected} choose={chooseOne} /> : <>
+      {kind === 'library' ? <LibraryChoices query={query} selected={selected} choose={chooseOne} spaceId={librarySpaceId} /> : <>
         {(kind === 'project' || kind === 'expert') && !query && <ChoiceButton icon={Icon} active={!selected.length}
           label={kind === 'project' ? '个人会话' : '使用默认专家设置'} onClick={() => chooseOne()} />}
         {options.map((item) => <ChoiceButton key={item.id} icon={Icon} active={selected.includes(item.id)}
@@ -59,10 +60,15 @@ function ChoiceButton({ icon: Icon, label, active, onClick }: {
   </button>
 }
 
-function LibraryChoices({ query, choose, selected }: {
+function readLibraryChoices(query: string, cursor?: string, signal?: AbortSignal, spaceId?: string) {
+  return spaceId ? api.libraryVersions(spaceId, query.trim(), cursor, signal) : api.library(query.trim(), cursor, signal)
+}
+
+function LibraryChoices({ query, choose, selected, spaceId }: {
   query: string
   selected: string[]
   choose: (value: Choice) => void
+  spaceId?: string
 }) {
   const [result, setResult] = useState<{ items: Choice[]; nextCursor: string | null }>()
   const [loading, setLoading] = useState(true)
@@ -77,13 +83,13 @@ function LibraryChoices({ query, choose, selected }: {
     setLoading(true)
     setError('')
     const timer = setTimeout(() => {
-      api.library(query.trim(), undefined, signal).then(
+      readLibraryChoices(query, undefined, signal, spaceId).then(
         (page) => { if (!signal.aborted) setResult(page) },
         (failure: unknown) => { if (!signal.aborted) setError(errorText(failure, '资料加载失败')) },
       ).finally(() => { if (!signal.aborted) setLoading(false) })
     }, 200)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [query, retry])
+  }, [query, retry, spaceId])
 
   async function loadMore() {
     if (!result?.nextCursor) return
@@ -91,7 +97,7 @@ function LibraryChoices({ query, choose, selected }: {
     const signal = currentSearch.current?.signal
     setLoading(true)
     try {
-      const page = await api.library(query.trim(), cursor, signal)
+      const page = await readLibraryChoices(query, cursor, signal, spaceId)
       if (signal?.aborted) return
       setResult((current) => current?.nextCursor === cursor
         ? { items: [...current.items, ...page.items], nextCursor: page.nextCursor } : current)

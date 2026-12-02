@@ -5,17 +5,23 @@ import { openDatabase } from './database.js'
 import type { Database, DatabaseOptions } from './database.js'
 import { ExecutionJobs } from './executions.js'
 import type { Actor } from './model.js'
+import { ProjectQueries } from './projects.js'
 import { submit } from './submissions.js'
+import { TaskQueries } from './tasks.js'
 
 export { StoreError } from './model.js'
 export type { Actor, Execution } from './model.js'
 
 export class Store extends ConversationQueries implements TurnRepository {
   private readonly jobs: ExecutionJobs
+  readonly projectManagement: ProjectQueries
+  readonly schedules: TaskQueries
 
   constructor(private readonly adapter: Database) {
     super(adapter)
     this.jobs = new ExecutionJobs(adapter)
+    this.projectManagement = new ProjectQueries(adapter)
+    this.schedules = new TaskQueries(adapter)
   }
 
   submit(

@@ -17,6 +17,15 @@ describe('homepage protocol', () => {
     expect(viewStateSchema.safeParse({}).success).toBe(false)
   })
 
+  it('binds a space on first send and accepts immutable library version references on later turns', () => {
+    const ref = { kind: 'library-version', id }
+    const first = { providerId: 'codex', text: '资料问答', librarySpaceId: id, fileRefs: [ref] }
+    expect(newConversationSchema.parse(first)).toEqual(first)
+    expect(continueSchema.parse({ text: '跟进', fileRefs: [ref] })).toEqual({ text: '跟进', fileRefs: [ref] })
+    expect(continueSchema.safeParse({ text: '跟进', librarySpaceId: id }).success).toBe(false)
+    expect(continueSchema.safeParse({ retryOfTurnId: id, fileRefs: [ref] }).success).toBe(false)
+  })
+
   it('ties event payload types to event names and requires positive sequence numbers', () => {
     const occurredAt = new Date().toISOString()
     const event = { conversationId: id, turnId: id, seq: 1, occurredAt, type: 'message.delta', data: { messageId: id, text: '好', sequence: 2, createdAt: occurredAt } }

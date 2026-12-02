@@ -1,0 +1,49 @@
+.library-chat-dock {
+  width: min(100%, 690px);
+  margin: 14px auto 0;
+  min-width: 0;
+}
+
+.library-chat-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px 7px;
+}
+
+.library-chat-dock-header > span,
+.library-chat-dock-header > div,
+.library-chat-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.library-chat-dock-header > span { font-size: 13px; }
+.library-chat-dock-header .icon-button { width: 30px; height: 30px; }
+.library-chat-dock .composer textarea { min-height: 44px; }
+.library-chat-back { align-self: flex-start; margin: 8px 16px 0; }
+.thread-footer .library-chat-dock { margin-top: 0; }
+
+.library-chat-float {
+  position: fixed;
+  z-index: 5;
+  right: 25px;
+  bottom: 24px;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent, #374a41);
+  color: #fff;
+  box-shadow: 0 5px 16px #161b1a36;
+}
+
+@media (max-width: 760px) {
+  .library-chat-float { right: 15px; bottom: 16px; }
+  .library-chat-dock-header .icon-button { width: 44px; height: 44px; }
+}

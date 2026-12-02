@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { CircleUserRound } from 'lucide-react'
+import { advanceSessionRevision, authenticationRequiredEvent, errorText, setSessionContext } from '../../api/client'
+import { AccountDialog, WorkspaceSelection } from './AccountPanel'
+import { AuthPage, LoginPage } from './LoginPage'
+import { GuestWorkspace } from './GuestWorkspace'
+import { isLoginPath, loginUrl, readLoginRoute, type LoginRoute } from './routes'
+import { sessionApi, type SessionInfo } from './session-api'
+import './auth.css'
+
+type Check = { phase: 'checking' } | { phase: 'error'; message: string } | { phase: 'ready'; session: SessionInfo }
+
+function currentRoute() {
+  const { pathname, search, hash } = window.location
+  return readLoginRoute(pathname, search, hash)
+}
+
+function replacePath(path: string) {
+  const { pathname, search, hash } = window.location
+  if (pathname + search + hash !== path) window.history.replaceState(window.history.state, '', path)
+}
+
+export function AuthBoundary({ children }: { children: (accountButton: ReactNode, workspaceKey: string) => ReactNode }) {
+  const [check, setCheck] = useState<Check>({ phase: 'checking' })
+  const [route, setRoute] = useState(currentRoute)
+  const [open, setOpen] = useState(false)
+  const [recheckError, setRecheckError] = useState('')
+  const routeRef = useRef(route)
+  const sessionRef = useRef<SessionInfo | null>(null)
+  const request = useRef<AbortController | null>(null)
+
+  const updateRoute = useCallback((next: LoginRoute) => {
+    routeRef.current = next
+    setRoute(next)
+  }, [])
+
+  const refresh = useCallback((keepWorkspace = false) => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    const entry = routeRef.current
+    if (isLoginPath(window.location.pathname)) replacePath(loginUrl(entry.returnTo))
+    setRecheckError('')
+    if (!keepWorkspace) setCheck({ phase: 'checking' })
+    void sessionApi.get(signal).then((session) => {
+      if (signal.aborted) return
+      request.current = null
+      sessionRef.current = session
+      if (session.user && isLoginPath(window.location.pathname) && session.workspaceId && !entry.token) replacePath(entry.returnTo)
+      setCheck({ phase: 'ready', session })
+    }, (failure: unknown) => {
+      if (signal.aborted) return
+      request.current = null
+      const message = errorText(failure, '暂时无法获取登录状态')
+      if (keepWorkspace && sessionRef.current) {
+        setRecheckError(message)
+        return
+      }
+      sessionRef.current = null
+      setCheck({ phase: 'error', message })
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    setSessionContext(check.phase === 'ready' ? check.session.context : null)
+  }, [check])
+
+  useEffect(() => {
+    refresh()
+    return () => request.current?.abort()
+  }, [refresh])
+
+  useEffect(() => {
+    function authenticationRequired(event: Event) {
+      if (request.current) return
+      const { contextChanged } = (event as CustomEvent<{ contextChanged: boolean }>).detail
+      advanceSessionRevision()
+      setOpen(false)
+      updateRoute(currentRoute())
+      refresh(contextChanged)
+    }
+    function revisit() {
+      if (sessionRef.current?.workspaceId && !isLoginPath(window.location.pathname)) return
+      updateRoute(currentRoute())
+      refresh()
+    }
+    window.addEventListener(authenticationRequiredEvent, authenticationRequired)
+    window.addEventListener('popstate', revisit)
+    return () => {
+      window.removeEventListener(authenticationRequiredEvent, authenticationRequired)
+      window.removeEventListener('popstate', revisit)
+    }
+  }, [refresh, updateRoute])
+
+  function clearToken() {
+    updateRoute({ ...routeRef.current, token: null, error: '' })
+    if (sessionRef.current?.user) refresh()
+  }
+
+  function login() {
+    advanceSessionRevision()
+    updateRoute({ ...routeRef.current, error: '' })
+    refresh()
+  }
+
+  async function logout() {
+    await sessionApi.logout()
+    advanceSessionRevision()
+    setOpen(false)
+    updateRoute({ returnTo: '/', token: null, error: '' })
+    replacePath('/login')
+    refresh()
+  }
+
+  async function selectWorkspace(workspaceId: string) {
+    await sessionApi.selectWorkspace(workspaceId)
+    advanceSessionRevision()
+    setOpen(false)
+    if (sessionRef.current?.workspaceId) {
+      updateRoute({ returnTo: '/', token: null, error: '' })
+      replacePath('/')
+    }
+    refresh()
+  }
+
+  if (check.phase === 'checking') return <AuthPage title="正在确认登录状态"><p role="status">请稍候…</p></AuthPage>
+  if (check.phase === 'error') return <AuthPage title="无法确认登录状态">
+    <p className="auth-error" role="alert">{check.message}</p>
+    <button className="solid-button" type="button" onClick={() => refresh()}>重试</button>
+  </AuthPage>
+
+  const { session } = check
+  if (!session.user || route.token) return <GuestWorkspace navigate={path => {
+    replacePath(path)
+    updateRoute(currentRoute())
+  }}>{close => <LoginPage route={route} canSso={session.ssoAvailable} onLogin={login} onClearToken={clearToken}
+    close={() => { if (session.user && route.token) clearToken(); else close() }} />}</GuestWorkspace>
+  const actions = { session, logout, selectWorkspace }
+  if (!session.workspaceId) return <WorkspaceSelection {...actions} />
+
+  const accountButton = session.mode === 'managed' ? <button className="rail-button" type="button" aria-label="账户"
+    title="账户" onClick={() => setOpen(true)}>
+    <CircleUserRound size={22} />
+  </button> : undefined
+  return <div className="auth-app" key={JSON.stringify([session.user.id, session.workspaceId])}>
+    {children(accountButton, JSON.stringify([session.user.id, session.workspaceId]))}
+    {open && <AccountDialog {...actions} close={() => setOpen(false)} />}
+    {recheckError ? <div className="notice">
+      <p role="alert">{recheckError}</p>
+      <button className="text-button" type="button" onClick={() => refresh(true)}>重试</button>
+    </div> : route.error && <div className="notice">
+      <p role="alert">{route.error === 'sso_link' ? '企业账号绑定失败，请重试。' : '企业 SSO 验证失败，请重试。'}</p>
+      <button className="text-button" type="button" onClick={() => updateRoute({ ...route, error: '' })}>关闭</button>
+    </div>}
+  </div>
+}

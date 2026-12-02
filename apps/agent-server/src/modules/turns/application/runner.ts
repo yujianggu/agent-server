@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AttachmentService } from '../../attachments/ports/attachment-service.js'
+import type { LibraryService } from '../../library/service.js'
 import { ProviderFailure, type TurnProvider } from '../ports/turn-provider.js'
 import { ServiceError } from '../../../service-error.js'
 import type { ConversationRepository } from '../../conversations/ports/conversation-repository.js'
@@ -13,7 +14,11 @@ const drainMs = 1_500
 
 export type ReportEvent = (event: string, fields?: { turnId?: string; code?: string; requestId?: string }) => void
 
-export function createRunner(store: TurnRepository & Pick<ConversationRepository, 'authorize'>, provider: TurnProvider, pollMs: number, report: ReportEvent, attachments?: AttachmentService) {
+export function createRunner(
+  store: TurnRepository & Pick<ConversationRepository, 'authorize' | 'libraryContext'>,
+  provider: TurnProvider, pollMs: number, report: ReportEvent,
+  attachments?: AttachmentService, library?: LibraryService, allowLibraryExecution = false,
+) {
   const workerId = randomUUID()
   const lifetime = new AbortController()
   const active = new Map<string, { controller: AbortController, result: Promise<void> }>()
@@ -46,7 +51,17 @@ export function createRunner(store: TurnRepository & Pick<ConversationRepository
     })
 
     try {
-      await store.authorize(job, job.projectId)
+      await store.authorize(job, job.projectId, job.librarySpaceId)
+      const guarded = job.librarySpaceId || job.hasLibraryHistory || job.fileRefs.some(({ kind }) => kind === 'library-version')
+      if (guarded && (!allowLibraryExecution || !library)) {
+        throw new ProviderFailure('LIBRARY_EXECUTION_DISABLED', dispatched ? 'unknown' : 'known')
+      }
+      const authorizeLibrary = async () => {
+        if (!job.hasLibraryHistory || !library) return
+        const { refs, spaceId } = await store.libraryContext(job, job.conversationId)
+        if (refs.length) await library.prepareRefs(job, refs, spaceId)
+      }
+      if (job.recovery) await authorizeLibrary()
       const mapping = {
         // Retry uses the same product message but requires a distinct upstream correlation key.
         clientUserMessageId: job.turnId,
@@ -57,7 +72,7 @@ export function createRunner(store: TurnRepository & Pick<ConversationRepository
         if (!job.threadId || !provider.reconcile) throw new ProviderFailure('PROVIDER_OUTCOME_UNKNOWN', 'unknown')
         await provider.reconcile({ ...mapping, threadId: job.threadId, providerTurnId: job.recovery.providerTurnId })
       } else {
-        const context = await executionContext(job, attachments)
+        const { libraryInputs, ...context } = await executionContext(job, attachments, library)
         await provider.run({
           ...mapping,
           ...context,
@@ -66,7 +81,9 @@ export function createRunner(store: TurnRepository & Pick<ConversationRepository
           bindThread: threadId => store.bindThread(job, threadId),
           beforeDispatch: async () => {
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
-            await store.beginDispatch(job)
+            await authorizeLibrary()
+            if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
+            await store.beginDispatch(job, libraryInputs)
             dispatched = true
           },
           delta: text => store.delta(job, text),

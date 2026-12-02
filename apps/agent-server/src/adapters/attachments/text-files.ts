@@ -14,7 +14,7 @@ import {
 } from '@agent-server/protocol'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
-import type { AttachmentService, TextFile } from '../../modules/attachments/ports/attachment-service.js'
+import type { AttachmentService, LibrarySource, TextFile } from '../../modules/attachments/ports/attachment-service.js'
 
 const textDecoder = new TextDecoder('utf-8', { fatal: true })
 const textExtensions = new Set<string>(attachmentExtensions)
@@ -76,17 +76,21 @@ function libraryId(actor: Actor, name: string, bytes: Uint8Array) {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`
 }
 
-async function* libraryFiles(root: string, actor: Actor, q = '', after = '') {
+async function* libraryFiles(root: string, actor: Actor, q = '', after = '', sources?: ReadonlyMap<string, string>) {
   const directory = await readdir(root, { withFileTypes: true }).catch(() => { throw new ServiceError('ATTACHMENT_NOT_READY', 422) })
   const query = q.toLowerCase()
   const names = directory
     .filter((entry) => entry.isFile() && validName(entry.name) && entry.name > after && entry.name.toLowerCase().includes(query))
     .map((entry) => entry.name)
+    .filter((name) => !sources || sources.has(name))
     .sort()
   for (const name of names) {
     try {
       const bytes = await readRegularFile(join(root, name), attachmentSizeLimit)
-      yield { id: libraryId(actor, name, bytes), name, text: decode(bytes) }
+      const version = createHash('sha256').update(bytes).digest('hex')
+      if (!sources || sources.get(name) === version) {
+        yield { id: libraryId(actor, name, bytes), name, text: decode(bytes), version }
+      }
     } catch {
       // A file may change between reading the directory and opening the file.
     }
@@ -141,10 +145,27 @@ export function createAttachmentService({ root, libraryRoot, libraryWorkspaceId 
   libraryWorkspaceId?: string
 }): AttachmentService {
   const scopedLibrary = (actor: Actor) => actor.workspaceId === libraryWorkspaceId ? libraryRoot : undefined
+  const sourceVersions = (sources: readonly LibrarySource[]) => new Map(sources.map(({ name, version }) => [name, version]))
   return {
     canBrowseLibrary: (actor) => Boolean(scopedLibrary(actor)),
     upload: (actor, input) => upload(root, actor, input),
     list: (actor, q, cursor, limit) => list(scopedLibrary(actor), actor, q, cursor, limit),
+    async listLinked(actor, sources) {
+      const library = scopedLibrary(actor)
+      if (!library || !sources.length) return []
+      const items: LibraryFile[] = []
+      for await (const { id, name } of libraryFiles(library, actor, '', '', sourceVersions(sources))) items.push({ id, name })
+      return items
+    },
+    async readLibraryFile(actor, id, sources) {
+      const library = scopedLibrary(actor)
+      if (!library || sources?.length === 0) return undefined
+      const versions = sources ? sourceVersions(sources) : undefined
+      for await (const file of libraryFiles(library, actor, '', '', versions)) {
+        if (file.id === id) return file
+      }
+      return undefined
+    },
     resolve: (actor, refs) => resolve(root, scopedLibrary(actor), actor, refs),
   }
 }

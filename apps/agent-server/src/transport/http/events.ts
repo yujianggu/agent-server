@@ -10,7 +10,10 @@ const maxStreamMs = 120_000
 
 export function createEventStream(store: Pick<ConversationRepository, 'events'>, shutdown: AbortSignal, pollMs: number) {
   const streamsByActor = new Map<string, number>()
-  return async function stream(actor: Actor, id: string, url: URL, request: IncomingMessage, response: ServerResponse) {
+  return async function stream(
+    actor: Actor, id: string, url: URL, request: IncomingMessage, response: ServerResponse,
+    isSessionActive?: () => Promise<boolean>, authorizeHistory?: () => Promise<void>,
+  ) {
     const actorKey = `${actor.workspaceId}/${actor.userId}`
     const active = streamsByActor.get(actorKey) ?? 0
     if (active >= maxStreamsPerActor) throw new HttpError('STREAM_LIMIT', 429)
@@ -26,6 +29,8 @@ export function createEventStream(store: Pick<ConversationRepository, 'events'>,
     try {
       // Authorize and validate before sending headers so an expired cursor can return 410.
       let batch = await store.events(actor, id, after)
+      if (authorizeHistory) await authorizeHistory()
+      else if (isSessionActive && !await isSessionActive()) throw new HttpError('AUTH_REQUIRED', 401)
       if (controller.signal.aborted) return
       response.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -38,11 +43,13 @@ export function createEventStream(store: Pick<ConversationRepository, 'events'>,
       while (!controller.signal.aborted) {
         for (const event of batch) {
           if (controller.signal.aborted) break
-          if (!response.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)) {
-            await once(response, 'drain', { signal: controller.signal })
-          }
+          const writable = response.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
           after = event.seq
           lastWrite = Date.now()
+          if (!writable) {
+            await once(response, 'drain', { signal: controller.signal })
+            break
+          }
         }
         if (controller.signal.aborted) break
         if (Date.now() - lastWrite >= heartbeatMs) {
@@ -51,8 +58,10 @@ export function createEventStream(store: Pick<ConversationRepository, 'events'>,
         }
         if (!batch.length) await delay(pollMs, undefined, { signal: controller.signal })
         if (controller.signal.aborted) break
-        // Reading again applies workspace, owner and project access to any newly committed events.
+        // Recheck space membership on each poll and source access before releasing a batch.
         batch = await store.events(actor, id, after)
+        if (batch.length && authorizeHistory) await authorizeHistory()
+        else if (isSessionActive && !await isSessionActive()) break
       }
     } catch (error) {
       if (!controller.signal.aborted && !response.headersSent) throw error

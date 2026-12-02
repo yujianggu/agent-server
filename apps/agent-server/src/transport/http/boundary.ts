@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ZodType } from 'zod'
 import { ServiceError as HttpError } from '../../service-error.js'
 
 export { HttpError }
@@ -6,7 +7,13 @@ export { HttpError }
 const maxJsonBytes = 128 * 1024
 const loopbackAuthorities = /^(127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i
 
-export function validateRequestOrigin(request: IncomingMessage, publicOrigin?: string) {
+export function parse<T>(schema: ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) throw new HttpError('INVALID_INPUT', 400)
+  return parsed.data
+}
+
+export function validateRequestOrigin(request: IncomingMessage, publicOrigin?: string, requiresOrigin = false) {
   const host = request.headers.host
   const expected = publicOrigin ? new URL(publicOrigin) : null
   if (!host || (expected ? host !== expected.host : !loopbackAuthorities.test(host))) {
@@ -16,7 +23,7 @@ export function validateRequestOrigin(request: IncomingMessage, publicOrigin?: s
   if (request.headers['sec-fetch-site'] === 'cross-site') throw new HttpError('FORBIDDEN', 403)
   const origin = request.headers.origin
   const allowedOrigin = expected?.origin ?? `http://${host}`
-  if (origin && origin !== allowedOrigin) throw new HttpError('FORBIDDEN', 403)
+  if ((origin || requiresOrigin) && origin !== allowedOrigin) throw new HttpError('FORBIDDEN', 403)
 }
 
 export async function readJson(request: IncomingMessage): Promise<unknown> {
@@ -80,8 +87,16 @@ const messages: Record<string, string> = {
   FORBIDDEN: '无法访问此资源。',
   NOT_FOUND: '找不到此资源。',
   AUTH_REQUIRED: '需要登录后继续。',
+  AUTH_INVALID_CREDENTIALS: '登录信息不正确。',
+  AUTH_RATE_LIMIT: '尝试过于频繁，请稍后重试。',
+  AUTH_WORKSPACE_REQUIRED: '请选择可访问的工作区。',
+  AUTH_CONTEXT_CHANGED: '登录账号或工作区已变更，请刷新后重试。',
+  AUTH_LINK_INVALID: '链接已失效，请重新获取。',
+  INVALID_PASSWORD: '密码至少需要 15 个字符，最多 256 字节。',
+  OIDC_PROVIDER_UNAVAILABLE: '企业登录暂时不可用，请稍后重试。',
   TURN_ACTIVE: '当前会话有回合正在运行。',
-  IDEMPOTENCY_KEY_REQUIRED: '提交消息需要有效的幂等键。',
+  TASK_START_IN_PAST: '请选择未来的任务运行时间。',
+  IDEMPOTENCY_KEY_REQUIRED: '提交请求需要有效的幂等键。',
   IDEMPOTENCY_CONFLICT: '此幂等键已用于其他请求。',
   CURSOR_EXPIRED: '事件游标已过期，请刷新会话。',
   INVALID_CURSOR: '游标无效，请刷新后重试。',
@@ -90,6 +105,14 @@ const messages: Record<string, string> = {
   EXPERT_UNAVAILABLE: '该专家不可用。',
   PLUGIN_UNAVAILABLE: '当前执行环境未启用该插件。',
   ATTACHMENT_NOT_READY: '当前执行环境无法读取选中的文件。',
+  LIBRARY_EXECUTION_DISABLED: '当前执行环境尚未启用资料空间聊天。',
+  LIBRARY_VERSION_CHANGED: '资料原版本已变化或不可用，请重新选择。',
+  LIBRARY_CONTEXT_TOO_LARGE: '选中的资料内容超出本轮上限，请减少选中的资料。',
+  LIBRARY_CONTENT_TOO_LARGE: '资料内容超过读取上限。',
+  LIBRARY_FEISHU_UNAVAILABLE: '飞书授权暂时不可用，请稍后重试。',
+  LIBRARY_REVISION_CONFLICT: '概览已有新版本，请刷新后重新编辑。',
+  LIBRARY_SOURCE_UNAVAILABLE: '资料来源暂时不可用，请稍后重试。',
+  LIBRARY_SPACE_NAME_CONFLICT: '这个存储空间下已有同名资料空间。',
   CAPABILITY_UNAVAILABLE: '当前执行环境未启用此能力。',
   STREAM_LIMIT: '当前会话订阅过多，请关闭其他窗口后重试。',
   INTERNAL_ERROR: '服务暂时无法处理请求。',

@@ -1,0 +1,27 @@
+.plugin-add { position: relative; flex: none; }
+.plugin-add-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 0 14px; border-radius: 20px; color: #fff; background: #171717;
+  font-size: 14px; font-weight: 600;
+}
+.plugin-add-trigger:hover { background: #343434; }
+.plugin-add-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 5; width: max-content;
+  max-width: min(240px, 80vw); padding: 5px; background: white; color: #222;
+  border: 1px solid #e4e4e4; border-radius: 12px; box-shadow: 0 5px 22px #0002;
+}
+.plugin-add-menu button {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; width: 100%;
+  text-align: left; border-radius: 8px; font-size: 14px;
+}
+.plugin-add-menu button:hover, .plugin-add-menu button:focus-visible { background: #f4f4f4; }
+.plugin-add-form, .plugin-add-form label { display: grid; gap: 8px; text-align: left; }
+.plugin-add-form { gap: 15px; margin-top: 12px; color: var(--ink); }
+.plugin-add-form input, .plugin-add-form textarea {
+  width: 100%; min-width: 0; padding: 8px 10px; color: var(--ink); background: white;
+  border: 1px solid var(--line); border-radius: 8px;
+}
+.plugin-add-form textarea { resize: vertical; }
+.plugin-add-form p { font-size: 13px; color: var(--muted); }
+.plugin-add-form [role=alert] { color: #ad322b; }
+.plugin-add-form .modal-footer { display: flex; justify-content: flex-end; gap: 12px; }

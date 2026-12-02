@@ -16,6 +16,7 @@
     "dev": "concurrently --kill-others --names api,web 'npm run dev --workspace @agent-server/api' 'npm run dev --workspace @agent-server/web'",
     "build": "npm run build -w @agent-server/protocol && npm run build -w @agent-server/api && npm run build -w @agent-server/web",
     "start": "node apps/agent-server/dist/main.js",
+    "auth:admin": "node apps/agent-server/dist/auth-admin.js",
     "typecheck": "npm run build -w @agent-server/protocol && npm run typecheck --workspaces --if-present",
     "pretest": "npm run build -w @agent-server/protocol",
     "test": "vitest run",

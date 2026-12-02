@@ -1,5 +1,5 @@
 import { conversationEventSchema } from '@agent-server/protocol'
-import { apiRoot, ApiError, readError } from './client'
+import { apiRoot, ApiError, readError, sessionHeaders, watchAuthentication } from './client'
 
 const streamIdleLimit = 45_000
 
@@ -67,12 +67,17 @@ export async function openEventStream(
   fetchEventStream = fetch,
 ) {
   const path = '/conversations/' + encodeURIComponent(conversationId) + '/events?after=' + after
+  const checkAuthentication = watchAuthentication(signal)
   const response = await fetchEventStream(apiRoot + path, {
     signal,
     credentials: 'same-origin',
-    headers: { Accept: 'text/event-stream' },
+    headers: sessionHeaders({ Accept: 'text/event-stream' }),
   })
-  if (!response.ok) throw await readError(response)
+  if (!response.ok) {
+    const error = await readError(response)
+    checkAuthentication(error)
+    throw error
+  }
   if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
     throw new ApiError(502, 'INVALID_STREAM', '未能连接会话更新')
   }

@@ -131,7 +131,7 @@ h1, h2, h3, p { margin: 0; }
   scrollbar-color: #c1c9c4 transparent;
   padding: 10px 8px 17px;
 }
-.sidebar-item, .conversation-row {
+.sidebar-item, .sidebar-row {
   display: flex;
   align-items: center;
   min-height: 34px;
@@ -140,8 +140,8 @@ h1, h2, h3, p { margin: 0; }
   gap: 8px;
   min-width: 0;
 }
-.sidebar-item:hover, .conversation-row:hover, .conversation-row:focus-within { background: var(--wash); }
-.sidebar-item[aria-current="page"], .conversation-row.selected { background: var(--selection); font-weight: 620; }
+.sidebar-item:hover, .sidebar-row:hover, .sidebar-row:focus-within { background: var(--wash); }
+.sidebar-item[aria-current="page"], .sidebar-row.selected { background: var(--selection); font-weight: 620; }
 .sidebar-item { width: 100%; text-align: left; }
 .new-link { min-height: 37px; }
 .sidebar-section { margin-top: 20px; }
@@ -164,10 +164,10 @@ h1, h2, h3, p { margin: 0; }
 .folder-toggle span { flex: 1; min-width: 0; }
 .folder-toggle svg:last-child { color: var(--subtle); }
 .project-conversations { margin-left: 14px; }
-.conversation-row { position: relative; gap: 0; padding-right: 4px; }
+.sidebar-row { position: relative; gap: 0; padding-right: 4px; }
 .conversation-row a { flex: 1; align-self: stretch; line-height: 34px; }
 .row-actions { display: flex; gap: 1px; visibility: hidden; width: 0; }
-.conversation-row:hover .row-actions, .conversation-row:focus-within .row-actions {
+.sidebar-row:hover .row-actions, .sidebar-row:focus-within .row-actions {
   visibility: visible;
   width: auto;
 }

@@ -6,15 +6,61 @@ import {
   homeOptionsSchema,
   homeSchema,
   libraryFileSchema,
+  libraryItemsSchema,
   messageSchema,
   pageSchema,
+  projectDetailSchema,
+  projectFileSchema,
+  projectFilePreviewSchema,
+  projectFilesSchema,
+  projectMembersSchema,
+  projectsSchema,
+  projectSummarySchema,
   submissionSchema,
   turnSchema,
   type ContinueInput,
+  type CreateProjectInput,
   type NewConversationInput,
 } from '@agent-server/protocol'
 
 export const apiRoot = '/api/v1'
+export const authenticationRequiredEvent = 'agent-authentication-required'
+
+const sessionContextHeader = 'X-Agent-Session-Context'
+const authenticatedActions = new Set(['/auth/logout', '/auth/workspace', '/auth/sso/link'])
+let sessionRevision = 0
+let sessionContext: string | null = null
+
+export function advanceSessionRevision() {
+  sessionRevision++
+}
+
+export function currentSessionRevision() {
+  return sessionRevision
+}
+
+export function setSessionContext(context: string | null) {
+  if (context === sessionContext) return
+  sessionContext = context
+  advanceSessionRevision()
+}
+
+export function sessionHeaders(initial?: HeadersInit) {
+  const headers = new Headers(initial)
+  if (sessionContext) headers.set(sessionContextHeader, sessionContext)
+  return headers
+}
+
+export function watchAuthentication(signal?: AbortSignal | null) {
+  const revision = sessionRevision
+  return (error: ApiError) => {
+    const lostAccess = error.status === 401 || (error.status === 403 && error.code === 'AUTH_WORKSPACE_REQUIRED')
+    const contextChanged = error.status === 409 && error.code === 'AUTH_CONTEXT_CHANGED'
+    if ((lostAccess || contextChanged) && revision === sessionRevision && !signal?.aborted && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(authenticationRequiredEvent, { detail: { contextChanged } }))
+    }
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -42,9 +88,20 @@ export async function readError(response: Response) {
   return new ApiError(response.status, 'REQUEST_FAILED', '请求失败，请稍后重试')
 }
 
-async function request<T>(path: string, schema: Parser<T>, init?: RequestInit): Promise<T> {
-  const response = await fetch(apiRoot + path, { credentials: 'same-origin', ...init })
-  if (!response.ok) throw await readError(response)
+export async function request<T>(path: string, schema: Parser<T>, init?: RequestInit): Promise<T> {
+  const business = !path.startsWith('/auth/')
+  const boundToSession = business || authenticatedActions.has(path)
+  const checkAuthentication = boundToSession ? watchAuthentication(init?.signal) : undefined
+  const response = await fetch(apiRoot + path, {
+    credentials: 'same-origin',
+    ...init,
+    headers: boundToSession ? sessionHeaders(init?.headers) : init?.headers,
+  })
+  if (!response.ok) {
+    const error = await readError(response)
+    if (business || error.code === 'AUTH_REQUIRED' || error.code === 'AUTH_CONTEXT_CHANGED') checkAuthentication?.(error)
+    throw error
+  }
   const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('success' in body) || !body.success || !('data' in body)) {
     throw new ApiError(502, 'INVALID_RESPONSE', '服务返回的数据无法读取')
@@ -52,21 +109,40 @@ async function request<T>(path: string, schema: Parser<T>, init?: RequestInit): 
   return schema.parse(body.data)
 }
 
-function write(body: object, method = 'POST', key?: string): RequestInit {
+export function write(body: object, method = 'POST', key?: string): RequestInit {
   const headers = new Headers({ 'Content-Type': 'application/json' })
   if (key) headers.set('Idempotency-Key', key)
   return { method, headers, body: JSON.stringify(body) }
 }
 
 const conversationPath = (id: string) => '/conversations/' + encodeURIComponent(id)
+const projectPath = (id: string) => '/projects/' + encodeURIComponent(id)
 
 export type CreateInput = NewConversationInput
 export type TurnInput = ContinueInput
 
 export const api = {
   home: (signal?: AbortSignal) => request('/home', homeSchema, { signal }),
-  options: (projectId: string | undefined, signal?: AbortSignal) => request(
-    '/home/options?' + new URLSearchParams({ providerId: 'codex', ...(projectId ? { projectId } : {}) }),
+  projects: (signal?: AbortSignal) => request('/projects', projectsSchema, { signal }),
+  project: (id: string, signal?: AbortSignal) => request(projectPath(id), projectDetailSchema, { signal }),
+  createProject: (input: CreateProjectInput, key: string) =>
+    request('/projects', projectSummarySchema, write(input, 'POST', key)),
+  pinProject: (id: string, pinned: boolean) =>
+    request(projectPath(id) + '/pin', projectSummarySchema, write({ pinned }, 'PATCH')),
+  projectFiles: (id: string, signal?: AbortSignal) =>
+    request(projectPath(id) + '/files', projectFilesSchema, { signal }),
+  linkProjectFile: (id: string, fileId: string) =>
+    request(projectPath(id) + '/files', projectFileSchema, write({ fileId })),
+  projectFile: (id: string, fileId: string, signal?: AbortSignal) =>
+    request(projectPath(id) + '/files/' + encodeURIComponent(fileId), projectFilePreviewSchema, { signal }),
+  projectMembers: (id: string, signal?: AbortSignal) =>
+    request(projectPath(id) + '/members', projectMembersSchema, { signal }),
+  addProjectMember: (id: string, userId: string) =>
+    request(projectPath(id) + '/members', projectMembersSchema, write({ userId })),
+  options: (projectId: string | undefined, signal?: AbortSignal, librarySpaceId?: string) => request(
+    '/home/options?' + new URLSearchParams({
+      providerId: 'codex', ...(projectId ? { projectId } : {}), ...(librarySpaceId ? { librarySpaceId } : {}),
+    }),
     homeOptionsSchema,
     { signal },
   ),
@@ -80,6 +156,16 @@ export const api = {
   library: (q: string, cursor?: string, signal?: AbortSignal) =>
     request('/library/files?' + new URLSearchParams({ q, ...(cursor ? { cursor } : {}) }),
       pageSchema(libraryFileSchema), { signal }),
+  libraryVersions: async (spaceId: string, q: string, cursor?: string, signal?: AbortSignal) => {
+    const page = await request('/library/files?' + new URLSearchParams({
+      view: 'all', spaceId, q, ...(cursor ? { cursor } : {}),
+    }), libraryItemsSchema, { signal })
+    return {
+      items: page.items.flatMap((item) => item.canUseInChat && item.versionId
+        ? [{ id: item.versionId, name: item.name }] : []),
+      nextCursor: page.nextCursor,
+    }
+  },
   upload: (name: string, contentBase64: string) =>
     request('/attachments', attachmentSchema, write({ name, contentBase64 })),
   detail: (id: string, signal?: AbortSignal) => request(conversationPath(id), conversationDetailSchema, { signal }),
@@ -104,6 +190,7 @@ export function errorText(error: unknown, fallback = '操作失败，请重试')
       ATTACHMENT_NOT_READY: '附件还未就绪',
       TURN_ACTIVE: '此会话还有一轮任务正在执行',
       IDEMPOTENCY_CONFLICT: '提交记录已发生变化，请重新发送',
+      AUTH_CONTEXT_CHANGED: '登录会话已在其他标签页变化，请确认当前工作区后重试',
     }
     return labels[error.code] ?? error.message
   }

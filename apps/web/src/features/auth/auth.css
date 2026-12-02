@@ -1,0 +1,128 @@
+.auth-page {
+  display: grid;
+  min-height: 100dvh;
+  max-height: 100dvh;
+  overflow: auto;
+  place-items: center;
+  padding: 24px;
+  background: var(--workspace);
+}
+
+.auth-card {
+  display: grid;
+  gap: 19px;
+  width: min(100%, 408px);
+  padding: clamp(20px, 5vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: white;
+  box-shadow: 0 12px 42px #233e3212;
+}
+
+.auth-mark { color: var(--accent); }
+.auth-card h1 { color: var(--ink); font-size: clamp(21px, 6.5vw, 28px); font-weight: 660; }
+.auth-form { display: grid; gap: 14px; }
+.auth-form label { display: grid; gap: 6px; font-weight: 600; }
+.auth-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 41px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: white;
+}
+.auth-card button, .auth-account button, .auth-sso { min-height: 40px; }
+.auth-card button:disabled, .auth-account button:disabled { opacity: .7; }
+.auth-sso {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 610;
+  color: var(--accent-dark);
+}
+.auth-sso:hover, .auth-workspaces button:not(:disabled):hover { background: var(--sidebar); }
+.auth-help { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.auth-error { color: #843b34; line-height: 1.45; }
+.auth-status { color: var(--accent-dark); line-height: 1.45; }
+.auth-return { color: var(--accent-dark); font-weight: 610; justify-self: start; padding-inline: 0; }
+.auth-return:hover { text-decoration: underline; }
+.auth-account { display: grid; gap: 14px; }
+.auth-account-name { font-weight: 630; overflow-wrap: anywhere; }
+.auth-workspaces { display: grid; gap: 5px; }
+.auth-workspaces button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.auth-workspaces span { flex: none; color: var(--muted); font-size: 12px; }
+
+.guest-signin {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: white;
+  padding: 8px 16px;
+}
+.guest-composer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+  color: var(--muted);
+}
+.modal.workspace-login {
+  width: min(440px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  margin: auto;
+  border: 1px solid #414944;
+  border-radius: 22px;
+  color: #f5f7f6;
+  background: #242a28;
+  color-scheme: dark;
+  box-shadow: 0 24px 72px #09161155;
+}
+.workspace-login::backdrop { background: #101c1abd; }
+.workspace-login .modal-body { padding: 30px clamp(20px, 5vw, 36px); }
+.workspace-login .modal-header { justify-content: center; padding: 2px 22px 0; }
+.workspace-login .modal-header h2 { font-size: 24px; }
+.workspace-login .modal-header button { position: absolute; top: 12px; right: 12px; }
+.workspace-login .modal-header button:hover { background: #414a45; }
+.login-intro { margin: 8px 0 22px; text-align: center; color: #c4ccc8; }
+.workspace-login .auth-sso {
+  min-height: 44px;
+  color: #f3f6f4;
+  border-color: #66716b;
+  border-radius: 24px;
+}
+.workspace-login .auth-sso:hover { background: #333e38; }
+.login-divider { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: #bdc8c1; font-size: 12px; }
+.login-divider::before, .login-divider::after { content: ''; flex: 1; height: 1px; background: #525c56; }
+.workspace-login .auth-form { margin-top: 16px; }
+.workspace-login .auth-form label { font-size: 13px; color: #e0e7e2; }
+.workspace-login .auth-form input { border-color: #556059; background: #171c19; color: white; min-height: 44px; border-radius: 12px; padding-inline: 13px; }
+.workspace-login .solid-button { min-height: 44px; margin-top: 3px; background: #edfaf2; color: #183b2e; border-radius: 24px; }
+.workspace-login .auth-help { margin-top: 15px; color: #c4ccc8; }
+.workspace-login .auth-error { color: #ffb4a9; }
+.workspace-login .auth-status, .workspace-login .auth-return { color: #b5e6ca; }
+.workspace-login .auth-return { margin-top: 12px; }

@@ -129,6 +129,10 @@ test('validates write intent and inputs, and updates all visible conversation gr
   const web = await get(`/c/${conversationId}`)
   assert.equal(web.status, 200)
   assert.match(await web.text(), /Agent Server/)
+  for (const path of ['/library', `/library/spaces/${project.id}`, `/library/sources/${project.id}`, `/library/items/${project.id}`]) {
+    assert.equal((await get(path)).status, 200)
+  }
+  assert.equal((await get('/library/spaces/invalid')).status, 404)
 })
 
 test('applies authorized attachments and experts and replays an acceptance after the file is removed', async t => {

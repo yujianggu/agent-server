@@ -1,3 +1,67 @@
+export const libraryChatSchema = `
+ALTER TABLE conversations ADD COLUMN library_space_id uuid;
+ALTER TABLE conversations ADD FOREIGN KEY (workspace_id, library_space_id)
+  REFERENCES library_spaces(workspace_id, id);
+CREATE INDEX conversation_library_space ON conversations(workspace_id, owner_id, library_space_id, last_activity_at DESC, id DESC)
+  WHERE library_space_id IS NOT NULL;
+
+ALTER TABLE message_files DROP CONSTRAINT message_files_kind_check;
+ALTER TABLE message_files ADD COLUMN library_version_id uuid;
+ALTER TABLE message_files ADD CONSTRAINT message_files_kind_check CHECK (
+  (kind IN ('attachment', 'library') AND library_version_id IS NULL)
+  OR (kind = 'library-version' AND library_version_id IS NOT NULL AND library_version_id = file_id)
+);
+ALTER TABLE message_files ADD FOREIGN KEY (workspace_id, library_version_id)
+  REFERENCES library_item_versions(workspace_id, id);
+CREATE INDEX message_library_versions ON message_files(conversation_id, library_version_id)
+  WHERE library_version_id IS NOT NULL;
+
+CREATE TABLE turn_library_inputs (
+  workspace_id text NOT NULL,
+  conversation_id uuid NOT NULL,
+  turn_id uuid NOT NULL,
+  position integer NOT NULL CHECK (position >= 0),
+  version_id uuid NOT NULL,
+  characters integer NOT NULL CHECK (characters >= 0),
+  digest text NOT NULL CHECK (length(digest) = 64),
+  PRIMARY KEY (turn_id, position),
+  FOREIGN KEY (workspace_id, conversation_id, turn_id) REFERENCES turns(workspace_id, conversation_id, id),
+  FOREIGN KEY (workspace_id, version_id) REFERENCES library_item_versions(workspace_id, id)
+);
+`
+
+export const projectManagementSchema = `
+ALTER TABLE projects ADD COLUMN description text NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN created_at timestamptz(3);
+ALTER TABLE projects ALTER COLUMN created_at SET DEFAULT clock_timestamp();
+ALTER TABLE project_memberships ADD COLUMN role text NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member'));
+
+-- Version 1 only created projects during local seeding. A sole membership identifies that creator.
+UPDATE project_memberships m SET role = 'owner'
+WHERE 1 = (
+  SELECT count(*) FROM project_memberships existing
+  WHERE (existing.workspace_id, existing.project_id) = (m.workspace_id, m.project_id)
+);
+CREATE UNIQUE INDEX project_owner ON project_memberships(workspace_id, project_id) WHERE role = 'owner';
+
+CREATE TABLE project_pins (
+  workspace_id text NOT NULL,
+  project_id text NOT NULL,
+  user_id text NOT NULL,
+  PRIMARY KEY (workspace_id, project_id, user_id),
+  FOREIGN KEY (workspace_id, project_id, user_id) REFERENCES project_memberships(workspace_id, project_id, user_id)
+);
+
+CREATE TABLE project_library_files (
+  workspace_id text NOT NULL,
+  project_id text NOT NULL,
+  source_name text NOT NULL,
+  source_version text NOT NULL,
+  PRIMARY KEY (workspace_id, project_id, source_name),
+  FOREIGN KEY (workspace_id, project_id) REFERENCES projects(workspace_id, id)
+);
+`
+
 export const initialSchema = `
 CREATE TABLE workspaces (
   id text PRIMARY KEY

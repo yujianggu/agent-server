@@ -5,49 +5,80 @@ import {
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { AttachmentService } from '../../modules/attachments/ports/attachment-service.js'
+import type { LibraryService } from '../../modules/library/service.js'
 import { expertInstruction, expertOptions } from '../../modules/turns/application/experts.js'
 import type { Actor, ConversationRepository } from '../../modules/conversations/ports/conversation-repository.js'
+import type { ProjectRepository } from '../../modules/projects/ports/project-repository.js'
+import type { TaskRepository } from '../../modules/tasks/ports/task-repository.js'
 import type { TurnRepository } from '../../modules/turns/ports/turn-repository.js'
-import { boundedInteger, HttpError, idempotencyKey, readJson, success } from './boundary.js'
+import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
 import { createEventStream } from './events.js'
+import { createProjectApi } from './projects.js'
+import { createTaskApi } from './tasks.js'
+import { createLibraryApi } from './library.js'
+import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 
 type RouteContext = {
-  store: ConversationRepository & TurnRepository
+  store: ConversationRepository & TurnRepository & { projectManagement: ProjectRepository; schedules: TaskRepository }
   attachments?: AttachmentService
+  library?: LibraryService
+  allowLibraryExecution?: boolean
+  feishuOAuth?: FeishuOAuthHttp
   shutdown: AbortSignal
   pollMs: number
   onStop(turnId: string): void
 }
 
-const viewSchema = z.enum(['recent', 'pinned', 'project'])
+const viewSchema = z.enum(['recent', 'pinned', 'project', 'library-space'])
 const querySchema = z.string().trim().min(1).max(120)
 const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-function parse<T>(schema: z.ZodType<T>, value: unknown): T {
-  const parsed = schema.safeParse(value)
-  if (!parsed.success) throw new HttpError('INVALID_INPUT', 400)
-  return parsed.data
-}
-
 function checkedExpert(id?: string) {
   if (id && !expertInstruction(id)) throw new HttpError('EXPERT_UNAVAILABLE', 422)
 }
 
-export function createApi({ store, attachments, shutdown, pollMs, onStop }: RouteContext) {
+export function createApi({ store, attachments, library, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
+  const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
+  const tasks = createTaskApi(store.schedules)
+  const libraryApi = library ? createLibraryApi(library) : undefined
 
-  async function verifyFiles(actor: Actor, refs: FileRef[] | undefined) {
-    if (!refs?.length) return
+  async function verifyLocalFiles(actor: Actor, refs: FileRef[] = []) {
+    const local = refs.filter(({ kind }) => kind !== 'library-version')
+    if (!local.length) return
     if (!attachments) throw new HttpError('ATTACHMENT_NOT_READY', 422)
-    await attachments.resolve(actor, refs)
+    await attachments.resolve(actor, local)
   }
 
-  return async function api(actor: Actor, url: URL, request: IncomingMessage, response: ServerResponse) {
+  async function verifyLibraryFiles(actor: Actor, refs: FileRef[], spaceId?: string | null) {
+    const versions = [...new Map(refs.filter(({ kind }) => kind === 'library-version').map((ref) => [ref.id, ref])).values()]
+    if (!versions.length) return
+    if (!library) throw new HttpError('CAPABILITY_UNAVAILABLE', 422)
+    await library.prepareRefs(actor, versions, spaceId)
+  }
+
+  async function prepareLibrarySubmission(actor: Actor, spaceId: string | null | undefined, refs: FileRef[], history: FileRef[] = []) {
+    if (spaceId && refs.some(({ kind }) => kind !== 'library-version')) throw new HttpError('INVALID_INPUT', 400)
+    const protectedContent = spaceId || history.length || refs.some(({ kind }) => kind === 'library-version')
+    if (protectedContent && (!allowLibraryExecution || !library)) throw new HttpError('LIBRARY_EXECUTION_DISABLED', 422)
+    await verifyLibraryFiles(actor, [...history, ...refs], spaceId)
+  }
+
+  return async function api(actor: Actor, url: URL, request: IncomingMessage, response: ServerResponse, isSessionActive?: () => Promise<boolean>) {
     const path = url.pathname.slice('/api/v1'.length)
     const route = `${request.method} ${path}`
     const params = url.searchParams
+    if (path === '/projects' || path.startsWith('/projects/')) return projects(actor, path, request, response)
+    if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
+    if (route === 'GET /library/feishu/status') {
+      return feishuOAuth ? feishuOAuth.status(actor, response) : success(response, { connected: false })
+    }
+    if (route === 'POST /library/feishu/authorize' && feishuOAuth) return feishuOAuth.authorize(actor, request, response)
+    const legacyFiles = route === 'GET /library/files' && attachments?.canBrowseLibrary(actor)
+      && !['view', 'sourceId', 'spaceId', 'type'].some((key) => params.has(key))
+    if (libraryApi && path.startsWith('/library/') && !legacyFiles) return libraryApi(actor, path, request, response)
     if (route === 'GET /home') {
       await store.authorize(actor)
       const [projects, pinned, recent] = await Promise.all([
@@ -58,29 +89,41 @@ export function createApi({ store, attachments, shutdown, pollMs, onStop }: Rout
     if (route === 'GET /home/options') {
       parse(providerSchema, params.get('providerId') ?? 'codex')
       const projectId = parse(idSchema.nullable(), params.get('projectId'))
-      await store.authorize(actor, projectId)
+      const librarySpaceId = parse(idSchema.nullable(), params.get('librarySpaceId'))
+      await store.authorize(actor, projectId, librarySpaceId)
       return success(response, {
-        providerId: 'codex', available: true, projects: await store.projects(actor), experts: expertOptions, plugins: [],
-        capabilities: { files: Boolean(attachments), library: attachments?.canBrowseLibrary(actor) ?? false, plugins: false },
+        providerId: 'codex', available: !librarySpaceId || Boolean(library && allowLibraryExecution),
+        projects: await store.projects(actor), experts: expertOptions, plugins: [],
+        capabilities: {
+          files: !librarySpaceId && Boolean(attachments),
+          library: librarySpaceId ? Boolean(library && allowLibraryExecution) : attachments?.canBrowseLibrary(actor) ?? false,
+          ...(library ? { libraryVersions: allowLibraryExecution } : {}),
+          plugins: false,
+        },
       })
     }
     if (route === 'GET /conversations' || route === 'GET /conversations/search') {
       const search = route.endsWith('/search')
       const view = parse(viewSchema, search ? 'recent' : params.get('view') ?? 'recent')
       const projectId = view === 'project' ? parse(idSchema, params.get('projectId')) : undefined
+      const librarySpaceId = view === 'library-space' ? parse(idSchema, params.get('librarySpaceId')) : undefined
       const q = search ? parse(querySchema, params.get('q')) : undefined
       const cursor = parse(listCursorSchema.optional(), params.get('cursor') ?? undefined)
       const limit = boundedInteger(params.get('limit'), 20, 1, 100)
-      await store.authorize(actor, projectId)
-      return success(response, await store.list(actor, { view, projectId, q, cursor, limit }))
+      await store.authorize(actor, projectId, librarySpaceId)
+      return success(response, await store.list(actor, { view, projectId, librarySpaceId, q, cursor, limit }))
     }
     if (route === 'POST /conversations') {
       const key = idempotencyKey(request)
       const body = parse(newConversationSchema, await readJson(request))
+      if (body.librarySpaceId || body.fileRefs?.some(({ kind }) => kind === 'library-version')) {
+        await store.authorize(actor, body.projectId, body.librarySpaceId)
+        await prepareLibrarySubmission(actor, body.librarySpaceId, body.fileRefs ?? [])
+      }
       const result = await store.submit(actor, key, body, undefined, async () => {
         checkedExpert(body.defaultExpertId)
         if (body.pluginIds?.length) throw new HttpError('PLUGIN_UNAVAILABLE', 422)
-        await verifyFiles(actor, body.fileRefs)
+        await verifyLocalFiles(actor, body.fileRefs)
       })
       return success(response, result, 201)
     }
@@ -103,14 +146,25 @@ export function createApi({ store, attachments, shutdown, pollMs, onStop }: Rout
     if (!conversation) throw new HttpError('NOT_FOUND', 404)
     const conversationId = parse(idSchema, conversation[1])
     const action = `${request.method} ${conversation[2] ?? ''}`
+    const authorizeHistory = async () => {
+      const context = await store.libraryContext(actor, conversationId)
+      await verifyLibraryFiles(actor, context.refs, context.spaceId)
+      if (isSessionActive && !await isSessionActive()) throw new HttpError('AUTH_REQUIRED', 401)
+      // Source authorization can take network time. Recheck local access to the captured data before releasing it.
+      await store.authorizeConversation(actor, conversationId, context.refs)
+    }
     if (action === 'GET ') {
       const limit = boundedInteger(params.get('limit'), 50, 1, 100)
-      return success(response, await store.detail(actor, conversationId, limit))
+      const detail = await store.detail(actor, conversationId, limit)
+      await authorizeHistory()
+      return success(response, detail)
     }
     if (action === 'GET /messages') {
       const before = parse(listCursorSchema.optional(), params.get('before') ?? undefined)
       const limit = boundedInteger(params.get('limit'), 50, 1, 100)
-      return success(response, await store.messages(actor, conversationId, before, limit))
+      const messages = await store.messages(actor, conversationId, before, limit)
+      await authorizeHistory()
+      return success(response, messages)
     }
     if (action === 'PATCH /view-state') {
       const input = parse(viewStateSchema, await readJson(request))
@@ -119,14 +173,16 @@ export function createApi({ store, attachments, shutdown, pollMs, onStop }: Rout
     if (action === 'POST /turns') {
       const key = idempotencyKey(request)
       const input = parse(continueSchema, await readJson(request))
+      const context = await store.libraryContext(actor, conversationId)
+      await prepareLibrarySubmission(actor, context.spaceId, 'text' in input ? input.fileRefs ?? [] : [], context.refs)
       const result = await store.submit(actor, key, input, conversationId, async () => {
         if (!('text' in input)) return
         checkedExpert(input.expertOverrideId)
-        await verifyFiles(actor, input.fileRefs)
+        await verifyLocalFiles(actor, input.fileRefs)
       })
       return success(response, result, 202)
     }
-    if (action === 'GET /events') return stream(actor, conversationId, url, request, response)
+    if (action === 'GET /events') return stream(actor, conversationId, url, request, response, isSessionActive, authorizeHistory)
     const stop = /^POST \/turns\/([^/]+)\/stop$/.exec(action)
     if (stop) {
       const turnId = parse(idSchema, stop[1])

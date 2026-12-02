@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { FileRef, Turn } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
+import { authorizedVersion } from './library-catalog.js'
 import {
   activeTurnPredicate, appendEvent, checkAccess, fileRefsQuery, message, nextMessageSequence, requiredRow,
   StoreError, turn, visibleConversation,
 } from './model.js'
 import type { Actor, Execution, MessageRow, TurnRow } from './model.js'
+import type { LibraryInput } from '../../modules/turns/ports/turn-repository.js'
 
 type JobIds = Pick<Execution, 'workspaceId' | 'conversationId' | 'turnId'>
 type WorkingStatus = 'running' | 'stopping'
@@ -61,19 +63,25 @@ type ClaimRow = {
   state: JobState
   owner_id: string
   project_id: string | null
+  library_space_id: string | null
+  has_library_history: boolean
   expert_id: string | null
   user_message_id: string
   body: string
   file_refs: FileRef[] | null
+  previous_library_inputs: LibraryInput[] | null
   provider_thread_id: string | null
   provider_turn_id: string | null
 }
 
 async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number): Promise<Execution | null> {
   const [candidate] = await tx.rows<ClaimRow>(`
-    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id, c.project_id,
+    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id, c.project_id, c.library_space_id,
       t.status, t.user_message_id, t.expert_id, m.body, p.provider_thread_id, ref.provider_turn_id,
-      ${fileRefsQuery} AS file_refs
+      ${fileRefsQuery} AS file_refs,
+      EXISTS (SELECT 1 FROM message_files f WHERE f.conversation_id = c.id AND f.library_version_id IS NOT NULL) AS has_library_history,
+      (SELECT jsonb_agg(jsonb_build_object('versionId', i.version_id, 'characters', i.characters, 'digest', i.digest) ORDER BY i.position)
+        FROM turn_library_inputs i WHERE i.turn_id = t.retry_of_turn_id) AS previous_library_inputs
     FROM execution_jobs j
     JOIN conversations c ON c.id = j.conversation_id
     JOIN turns t ON t.id = j.turn_id
@@ -95,6 +103,8 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
   if (!lease) return null
   const job = {
     workspaceId: candidate.workspace_id, userId: candidate.owner_id, projectId: candidate.project_id,
+    librarySpaceId: candidate.library_space_id, previousLibraryInputs: candidate.previous_library_inputs ?? undefined,
+    hasLibraryHistory: candidate.has_library_history,
     conversationId: candidate.conversation_id, turnId: candidate.turn_id, userMessageId: candidate.user_message_id,
     expertId: candidate.expert_id, text: candidate.body, fileRefs: candidate.file_refs ?? [],
     threadId: candidate.provider_thread_id, workerId, leaseVersion: lease.lease_version,
@@ -148,16 +158,24 @@ export class ExecutionJobs {
     })
   }
 
-  beginDispatch(job: Execution): Promise<void> {
+  beginDispatch(job: Execution, libraryInputs: readonly LibraryInput[] = []): Promise<void> {
     return this.database.transaction(async (tx) => {
       const row = await activeJob(tx, job)
       if (!row || row.state !== 'claimed' || row.status !== 'running') throw new StoreError('LEASE_LOST', 409)
-      await checkAccess(tx, job, job.projectId)
+      await checkAccess(tx, job, job.projectId, job.librarySpaceId)
       const threads = await tx.rows(
         'SELECT 1 FROM provider_threads WHERE workspace_id = $1 AND conversation_id = $2',
         [job.workspaceId, job.conversationId],
       )
       if (threads.length === 0) throw new StoreError('PROVIDER_THREAD_UNBOUND', 409)
+      for (const [position, input] of libraryInputs.entries()) {
+        const { version } = await authorizedVersion(tx, job, input.versionId, job.librarySpaceId)
+        if (!version.can_read) throw new StoreError('ATTACHMENT_NOT_READY', 422)
+        await tx.rows(`
+          INSERT INTO turn_library_inputs (workspace_id, conversation_id, turn_id, position, version_id, characters, digest)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `, [job.workspaceId, job.conversationId, job.turnId, position, input.versionId, input.characters, input.digest])
+      }
       await tx.rows(`
         UPDATE execution_jobs SET state = 'dispatched', dispatch_started_at = clock_timestamp()
         WHERE turn_id = $1
@@ -169,7 +187,7 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const row = await activeJob(tx, job)
       if (!row || row.state !== 'claimed' || row.status !== 'running') throw new StoreError('LEASE_LOST', 409)
-      await checkAccess(tx, job, job.projectId)
+      await checkAccess(tx, job, job.projectId, job.librarySpaceId)
       const written = await tx.rows(`
         INSERT INTO provider_threads (workspace_id, conversation_id, provider_id, runtime_scope_id, provider_thread_id)
         VALUES ($1, $2, 'codex', $1, $3)

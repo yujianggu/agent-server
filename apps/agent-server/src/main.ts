@@ -3,8 +3,19 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CodexProvider, MockProvider } from './adapters/providers/index.js'
 import { createAttachmentService } from './adapters/attachments/text-files.js'
+import { createOidcLogin } from './adapters/auth/oidc-client.js'
+import { feishuOAuthConfig } from './adapters/library-auth/config.js'
+import { createFeishuOAuth } from './adapters/library-auth/service.js'
+import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
+import { openDatabase } from './adapters/persistence/database.js'
+import { Store } from './adapters/persistence/index.js'
+import { authConfig, defaultDataDirectory } from './auth-config.js'
+import { createSessionAuth } from './auth-runtime.js'
+import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
+import { createLibraryService } from './modules/library/service.js'
 import { createAgentServer } from './server.js'
-import { openStore } from './adapters/persistence/index.js'
+import { createManagedAuth } from './transport/http/auth.js'
+import { createFeishuOAuthHttp } from './transport/http/library-feishu-auth.js'
 
 const localActor = {
   workspaceId: '76655413-8e84-42e2-8d82-2e32f340bd6c',
@@ -31,18 +42,26 @@ function runtimePath(name: string, defaultPath: string) {
 }
 
 async function main() {
+  const config = authConfig(process.env)
+  const feishuConfig = feishuOAuthConfig(process.env, config.publicOrigin)
+  const feishuHost = process.env.AGENT_FEISHU_TENANT_HOST
+  if (feishuConfig && (config.mode !== 'managed' || !feishuHost)) {
+    throw new Error('Feishu requires managed authentication and AGENT_FEISHU_TENANT_HOST')
+  }
   const port = settingInteger('PORT', 8787, 65535)
   const host = process.env.HOST ?? '127.0.0.1'
   if (host !== '127.0.0.1' && host !== '::1' && host !== 'localhost') {
-    throw new Error('The local identity runtime requires a loopback HOST')
+    throw new Error('Agent Server requires a loopback HOST')
   }
-  const publicOrigin = process.env.AGENT_PUBLIC_ORIGIN
-  if (publicOrigin && new URL(publicOrigin).origin !== publicOrigin) throw new Error('AGENT_PUBLIC_ORIGIN must be an origin')
 
-  const providerMode = process.env.AGENT_PROVIDER ?? 'codex'
+  const providerMode = process.env.AGENT_PROVIDER ?? (config.mode === 'managed' ? 'mock' : 'codex')
   if (providerMode !== 'codex' && providerMode !== 'mock') throw new Error('AGENT_PROVIDER must be codex or mock')
+  assertLibraryProvider(providerMode, process.env)
+  if (config.mode === 'managed' && (providerMode !== 'mock' || process.env.AGENT_LIBRARY_ROOT)) {
+    throw new Error('Managed authentication requires isolated execution and library access; use AGENT_PROVIDER=mock with no library root')
+  }
   const executionRoot = runtimePath('AGENT_EXECUTION_ROOT', '.agent-server/workspace')
-  const dataDir = runtimePath('AGENT_DATA_DIR', providerMode === 'mock' ? '.agent-server/mock-data' : '.agent-server/data')
+  const dataDir = runtimePath('AGENT_DATA_DIR', defaultDataDirectory(config.mode, providerMode))
   await mkdir(executionRoot, { recursive: true, mode: 0o700 })
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
   const provider = providerMode === 'mock'
@@ -53,25 +72,42 @@ async function main() {
     libraryRoot: process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined,
     libraryWorkspaceId: localActor.workspaceId,
   })
-  const store = await openStore({ databaseUrl: process.env.DATABASE_URL, dataDir })
-  const app = createAgentServer({
-    store, provider, attachments, publicOrigin,
-    identity: () => localActor,
-    webRoot: runtimePath('AGENT_WEB_ROOT', 'apps/web/dist'),
-    report(event, fields) { console.error(JSON.stringify({ event, ...fields })) },
-  })
+  const database = await openDatabase({ databaseUrl: process.env.DATABASE_URL, dataDir })
+  const store = new Store(database)
+  let app: ReturnType<typeof createAgentServer> | undefined
 
   try {
-    await store.ensureLocalActor(localActor, localProjects)
+    const sessions = config.mode === 'managed' && config.publicOrigin ? createSessionAuth(database, process.env) : undefined
+    const feishu = feishuConfig ? createFeishuOAuth(database, feishuConfig) : undefined
+    const fileStorage = config.mode === 'development' || process.env.AGENT_LIBRARY_BLOB_DIR
+      ? runtimePath('AGENT_LIBRARY_BLOB_DIR', `${dataDir}.library`) : undefined
+    const library = createLibraryService(database, libraryRuntime(process.env, fileStorage, feishu && feishuHost
+      ? { tenantHost: feishuHost, getUserAccessToken: (actor) => feishu.getUserAccessToken(actor) } : undefined))
+    const identity = sessions && config.publicOrigin
+      ? { managedAuth: createManagedAuth({
+          publicOrigin: config.publicOrigin,
+          sessions,
+          accounts: createDatabaseAccounts(database),
+          oidc: config.oidc ? createOidcLogin(database, config.oidc) : undefined,
+          trustProxyIp: config.trustProxyIp,
+        }) }
+      : { identity: () => localActor }
+    app = createAgentServer({
+      ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
+      feishuOAuth: feishu && sessions ? createFeishuOAuthHttp(feishu, sessions, config.trustProxyIp) : undefined,
+      webRoot: runtimePath('AGENT_WEB_ROOT', 'apps/web/dist'),
+      report(event, fields) { console.error(JSON.stringify({ event, ...fields })) },
+    })
+    if (config.mode === 'development') await store.ensureLocalActor(localActor, localProjects)
     const origin = await app.start(port, host)
-    console.log(`Agent Server listening at ${origin} (${providerMode})`)
+    console.log(`Agent Server listening at ${origin} (${providerMode}, ${config.mode})`)
   } catch (error) {
-    await app.close()
+    await (app?.close() ?? store.close())
     throw error
   }
 
   function halt() {
-    void app.close().catch(() => {
+    void app?.close().catch(() => {
       console.error('Agent Server shutdown failed')
       process.exitCode = 1
     })

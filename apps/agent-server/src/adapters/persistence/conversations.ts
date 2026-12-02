@@ -1,6 +1,7 @@
 import { conversationEventSchema, idSchema } from '@agent-server/protocol'
-import type { Conversation, ConversationDetail, ConversationEvent, Message, Page, Project, ViewStateInput } from '@agent-server/protocol'
+import type { Conversation, ConversationDetail, ConversationEvent, FileRef, Message, Page, Project, ViewStateInput } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
+import { authorizedVersion } from './library-catalog.js'
 import {
   activeTurnPredicate, checkAccess, conversation, conversationColumns, fileRefsQuery, message, stateJoin, StoreError, turn,
   visibleConversation, visiblePredicate,
@@ -45,8 +46,28 @@ async function messagePage(tx: Transaction, id: string, before: number | null, l
 export class ConversationQueries implements ConversationRepository {
   constructor(private readonly database: Database) {}
 
-  authorize(actor: Actor, projectId: string | null = null): Promise<void> {
-    return this.database.transaction((tx) => checkAccess(tx, actor, projectId))
+  authorize(actor: Actor, projectId: string | null = null, librarySpaceId?: string | null): Promise<void> {
+    return this.database.transaction((tx) => checkAccess(tx, actor, projectId, librarySpaceId))
+  }
+
+  libraryContext(actor: Actor, id: string) {
+    return this.database.transaction(async (tx) => {
+      const row = await visibleConversation(tx, actor, id)
+      const versions = await tx.rows<{ library_version_id: string }>(`
+        SELECT DISTINCT library_version_id FROM message_files
+        WHERE workspace_id = $1 AND conversation_id = $2 AND library_version_id IS NOT NULL
+      `, [actor.workspaceId, id])
+      return { spaceId: row.library_space_id, refs: versions.map((version) => ({ kind: 'library-version' as const, id: version.library_version_id })) }
+    })
+  }
+
+  authorizeConversation(actor: Actor, id: string, refs: readonly FileRef[]): Promise<void> {
+    return this.database.transaction(async (tx) => {
+      const row = await visibleConversation(tx, actor, id)
+      for (const ref of refs) {
+        if (ref.kind === 'library-version') await authorizedVersion(tx, actor, ref.id, row.library_space_id)
+      }
+    })
   }
 
   ensureLocalActor(actor: Actor, projects: Project[] = []): Promise<void> {
@@ -57,14 +78,14 @@ export class ConversationQueries implements ConversationRepository {
         INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
       `, [actor.workspaceId, actor.userId])
       for (const project of projects) {
-        await tx.rows(`
-          INSERT INTO projects (workspace_id, id, name, icon) VALUES ($1, $2, $3, $4)
-          ON CONFLICT (workspace_id, id) DO UPDATE SET name = EXCLUDED.name, icon = EXCLUDED.icon
+        const inserted = await tx.rows(`
+          INSERT INTO projects (workspace_id, id, name, icon, created_at) VALUES ($1, $2, $3, $4, NULL)
+          ON CONFLICT (workspace_id, id) DO NOTHING RETURNING id
         `, [actor.workspaceId, project.id, project.name, project.icon ?? null])
         await tx.rows(`
-          INSERT INTO project_memberships (workspace_id, project_id, user_id)
-          VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
-        `, [actor.workspaceId, project.id, actor.userId])
+          INSERT INTO project_memberships (workspace_id, project_id, user_id, role)
+          VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+        `, [actor.workspaceId, project.id, actor.userId, inserted.length ? 'owner' : 'member'])
       }
     })
   }
@@ -95,8 +116,9 @@ export class ConversationQueries implements ConversationRepository {
           AND ($3::text IS NULL OR c.project_id = $3)
           AND ($4::text IS NULL OR strpos(lower(c.title), lower($4)) > 0)
           AND ($5::timestamptz IS NULL OR (${orderBy}, c.id) < ($5, $6::uuid))
+          AND ($8::uuid IS NULL OR c.library_space_id = $8)
         ORDER BY ${orderBy} DESC, c.id DESC LIMIT $7
-      `, [actor.workspaceId, actor.userId, query.projectId ?? null, query.q ?? null, sortTime, id, query.limit + 1])
+      `, [actor.workspaceId, actor.userId, query.projectId ?? null, query.q ?? null, sortTime, id, query.limit + 1, query.librarySpaceId ?? null])
       const page = rows.slice(0, query.limit)
       const last = page.at(-1)
       return {

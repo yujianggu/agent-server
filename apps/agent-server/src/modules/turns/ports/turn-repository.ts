@@ -1,6 +1,8 @@
 import type { ContinueInput, FileRef, NewConversationInput, Submission, Turn } from '@agent-server/protocol'
 import type { Actor } from '../../conversations/ports/conversation-repository.js'
 
+export type LibraryInput = { versionId: string; characters: number; digest: string }
+
 export interface Execution extends Actor {
   conversationId: string
   turnId: string
@@ -9,6 +11,9 @@ export interface Execution extends Actor {
   text: string
   fileRefs: FileRef[]
   projectId: string | null
+  librarySpaceId?: string | null
+  hasLibraryHistory?: boolean
+  previousLibraryInputs?: LibraryInput[]
   expertId: string | null
   workerId: string
   leaseVersion: number
@@ -21,7 +26,7 @@ export interface TurnRepository {
   renew(job: Execution, leaseMs: number): Promise<'running' | 'stopping' | null>
   recover(): Promise<void>
   bindThread(job: Execution, threadId: string): Promise<void>
-  beginDispatch(job: Execution): Promise<void>
+  beginDispatch(job: Execution, libraryInputs?: readonly LibraryInput[]): Promise<void>
   bindTurn(job: Execution, providerTurnId: string): Promise<void>
   delta(job: Execution, text: string): Promise<void>
   replace(job: Execution, text: string): Promise<void>

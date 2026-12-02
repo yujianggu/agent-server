@@ -40,6 +40,7 @@ test('窄屏侧栏覆盖且菜单保留草稿，资料库文件可随消息提�
   await picker.getByRole('textbox').fill('notes-library')
   await picker.getByRole('button', { name: 'notes-library.md' }).click()
   await picker.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(page.getByRole('button', { name: '添加工具与附件' })).toBeFocused()
   await expect(page.getByRole('button', { name: '移除 notes-library.md' })).toBeVisible()
   await createInput(page).press('Enter')
   await expect(question(page)).toContainText('已附加 1 个文件')

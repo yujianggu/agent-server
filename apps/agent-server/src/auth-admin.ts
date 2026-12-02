@@ -1,0 +1,155 @@
+import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { idSchema } from '@agent-server/protocol'
+import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
+import { openDatabase, type Database } from './adapters/persistence/database.js'
+import { authConfig, defaultDataDirectory } from './auth-config.js'
+import { createSessionAuth } from './auth-runtime.js'
+
+const usage = `Commands:
+  workspace-create NAME
+  invite EMAIL WORKSPACE_ID [DISPLAY_NAME] [EXISTING_USER_ID]
+  password-reset EMAIL
+  sso-allow SUBJECT WORKSPACE_ID [DISPLAY_NAME]
+  sso-bind USER_ID SUBJECT
+  user-disable USER_ID
+  user-enable USER_ID
+  members WORKSPACE_ID
+  member-add WORKSPACE_ID USER_ID
+  member-remove WORKSPACE_ID USER_ID
+  sessions-revoke USER_ID`
+
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
+
+function id(value: string | undefined) {
+  return idSchema.parse(value)
+}
+
+function text(value: string | undefined, max = 120) {
+  const trimmed = value?.trim()
+  if (!trimmed || trimmed.length > max || /[\u0000-\u001f\u007f]/.test(trimmed)) throw new Error('Missing or invalid argument')
+  return trimmed
+}
+
+function subject(value: string | undefined) {
+  if (!value || value.length > 255 || !/^[\x20-\x7e]+$/.test(value)) throw new Error('Invalid OIDC subject')
+  return value
+}
+
+async function allowSso(database: Database, issuer: string, sub: string, workspaceId: string, displayName: string) {
+  return database.transaction(async tx => {
+    const candidate = randomUUID()
+    await tx.rows('INSERT INTO users (id, display_name) VALUES ($1, $2)', [candidate, displayName])
+    const bound = await tx.rows(
+      'INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING user_id',
+      [issuer, sub, candidate],
+    )
+    if (!bound.length) await tx.rows('DELETE FROM users WHERE id = $1', [candidate])
+    const [owner] = await tx.rows<{ id: string }>(`
+      SELECT u.id FROM users u
+      JOIN external_identities e ON e.user_id = u.id
+      WHERE e.issuer = $1 AND e.subject = $2 AND u.active FOR UPDATE OF u
+    `, [issuer, sub])
+    if (!owner) throw new Error('The OIDC identity is unavailable')
+    await tx.rows(`
+      INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
+      ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
+    `, [workspaceId, owner.id])
+    return owner.id
+  })
+}
+
+async function main() {
+  const [command, first, second, third, fourth] = process.argv.slice(2)
+  if (!command || command === '--help') {
+    console.log(usage)
+    return
+  }
+  const config = authConfig(process.env)
+  if (config.mode !== 'managed' || !config.publicOrigin) throw new Error('Set AGENT_AUTH_MODE=managed and AGENT_PUBLIC_ORIGIN')
+  const origin = config.publicOrigin
+  const dataDir = resolve(repoRoot, process.env.AGENT_DATA_DIR ?? defaultDataDirectory(config.mode, 'mock'))
+  const database = await openDatabase({ databaseUrl: process.env.DATABASE_URL, dataDir })
+  const accounts = createDatabaseAccounts(database)
+  try {
+    switch (command) {
+      case 'workspace-create': {
+        const workspaceId = randomUUID()
+        await database.transaction(tx => tx.rows('INSERT INTO workspaces (id, name) VALUES ($1, $2)', [workspaceId, text(first)]))
+        console.log(workspaceId)
+        break
+      }
+      case 'invite': {
+        const result = await accounts.createInvite({
+          email: text(first, 254), workspaceId: id(second),
+          displayName: third ? text(third) : undefined, userId: fourth ? id(fourth) : undefined,
+        })
+        if (!result) throw new Error('Could not issue the invitation for this user and workspace')
+        console.log(origin + '/login#invite=' + result.token)
+        break
+      }
+      case 'password-reset': {
+        const result = await accounts.createReset(text(first, 254))
+        if (!result) throw new Error('Could not issue the password reset')
+        console.log(origin + '/login#reset=' + result.token)
+        break
+      }
+      case 'sso-allow':
+      case 'sso-bind': {
+        if (!config.oidc) throw new Error('Configure the OIDC provider first')
+        const issuer = config.oidc.issuerIdentifier
+        if (!issuer) throw new Error('Configure the OIDC issuer')
+        if (command === 'sso-allow') {
+          console.log(await allowSso(database, issuer, subject(first), id(second), third ? text(third) : '企业用户'))
+        } else if (!await accounts.bindExternalIdentity({ issuer, userId: id(first), subject: subject(second) })) {
+          throw new Error('The OIDC identity could not be bound to this user')
+        }
+        break
+      }
+      case 'user-disable':
+      case 'user-enable': {
+        if (!await accounts.setUserActive(id(first), command === 'user-enable')) throw new Error('Could not update the user')
+        break
+      }
+      case 'members': {
+        const members = await database.transaction(tx => tx.rows(`
+          SELECT u.id, u.display_name AS "displayName", c.email, u.active AND m.active AS active
+          FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+          LEFT JOIN local_credentials c ON c.user_id = u.id
+          WHERE m.workspace_id = $1 ORDER BY u.display_name, u.id
+        `, [id(first)]))
+        console.log(JSON.stringify(members, null, 2))
+        break
+      }
+      case 'member-add': {
+        const added = await database.transaction(tx => tx.rows(`
+          INSERT INTO workspace_memberships (workspace_id, user_id)
+          SELECT $1, u.id FROM users u WHERE u.id = $2 AND u.active
+          ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true RETURNING user_id
+        `, [id(first), id(second)]))
+        if (!added.length) throw new Error('Could not add the user to this workspace')
+        break
+      }
+      case 'member-remove': {
+        await database.transaction(tx => tx.rows(
+          'UPDATE workspace_memberships SET active = false WHERE workspace_id = $1 AND user_id = $2', [id(first), id(second)],
+        ))
+        break
+      }
+      case 'sessions-revoke': {
+        await createSessionAuth(database, process.env).revokeAll(id(first))
+        break
+      }
+      default: throw new Error(usage)
+    }
+  } finally {
+    await database.close()
+  }
+}
+
+void main().catch(error => {
+  const message = error instanceof Error && error.constructor === Error ? error.message : 'The supplied arguments or database operation failed'
+  console.error(message)
+  process.exitCode = 1
+})

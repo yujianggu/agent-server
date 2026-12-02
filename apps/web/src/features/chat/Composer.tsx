@@ -4,7 +4,7 @@ import {
   Square, Terminal, X,
 } from 'lucide-react'
 import { attachmentExtensions, attachmentSizeLimit, type HomeOptions, type Turn } from '@agent-server/protocol'
-import { api, errorText } from '../../api/client'
+import { api, currentSessionRevision, errorText } from '../../api/client'
 import { ContextPicker, type Choice, type PickerKind } from './ContextPicker'
 import type { Draft } from './draft'
 
@@ -19,6 +19,7 @@ interface ComposerProps {
   reloadOptions: () => void
   detail: boolean
   conversationProject?: string | null
+  librarySpaceId?: string
   defaultExpert?: string | null
   active?: Turn | null
   submitting: boolean
@@ -46,17 +47,28 @@ export function Composer(props: ComposerProps) {
   const plugins = options?.plugins ?? []
   const selectedProject = draft.projectId ?? props.conversationProject ?? undefined
   const selectedExpert = draft.expertId ?? props.defaultExpert ?? undefined
-  const fileCapability = options?.capabilities.files ?? false
+  const libraryKind = props.librarySpaceId ? 'library-version' : 'library'
+  const fileCapability = !props.librarySpaceId && !!options?.capabilities.files
   const libraryCapability = options?.capabilities.library ?? false
+  const libraryVersions = options?.capabilities.libraryVersions ?? false
   const pluginCapability = options?.capabilities.plugins ?? false
   const staleContext = !!options && (
     !!draft.projectId && !projects.some((choice) => choice.id === draft.projectId) ||
     !!draft.expertId && !experts.some((choice) => choice.id === draft.expertId) ||
     draft.pluginIds.some((id) => !plugins.some((choice) => choice.id === id)) ||
-    draft.fileRefs.some(({ kind }) => kind === 'attachment' ? !fileCapability : !libraryCapability)
+    draft.fileRefs.some(({ kind }) => {
+      if (kind === 'attachment') return !fileCapability
+      return kind === 'library-version' ? !libraryVersions : !libraryCapability
+    })
   )
   const canSend = !props.optionsLoading && !uploading && (pending || (!staleContext &&
     options?.available && !!draft.text.trim()))
+
+  useLayoutEffect(() => {
+    if (picker || !previousFocus.current) return
+    previousFocus.current.focus({ preventScroll: true })
+    previousFocus.current = null
+  }, [picker])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -114,14 +126,14 @@ export function Composer(props: ComposerProps) {
         ? current.pluginIds.filter((id) => id !== value.id) : [...current.pluginIds, value.id],
     }))
     if (picker === 'library' && value) {
-      const selected = draft.fileRefs.some(({ kind, id }) => kind === 'library' && id === value.id)
+      const selected = draft.fileRefs.some(({ kind, id }) => kind === libraryKind && id === value.id)
       if (!selected && draft.fileRefs.length >= 4) {
         setContextError('每条消息最多添加 4 个文件')
         return
       }
       change((current) => ({ ...current, fileRefs: selected
-        ? current.fileRefs.filter(({ kind, id }) => kind !== 'library' || id !== value.id)
-        : [...current.fileRefs, { ...value, kind: 'library' }],
+        ? current.fileRefs.filter(({ kind, id }) => kind !== libraryKind || id !== value.id)
+        : [...current.fileRefs, { ...value, kind: libraryKind }],
       }))
     }
   }
@@ -143,13 +155,16 @@ export function Composer(props: ComposerProps) {
       setContextError('每个文件最大 32 KiB')
       return
     }
+    const revision = currentSessionRevision()
     setContextError('')
     setUploading(true)
     try {
       for (const file of files) {
         const bytes = new Uint8Array(await file.arrayBuffer())
+        if (revision !== currentSessionRevision()) return
         const content = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
         const result = await api.upload(file.name, content)
+        if (revision !== currentSessionRevision()) return
         change((current) => ({ ...current, fileRefs: [...current.fileRefs, { id: result.id, name: result.name, kind: 'attachment' }] }))
       }
     } catch (failure) {
@@ -216,11 +231,14 @@ export function Composer(props: ComposerProps) {
         const text = event.target.value
         change((current) => ({ ...current, text }))
       }} onKeyDown={enter} rows={detail ? 2 : 3} maxLength={40000}
-        placeholder={detail ? '继续和 Codex 一起工作…' : '交给 Codex 一项工作…'}
-        aria-label={detail ? '输入消息' : '输入工作任务'} />
+        placeholder={props.librarySpaceId ? '在此资料空间提问…' : detail ? '继续和 Codex 一起工作…' : '交给 Codex 一项工作…'}
+        aria-label={props.librarySpaceId || detail ? '输入消息' : '输入工作任务'} />
       <div className="composer-controls">
         <button type="button" className={'icon-button plus' + (open ? ' selected' : '')} ref={plus}
-          onClick={() => setOpen((value) => !value)} aria-label="添加工具与附件" title="添加工具与附件"
+          onClick={() => props.librarySpaceId ? pick('library') : setOpen((value) => !value)}
+          disabled={!!props.librarySpaceId && !libraryCapability}
+          aria-label={props.librarySpaceId ? '添加聊天资料' : '添加工具与附件'}
+          title={props.librarySpaceId ? '添加聊天资料' : '添加工具与附件'}
           aria-expanded={open} aria-controls={open ? menuId : undefined}><Plus size={23} /></button>
         {detail && selectedExpert && <button type="button" className="context-button selected-expert"
           onClick={() => pick('expert')}><GraduationCap size={17} />{contextHint(experts, selectedExpert)}</button>}
@@ -237,7 +255,7 @@ export function Composer(props: ComposerProps) {
         accept={attachmentExtensions.join(',')}
         onChange={(event) => void addFiles(event)} />
     </form>
-    {!detail && <div className="context-bar" aria-label="工作上下文">
+    {!detail && !props.librarySpaceId && <div className="context-bar" aria-label="工作上下文">
       <button type="button" className="context-button" onClick={() => pick('project')} disabled={!options || props.projectBound}
         title={props.projectBound ? '会话将创建在此项目中' : undefined}>
         <Folder size={17} /><span>{contextHint(projects, selectedProject) || '选择项目'}</span>
@@ -260,13 +278,10 @@ export function Composer(props: ComposerProps) {
       <button type="button" className="text-button" onClick={props.send} disabled={!!active}>确认原提交结果</button>
       <small>你可以继续编辑草稿。</small>
     </div>}
-    {picker && <ContextPicker kind={picker} close={() => {
-      setPicker(undefined)
-      requestAnimationFrame(() => previousFocus.current?.focus())
-    }} choose={choose}
+    {picker && <ContextPicker kind={picker} close={() => setPicker(undefined)} choose={choose} librarySpaceId={props.librarySpaceId}
       items={picker === 'project' ? projects : picker === 'expert' ? experts : plugins}
       selected={picker === 'project' ? (selectedProject ? [selectedProject] : []) : picker === 'expert'
         ? (draft.expertId ? [draft.expertId] : []) : picker === 'plugin' ? draft.pluginIds
-          : draft.fileRefs.filter(({ kind }) => kind === 'library').map(({ id }) => id)} />}
+          : draft.fileRefs.filter(({ kind }) => kind === libraryKind).map(({ id }) => id)} />}
   </div>
 }

@@ -1,0 +1,63 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test } from './fixture'
+
+test('创建资料空间、保存 Markdown、添加资料并从同一空间发起聊天', async ({ page }) => {
+  const spaceName = `巡检复核 ${randomUUID().slice(0, 8)}`
+  const report = '巡检简报.md'
+  const markdown = '**空间用途**：集中查看本周的测试巡检纪要。'
+  const question = '请根据刚附上的资料概括巡检结果'
+  await page.goto('/')
+  const rail = page.getByRole('navigation', { name: '一级菜单' })
+  await rail.getByRole('button', { name: '资料空间', exact: true }).click()
+  const sidebar = page.getByRole('complementary', { name: '资料空间菜单' })
+  await expect(page.getByRole('heading', { name: '全部资料', exact: true })).toBeVisible()
+  await sidebar.getByRole('button', { name: '在模型存储空间创建资料空间', exact: true }).click()
+  const create = page.getByRole('dialog', { name: '创建资料空间', exact: true })
+  await expect(create.getByRole('button', { name: '创建', exact: true })).toBeDisabled()
+  await create.getByRole('textbox', { name: '资料空间名称' }).fill(spaceName)
+  await create.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(page).toHaveURL(/\/library\/spaces\/[\w-]+$/)
+  await expect(page.getByRole('heading', { name: spaceName, exact: true })).toBeVisible()
+  const spaceUrl = page.url()
+  const overview = page.getByRole('region', { name: '概览', exact: true })
+
+  await page.getByRole('button', { name: '添加资料', exact: true }).click()
+  const upload = page.getByRole('dialog', { name: '添加资料', exact: true })
+  await expect(upload.getByRole('combobox', { name: '资料空间', exact: true }).locator('option:checked')).toHaveText(spaceName)
+  await upload.getByLabel('选择文件').setInputFiles({ name: report, mimeType: 'text/markdown', buffer: Buffer.from('已完成例行设备检查。') })
+  await upload.getByRole('button', { name: '添加资料', exact: true }).click()
+  await expect(page.getByRole('button', { name: report, exact: true })).toBeVisible()
+
+  await overview.getByRole('button', { name: '填写概览' }).click()
+  await overview.getByRole('textbox', { name: '概览 Markdown 源码' }).fill(markdown)
+  await overview.getByRole('combobox', { name: '插入资料链接' }).selectOption({ label: report })
+  await overview.getByRole('button', { name: '预览', exact: true }).click()
+  await expect(overview.getByRole('link', { name: report })).toBeVisible()
+  await overview.getByRole('button', { name: '保存概览' }).click()
+  await expect(overview.locator('strong')).toHaveText('空间用途')
+  await page.reload()
+  await expect(overview.getByRole('link', { name: report })).toBeVisible()
+  await overview.getByRole('link', { name: report }).click()
+  const file = page.getByRole('dialog', { name: report, exact: true })
+  await file.getByRole('button', { name: '预览原文' }).click()
+  await expect(file.getByText('已完成例行设备检查。')).toBeVisible()
+  await file.getByRole('button', { name: '在聊天中使用' }).click()
+
+  const draft = page.getByRole('textbox', { name: '输入消息' })
+  await draft.fill(question)
+  await page.getByRole('button', { name: '最小化聊天', exact: true }).click()
+  await expect(draft).toBeHidden()
+  await page.getByRole('button', { name: '恢复聊天', exact: true }).click()
+  await expect(draft).toHaveValue(question)
+  await expect(page.getByRole('button', { name: `移除 ${report}` })).toBeVisible()
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(page).toHaveURL(/\/c\/[\w-]+$/)
+  const reply = page.getByRole('article', { name: 'Codex 回复' }).last()
+  await expect(reply).toContainText('这是本地模拟回复')
+  await reply.getByRole('button', { name: '保存回复到模型存储空间' }).click()
+  await expect(page.getByRole('status').filter({ hasText: '已将回复保存到模型存储空间' })).toBeVisible()
+  await page.getByRole('button', { name: '最小化聊天', exact: true }).click()
+  await expect(page).toHaveURL(spaceUrl)
+  await page.getByRole('button', { name: '恢复聊天', exact: true }).click()
+  await expect(page.getByRole('article', { name: '你的消息' }).last()).toContainText(question)
+})
