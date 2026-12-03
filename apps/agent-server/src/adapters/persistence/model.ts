@@ -39,6 +39,9 @@ export type MessageRow = {
 export type TurnRow = {
   id: string
   user_message_id: string
+  expert_id?: string | null
+  expert_name?: string | null
+  expert_version?: number | null
   status: Turn['status']
   error_code: string | null
   execution_outcome: Turn['outcome']
@@ -74,6 +77,8 @@ export function turn(row: TurnRow): Turn {
   return {
     id: row.id,
     userMessageId: row.user_message_id,
+    ...(row.expert_id && row.expert_name && row.expert_version
+      ? { expert: { id: row.expert_id, name: row.expert_name, version: row.expert_version } } : {}),
     status: row.status,
     errorCode: row.error_code,
     outcome: row.execution_outcome,
@@ -132,6 +137,13 @@ export async function visibleConversation(
   `, [actor.workspaceId, actor.userId, id])
   if (!row) throw new StoreError('NOT_FOUND', 404)
   return row
+}
+
+// New bindings take this lock before membership checks. Existing chats already hold a conversation row lock.
+export async function lockActiveProject(tx: Transaction, workspaceId: string, id: string): Promise<void> {
+  const rows = await tx.rows('SELECT 1 FROM projects WHERE workspace_id = $1 AND id = $2 AND removed_at IS NULL FOR SHARE',
+    [workspaceId, id])
+  if (!rows.length) throw new StoreError('FORBIDDEN', 403)
 }
 
 export async function checkAccess(tx: Transaction, actor: Actor, projectId: string | null, librarySpaceId?: string | null): Promise<void> {

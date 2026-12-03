@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type Ref, type KeyboardEvent } from 'react'
 import {
-  ArrowUp, Braces, File, Folder, Globe, GraduationCap, Image, Library, Paperclip, PenLine, Plus, Puzzle,
+  ArrowUp, Braces, File, Globe, GraduationCap, Image, Library, Paperclip, PenLine, Plus, Puzzle,
   Square, Terminal, X,
 } from 'lucide-react'
 import { attachmentExtensions, attachmentSizeLimit, type HomeOptions, type Turn } from '@agent-server/protocol'
 import { api, currentSessionRevision, errorText } from '../../api/client'
 import { ContextPicker, type Choice, type PickerKind } from './ContextPicker'
+import { projectGlyph } from '../projects/model'
 import type { Draft } from './draft'
 
 interface ComposerProps {
@@ -46,7 +47,10 @@ export function Composer(props: ComposerProps) {
   const projects = options?.projects ?? []
   const plugins = options?.plugins ?? []
   const selectedProject = draft.projectId ?? props.conversationProject ?? undefined
+  const project = projects.find((item) => item.id === selectedProject)
+  const ProjectIcon = projectGlyph(project?.icon)
   const selectedExpert = draft.expertId ?? props.defaultExpert ?? undefined
+  const expertUnavailable = !!options && !!selectedExpert && !experts.some((choice) => choice.id === selectedExpert)
   const libraryKind = props.librarySpaceId ? 'library-version' : 'library'
   const fileCapability = !props.librarySpaceId && !!options?.capabilities.files
   const libraryCapability = options?.capabilities.library ?? false
@@ -54,14 +58,13 @@ export function Composer(props: ComposerProps) {
   const pluginCapability = options?.capabilities.plugins ?? false
   const staleContext = !!options && (
     !!draft.projectId && !projects.some((choice) => choice.id === draft.projectId) ||
-    !!draft.expertId && !experts.some((choice) => choice.id === draft.expertId) ||
     draft.pluginIds.some((id) => !plugins.some((choice) => choice.id === id)) ||
     draft.fileRefs.some(({ kind }) => {
       if (kind === 'attachment') return !fileCapability
       return kind === 'library-version' ? !libraryVersions : !libraryCapability
     })
   )
-  const canSend = !props.optionsLoading && !uploading && (pending || (!staleContext &&
+  const canSend = !props.optionsLoading && !uploading && (pending || (!expertUnavailable && !staleContext &&
     options?.available && !!draft.text.trim()))
 
   useLayoutEffect(() => {
@@ -258,7 +261,7 @@ export function Composer(props: ComposerProps) {
     {!detail && !props.librarySpaceId && <div className="context-bar" aria-label="工作上下文">
       <button type="button" className="context-button" onClick={() => pick('project')} disabled={!options || props.projectBound}
         title={props.projectBound ? '会话将创建在此项目中' : undefined}>
-        <Folder size={17} /><span>{contextHint(projects, selectedProject) || '选择项目'}</span>
+        <ProjectIcon size={17} /><span>{project?.name ?? (selectedProject ? '已选项不可用' : '选择项目')}</span>
       </button>
       <button type="button" className="context-button" onClick={() => pick('expert')} disabled={!options}>
         <GraduationCap size={18} /><span>{contextHint(experts, selectedExpert) || '专家'}</span>
@@ -269,6 +272,7 @@ export function Composer(props: ComposerProps) {
         <Puzzle size={17} /><span>{draft.pluginIds.length ? '插件 · ' + draft.pluginIds.length : '插件'}</span>
       </button>
     </div>}
+    {expertUnavailable && <p className="composer-note" role="alert">所选专家已不可用，请重新选择。</p>}
     {staleContext && <p className="composer-note" role="alert">所选上下文已不可用，请调整后再发送。</p>}
     {(contextError || error) && <p className="composer-note" role="alert">{contextError || error}</p>}
     {props.optionsError && <p className="composer-note" role="alert">{props.optionsError}{' '}

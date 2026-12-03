@@ -7,12 +7,16 @@ export function requestKey(actor: Actor, scopeId: string, operation: string, key
   return [actor.workspaceId, actor.userId, scopeId, operation, key]
 }
 
-export async function claimRequest<T>(tx: Transaction, key: string[], input: object): Promise<T | undefined> {
+export function requestPayloadHash(input: object): string {
   const normalized = JSON.stringify(input, (_key, value: unknown) => {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
     return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
   })
-  const hash = createHash('sha256').update(normalized).digest('hex')
+  return createHash('sha256').update(normalized).digest('hex')
+}
+
+export async function claimRequest<T>(tx: Transaction, key: string[], input: object): Promise<T | undefined> {
+  const hash = requestPayloadHash(input)
   const claim = await tx.rows(`
     INSERT INTO idempotency_requests (workspace_id, user_id, scope_id, operation, key, payload_hash)
     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING key

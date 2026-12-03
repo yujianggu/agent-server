@@ -11,8 +11,13 @@
 }
 .workspace:not(.sidebar-open) .project-content { padding-top: 64px; }
 .project-sidebar-group { margin-block: 5px; }
+.project-directory-header { display: flex; align-items: center; gap: 4px; }
+.project-directory-header .sidebar-item { flex: 1; }
 .project-sidebar-list, .project-list { margin: 0; padding: 0; list-style: none; }
 .project-sidebar-list .project-sidebar-row { padding-left: 25px; }
+.project-sidebar-row .row-actions { width: auto; }
+.project-row-remove { width: 30px; height: 32px; color: var(--muted); }
+.project-row-remove:hover, .project-row-remove:focus-visible { color: #923b32; }
 .project-shortcut {
   display: flex;
   flex: 1;
@@ -23,7 +28,7 @@
 }
 .project-shortcut span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (any-pointer: coarse) {
-  .project-sidebar-row .row-actions { visibility: visible; width: auto; }
+  .project-sidebar-row .row-actions { visibility: visible; }
 }
 .project-sidebar-empty, .project-sidebar-group .project-status { padding: 6px 8px 6px 25px; font-size: 12px; }
 .project-selection-hint { color: var(--muted); }
@@ -102,6 +107,11 @@
 }
 .project-back:hover { background: var(--wash); color: var(--ink); }
 .project-heading { margin-bottom: 19px; }
+.project-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.project-button.project-remove { color: #923b32; }
+.project-remove-description { line-height: 1.6; overflow-wrap: anywhere; }
+.project-button.project-remove-confirm { background: #963d34; border-color: #963d34; color: white; }
+.project-button.project-remove-confirm:not(:disabled):hover { background: #803129; }
 .project-heading .project-glyph { width: 47px; height: 47px; }
 .project-tabs {
   display: flex;
@@ -188,6 +198,7 @@
 .project-form { display: grid; gap: 9px; }
 .project-form > label { margin-top: 4px; font-weight: 620; }
 .project-name-field {
+  position: relative;
   display: flex;
   align-items: stretch;
   min-height: 43px;
@@ -195,6 +206,7 @@
   border-radius: 8px;
 }
 .project-name-field:focus-within { border-color: var(--accent); }
+.project-icon-picker { display: flex; }
 .project-icon-trigger {
   display: flex;
   align-items: center;
@@ -214,13 +226,22 @@
 }
 .project-name-field input:focus-visible { outline: none; }
 .project-icon-options {
-  display: flex;
-  flex-wrap: wrap;
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-start: 0;
+  width: min(272px, 100%);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  justify-items: stretch;
   gap: 4px;
-  padding: 4px;
+  padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 20px #162b2226;
 }
+.project-icon-options .icon-button { width: 100%; min-height: 36px; }
 .project-icon-options [aria-pressed="true"] { background: var(--selection); color: var(--accent-dark); }
 .project-form textarea {
   min-width: 0;

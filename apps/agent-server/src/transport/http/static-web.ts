@@ -17,9 +17,9 @@ const types: Record<string, string> = {
 }
 
 function webPath(pathname: string) {
-  if (pathname === '/' || /^\/plugins\/?$/.test(pathname) || pathname === '/login' || /^\/c\/[0-9a-f-]{36}$/.test(pathname)) return 'index.html'
+  if (pathname === '/' || /^\/(?:plugins|business-systems)\/?$/.test(pathname) || pathname === '/login' || /^\/c\/[0-9a-f-]{36}$/.test(pathname)) return 'index.html'
   if (/^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(pathname)) return 'index.html'
-  if (/^\/tasks(?:\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/(?:tasks|experts)(?:\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
   if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
   if (/^\/assets\/[A-Za-z0-9_./-]+$/.test(pathname) && pathname.split('/').every(part => part !== '..' && part !== '.')) return pathname.slice(1)
   if (/^\/(favicon\.ico|favicon\.svg)$/.test(pathname)) return pathname.slice(1)

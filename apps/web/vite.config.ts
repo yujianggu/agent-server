@@ -32,7 +32,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': process.env.AGENT_API_TARGET ?? 'http://127.0.0.1:8787',
+      '/api': { target: process.env.AGENT_API_TARGET ?? 'http://127.0.0.1:8787', changeOrigin: false },
     },
   },
 })

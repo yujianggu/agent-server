@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { idSchema } from '@agent-server/protocol'
 import { z } from 'zod'
+import { validateManagedOrigin } from '../../auth-config.js'
 import { normalizeLoginEmail, type AuthAccounts } from '../../modules/auth/accounts.js'
 import { OidcLoginError, type OidcLogin } from '../../modules/auth/oidc.js'
 import type { AuthenticatedSession, SessionAuth } from '../../modules/auth/session-auth.js'
@@ -13,6 +14,7 @@ type ManagedOptions = {
   accounts: AuthAccounts
   sessions: SessionAuth
   publicOrigin: string
+  allowLoopbackHttp?: boolean
   oidc?: OidcLogin
   trustProxyIp?: boolean
 }
@@ -35,9 +37,8 @@ function requireContext(request: IncomingMessage, session: AuthenticatedSession,
   if (request.headers[contextHeader] !== sessionContext(session, workspaceId)) throw new HttpError('AUTH_CONTEXT_CHANGED', 409)
 }
 
-export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trustProxyIp = false }: ManagedOptions) {
-  const origin = new URL(publicOrigin)
-  if (origin.protocol !== 'https:' || origin.origin !== publicOrigin) throw new Error('Managed authentication requires its HTTPS origin')
+export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trustProxyIp = false, allowLoopbackHttp = false }: ManagedOptions) {
+  validateManagedOrigin(publicOrigin, allowLoopbackHttp && !oidc)
   const limit = createAuthLimits(trustProxyIp)
 
   async function current(request: IncomingMessage) {

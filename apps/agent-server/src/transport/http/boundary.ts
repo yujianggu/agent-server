@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { minimumPasswordLength } from '@agent-server/protocol'
 import type { ZodType } from 'zod'
 import { ServiceError as HttpError } from '../../service-error.js'
 
@@ -16,13 +17,16 @@ export function parse<T>(schema: ZodType<T>, value: unknown): T {
 export function validateRequestOrigin(request: IncomingMessage, publicOrigin?: string, requiresOrigin = false) {
   const host = request.headers.host
   const expected = publicOrigin ? new URL(publicOrigin) : null
-  if (!host || (expected ? host !== expected.host : !loopbackAuthorities.test(host))) {
+  const localManaged = requiresOrigin && expected?.protocol === 'http:' && loopbackAuthorities.test(expected.host)
+  const localAlias = localManaged && host && loopbackAuthorities.test(host)
+    && host.replace(/^(?:127\.0\.0\.1|localhost|\[::1\])/i, '') === (expected.port ? ':' + expected.port : '')
+  if (!host || (expected ? host !== expected.host && !localAlias : !loopbackAuthorities.test(host))) {
     throw new HttpError('FORBIDDEN', 403)
   }
   if (request.method === 'GET' || request.method === 'HEAD') return
   if (request.headers['sec-fetch-site'] === 'cross-site') throw new HttpError('FORBIDDEN', 403)
   const origin = request.headers.origin
-  const allowedOrigin = expected?.origin ?? `http://${host}`
+  const allowedOrigin = localManaged ? `http://${host}` : expected?.origin ?? `http://${host}`
   if ((origin || requiresOrigin) && origin !== allowedOrigin) throw new HttpError('FORBIDDEN', 403)
 }
 
@@ -82,6 +86,8 @@ export function idempotencyKey(request: IncomingMessage) {
 
 const messages: Record<string, string> = {
   INVALID_INPUT: '请求参数不正确。',
+  INVALID_PROJECT_NAME: '项目名称必须是有效的单个目录名，请检查长度、特殊字符及保留名称。',
+  PROJECT_NAME_TAKEN: '你已创建同名项目，请换一个项目名称。',
   INVALID_CONTENT_TYPE: '此接口接收 JSON 请求。',
   REQUEST_TOO_LARGE: '请求内容过大。',
   FORBIDDEN: '无法访问此资源。',
@@ -92,7 +98,7 @@ const messages: Record<string, string> = {
   AUTH_WORKSPACE_REQUIRED: '请选择可访问的工作区。',
   AUTH_CONTEXT_CHANGED: '登录账号或工作区已变更，请刷新后重试。',
   AUTH_LINK_INVALID: '链接已失效，请重新获取。',
-  INVALID_PASSWORD: '密码至少需要 15 个字符，最多 256 字节。',
+  INVALID_PASSWORD: `密码至少需要 ${minimumPasswordLength} 个字符，最多 256 字节。`,
   OIDC_PROVIDER_UNAVAILABLE: '企业登录暂时不可用，请稍后重试。',
   TURN_ACTIVE: '当前会话有回合正在运行。',
   TASK_START_IN_PAST: '请选择未来的任务运行时间。',
@@ -102,7 +108,10 @@ const messages: Record<string, string> = {
   INVALID_CURSOR: '游标无效，请刷新后重试。',
   INVALID_RETRY: '只能重试当前聊天最近一次失败的回合。',
   PROVIDER_UNAVAILABLE: '当前执行后端不可用。',
-  EXPERT_UNAVAILABLE: '该专家不可用。',
+  EXPERT_UNAVAILABLE: '该专家不可用，请选择其他专家。',
+  EXPERT_CODE_TAKEN: '该工作区已使用此专家代号。',
+  EXPERT_FOLDER_NAME_TAKEN: '该工作区已有同名专家目录。',
+  EXPERT_CAPABILITY_UNAVAILABLE: '专家绑定的技能或插件已失效或不可用，请更新绑定。',
   PLUGIN_UNAVAILABLE: '当前执行环境未启用该插件。',
   ATTACHMENT_NOT_READY: '当前执行环境无法读取选中的文件。',
   LIBRARY_EXECUTION_DISABLED: '当前执行环境尚未启用资料空间聊天。',

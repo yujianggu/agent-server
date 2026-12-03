@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { minimumPasswordLength } from '@agent-server/protocol'
 import { ServiceError } from '../../service-error.js'
 
 export type Account = { id: string; displayName: string; authVersion: number }
@@ -35,7 +36,7 @@ export function normalizeLoginEmail(value: string): string | null {
 
 export function normalizeAccountPassword(value: string): string | null {
   const password = value.normalize('NFC')
-  if (Buffer.byteLength(password) > 256 || [...password].length < 15) return null
+  if (Buffer.byteLength(password) > 256 || [...password].length < minimumPasswordLength) return null
   return password
 }
 

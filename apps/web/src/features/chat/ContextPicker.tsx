@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, File, Folder, GraduationCap, Puzzle, Search } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
+import { projectGlyph } from '../projects/model'
 
 export type PickerKind = 'project' | 'expert' | 'plugin' | 'library'
-export type Choice = { id: string; name: string }
+export type Choice = { id: string; name: string; icon?: string }
 
 const pickerTitle = { project: '选择项目', expert: '选择专家', plugin: '选择插件', library: '从资料库添加' }
 const pickerIcon = { project: Folder, expert: GraduationCap, plugin: Puzzle, library: File }
@@ -38,7 +39,7 @@ export function ContextPicker({ kind, close, items = [], selected, choose, libra
       {kind === 'library' ? <LibraryChoices query={query} selected={selected} choose={chooseOne} spaceId={librarySpaceId} /> : <>
         {(kind === 'project' || kind === 'expert') && !query && <ChoiceButton icon={Icon} active={!selected.length}
           label={kind === 'project' ? '个人会话' : '使用默认专家设置'} onClick={() => chooseOne()} />}
-        {options.map((item) => <ChoiceButton key={item.id} icon={Icon} active={selected.includes(item.id)}
+        {options.map((item) => <ChoiceButton key={item.id} icon={kind === 'project' ? projectGlyph(item.icon) : Icon} active={selected.includes(item.id)}
           label={item.name} onClick={() => chooseOne(item)} />)}
         {!options.length && <p className="dialog-status">{query ? '没有匹配的选项' : '暂无可用选项'}</p>}
       </>}

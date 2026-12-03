@@ -1,11 +1,11 @@
-import { Folder, FolderPlus, PanelLeftClose, Pin, PinOff } from 'lucide-react'
+import { Folder, FolderPlus, PanelLeftClose, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { useRef, type MouseEvent, type Ref } from 'react'
 import type { ProjectSummary } from '@agent-server/protocol'
 import { InternalLink, type Navigate } from '../../app/navigation'
 import { pinnedProjectsUrl, projectGlyph, projectIndexUrl, projectRoute, projectUrl, type ProjectPinActions } from './model'
 import { ProjectStatus } from './ProjectStatus'
 
-export function ProjectSidebar({ route, items, error, loading, reload, navigate, browse, collapse, create, menuRef, pin }: {
+export function ProjectSidebar({ route, items, error, loading, reload, navigate, browse, collapse, create, remove, menuRef, pin }: {
   route: string
   items?: ProjectSummary[]
   error: string
@@ -15,6 +15,7 @@ export function ProjectSidebar({ route, items, error, loading, reload, navigate,
   browse: Navigate
   collapse: () => void
   create: () => void
+  remove: (project: ProjectSummary) => void
   menuRef: Ref<HTMLElement>
   pin: ProjectPinActions
 }) {
@@ -43,24 +44,29 @@ export function ProjectSidebar({ route, items, error, loading, reload, navigate,
       <section className="project-sidebar-group" aria-label="置顶项目列表">
         <InternalLink className="sidebar-item" href={pinnedProjectsUrl} navigate={browse}
           aria-current={pinned ? 'page' : undefined}><Pin size={17} />置顶项目</InternalLink>
-        {!!shortcuts?.length && <ProjectLinks items={shortcuts} active={id} navigate={navigate} pin={actions} pinnedGroup />}
+        {!!shortcuts?.length && <ProjectLinks items={shortcuts} active={id} navigate={navigate} pin={actions} remove={remove} pinnedGroup />}
         {shortcuts?.length === 0 && <p className="sidebar-empty project-sidebar-empty">暂无置顶项目</p>}
       </section>
       <section ref={directory} className="project-sidebar-group" aria-label="全部项目列表">
-        <InternalLink className="sidebar-item" href={projectIndexUrl} navigate={browse}
-          aria-current={!id && !pinned ? 'page' : undefined}><Folder size={17} />全部项目</InternalLink>
+        <div className="project-directory-header">
+          <InternalLink className="sidebar-item" href={projectIndexUrl} navigate={browse}
+            aria-current={!id && !pinned ? 'page' : undefined}><Folder size={17} />全部项目</InternalLink>
+          <button className="icon-button" type="button" aria-label="新建项目" title="新建项目"
+            onClick={create}><Plus size={17} aria-hidden="true" /></button>
+        </div>
         <ProjectStatus error={error} loading={!items} reload={reload} label="正在加载项目…" />
-        {!!items?.length && <ProjectLinks items={items} active={id} navigate={navigate} pin={actions} />}
+        {!!items?.length && <ProjectLinks items={items} active={id} navigate={navigate} pin={actions} remove={remove} />}
         {items?.length === 0 && <p className="sidebar-empty project-sidebar-empty">还没有项目</p>}
       </section>
     </nav>
   </aside>
 }
 
-function ProjectLinks({ items, active, navigate, pin, pinnedGroup = false }: {
+function ProjectLinks({ items, active, navigate, pin, remove, pinnedGroup = false }: {
   items: ProjectSummary[]
   active?: string
   navigate: Navigate
+  remove: (project: ProjectSummary) => void
   pin: {
     pending: ReadonlySet<string>
     loading: boolean
@@ -77,6 +83,9 @@ function ProjectLinks({ items, active, navigate, pin, pinnedGroup = false }: {
           href={projectUrl(project.id)} navigate={navigate} aria-current={active === project.id ? 'page' : undefined}>
           <Icon size={16} /><span>{project.name}</span>
         </InternalLink>
+        {project.role === 'owner' && <button type="button" className="icon-button project-row-remove"
+          title="移除项目" aria-label={`移除项目 ${project.name}`} aria-haspopup="dialog"
+          onClick={() => remove(project)}><Trash2 size={15} aria-hidden="true" /></button>}
         {(pinnedGroup || !project.pinned) && <div className="row-actions">
           <button type="button" className="icon-button" title={label} aria-label={`${label} ${project.name}`}
             disabled={pin.loading || pin.pending.has(project.id)}

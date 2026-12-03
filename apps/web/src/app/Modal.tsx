@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
-export function Modal({ title, close, children, className = '' }: { title: string; close: () => void; children: ReactNode; className?: string }) {
+export function Modal({ title, close, children, className = '', dismissible = true }: {
+  title: string; close: () => void; children: ReactNode; className?: string; dismissible?: boolean
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   const headingId = useId()
   useEffect(() => {
@@ -11,12 +13,12 @@ export function Modal({ title, close, children, className = '' }: { title: strin
   }, [])
 
   return <dialog ref={ref} className={('modal ' + className).trim()} aria-labelledby={headingId}
-    onCancel={(event) => { event.preventDefault(); close() }}
-    onClick={(event) => { if (event.target === event.currentTarget) close() }}>
+    onCancel={(event) => { event.preventDefault(); if (dismissible) close() }}
+    onClick={(event) => { if (dismissible && event.target === event.currentTarget) close() }}>
     <section className="modal-body">
       <header className="modal-header">
         <h2 id={headingId}>{title}</h2>
-        <button type="button" className="icon-button" aria-label="关闭弹窗" onClick={close}><X size={20} /></button>
+        <button type="button" disabled={!dismissible} className="icon-button" aria-label="关闭弹窗" onClick={close}><X size={20} /></button>
       </header>
       {children}
     </section>

@@ -3,16 +3,15 @@ import type { AttachmentService } from '../../attachments/ports/attachment-servi
 import type { LibraryService } from '../../library/service.js'
 import { ProviderFailure } from '../ports/turn-provider.js'
 import type { Execution, LibraryInput } from '../ports/turn-repository.js'
-import { expertInstruction } from './experts.js'
 
 const maxLibraryExcerpt = 8_000
 const maxLibraryContext = 24_000
 
 type LibraryReader = Pick<LibraryService, 'resolveVersions'>
 
-export async function executionContext(job: Execution, attachments?: AttachmentService, library?: LibraryReader) {
-  const instruction = expertInstruction(job.expertId)
-  if (job.expertId && !instruction) throw new ProviderFailure('EXPERT_UNAVAILABLE')
+export async function executionContext(
+  job: Execution, attachments?: AttachmentService, library?: LibraryReader, instruction: string | null = null,
+) {
   const libraryInputs: LibraryInput[] = []
   if (!job.fileRefs.length) return { instruction, text: job.text, libraryInputs }
   const legacyRefs = job.fileRefs.filter(({ kind }) => kind !== 'library-version')

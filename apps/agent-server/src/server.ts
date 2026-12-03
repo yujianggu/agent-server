@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { AttachmentService } from './modules/attachments/ports/attachment-service.js'
+import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
+import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
+import type { ExpertRepository } from './modules/experts/ports/expert-repository.js'
 import { createRunner, type ReportEvent } from './modules/turns/application/runner.js'
 import type { TurnProvider } from './modules/turns/ports/turn-provider.js'
 import { ServiceError } from './service-error.js'
@@ -20,10 +23,13 @@ import { serveWeb } from './transport/http/static-web.js'
 type ServerOptions = {
   store: ConversationRepository & TurnRepository & {
     projectManagement: ProjectRepository
+    expertManagement: ExpertRepository
+    businessSystems: BusinessSystemRepository
     schedules: TaskRepository
     close(): Promise<void>
   }
   provider: TurnProvider
+  expertCapabilities?: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
   allowLibraryExecution?: boolean
@@ -43,8 +49,9 @@ export function createAgentServer(options: ServerOptions) {
   const report = options.report ?? (() => {})
   const pollMs = options.pollMs ?? 250
   const shutdown = new AbortController()
-  const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution)
-  const api = createApi({ store, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
+  const expertCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
+  const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
+  const api = createApi({ store, expertCapabilities, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
 

@@ -5,6 +5,10 @@ export { idSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
 
 export * from './library.js'
+export * from './experts.js'
+export * from './business-systems.js'
+
+export const minimumPasswordLength = 8
 
 const positiveSequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 const cursor = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -41,11 +45,23 @@ export const viewStateSchema = z.strictObject({ pinned: z.boolean().optional(), 
 )
 
 export const projectSchema = z.object({ id: idSchema, name: z.string(), icon: z.string().optional() })
-export const projectIcons = ['folder', 'briefcase', 'code', 'book', 'chart', 'sparkles'] as const
-const projectText = (max: number) => z.string().trim().min(1).max(max).refine((value) => !value.includes('\u0000'))
+export const projectIcons = [
+  'folder', 'briefcase', 'code', 'book', 'chart', 'sparkles',
+  'rocket', 'target', 'compass', 'globe', 'users', 'megaphone',
+  'palette', 'camera', 'pen-tool', 'music', 'lightbulb', 'flask',
+  'layers', 'database', 'cpu', 'terminal', 'shield', 'workflow',
+] as const
+const reservedDirectoryName = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/iu
+export const projectNameSchema = z.string()
+  .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), '项目名称不能包含控制字符或无效的 Unicode 字符')
+  .trim().normalize('NFC').min(1, '请输入项目名称').max(80, '项目名称最多 80 个字符')
+  .refine((value) => !/[<>:"/\\|?*]/u.test(value), '项目名称不能包含以下字符：< > : " / \\ | ? *')
+  .refine((value) => value !== '.' && value !== '..', '项目名称不能是 . 或 ..')
+  .refine((value) => !value.endsWith('.'), '项目名称不能以英文句点结尾')
+  .refine((value) => !reservedDirectoryName.test(value), '该名称为系统保留的目录名，请更换项目名称')
 export const createProjectSchema = z.strictObject({
-  name: projectText(80),
-  description: projectText(1000),
+  name: projectNameSchema,
+  description: z.string().trim().min(1).max(1000).refine((value) => !value.includes('\u0000')),
   icon: z.enum(projectIcons),
 })
 export const projectPinSchema = z.strictObject({ pinned: z.boolean() })
@@ -113,6 +129,7 @@ export const messageSchema = z.object({
 export const turnSchema = z.object({
   id: idSchema,
   userMessageId: idSchema,
+  expert: z.object({ id: idSchema, name: z.string(), version: z.number().int().positive() }).optional(),
   status: turnStatusSchema,
   errorCode: z.string().nullable(),
   outcome: z.enum(['known', 'unknown']).nullable(),

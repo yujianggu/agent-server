@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Conversation, Home, Project } from '@agent-server/protocol'
-import { Archive, ChevronDown, ChevronRight, Folder, FolderOpen, PanelLeftClose, PencilLine, Pin, PinOff, Search } from 'lucide-react'
+import { Archive, ChevronDown, ChevronRight, PanelLeftClose, PencilLine, Pin, PinOff, Search } from 'lucide-react'
+import { projectGlyph } from '../projects/model'
 import { api, errorText } from '../../api/client'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
 
@@ -150,11 +151,12 @@ function ConversationList({ initial, revision, view, id, render }: {
 
 function ProjectFolder({ project, revision, render, newChat }: { project: Project; revision: number; render: Renderer; newChat: () => void }) {
   const [open, setOpen] = useState(false)
+  const Icon = projectGlyph(project.icon)
   return <div className="project-folder">
     <div className="project-folder-row">
       <button className="sidebar-item folder-toggle" type="button" aria-expanded={open}
         onClick={() => setOpen((value) => !value)}>
-        {open ? <FolderOpen size={17} /> : <Folder size={17} />}<span>{project.name}</span>
+        <Icon size={17} /><span>{project.name}</span>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       <button className="icon-button project-new-chat" type="button" title="新建聊天"

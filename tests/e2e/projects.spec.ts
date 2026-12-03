@@ -11,17 +11,20 @@ async function openCreateProject(page: Page) {
   await page.goto('/')
   await page.getByRole('navigation', { name: '一级菜单' }).getByRole('button', { name: '项目', exact: true }).click()
   await expect(main(page).getByRole('heading', { name: '全部项目', exact: true })).toBeVisible()
-  await menu(page).getByRole('button', { name: '新建项目', exact: true }).click()
+  const directory = menu(page).getByRole('region', { name: '全部项目列表', exact: true })
+  const newProject = directory.getByRole('button', { name: '新建项目', exact: true })
+  await expect(newProject).toBeVisible()
+  await newProject.click()
   return page.getByRole('dialog', { name: '创建项目', exact: true })
 }
 
-async function createProject(page: Page, name: string, description: string, checkRequirements = false) {
+async function createProject(page: Page, name: string, description: string, options: { checkRequirements?: boolean; icon?: string } = {}) {
   const dialog = await openCreateProject(page)
   const projectName = dialog.getByRole('textbox', { name: '项目名称' })
   const projectDescription = dialog.getByRole('textbox', { name: '项目描述' })
   const create = dialog.getByRole('button', { name: /^(创建项目|创建)$/ })
   await expect(projectName).toBeFocused()
-  if (checkRequirements) {
+  if (options.checkRequirements) {
     if (await create.isEnabled()) await create.click()
     await expect(dialog).toBeVisible()
     await projectName.fill(name)
@@ -31,16 +34,162 @@ async function createProject(page: Page, name: string, description: string, chec
   }
   await projectName.fill(name)
   await projectDescription.fill(description)
+  if (options.icon) {
+    await dialog.getByRole('button', { name: '更换项目图标' }).click()
+    await dialog.getByRole('group', { name: '项目图标' }).getByRole('button', { name: options.icon, exact: true }).click()
+  }
   await create.click()
   await expect(page).toHaveURL(projectPath)
   await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible()
   return page.url()
 }
 
+test('创建者取消移除可保留项目，确认移除后可重建同名项目', async ({ page }) => {
+  const name = `移除验证 ${randomUUID().slice(0, 8)}`
+  const originalUrl = await createProject(page, name, '首次创建的项目')
+  const remove = main(page).getByRole('button', { name: '移除项目', exact: true })
+  const dialog = page.getByRole('dialog', { name: '移除项目', exact: true })
+  const directory = menu(page).getByRole('region', { name: '全部项目列表' })
+  const projectLink = directory.getByRole('link', { name, exact: true })
+
+  await remove.click()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(originalUrl)
+  await expect(projectLink).toBeVisible()
+
+  await remove.click()
+  const confirm = dialog.getByRole('button', { name: '确认移除', exact: true })
+  const projectEndpoint = `**/api/v1${new URL(originalUrl).pathname}`
+  await page.route(projectEndpoint, route => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 503 })
+    : route.continue())
+  await confirm.click()
+  await expect(dialog.getByRole('alert')).toContainText(/失败|重试/)
+  await expect(confirm).toBeEnabled()
+  await expect(page).toHaveURL(originalUrl)
+  await page.unroute(projectEndpoint)
+  await confirm.click()
+  await expect(page).toHaveURL(/\/projects$/)
+  await expect(main(page).getByRole('heading', { name: '全部项目', exact: true })).toBeVisible()
+  await expect(projectLink).toHaveCount(0)
+  await page.reload()
+  await expect(directory.getByRole('link', { name: '研发协作', exact: true })).toBeVisible()
+  await expect(projectLink).toHaveCount(0)
+  await page.goBack()
+  await expect(page).not.toHaveURL(originalUrl)
+
+  const replacementUrl = await createProject(page, name, '重建后的项目')
+  expect(replacementUrl).not.toBe(originalUrl)
+  await expect(main(page).getByText('重建后的项目', { exact: true })).toBeVisible()
+})
+
+test('从全部和置顶侧栏移除其他项目时保留当前项目详情', async ({ page }) => {
+  const name = `侧栏移除 ${randomUUID().slice(0, 8)}`
+  await createProject(page, name, '从侧栏操作的非当前项目')
+  await main(page).getByRole('button', { name: '置顶项目', exact: true }).click()
+  const directory = menu(page).getByRole('region', { name: '全部项目列表' })
+  const pinned = menu(page).getByRole('region', { name: '置顶项目列表' })
+  const directoryLink = directory.getByRole('link', { name, exact: true })
+  const pinnedLink = pinned.getByRole('link', { name, exact: true })
+  await expect(pinnedLink).toBeVisible()
+  await directory.getByRole('link', { name: '研发协作', exact: true }).click()
+  const currentHeading = main(page).getByRole('heading', { name: '研发协作', exact: true })
+  await expect(currentHeading).toBeVisible()
+  await openTab(page, '项目成员')
+  await expect(page).toHaveURL(/\?tab=members$/)
+  const currentUrl = page.url()
+
+  const remove = { name: `移除项目 ${name}`, exact: true }
+  const dialog = page.getByRole('dialog', { name: '移除项目', exact: true })
+  await directoryLink.hover()
+  await directory.getByRole('button', remove).click()
+  await expect(dialog).toContainText(name)
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(currentUrl)
+  await expect(directoryLink).toBeVisible()
+  await expect(pinnedLink).toBeVisible()
+
+  await pinnedLink.hover()
+  await pinned.getByRole('button', remove).click()
+  await expect(dialog).toContainText(name)
+  await dialog.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(directoryLink).toHaveCount(0)
+  await expect(pinnedLink).toHaveCount(0)
+  await expect(page).toHaveURL(currentUrl)
+  await expect(currentHeading).toBeVisible()
+})
+
+test('同一用户创建同名项目时保留描述，改名后可重新提交', async ({ page }) => {
+  const name = `评审项目 ${randomUUID().slice(0, 8)}`
+  await createProject(page, name, '已有项目的说明')
+  const dialog = await openCreateProject(page)
+  const nameInput = dialog.getByRole('textbox', { name: '项目名称' })
+  const descriptionInput = dialog.getByRole('textbox', { name: '项目描述' })
+  const submit = dialog.getByRole('button', { name: '创建项目', exact: true })
+  const description = '改名后保留这份项目说明'
+  await nameInput.fill(name)
+  await descriptionInput.fill(description)
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText(/同名|已存在|已使用/)
+  await expect(descriptionInput).toHaveValue(description)
+
+  const renamed = `${name} 二期`
+  await nameInput.fill(renamed)
+  await submit.click()
+  await expect(page).toHaveURL(projectPath)
+  await expect(main(page).getByRole('heading', { name: renamed, exact: true })).toBeVisible()
+  await expect(main(page).getByText(description, { exact: true })).toBeVisible()
+})
+
+test('项目名称含有目录分隔符时即时提示，修正后提示消失', async ({ page }) => {
+  const dialog = await openCreateProject(page)
+  const nameInput = dialog.getByRole('textbox', { name: '项目名称' })
+  const error = dialog.getByRole('alert')
+  await nameInput.fill('研发/测试')
+  await expect(error).toContainText(/目录|名称/)
+  await nameInput.fill('研发测试')
+  await expect(error).toBeHidden()
+})
+
+test('新建项目的图标选择器悬浮展示，支持按 Esc、点击输入框和选择图标收起', async ({ page }) => {
+  const dialog = await openCreateProject(page)
+  const trigger = dialog.getByRole('button', { name: '更换项目图标' })
+  const options = dialog.getByRole('group', { name: '项目图标' })
+  const name = dialog.getByRole('textbox', { name: '项目名称' })
+  const description = dialog.getByRole('textbox', { name: '项目描述' })
+  await expect(name).toBeFocused()
+  const descriptionTop = () => description.evaluate(element => element.getBoundingClientRect().top)
+  const initialTop = await descriptionTop()
+
+  await trigger.click()
+  await expect(options).toBeVisible()
+  expect(await descriptionTop()).toBeCloseTo(initialTop, 0)
+  const rocket = options.getByRole('button', { name: '火箭' })
+  await rocket.focus()
+  await page.keyboard.press('Escape')
+  await expect(options).toBeHidden()
+  await expect(trigger).toBeFocused()
+
+  await trigger.click()
+  await expect(options).toBeVisible()
+  await name.click()
+  await expect(options).toBeHidden()
+  await expect(name).toBeFocused()
+
+  await trigger.click()
+  await rocket.click()
+  await expect(options).toBeHidden()
+  await expect(trigger.locator('.lucide-rocket')).toBeVisible()
+})
+
 test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详情同步更新', async ({ page }) => {
   const name = `质量项目 ${randomUUID().slice(0, 8)}`
   const description = '质量检查的项目说明'
-  const url = await createProject(page, name, description, true)
+  const url = await createProject(page, name, description, { checkRequirements: true, icon: '火箭' })
+  await expect(main(page).locator('.project-title .lucide-rocket')).toBeVisible()
   await expect(main(page).getByText(description, { exact: true })).toBeVisible()
   await openTab(page, '项目成员')
   await expect(page).toHaveURL(url + '?tab=members')
@@ -49,9 +198,13 @@ test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详�
 
   const rail = page.getByRole('navigation', { name: '一级菜单' })
   await rail.getByRole('button', { name: '首页', exact: true }).click()
+  const homeProject = page.getByRole('complementary', { name: '首页菜单' }).getByRole('button', { name, exact: true })
+  await expect(homeProject.locator('.lucide-rocket')).toBeVisible()
   await page.getByLabel('工作上下文').getByRole('button', { name: '选择项目' }).click()
-  await page.getByRole('dialog', { name: '选择项目' }).getByRole('button', { name, exact: true }).click()
-  await expect(page.getByLabel('工作上下文').getByRole('button', { name, exact: true })).toBeVisible()
+  const projectOption = page.getByRole('dialog', { name: '选择项目' }).getByRole('button', { name, exact: true })
+  await expect(projectOption.locator('.lucide-rocket')).toBeVisible()
+  await projectOption.click()
+  await expect(page.getByLabel('工作上下文').getByRole('button', { name, exact: true }).locator('.lucide-rocket')).toBeVisible()
   await rail.getByRole('button', { name: '项目', exact: true }).click()
   const membersUrl = url + '?tab=members'
   await expect(page).toHaveURL(membersUrl)
@@ -64,6 +217,12 @@ test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详�
   await directoryLink.hover()
   await expect(pin).toBeVisible()
   await expect(pin).toHaveCSS('opacity', '1')
+  const removeButton = { name: `移除项目 ${name}`, exact: true }
+  const remove = allGroup.getByRole('button', removeButton)
+  await expect(remove).toBeVisible()
+  const removeRight = await remove.evaluate(button => button.getBoundingClientRect().right)
+  const pinLeft = await pin.evaluate(button => button.getBoundingClientRect().left)
+  expect(removeRight).toBeLessThanOrEqual(pinLeft)
   await expect(main(page).getByRole('button', { name: '置顶项目', exact: true })).toBeVisible()
   const projectReads = /\/api\/v1\/projects(?:\/[a-f0-9-]{36})?$/
   await page.route(projectReads, (route) => route.fulfill({ status: 503 }))
@@ -77,13 +236,15 @@ test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详�
   await expect(page).toHaveURL(/\/projects\/pinned$/)
   await page.reload()
   await expect(main(page).getByRole('heading', { name: '置顶项目', exact: true })).toBeVisible()
-  await expect(shortcut).toBeVisible()
-  await expect(directoryLink).toBeVisible()
+  await expect(shortcut.locator('.lucide-rocket')).toBeVisible()
+  await expect(directoryLink.locator('.lucide-rocket')).toBeVisible()
   await expect(main(page).getByRole('link', { name: new RegExp(name) })).toHaveCount(0)
   await shortcut.click()
   await expect(page).toHaveURL(url)
   await main(page).getByRole('heading', { name, exact: true }).hover()
   await shortcut.focus()
+  await page.keyboard.press('Tab')
+  await expect(pinnedGroup.getByRole('button', removeButton)).toBeFocused()
   await page.keyboard.press('Tab')
   const unpin = pinnedGroup.getByRole('button', { name: `取消置顶 ${name}`, exact: true })
   await expect(unpin).toBeFocused()
@@ -138,7 +299,7 @@ test.describe('触屏项目菜单', () => {
 test('从项目发起聊天，继续旧会话后更新最近讨论与排序', async ({ page }) => {
   const suffix = randomUUID().slice(0, 8)
   const name = `讨论项目 ${suffix}`
-  const projectUrl = await createProject(page, name, '管理项目相关的工作会话')
+  const projectUrl = await createProject(page, name, '管理项目相关的工作会话', { icon: '芯片' })
   const first = `检查项目里程碑 ${suffix}`
   const second = `对照交付标准 ${suffix}`
   const followUp = `本周优先完成什么 ${suffix}`
@@ -151,6 +312,7 @@ test('从项目发起聊天，继续旧会话后更新最近讨论与排序', as
     await input.fill(text)
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page).toHaveURL(conversationPath)
+    await expect(page.locator('.thread-identity .lucide-cpu')).toBeVisible()
     await expect(page.getByRole('article', { name: 'Codex 回复' })).toContainText('这是本地模拟回复')
     return page.url()
   }

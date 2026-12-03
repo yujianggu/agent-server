@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Building2, KeyRound } from 'lucide-react'
+import { minimumPasswordLength } from '@agent-server/protocol'
 import { errorText } from '../../api/client'
 import { sessionApi } from './session-api'
 import { Modal } from '../../app/Modal'
@@ -54,17 +55,19 @@ export function LoginPage({ route, canSso, onLogin, onClearToken, close }: {
     }
   }
 
-  return <Modal title={title} close={close} className="workspace-login">
+  return <Modal title={title} close={close} className="workspace-login" dismissible={!busy}>
     {!token && <p className="login-intro">登录后即可继续工作区中的任务。</p>}
     {!token && canSso && <>
-      <a className="auth-sso" href={sessionApi.startSso(route.returnTo)}><Building2 size={18} />企业 SSO 登录</a>
+      <a className="auth-sso" aria-disabled={busy || undefined} href={busy ? undefined : sessionApi.startSso(route.returnTo)}><Building2 size={18} />企业 SSO 登录</a>
       <div className="login-divider">或使用邮箱</div>
     </>}
     <form key={token?.mode ?? 'login'} className="auth-form" method="post" onSubmit={(event) => void submit(event)}>
       {!token && <label>邮箱<input name="email" type="email" autoComplete="username" required /></label>}
       <label>{token ? '新密码' : '密码'}
-        <input name="password" type="password" autoComplete={token ? 'new-password' : 'current-password'} required />
+        <input name="password" type="password" autoComplete={token ? 'new-password' : 'current-password'}
+          minLength={token ? minimumPasswordLength : undefined} aria-describedby={token ? 'password-length' : undefined} required />
       </label>
+      {token && <p className="auth-help" id="password-length">请设置至少 {minimumPasswordLength} 个字符的密码。</p>}
       {message && <p className="auth-error" role="alert">{message}</p>}
       {notice && <p className="auth-status" role="status">{notice}</p>}
       <button className="solid-button" type="submit" disabled={busy}>{token ? invite ? '设置密码' : '重置密码' : '登录'}</button>

@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Folder, Info, MoreHorizontal, Pin, PinOff, Save, Share } from 'lucide-react'
-import type { Conversation, ConversationDetail, Message } from '@agent-server/protocol'
+import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pin, PinOff, Save, Share } from 'lucide-react'
+import type { Conversation, ConversationDetail, Message, Project } from '@agent-server/protocol'
+import { projectGlyph } from '../projects/model'
 import { Modal } from '../../app/Modal'
 
 const Markdown = lazy(() => import('react-markdown'))
 
 export function ConversationHeader({ conversation, project, expert, view, changeView, notify }: {
   conversation: Conversation
-  project?: string
+  project?: Project
   expert?: string
   view: ConversationDetail
   changeView: (state: { pinned?: boolean; archived?: boolean }) => void
@@ -18,6 +19,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
   const menu = useRef<HTMLDivElement>(null)
   const more = useRef<HTMLButtonElement>(null)
   const menuId = useId()
+  const ProjectIcon = projectGlyph(project?.icon)
 
   useEffect(() => {
     if (!menuOpen) return
@@ -46,10 +48,10 @@ export function ConversationHeader({ conversation, project, expert, view, change
 
   return <header className="thread-header">
     <div className="thread-identity">
-      {project ? <Folder size={19} /> : <span className="thread-mark" aria-hidden />}
+      {project ? <ProjectIcon size={19} /> : <span className="thread-mark" aria-hidden />}
       <div>
         <h1 title={conversation.title}>{conversation.title}</h1>
-        {project && <p>{project}</p>}
+        {project && <p>{project.name}</p>}
       </div>
     </div>
     <div className="thread-actions">
@@ -82,7 +84,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
         <div><dt>会话</dt><dd>{conversation.title}</dd></div>
         <div><dt>模式</dt><dd>工作</dd></div>
         <div><dt>后端</dt><dd>Codex</dd></div>
-        <div><dt>项目</dt><dd>{project || '个人会话'}</dd></div>
+        <div><dt>项目</dt><dd>{project?.name || '个人会话'}</dd></div>
         <div><dt>默认专家</dt><dd>{expert || '未指定'}</dd></div>
         <div><dt>状态</dt><dd>{conversation.archived ? '已归档' : '可见'}</dd></div>
       </dl>
@@ -110,8 +112,13 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   const restore = useRef<{ height: number; top: number } | undefined>(undefined)
   const active = view.activeTurn
   const latest = view.turns.at(-1)
+  const failureLabels: Record<string, string> = {
+    PROVIDER_UNAVAILABLE: 'Codex 暂时无法执行任务',
+    EXPERT_UNAVAILABLE: '该专家不可用，请选择其他专家后发送新消息。',
+    EXPERT_CAPABILITY_UNAVAILABLE: '专家绑定的技能或插件不可用，请更新绑定后发送新消息。',
+  }
   const failureText = latest?.outcome === 'unknown' ? '未能确认上游执行结果'
-    : latest?.errorCode === 'PROVIDER_UNAVAILABLE' ? 'Codex 暂时无法执行任务' : '本轮执行失败'
+    : failureLabels[latest?.errorCode ?? ''] ?? '本轮执行失败'
   const lastMessage = view.messages.at(-1)
 
   useLayoutEffect(() => {

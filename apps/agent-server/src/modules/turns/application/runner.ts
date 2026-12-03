@@ -7,6 +7,7 @@ import { ServiceError } from '../../../service-error.js'
 import type { ConversationRepository } from '../../conversations/ports/conversation-repository.js'
 import type { Execution, TurnRepository } from '../ports/turn-repository.js'
 import { executionContext } from './context.js'
+import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from '../../experts/application/capabilities.js'
 
 const leaseMs = 20_000
 const maxConcurrent = 2
@@ -15,9 +16,10 @@ const drainMs = 1_500
 export type ReportEvent = (event: string, fields?: { turnId?: string; code?: string; requestId?: string }) => void
 
 export function createRunner(
-  store: TurnRepository & Pick<ConversationRepository, 'authorize' | 'libraryContext'>,
+  store: TurnRepository & Pick<ConversationRepository, 'libraryContext'>,
   provider: TurnProvider, pollMs: number, report: ReportEvent,
   attachments?: AttachmentService, library?: LibraryService, allowLibraryExecution = false,
+  expertCapabilities: ExpertCapabilityCatalog = createExpertCapabilityCatalog(),
 ) {
   const workerId = randomUUID()
   const lifetime = new AbortController()
@@ -51,7 +53,7 @@ export function createRunner(
     })
 
     try {
-      await store.authorize(job, job.projectId, job.librarySpaceId)
+      const expert = await store.authorizeExecution(job)
       const guarded = job.librarySpaceId || job.hasLibraryHistory || job.fileRefs.some(({ kind }) => kind === 'library-version')
       if (guarded && (!allowLibraryExecution || !library)) {
         throw new ProviderFailure('LIBRARY_EXECUTION_DISABLED', dispatched ? 'unknown' : 'known')
@@ -72,18 +74,23 @@ export function createRunner(
         if (!job.threadId || !provider.reconcile) throw new ProviderFailure('PROVIDER_OUTCOME_UNKNOWN', 'unknown')
         await provider.reconcile({ ...mapping, threadId: job.threadId, providerTurnId: job.recovery.providerTurnId })
       } else {
-        const { libraryInputs, ...context } = await executionContext(job, attachments, library)
+        const hasCapabilities = expert && (expert.skillIds.length || expert.pluginIds.length)
+        const capabilities = hasCapabilities ? await expertCapabilities.resolve(job, expert, job.expertResources) : undefined
+        const instruction = [expert?.instruction, capabilities?.instruction].filter(Boolean).join('\n\n') || null
+        const { libraryInputs, ...context } = await executionContext(job, attachments, library, instruction)
         await provider.run({
           ...mapping,
           ...context,
           threadId: job.threadId,
+          clearExpertInstruction: !expert && job.hasExpertHistory,
           signal: controller.signal,
           bindThread: threadId => store.bindThread(job, threadId),
           beforeDispatch: async () => {
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
             await authorizeLibrary()
+            if (hasCapabilities) await expertCapabilities.resolve(job, expert, capabilities?.refs)
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
-            await store.beginDispatch(job, libraryInputs)
+            await store.beginDispatch(job, libraryInputs, capabilities?.refs)
             dispatched = true
           },
           delta: text => store.delta(job, text),

@@ -1,0 +1,90 @@
+.expert-workspace { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.expert-content { width: min(100%, 1000px); margin-inline: auto; padding: 46px clamp(18px, 4.8vw, 62px) 64px; }
+.workspace:not(.sidebar-open) .expert-content { padding-top: 63px; }
+.expert-side-group { margin-block: 5px; }
+.expert-side-heading { display: flex; align-items: center; gap: 4px; }
+.expert-side-heading .sidebar-item { flex: 1; }
+.expert-side-list { list-style: none; padding: 0; margin: 0; }
+.expert-side-row { padding-inline-start: 25px; }
+.expert-side-row .row-actions, .expert-side-folder .row-actions { width: auto; }
+.expert-side-link { display: flex; flex: 1; align-items: center; align-self: stretch; min-width: 0; gap: 8px; }
+.expert-side-link svg { flex: none; }
+.expert-side-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.expert-side-empty { padding: 6px 8px 6px 25px; font-size: 12px; }
+.expert-side-folder { padding-inline-start: 8px; }
+.expert-side-folder > .icon-button { width: 24px; height: 28px; color: var(--muted); margin-inline-end: 2px; }
+.expert-side-children .expert-side-row { padding-inline-start: 44px; }
+@media (any-pointer: coarse) {
+  .expert-side-row .row-actions, .expert-side-folder .row-actions { visibility: visible; }
+}
+
+.expert-page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 23px; }
+.expert-page-header h1 { font-size: clamp(25px, 3.5vw, 34px); line-height: 1.16; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.expert-search { width: min(100%, 380px); margin-bottom: 17px; background: white; }
+.expert-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 11px; list-style: none; padding: 0; margin: 0; }
+.expert-card { display: flex; align-items: flex-start; gap: 11px; height: 100%; min-width: 0; padding: 15px; border: 1px solid var(--line); border-radius: 11px; background: white; }
+.expert-card:hover, .expert-card:focus-visible { border-color: #a4beb3; }
+.expert-card-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.expert-folder-card { align-items: center; }
+.expert-card h2 { font-size: 16px; font-weight: 660; line-height: 1.3; }
+.expert-code { margin-block: 4px 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.expert-card p { margin-top: 7px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.expert-glyph { display: inline-grid; place-items: center; flex: none; width: 39px; height: 39px; border-radius: 9px; background: #e8f2ec; color: var(--accent-dark); }
+.expert-state { flex: none; color: #784035; background: #f9efec; padding: 4px 7px; border-radius: 6px; font-size: 12px; }
+.expert-empty { display: flex; align-items: flex-start; gap: 9px; flex-direction: column; padding: 20px; border: 1px dashed #cfdbd3; border-radius: 9px; color: var(--muted); }
+
+.expert-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 39px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 8px; background: white; font-weight: 600; }
+.expert-button:not(.solid-button):not(:disabled):hover { background: var(--wash); }
+.expert-button.solid-button { background: var(--accent); border-color: var(--accent); }
+.expert-button.solid-button:not(:disabled):hover { background: var(--accent-dark); }
+.expert-button:disabled { opacity: .58; }
+.expert-button.expert-delete-action, .row-actions .expert-delete-shortcut:hover,
+.row-actions .expert-delete-shortcut:focus-visible { color: #963d34; }
+.expert-delete-description { margin-block: 6px 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.expert-button.expert-delete-confirm { background: #963d34; border-color: #963d34; color: white; }
+.expert-button.expert-delete-confirm:not(:disabled):hover { background: #803129; }
+.expert-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 17px; padding: 5px 7px; border-radius: 7px; color: var(--muted); }
+.expert-back:hover { background: var(--wash); color: var(--ink); }
+.expert-detail-header { justify-content: flex-start; align-items: center; margin-bottom: 16px; }
+.expert-detail-heading { min-width: 0; }
+.expert-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.expert-detail-block { display: grid; gap: 19px; margin-top: 23px; padding: 19px; border: 1px solid var(--line); border-radius: 11px; background: white; }
+.expert-detail-block h2 { margin-bottom: 6px; font-size: 15px; font-weight: 640; }
+.expert-detail-block p { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.expert-resources { display: flex; flex-wrap: wrap; gap: 7px; list-style: none; margin: 0; padding: 0; }
+.expert-resources li { max-width: 100%; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; overflow-wrap: anywhere; }
+.expert-resources small { color: var(--muted); margin-inline-start: 5px; }
+
+.expert-editor.modal { width: min(980px, calc(100vw - 32px)); }
+.expert-editor .modal-body { padding: 20px clamp(17px, 3vw, 31px) 24px; }
+.expert-editor .modal-header { padding-bottom: 17px; }
+.expert-form-controls { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr); align-items: start; gap: 21px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.expert-editor-fields { min-width: 0; display: grid; gap: 13px; }
+.expert-field { min-width: 0; display: grid; gap: 7px; font-weight: 570; }
+.expert-field :is(input:not([type="checkbox"]), textarea, summary, select), .expert-binding-empty { width: 100%; min-width: 0; border: 1px solid #d6ded8; border-radius: 8px; background: white; padding: 9px 10px; color: var(--ink); font-weight: 400; }
+.expert-field :is(input:not([type="checkbox"]), summary, select), .expert-binding-empty { min-height: 39px; }
+.expert-field textarea { resize: vertical; line-height: 1.55; }
+.expert-field input[readonly], .expert-binding-empty { background: var(--sidebar); color: var(--muted); }
+.expert-field :is(input, textarea, select)[aria-invalid="true"] { border-color: #ad4f3a; }
+.expert-instruction textarea { min-height: clamp(300px, 46dvh, 480px); }
+.expert-binding-empty { text-align: left; }
+.expert-bindings summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.expert-bindings summary::marker, .expert-bindings summary::-webkit-details-marker { display: none; }
+.expert-bindings summary:hover { border-color: #a4beb3; }
+.expert-bindings summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.expert-bindings[open] summary svg { transform: rotate(180deg); }
+.expert-binding-options { display: grid; gap: 3px; max-height: 174px; min-width: 0; margin: 5px 0 0; padding: 4px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; }
+.expert-binding-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 7px; overflow-wrap: anywhere; padding: 5px; border-radius: 6px; }
+.expert-binding-option:hover { background: var(--wash); }
+.expert-binding-option input { margin: 0; accent-color: var(--accent); }
+.expert-binding-option small { color: var(--muted); }
+.expert-error { margin-top: 10px; color: #963d34; }
+.expert-capabilities-error { color: var(--muted); font-weight: 400; }
+.expert-editor .expert-actions { margin-top: 20px; }
+.expert-folder-dialog-actions { margin-top: 20px; justify-content: flex-end; }
+
+@media (max-width: 680px) {
+  .expert-form-controls { grid-template-columns: 1fr; }
+  .expert-instruction textarea { min-height: 200px; }
+  .expert-detail-block { padding: 13px; }
+}

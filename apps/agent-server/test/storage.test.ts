@@ -3,9 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { openStore, Store, StoreError } from '../src/adapters/persistence/index.js'
+import { MockProvider } from '../src/adapters/providers/mock.js'
+import { createRunner } from '../src/modules/turns/application/runner.js'
 
 const actor = { workspaceId: 'workspace', userId: 'owner' }
 const other = { workspaceId: 'workspace', userId: 'other' }
@@ -192,11 +194,33 @@ test('publishes the accepted user message and preserves ordered file references 
   assert.equal((await store.events(actor, first.conversationId, 0)).filter(({ type }) => type === 'turn.queued').length, 2)
 })
 
+test('a claimed turn still runs when project removal moves its conversation to personal chats', async (t) => {
+  const store = await openStore()
+  const runner = createRunner(store, new MockProvider({ delayMs: 0 }), 10, () => {})
+  t.onTestFinished(async () => {
+    await runner.close()
+    await store.close()
+  })
+  await store.ensureLocalActor(actor, [project])
+  const submitted = await store.submit(actor, 'first', newConversation)
+  const job = await store.claim('worker', 10_000)
+  assert.ok(job)
+  await store.projectManagement.remove(actor, project.id)
+  Object.defineProperty(store, 'claim', { value: vi.fn(store.claim).mockResolvedValueOnce(job) })
+  runner.start()
+  await expect.poll(async () => (await store.detail(actor, submitted.conversationId, 20)).activeTurn).toBeNull()
+  const detail = await store.detail(actor, submitted.conversationId, 20)
+  assert.equal(detail.conversation.projectId, null)
+  assert.equal(detail.turns[0]?.status, 'completed')
+})
+
 test('revocation after claim blocks dispatch and closes access to replay', async (t) => {
   const database = await openDatabase({})
   const store = new Store(database)
   t.onTestFinished(() => store.close())
-  await store.ensureLocalActor(actor, [project])
+  await store.ensureLocalActor(other, [project])
+  await store.ensureLocalActor(actor)
+  await store.projectManagement.addMember(other, project.id, actor.userId)
   const first = await store.submit(actor, 'first', newConversation)
   const job = (await store.claim('worker', 10_000))!
   await store.bindThread(job, 'bound-thread')
@@ -204,6 +228,9 @@ test('revocation after claim blocks dispatch and closes access to replay', async
     UPDATE project_memberships SET active = false
     WHERE workspace_id = $1 AND user_id = $2 AND project_id = $3
   `, [actor.workspaceId, actor.userId, project.id]))
+  await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
+  await store.projectManagement.remove(other, project.id)
+  await assert.rejects(store.authorizeExecution(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.events(actor, first.conversationId, 0), matchesCode('NOT_FOUND'))
   assert.equal((await store.list(actor, { limit: 10 })).items.length, 0)

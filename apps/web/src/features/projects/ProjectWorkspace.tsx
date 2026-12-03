@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  ArrowLeft, ChevronRight, FolderPlus, MessageSquare, PencilLine, Pin, PinOff,
+  ArrowLeft, ChevronRight, FolderPlus, MessageSquare, PencilLine, Pin, PinOff, Trash2,
 } from 'lucide-react'
 import type { Project, ProjectDetail, ProjectFilePreview } from '@agent-server/protocol'
 import { api } from '../../api/client'
@@ -18,6 +18,7 @@ type WorkspaceProps = {
   sidebarOpen: boolean
   openSidebar: () => void
   create: () => void
+  remove: (project: Project) => void
   pin: ProjectPinActions
   startChat: (project: Project, file?: ProjectFilePreview) => void
   revision: number
@@ -33,7 +34,7 @@ export function ProjectWorkspace(props: WorkspaceProps) {
     <div className="project-content">
       {location.id
         ? <ProjectDetails id={location.id} tab={location.tab} returnUrl={returnUrl} navigate={props.navigate} browse={props.browse}
-          startChat={props.startChat} pin={props.pin} revision={props.revision} />
+          startChat={props.startChat} pin={props.pin} revision={props.revision} remove={props.remove} />
         : <>
           <header className="project-page-header">
             <h1>{location.pinned ? '置顶项目' : '全部项目'}</h1>
@@ -47,13 +48,13 @@ export function ProjectWorkspace(props: WorkspaceProps) {
   </div>
 }
 
-type DetailProps = Pick<WorkspaceProps, 'navigate' | 'browse' | 'pin' | 'startChat' | 'revision'> & {
+type DetailProps = Pick<WorkspaceProps, 'navigate' | 'browse' | 'pin' | 'startChat' | 'revision' | 'remove'> & {
   id: string
   tab: ReturnType<typeof projectRoute>['tab']
   returnUrl: string
 }
 
-function ProjectDetails({ id, tab, returnUrl, navigate, browse, pin, startChat, revision }: DetailProps) {
+function ProjectDetails({ id, tab, returnUrl, navigate, browse, pin, startChat, revision, remove }: DetailProps) {
   const load = useCallback((signal: AbortSignal) => api.project(id, signal), [id])
   const request = useProjectRequest(load, '项目详情加载失败', revision)
   const project = request.data
@@ -68,11 +69,15 @@ function ProjectDetails({ id, tab, returnUrl, navigate, browse, pin, startChat, 
     {project && <>
       <header className="project-page-header project-heading">
         <div className="project-title"><span className="project-glyph"><Icon size={25} /></span><h1>{project.name}</h1></div>
-        <button className="project-button" type="button"
-          disabled={pin.pending.has(id) || request.loading} onClick={() => pin.change(id, !pinned)}>
-          {pinned ? <PinOff size={16} /> : <Pin size={16} />}
-          {pinned ? '取消置顶' : '置顶项目'}
-        </button>
+        <div className="project-heading-actions">
+          <button className="project-button" type="button"
+            disabled={pin.pending.has(id) || request.loading} onClick={() => pin.change(id, !pinned)}>
+            {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+            {pinned ? '取消置顶' : '置顶项目'}
+          </button>
+          {project.role === 'owner' && <button className="project-button project-remove" type="button"
+            aria-haspopup="dialog" onClick={() => remove(project)}><Trash2 size={16} />移除项目</button>}
+        </div>
       </header>
       <nav className="project-tabs" aria-label="项目详情">
         {projectTabs.map(([value, label]) => <InternalLink key={value} navigate={navigate}

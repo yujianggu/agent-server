@@ -5,6 +5,7 @@ import {
   errorSchema,
   homeOptionsSchema,
   homeSchema,
+  idSchema,
   libraryFileSchema,
   libraryItemsSchema,
   messageSchema,
@@ -125,6 +126,7 @@ export const api = {
   home: (signal?: AbortSignal) => request('/home', homeSchema, { signal }),
   projects: (signal?: AbortSignal) => request('/projects', projectsSchema, { signal }),
   project: (id: string, signal?: AbortSignal) => request(projectPath(id), projectDetailSchema, { signal }),
+  removeProject: (id: string) => request(projectPath(id), idSchema, { method: 'DELETE' }),
   createProject: (input: CreateProjectInput, key: string) =>
     request('/projects', projectSummarySchema, write(input, 'POST', key)),
   pinProject: (id: string, pinned: boolean) =>

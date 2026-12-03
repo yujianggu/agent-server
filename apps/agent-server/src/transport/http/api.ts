@@ -5,8 +5,10 @@ import {
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { AttachmentService } from '../../modules/attachments/ports/attachment-service.js'
+import type { BusinessSystemRepository } from '../../modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from '../../modules/library/service.js'
-import { expertInstruction, expertOptions } from '../../modules/turns/application/experts.js'
+import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
+import type { ExpertRepository } from '../../modules/experts/ports/expert-repository.js'
 import type { Actor, ConversationRepository } from '../../modules/conversations/ports/conversation-repository.js'
 import type { ProjectRepository } from '../../modules/projects/ports/project-repository.js'
 import type { TaskRepository } from '../../modules/tasks/ports/task-repository.js'
@@ -14,12 +16,19 @@ import type { TurnRepository } from '../../modules/turns/ports/turn-repository.j
 import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
 import { createEventStream } from './events.js'
 import { createProjectApi } from './projects.js'
+import { createExpertApi } from './experts.js'
 import { createTaskApi } from './tasks.js'
 import { createLibraryApi } from './library.js'
 import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 
 type RouteContext = {
-  store: ConversationRepository & TurnRepository & { projectManagement: ProjectRepository; schedules: TaskRepository }
+  store: ConversationRepository & TurnRepository & {
+    projectManagement: ProjectRepository
+    schedules: TaskRepository
+    expertManagement: ExpertRepository
+    businessSystems: BusinessSystemRepository
+  }
+  expertCapabilities: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
   allowLibraryExecution?: boolean
@@ -35,14 +44,11 @@ const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-function checkedExpert(id?: string) {
-  if (id && !expertInstruction(id)) throw new HttpError('EXPERT_UNAVAILABLE', 422)
-}
-
-export function createApi({ store, attachments, library, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
+export function createApi({ store, expertCapabilities, attachments, library, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
   const tasks = createTaskApi(store.schedules)
+  const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
 
   async function verifyLocalFiles(actor: Actor, refs: FileRef[] = []) {
@@ -72,6 +78,8 @@ export function createApi({ store, attachments, library, allowLibraryExecution =
     const params = url.searchParams
     if (path === '/projects' || path.startsWith('/projects/')) return projects(actor, path, request, response)
     if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
+    if (path === '/experts' || path.startsWith('/experts/')) return experts(actor, path, request, response)
+    if (route === 'GET /business-systems') return success(response, await store.businessSystems.list(actor))
     if (route === 'GET /library/feishu/status') {
       return feishuOAuth ? feishuOAuth.status(actor, response) : success(response, { connected: false })
     }
@@ -91,9 +99,10 @@ export function createApi({ store, attachments, library, allowLibraryExecution =
       const projectId = parse(idSchema.nullable(), params.get('projectId'))
       const librarySpaceId = parse(idSchema.nullable(), params.get('librarySpaceId'))
       await store.authorize(actor, projectId, librarySpaceId)
+      const [projectOptions, expertOptions] = await Promise.all([store.projects(actor), store.expertManagement.list(actor)])
       return success(response, {
         providerId: 'codex', available: !librarySpaceId || Boolean(library && allowLibraryExecution),
-        projects: await store.projects(actor), experts: expertOptions, plugins: [],
+        projects: projectOptions, experts: expertOptions.filter(expert => expert.enabled).map(({ id, name }) => ({ id, name })), plugins: [],
         capabilities: {
           files: !librarySpaceId && Boolean(attachments),
           library: librarySpaceId ? Boolean(library && allowLibraryExecution) : attachments?.canBrowseLibrary(actor) ?? false,
@@ -121,7 +130,6 @@ export function createApi({ store, attachments, library, allowLibraryExecution =
         await prepareLibrarySubmission(actor, body.librarySpaceId, body.fileRefs ?? [])
       }
       const result = await store.submit(actor, key, body, undefined, async () => {
-        checkedExpert(body.defaultExpertId)
         if (body.pluginIds?.length) throw new HttpError('PLUGIN_UNAVAILABLE', 422)
         await verifyLocalFiles(actor, body.fileRefs)
       })
@@ -177,7 +185,6 @@ export function createApi({ store, attachments, library, allowLibraryExecution =
       await prepareLibrarySubmission(actor, context.spaceId, 'text' in input ? input.fileRefs ?? [] : [], context.refs)
       const result = await store.submit(actor, key, input, conversationId, async () => {
         if (!('text' in input)) return
-        checkedExpert(input.expertOverrideId)
         await verifyLocalFiles(actor, input.fileRefs)
       })
       return success(response, result, 202)

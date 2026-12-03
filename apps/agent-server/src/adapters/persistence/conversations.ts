@@ -2,6 +2,7 @@ import { conversationEventSchema, idSchema } from '@agent-server/protocol'
 import type { Conversation, ConversationDetail, ConversationEvent, FileRef, Message, Page, Project, ViewStateInput } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
 import { authorizedVersion } from './library-catalog.js'
+import { lockProjectNames, projectDirectoryKey } from './project-directory-names.js'
 import {
   activeTurnPredicate, checkAccess, conversation, conversationColumns, fileRefsQuery, message, stateJoin, StoreError, turn,
   visibleConversation, visiblePredicate,
@@ -77,14 +78,21 @@ export class ConversationQueries implements ConversationRepository {
       await tx.rows(`
         INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
       `, [actor.workspaceId, actor.userId])
+      if (projects.length) await lockProjectNames(tx, actor.userId)
       for (const project of projects) {
         const inserted = await tx.rows(`
-          INSERT INTO projects (workspace_id, id, name, icon, created_at) VALUES ($1, $2, $3, $4, NULL)
-          ON CONFLICT (workspace_id, id) DO NOTHING RETURNING id
-        `, [actor.workspaceId, project.id, project.name, project.icon ?? null])
+          INSERT INTO projects (workspace_id, id, name, icon, created_at, directory_owner_id, directory_name_key)
+          VALUES ($1, $2, $3, $4, NULL, $5, $6) ON CONFLICT DO NOTHING RETURNING id
+        `, [actor.workspaceId, project.id, project.name, project.icon ?? null, actor.userId, projectDirectoryKey(project.name)])
+        if (!inserted.length && project.icon) {
+          await tx.rows(`
+            UPDATE projects SET icon = $3 WHERE workspace_id = $1 AND id = $2 AND icon IS NULL AND removed_at IS NULL
+          `, [actor.workspaceId, project.id, project.icon])
+        }
         await tx.rows(`
           INSERT INTO project_memberships (workspace_id, project_id, user_id, role)
-          VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+          SELECT workspace_id, id, $3, $4 FROM projects WHERE workspace_id = $1 AND id = $2 AND removed_at IS NULL FOR SHARE
+          ON CONFLICT DO NOTHING
         `, [actor.workspaceId, project.id, actor.userId, inserted.length ? 'owner' : 'member'])
       }
     })
@@ -97,7 +105,7 @@ export class ConversationQueries implements ConversationRepository {
         FROM projects p
         JOIN project_memberships m ON m.workspace_id = p.workspace_id AND m.project_id = p.id AND m.active
         JOIN workspace_memberships w ON w.workspace_id = m.workspace_id AND w.user_id = m.user_id AND w.active
-        WHERE p.workspace_id = $1 AND m.user_id = $2
+        WHERE p.workspace_id = $1 AND m.user_id = $2 AND p.removed_at IS NULL
         ORDER BY p.name, p.id
       `, [actor.workspaceId, actor.userId])
       return rows.map(({ id, name, icon }) => ({ id, name, ...(icon === null ? {} : { icon }) }))

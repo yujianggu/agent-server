@@ -2,6 +2,7 @@ export interface ProviderInput {
   threadId: string | null
   text: string
   instruction: string | null
+  clearExpertInstruction?: boolean
   clientUserMessageId: string
   signal: AbortSignal
   bindThread(threadId: string): Promise<void>

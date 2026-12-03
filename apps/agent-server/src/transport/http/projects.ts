@@ -58,8 +58,12 @@ export function createProjectApi(
     const method = request.method
     if (path === '/projects' && method === 'GET') return success(response, await projects.list(actor))
     if (path === '/projects' && method === 'POST') {
-      const input = parse(createProjectSchema, await readJson(request))
-      return success(response, await projects.create(actor, idempotencyKey(request), input), 201)
+      const input = createProjectSchema.safeParse(await readJson(request))
+      if (!input.success) {
+        const invalidName = input.error.issues.some((issue) => issue.path[0] === 'name')
+        throw new HttpError(invalidName ? 'INVALID_PROJECT_NAME' : 'INVALID_INPUT', 400)
+      }
+      return success(response, await projects.create(actor, idempotencyKey(request), input.data), 201)
     }
 
     const project = /^\/projects\/([^/]+)(\/.*)?$/.exec(path)
@@ -67,6 +71,10 @@ export function createProjectApi(
     const id = parse(idSchema, project[1])
     const action = `${method} ${project[2] ?? ''}`
     if (action === 'GET ') return success(response, await projects.detail(actor, id))
+    if (action === 'DELETE ') {
+      await projects.remove(actor, id)
+      return success(response, id)
+    }
     if (action === 'PATCH /pin') {
       const { pinned } = parse(projectPinSchema, await readJson(request))
       return success(response, await projects.pin(actor, id, pinned))

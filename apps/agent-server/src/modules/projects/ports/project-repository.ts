@@ -6,6 +6,7 @@ export interface ProjectRepository {
   list(actor: Actor): Promise<ProjectSummary[]>
   detail(actor: Actor, projectId: string): Promise<ProjectDetail>
   create(actor: Actor, key: string, input: CreateProjectInput): Promise<ProjectSummary>
+  remove(actor: Actor, projectId: string): Promise<void>
   pin(actor: Actor, projectId: string, pinned: boolean): Promise<ProjectSummary>
   members(actor: Actor, projectId: string): Promise<ProjectMembers>
   addMember(actor: Actor, projectId: string, userId: string): Promise<ProjectMembers>

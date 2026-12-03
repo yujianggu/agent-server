@@ -13,6 +13,7 @@ import { authConfig, defaultDataDirectory } from './auth-config.js'
 import { createSessionAuth } from './auth-runtime.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
+import { createExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import { createAgentServer } from './server.js'
 import { createManagedAuth } from './transport/http/auth.js'
 import { createFeishuOAuthHttp } from './transport/http/library-feishu-auth.js'
@@ -23,8 +24,8 @@ const localActor = {
 }
 
 const localProjects = [
-  { id: 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7', name: 'agent-server' },
-  { id: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', name: '研发协作' },
+  { id: 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7', name: 'agent-server', icon: 'terminal' },
+  { id: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', name: '研发协作', icon: 'users' },
 ]
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -86,6 +87,7 @@ async function main() {
     const identity = sessions && config.publicOrigin
       ? { managedAuth: createManagedAuth({
           publicOrigin: config.publicOrigin,
+          allowLoopbackHttp: config.allowLoopbackHttp,
           sessions,
           accounts: createDatabaseAccounts(database),
           oidc: config.oidc ? createOidcLogin(database, config.oidc) : undefined,
@@ -94,6 +96,8 @@ async function main() {
       : { identity: () => localActor }
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
+      expertCapabilities: createExpertCapabilityCatalog(process.env.AGENT_EXPERT_CAPABILITIES_FILE
+        ? runtimePath('AGENT_EXPERT_CAPABILITIES_FILE', '') : undefined),
       feishuOAuth: feishu && sessions ? createFeishuOAuthHttp(feishu, sessions, config.trustProxyIp) : undefined,
       webRoot: runtimePath('AGENT_WEB_ROOT', 'apps/web/dist'),
       report(event, fields) { console.error(JSON.stringify({ event, ...fields })) },

@@ -167,14 +167,15 @@ export class CodexProvider implements TurnProvider {
   private async startTurn({ connection, input, threadId }: Dispatch) {
     let result: RpcObject
     try {
+      const guidance = input.instruction
+        ? '仅在本轮使用以下专家指引，以本轮指引为准：\n' + input.instruction
+        : input.clearExpertInstruction ? '本轮未指定专家。请按本轮用户消息处理，先前回合的专家指引不适用于本轮。' : null
       result = await connection.request('turn/start', {
         threadId,
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
         clientUserMessageId: input.clientUserMessageId,
-        input: input.instruction
-          ? [textInput('本轮专家指引：\n' + input.instruction), textInput(input.text)]
-          : [textInput(input.text)],
+        input: guidance ? [textInput(guidance), textInput(input.text)] : [textInput(input.text)],
       })
     } catch (error) {
       if (error instanceof RpcFailure && error.reason === 'rejected') {

@@ -28,6 +28,22 @@ describe('database accounts', () => {
     return user!
   }
 
+  it('enforces an eight-character minimum for invitations and resets', async () => {
+    const email = 'length@example.test'
+    const invite = await accounts.createInvite({ email, workspaceId })
+    const seven = '🔑'.repeat(7)
+    const eight = seven + 'A'
+    await expect(accounts.acceptInvite(invite!.token, seven)).rejects.toMatchObject({ code: 'INVALID_PASSWORD' })
+    const user = await accounts.acceptInvite(invite!.token, eight)
+    expect(user).not.toBeNull()
+    expect(await accounts.authenticatePassword(email, eight)).toMatchObject(user!)
+
+    const reset = await accounts.createReset(email)
+    await expect(accounts.resetPassword(reset!.token, '1234567')).rejects.toMatchObject({ code: 'INVALID_PASSWORD' })
+    expect(await accounts.resetPassword(reset!.token, '12345678')).toEqual(user)
+    expect(await accounts.authenticatePassword(email, '12345678')).toMatchObject(user!)
+  })
+
   it('accepts an invitation once and checks a normalized verified email and password', async () => {
     const invite = await accounts.createInvite({ email: ' Engineer@Example.test ', workspaceId, displayName: 'Engineer' })
     expect(invite?.token).toMatch(/^[A-Za-z0-9_-]{43}$/)

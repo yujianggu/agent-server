@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { test } from 'vitest'
 import { createAttachmentService } from '../src/adapters/attachments/text-files.js'
-import { openStore } from '../src/adapters/persistence/index.js'
+import { openDatabase } from '../src/adapters/persistence/database.js'
+import { openStore, Store } from '../src/adapters/persistence/index.js'
 import { initialSchema } from '../src/adapters/persistence/schema.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAgentServer } from '../src/server.js'
@@ -53,12 +54,19 @@ test('manages project membership, personal pins, discussions and source access t
   type Project = { id: string; name: string; description: string; pinned: boolean; role: string }
   type FileInfo = { id: string; name: string }
   const input = { name: ' 质量管理 ', description: ' 巡检周报 ', icon: 'briefcase' }
+  const invalidName = await write('/projects', { ...input, name: '研发/测试' })
+  assert.equal(invalidName.status, 400)
+  assert.equal((await invalidName.json() as { error: { code: string } }).error.code, 'INVALID_PROJECT_NAME')
   assert.equal((await write('/projects', { ...input, description: '  ' })).status, 400)
   assert.equal((await write('/projects', { ...input, icon: 'invalid' })).status, 400)
   assert.equal((await fetch(origin + '/api/v1/projects')).status, 401)
   const key = randomUUID()
   const created = await data<Project>(write('/projects', input, owner, 'POST', key), 201)
   assert.deepEqual(await data(write('/projects', input, owner, 'POST', key), 201), created)
+  const duplicate = await write('/projects', input)
+  assert.equal(duplicate.status, 409)
+  const duplicateBody = await duplicate.json() as { error: { code: string } }
+  assert.equal(duplicateBody.error.code, 'PROJECT_NAME_TAKEN')
   assert.equal((await write('/projects', { ...input, name: '不同请求' }, owner, 'POST', key)).status, 409)
   assert.deepEqual(created, { id: created.id, icon: 'briefcase', name: '质量管理', description: '巡检周报', pinned: false, role: 'owner' })
   const project = '/projects/' + created.id
@@ -133,13 +141,114 @@ test('manages project membership, personal pins, discussions and source access t
   await data(write(project + '/files', { fileId: replacement.id }))
   assert.deepEqual(await data(read(project + '/files/' + replacement.id)), { ...replacement, text: '更新后的资料' })
   assert.deepEqual(await data(read(project + '/files')), { items: [replacement], available: true })
+  assert.equal((await write(project, {}, member, 'DELETE')).status, 403)
+  assert.equal(await data(write(project, {}, owner, 'DELETE')), created.id)
+  assert.equal(await data(write(project, {}, owner, 'DELETE')), created.id)
+  assert.equal((await read(project + '/files', member)).status, 403)
+  assert.deepEqual((await data<{ items: FileInfo[] }>(read('/library/files?q=notes'))).items, [replacement])
+  const { conversation } = await data<{ conversation: { archived: boolean; projectId: string | null } }>(read('/conversations/' + conversationId))
+  assert.equal(conversation.projectId, null)
+  assert.equal(conversation.archived, true)
+  assert.equal((await write('/projects', input, owner, 'POST', key)).status, 403)
+  assert.deepEqual(await data(read('/projects')), [])
+})
+
+test('reserves directory names per creator across workspaces, including seeds and concurrent requests', async (t) => {
+  const store = await openStore()
+  t.onTestFinished(() => store.close())
+  const owner = { workspaceId: randomUUID(), userId: randomUUID() }
+  const otherWorkspace = { ...owner, workspaceId: randomUUID() }
+  const member = { ...owner, userId: randomUUID() }
+  const seed = { id: randomUUID(), name: 'Seed' }
+  await store.ensureLocalActor(owner, [seed])
+  await store.ensureLocalActor(member, [seed])
+  await store.ensureLocalActor(otherWorkspace)
+  const create = (actor: typeof owner, name: string, key = randomUUID()) =>
+    store.projectManagement.create(actor, key, { name, icon: 'folder', description: '测试' })
+  const conflict = { code: 'PROJECT_NAME_TAKEN', status: 409 }
+
+  await assert.rejects(create(otherWorkspace, 'seed'), conflict)
+  const ownProject = await create(member, 'Seed')
+  assert.equal(ownProject.role, 'owner')
+  for (const [name, equivalent] of [['ΟΣ', 'οσ'], ['Straße', 'STRASSE']] as const) {
+    await create(owner, name)
+    await assert.rejects(create(otherWorkspace, equivalent), conflict)
+  }
+  const requests = [
+    { actor: owner, name: 'Résumé', key: randomUUID() },
+    { actor: otherWorkspace, name: 'RE\u0301SUME\u0301', key: randomUUID() },
+  ]
+  const results = await Promise.allSettled(requests.map(({ actor, name, key }) => create(actor, name, key)))
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  for (const [index, result] of results.entries()) {
+    const { actor, name, key } = requests[index]!
+    if (result.status === 'rejected') {
+      assert.equal(result.reason.code, conflict.code)
+      await assert.rejects(create(actor, name, key), conflict)
+    } else {
+      assert.deepEqual(await create(actor, name, key), result.value)
+    }
+  }
+  // A seed with a different ID cannot claim a name that already belongs to a project.
+  await store.ensureLocalActor(otherWorkspace, [{ ...seed, id: randomUUID(), name: 'SEED' }])
+  assert.ok(!(await store.projects(otherWorkspace)).some(project => project.name === 'SEED'))
+})
+
+test('upgrades version 10 name reservations and replays only the matching pre-NFC create request', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'agent-project-names-v10-'))
+  t.onTestFinished(() => rm(dataDir, { recursive: true, force: true }))
+  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const bootstrap = await openStore({ dataDir })
+  await bootstrap.ensureLocalActor(actor)
+  await bootstrap.close()
+  const original = new PGlite(dataDir)
+  const key = randomUUID()
+  const projectId = randomUUID()
+  const legacyName = 'Cafe\u0301 Straße'
+  const normalizedName = legacyName.normalize('NFC')
+  const description = '原始描述'
+  try {
+    await original.query('DELETE FROM schema_migrations WHERE version = 11')
+    await original.query(`
+      INSERT INTO projects (workspace_id, id, name, icon, description, directory_owner_id, directory_name_key)
+      VALUES ($1, $2, $3, 'folder', $4, $5, $6)
+    `, [actor.workspaceId, projectId, legacyName, description, actor.userId, normalizedName.toLowerCase()])
+    await original.query(`
+      INSERT INTO project_memberships (workspace_id, project_id, user_id, role) VALUES ($1, $2, $3, 'owner')
+    `, [actor.workspaceId, projectId, actor.userId])
+    const oldHash = createHash('sha256').update(JSON.stringify({ description, icon: 'folder', name: legacyName })).digest('hex')
+    await original.query(`
+      INSERT INTO idempotency_requests (workspace_id, user_id, scope_id, operation, key, payload_hash, result)
+      VALUES ($1, $2, $1, 'create-project', $3, $4, $5)
+    `, [actor.workspaceId, actor.userId, key, oldHash, JSON.stringify({ projectId })])
+  } finally {
+    await original.close()
+  }
+  const upgraded = await openStore({ dataDir })
+  try {
+    const input = { description, icon: 'folder' as const, name: normalizedName }
+    const replay = await upgraded.projectManagement.create(actor, key, input)
+    assert.equal(replay.id, projectId)
+    assert.equal(replay.name, legacyName)
+    for (const changed of [{ description: '其他描述' }, { icon: 'rocket' as const }, { name: '其他项目' }]) {
+      await assert.rejects(upgraded.projectManagement.create(actor, key, { ...input, ...changed }), {
+        code: 'IDEMPOTENCY_CONFLICT',
+      })
+    }
+    await assert.rejects(upgraded.projectManagement.create(actor, randomUUID(), { ...input, name: 'CAFÉ STRASSE' }), {
+      code: 'PROJECT_NAME_TAKEN',
+    })
+  } finally {
+    await upgraded.close()
+  }
 })
 
 test('upgrades a version 1 workspace while retaining its seeded project and conversations', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'agent-projects-v1-'))
   t.onTestFinished(() => rm(dataDir, { recursive: true, force: true }))
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
-  const project = { id: randomUUID(), name: '已有项目' }
+  const project = { id: randomUUID(), name: '已有项目', icon: 'users' }
+  const legacyDuplicate = { id: randomUUID(), name: project.name }
   const conversationId = randomUUID()
   const original = new PGlite(dataDir)
   try {
@@ -151,6 +260,10 @@ test('upgrades a version 1 workspace while retaining its seeded project and conv
     await original.query('INSERT INTO projects (workspace_id, id, name) VALUES ($1, $2, $3)', [actor.workspaceId, project.id, project.name])
     await original.query('INSERT INTO project_memberships (workspace_id, project_id, user_id) VALUES ($1, $2, $3)', [
       actor.workspaceId, project.id, actor.userId,
+    ])
+    await original.query('INSERT INTO projects (workspace_id, id, name) VALUES ($1, $2, $3)', [actor.workspaceId, legacyDuplicate.id, legacyDuplicate.name])
+    await original.query('INSERT INTO project_memberships (workspace_id, project_id, user_id) VALUES ($1, $2, $3)', [
+      actor.workspaceId, legacyDuplicate.id, actor.userId,
     ])
     await original.query(`
       INSERT INTO conversations (id, workspace_id, owner_id, project_id, title, provider_id, last_message_seq)
@@ -166,7 +279,10 @@ test('upgrades a version 1 workspace while retaining its seeded project and conv
   const upgraded = await openStore({ dataDir })
   try {
     await upgraded.ensureLocalActor(actor, [project])
-    assert.deepEqual(await upgraded.projects(actor), [project])
+    assert.deepEqual(await upgraded.projects(actor), [project, legacyDuplicate].sort((a, b) => a.id.localeCompare(b.id)))
+    await assert.rejects(upgraded.projectManagement.create(actor, randomUUID(), {
+      name: project.name, icon: 'folder', description: '重名',
+    }), { code: 'PROJECT_NAME_TAKEN' })
     const detail = await upgraded.projectManagement.detail(actor, project.id)
     assert.equal(detail.role, 'owner')
     assert.equal(detail.latestDiscussion?.question, '保留旧问题')
@@ -177,8 +293,65 @@ test('upgrades a version 1 workspace while retaining its seeded project and conv
   }
   const restarted = await openStore({ dataDir })
   try {
+    await restarted.ensureLocalActor(actor, [{ ...project, icon: 'code' }])
+    assert.deepEqual(await restarted.projects(actor), [project, legacyDuplicate].sort((a, b) => a.id.localeCompare(b.id)))
     assert.equal((await restarted.projectManagement.detail(actor, project.id)).pinned, true)
+    const [first, last] = [project, legacyDuplicate].sort((a, b) => a.id.localeCompare(b.id))
+    const input = { name: project.name, icon: 'folder' as const, description: '新项目' }
+    await restarted.projectManagement.remove(actor, first!.id)
+    await assert.rejects(restarted.projectManagement.create(actor, randomUUID(), input), { code: 'PROJECT_NAME_TAKEN' })
+    await restarted.projectManagement.remove(actor, last!.id)
+    assert.equal((await restarted.projectManagement.create(actor, randomUUID(), input)).name, input.name)
   } finally {
     await restarted.close()
   }
+})
+
+test('only an owner can remove a project, preserving authorized personal chats and releasing its name', async (t) => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  const projects = store.projectManagement
+  const owner = { workspaceId: randomUUID(), userId: randomUUID() }
+  const member = { ...owner, userId: randomUUID() }
+  const revoked = { ...owner, userId: randomUUID() }
+  const stranger = { ...owner, userId: randomUUID() }
+  const seed = { id: randomUUID(), name: '旅行' }
+  await store.ensureLocalActor(owner, [seed])
+  for (const actor of [member, revoked, stranger]) await store.ensureLocalActor(actor)
+  for (const actor of [member, revoked]) await projects.addMember(owner, seed.id, actor.userId)
+  const send = (actor: typeof owner, text: string) =>
+    store.submit(actor, randomUUID(), { text, providerId: 'codex', projectId: seed.id })
+  const ownerChat = await send(owner, '我的会话')
+  const memberChat = await send(member, '成员会话')
+  const revokedChat = await send(revoked, '已失去权限')
+  await database.transaction(tx => tx.rows(`
+    UPDATE project_memberships SET active = false WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3
+  `, [owner.workspaceId, seed.id, revoked.userId]))
+  const forbidden = { code: 'FORBIDDEN' }
+  await assert.rejects(projects.remove(member, seed.id), forbidden)
+  await assert.rejects(projects.remove(stranger, seed.id), forbidden)
+  await projects.pin(member, seed.id, true)
+  await Promise.all([projects.remove(owner, seed.id), projects.remove(owner, seed.id)])
+  await store.ensureLocalActor(owner, [seed])
+  await store.ensureLocalActor(stranger, [seed])
+  for (const actor of [owner, member, revoked, stranger]) {
+    assert.deepEqual(await projects.list(actor), [])
+    assert.deepEqual(await store.projects(actor), [])
+    await assert.rejects(projects.detail(actor, seed.id), forbidden)
+  }
+  await assert.rejects(send(member, '新项目会话'), forbidden)
+  await assert.rejects(projects.addMember(owner, seed.id, stranger.userId), forbidden)
+  await assert.rejects(projects.remove(stranger, seed.id), forbidden)
+  for (const [actor, chat] of [[owner, ownerChat], [member, memberChat]] as const) {
+    const detail = await store.detail(actor, chat.conversationId, 10)
+    assert.equal(detail.conversation.projectId, null)
+    assert.equal(detail.messages.length, 1)
+  }
+  await assert.rejects(store.detail(member, ownerChat.conversationId, 10), { code: 'NOT_FOUND' })
+  await assert.rejects(store.detail(revoked, revokedChat.conversationId, 10), { code: 'NOT_FOUND' })
+  const replacement = await projects.create(owner, randomUUID(), { name: seed.name, description: '重建', icon: 'folder' })
+  await projects.remove(owner, seed.id)
+  assert.notEqual(replacement.id, seed.id)
+  assert.equal((await projects.detail(owner, replacement.id)).id, replacement.id)
 })

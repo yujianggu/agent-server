@@ -98,6 +98,20 @@ h1, h2, h3, p { margin: 0; }
   box-shadow: 0 2px 8px #0002;
 }
 .rail-button:focus-visible { outline-color: #b9f2dd; }
+.business-systems-rail-entry { display: flex; }
+.business-systems-rail-entry .rail-button[aria-expanded="true"] { background: #ffffff27; }
+.business-systems-rail-panel {
+  position: fixed;
+  z-index: 5;
+  width: min(324px, calc(100vw - var(--rail-width) - 22px));
+  max-height: min(394px, calc(100dvh - 16px));
+  overflow-y: auto;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 10px 28px #183d3726;
+}
 .rail-spacer { flex: 1 0 7px; }
 .icon-button:hover, .icon-button.selected { background: var(--wash); }
 .sidebar {

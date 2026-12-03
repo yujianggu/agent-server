@@ -32,8 +32,8 @@ export function returnPath(value: string | null) {
   const url = new URL(value, origin)
   if (url.origin !== origin) return '/'
   if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (/^\/tasks(?:\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (url.pathname === '/' || /^\/plugins\/?$/.test(url.pathname) || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
+  if (/^\/(?:tasks|experts)(?:\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
+  if (url.pathname === '/' || /^\/(?:plugins|business-systems)\/?$/.test(url.pathname) || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
     || /^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(url.pathname)) return url.pathname + url.search
   return '/'
 }

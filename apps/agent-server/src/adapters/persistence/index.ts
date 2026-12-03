@@ -1,9 +1,11 @@
 import type { ContinueInput, NewConversationInput, Submission } from '@agent-server/protocol'
 import type { TurnRepository } from '../../modules/turns/ports/turn-repository.js'
+import { BusinessSystemQueries } from './business-systems.js'
 import { ConversationQueries } from './conversations.js'
 import { openDatabase } from './database.js'
 import type { Database, DatabaseOptions } from './database.js'
 import { ExecutionJobs } from './executions.js'
+import { ExpertQueries } from './experts.js'
 import type { Actor } from './model.js'
 import { ProjectQueries } from './projects.js'
 import { submit } from './submissions.js'
@@ -15,12 +17,16 @@ export type { Actor, Execution } from './model.js'
 export class Store extends ConversationQueries implements TurnRepository {
   private readonly jobs: ExecutionJobs
   readonly projectManagement: ProjectQueries
+  readonly expertManagement: ExpertQueries
+  readonly businessSystems: BusinessSystemQueries
   readonly schedules: TaskQueries
 
   constructor(private readonly adapter: Database) {
     super(adapter)
     this.jobs = new ExecutionJobs(adapter)
     this.projectManagement = new ProjectQueries(adapter)
+    this.expertManagement = new ExpertQueries(adapter)
+    this.businessSystems = new BusinessSystemQueries(adapter)
     this.schedules = new TaskQueries(adapter)
   }
 
@@ -35,6 +41,7 @@ export class Store extends ConversationQueries implements TurnRepository {
   }
 
   get claim() { return this.jobs.claim.bind(this.jobs) }
+  get authorizeExecution() { return this.jobs.authorizeExecution.bind(this.jobs) }
   get renew() { return this.jobs.renew.bind(this.jobs) }
   get recover() { return this.jobs.recover.bind(this.jobs) }
   get bindThread() { return this.jobs.bindThread.bind(this.jobs) }

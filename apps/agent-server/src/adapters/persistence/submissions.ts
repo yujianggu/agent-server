@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { ContinueInput, FileRef, Message, NewConversationInput, Submission } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
+import type { ExpertCapabilityRef } from '../../modules/experts/application/capabilities.js'
+import { resolveExpert } from './experts.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { authorizedVersion } from './library-catalog.js'
-import { activeTurnPredicate, appendEvent, checkAccess, message, nextMessageSequence, requiredRow, StoreError, turn, visibleConversation } from './model.js'
+import { activeTurnPredicate, appendEvent, checkAccess, lockActiveProject, message, nextMessageSequence, requiredRow, StoreError, turn, visibleConversation } from './model.js'
 import type { Actor, MessageRow, TurnRow } from './model.js'
 
 type SubmissionInput = NewConversationInput | ContinueInput
@@ -41,7 +43,7 @@ async function addUserMessage(
 }
 
 async function retrySource(tx: Transaction, id: string, retryId: string) {
-  const [latest] = await tx.rows<TurnRow & { expert_id: string | null; attempt: number }>(`
+  const [latest] = await tx.rows<TurnRow & { expert_resources: ExpertCapabilityRef[] | null; attempt: number }>(`
     SELECT t.* FROM turns t JOIN messages m ON m.id = t.user_message_id
     WHERE t.conversation_id = $1 ORDER BY m.message_seq DESC, t.attempt DESC LIMIT 1
   `, [id])
@@ -74,6 +76,7 @@ export async function submitInTransaction(
   const scopeId = requestedId ?? actor.workspaceId
   if (Boolean(first) === Boolean(requestedId)) throw new StoreError('INVALID_INPUT', 400)
 
+  if (first?.projectId) await lockActiveProject(tx, actor.workspaceId, first.projectId)
   const existing = requestedId ? await visibleConversation(tx, actor, requestedId, 'write') : null
   const librarySpaceId = existing?.library_space_id ?? first?.librarySpaceId ?? null
   await checkAccess(tx, actor, existing?.project_id ?? first?.projectId ?? null, librarySpaceId)
@@ -107,13 +110,22 @@ export async function submitInTransaction(
   const userMessage = 'text' in input ? await addUserMessage(tx, actor, conversationId, input) : null
   const messageId = userMessage?.id ?? previous?.user_message_id
   if (messageId === undefined) throw new StoreError('INVALID_INPUT', 400)
-  const expertId = previous?.expert_id ?? ('expertOverrideId' in input ? input.expertOverrideId : undefined)
-    ?? first?.defaultExpertId ?? existing?.default_expert_id ?? null
+  const expertId = previous ? previous.expert_id : ('expertOverrideId' in input ? input.expertOverrideId : undefined)
+    ?? first?.defaultExpertId ?? existing?.default_expert_id
+  const expert = expertId ? await resolveExpert(tx, actor, expertId, previous?.expert_version ?? undefined) : null
+  if (expertId && !expert) throw new StoreError('EXPERT_UNAVAILABLE', 422)
+
   const turnId = randomUUID()
   const queued = requiredRow(await tx.rows<TurnRow>(`
-    INSERT INTO turns (id, workspace_id, conversation_id, user_message_id, retry_of_turn_id, expert_id, status, attempt)
-    VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7) RETURNING *
-  `, [turnId, actor.workspaceId, conversationId, messageId, retryId, expertId, (previous?.attempt ?? 0) + 1]))
+    INSERT INTO turns (
+      id, workspace_id, conversation_id, user_message_id, retry_of_turn_id,
+      expert_id, expert_name, expert_version, expert_resources, status, attempt
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'queued', $10) RETURNING *
+  `, [
+    turnId, actor.workspaceId, conversationId, messageId, retryId, expert?.id ?? null, expert?.name ?? null,
+    expert?.version ?? null, previous?.expert_resources ? JSON.stringify(previous.expert_resources) : null,
+    (previous?.attempt ?? 0) + 1,
+  ]))
   await tx.rows(`
     INSERT INTO execution_jobs (workspace_id, conversation_id, turn_id) VALUES ($1, $2, $3)
   `, [actor.workspaceId, conversationId, turnId])

@@ -73,7 +73,10 @@ const server = String.raw`
       if (scenario === 'disconnect') process.exit(16);
       if (scenario === 'recovered') process.exit(17);
       if (scenario === 'reject') { reject(); return; }
-      if (scenario === 'expert' && (params.input.length !== 2 || !params.input[0].text.includes('Expert') || params.input[1].text !== 'Prompt')) process.exit(18);
+      if (scenario === 'expert') {
+        const guidance = turnId === 'turn-1' ? 'Expert guidance' : '本轮未指定专家';
+        if (params.input.length !== 2 || !params.input[0].text.includes(guidance) || params.input[1].text !== 'Prompt') process.exit(18);
+      }
       if (scenario === 'interrupt' || scenario === 'interrupt-timeout') {
         pending = { threadId, turnId };
         setTimeout(() => send({ turn: { id: turnId, status: 'inProgress' } }), 35);
@@ -127,6 +130,7 @@ function attempt(overrides: Partial<ProviderInput> = {}) {
     threadId: overrides.threadId ?? null,
     text: overrides.text ?? 'Prompt',
     instruction: overrides.instruction ?? null,
+    clearExpertInstruction: overrides.clearExpertInstruction,
     clientUserMessageId: overrides.clientUserMessageId ?? 'attempt-1',
     signal: overrides.signal ?? new AbortController().signal,
     bindThread: vi.fn(async (_id: string) => {}),
@@ -181,6 +185,7 @@ describe('Codex App Server provider over stdio', () => {
     const { provider } = setup('expert')
     try {
       await provider.run(attempt({ instruction: 'Expert guidance' }))
+      await provider.run(attempt({ threadId: 'thread-1', clearExpertInstruction: true }))
     } finally {
       await provider.close()
     }

@@ -1,5 +1,6 @@
 import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from 'react'
-import { BookOpen, CalendarClock, ChartNoAxesCombined, Compass, Folder, GraduationCap, House, Puzzle, Users } from 'lucide-react'
+import { BookOpen, CalendarClock, ChartNoAxesCombined, Compass, Folder, GraduationCap, House, Puzzle } from 'lucide-react'
+import { BusinessSystemsRailButton, type BusinessSystemsPreview } from './BusinessSystemsRailButton'
 
 export type Navigate = (path: string) => void
 
@@ -22,15 +23,18 @@ const upper = [
   ['专家', GraduationCap], ['资料空间', BookOpen],
   ['定时任务', CalendarClock], ['插件', Puzzle], ['探索', Compass],
 ] as const
-const lower = [['Token 用量', ChartNoAxesCombined], ['用户管理', Users]] as const
 
-export function PrimaryRail({ section, onHome, onProjects, onPlugins, onLibrary, onTasks, accountButton }: {
-  section: 'home' | 'projects' | 'plugins' | 'library' | 'tasks'
+export function PrimaryRail({ section, onHome, onExperts, onProjects, onBusinessSystems, businessSystemsPreview,
+  onPlugins, onLibrary, onTasks, accountButton }: {
+  section: 'home' | 'experts' | 'projects' | 'business-systems' | 'plugins' | 'library' | 'tasks'
+  onExperts: () => void
   onPlugins: () => void
   onLibrary: () => void
   onTasks: () => void
   onHome: () => void
   onProjects: () => void
+  onBusinessSystems: () => void
+  businessSystemsPreview?: BusinessSystemsPreview
   accountButton?: ReactNode
 }) {
   const [tip, setTip] = useState<{ label: string; left: number; top: number } | null>(null)
@@ -63,20 +67,24 @@ export function PrimaryRail({ section, onHome, onProjects, onPlugins, onLibrary,
   }
 
   return <>
-    <nav className="primary-rail" aria-label="一级菜单" onScroll={() => setTip(null)}>
+    <nav className="primary-rail" aria-label="一级菜单" onScroll={() => {
+      setTip(null)
+      businessSystemsPreview?.setOpen(false)
+    }}>
       {railButton('首页', House, onHome, section === 'home')}
-      {railButton(...upper[0])}
+      {railButton(...upper[0], onExperts, section === 'experts')}
       {railButton('项目', Folder, onProjects, section === 'projects')}
+      <BusinessSystemsRailButton active={section === 'business-systems'} navigate={onBusinessSystems} preview={businessSystemsPreview} />
       {railButton(...upper[1], onLibrary, section === 'library')}
       {railButton(...upper[2], onTasks, section === 'tasks')}
       {railButton(...upper[3], onPlugins, section === 'plugins')}
       {railButton(...upper[4])}
       <div className="rail-spacer" />
-      {lower.map(([label, Icon]) => railButton(label, Icon))}
+      {railButton('Token 用量', ChartNoAxesCombined)}
       {accountButton}
     </nav>
     {tip && <span className="rail-tooltip" role="tooltip" id="rail-menu-tip" style={{ left: tip.left, top: tip.top }}>
-      {tip.label}{!['首页', '项目', '资料空间', '定时任务', '插件'].includes(tip.label) && ' · 暂未开放'}
+      {tip.label}{!['首页', '专家', '项目', '资料空间', '定时任务', '插件'].includes(tip.label) && ' · 暂未开放'}
     </span>}
   </>
 }

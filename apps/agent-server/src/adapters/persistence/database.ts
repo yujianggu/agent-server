@@ -8,6 +8,10 @@ import { tasksSchema } from './tasks-schema.js'
 import { librarySchema } from './library-schema.js'
 import { feishuOAuthSchema } from '../library-auth/schema.js'
 import { projectLibrarySchema } from './project-library-schema.js'
+import { migrateProjectDirectoryNames, projectDirectoryNamesSchema } from './project-directory-names.js'
+import { backfillExpertCategoryAssignments } from './expert-categories.js'
+import { expertCategoryLifecycleSchema, expertFoldersSchemaMigration, expertPinsSchemaMigration, expertSchemaMigration } from './expert-schema.js'
+import { businessSystemSchemaMigration } from './business-system-schema.js'
 
 export interface Transaction {
   rows<T extends Record<string, unknown>>(sql: string, values?: unknown[]): Promise<T[]>
@@ -91,11 +95,20 @@ export async function openDatabase(options: DatabaseOptions): Promise<Database> 
       const migrations = [
         [1, initialSchema], [2, projectManagementSchema], [3, authSchema], [5, tasksSchema],
         [6, librarySchema], [7, libraryChatSchema], [8, feishuOAuthSchema],
-        [9, projectLibrarySchema],
+        [9, projectLibrarySchema], [10, projectDirectoryNamesSchema], [11, migrateProjectDirectoryNames],
+        [12, 'ALTER TABLE projects ADD COLUMN removed_at timestamptz(3)'],
+        [13, expertSchemaMigration], [14, businessSystemSchemaMigration],
+        [15, expertPinsSchemaMigration],
+        [16, expertFoldersSchemaMigration],
+        [17, async (tx: Transaction) => {
+          await tx.exec(expertCategoryLifecycleSchema)
+          await backfillExpertCategoryAssignments(tx)
+        }],
       ] as const
       for (const [version, migration] of migrations) {
         if (applied.some((entry) => entry.version === version)) continue
-        await tx.exec(migration)
+        if (typeof migration === 'string') await tx.exec(migration)
+        else await migration(tx)
         await tx.rows('INSERT INTO schema_migrations (version) VALUES ($1)', [version])
       }
     })
