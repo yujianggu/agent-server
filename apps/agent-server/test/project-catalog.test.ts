@@ -11,7 +11,7 @@ import { ServiceError } from '../src/service-error.js'
 import { createProjectApi } from '../src/transport/http/projects.js'
 
 test('links a catalog item across versions and checks each project viewer’s current permissions', async (t) => {
-  const database = await openDatabase({})
+  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
   t.onTestFinished(() => store.close())
   const workspaceId = randomUUID()
@@ -81,9 +81,9 @@ test('links a catalog item across versions and checks each project viewer’s cu
   assert.equal((await link(outsider)).status, 403)
   assert.equal((await link(member)).status, 404)
   await database.transaction(async (tx) => {
-    await tx.rows('INSERT INTO library_sources(workspace_id, id, kind) VALUES ($1, $2, $3)', [workspaceId, sourceId, 'model'])
+    await tx.rows('INSERT INTO library_sources(workspace_id, source_id, kind) VALUES ($1, $2, $3)', [workspaceId, sourceId, 'model'])
     await tx.rows(`
-      INSERT INTO library_items(workspace_id, id, source_id, name, item_type) VALUES ($1, $2, $3, $4, $5)
+      INSERT INTO library_items(workspace_id, item_id, source_id, name, item_type) VALUES ($1, $2, $3, $4, $5)
     `, [workspaceId, item.id, sourceId, item.name, item.type])
   })
   assert.deepEqual(await data(link()), projected())

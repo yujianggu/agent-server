@@ -1,0 +1,969 @@
+CREATE TABLE `auth_account_tokens` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `token_digest` VARCHAR(128) NOT NULL,
+  `kind` LONGTEXT NOT NULL,
+  `email` LONGTEXT NOT NULL,
+  `user_id` VARCHAR(128),
+  `workspace_id` VARCHAR(128),
+  `display_name` LONGTEXT NOT NULL DEFAULT (''),
+  `expires_at` DATETIME(3) NOT NULL,
+  `consumed_at` DATETIME(3),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `auth_account_tokens_kind_check` CHECK (`kind` IN ('invite', 'reset')),
+  CONSTRAINT `auth_account_tokens_business_key` UNIQUE (`token_digest`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `auth_oidc_flows` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `credential_digest` VARCHAR(128) NOT NULL,
+  `state` LONGTEXT NOT NULL,
+  `nonce` LONGTEXT NOT NULL,
+  `code_verifier` LONGTEXT NOT NULL,
+  `return_to` LONGTEXT NOT NULL,
+  `linking_session_id` LONGTEXT,
+  `expires_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `auth_oidc_flows_business_key` UNIQUE (`credential_digest`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `auth_sessions` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `session_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `account_version` INT NOT NULL,
+  `credential_digest` VARCHAR(128) NOT NULL,
+  `expires_at` DATETIME(3) NOT NULL,
+  `revoked_at` DATETIME(3),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  CONSTRAINT `auth_sessions_credential_digest_key` UNIQUE (`credential_digest`),
+  CONSTRAINT `auth_sessions_business_key` UNIQUE (`session_id`),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `conversation_events` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `seq` INT NOT NULL,
+  `turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `type` LONGTEXT NOT NULL,
+  `payload` JSON NOT NULL,
+  `occurred_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `conversation_events_business_key` UNIQUE (`conversation_id`, `seq`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `conversation_user_states` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `pinned_at` DATETIME(3),
+  `archived_at` DATETIME(3),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `conversation_user_states_business_key` UNIQUE (`workspace_id`, `conversation_id`, `user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `conversations` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `owner_id` VARCHAR(128) NOT NULL,
+  `project_id` VARCHAR(128),
+  `title` LONGTEXT NOT NULL,
+  `mode` LONGTEXT NOT NULL DEFAULT ('work'),
+  `provider_id` LONGTEXT NOT NULL,
+  `default_expert_id` LONGTEXT,
+  `last_activity_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `last_message_seq` INT NOT NULL DEFAULT 0,
+  `last_event_seq` INT NOT NULL DEFAULT 0,
+  `events_pruned_through_seq` INT NOT NULL DEFAULT 0,
+  `library_space_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `model_id` LONGTEXT,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  CONSTRAINT `conversations_check` CHECK (`events_pruned_through_seq` >= 0 AND `events_pruned_through_seq` <= `last_event_seq`),
+  CONSTRAINT `conversations_business_key` UNIQUE (`conversation_id`),
+  CONSTRAINT `conversations_mode_check` CHECK (`mode` = 'work'),
+  CONSTRAINT `conversations_model_id_check` CHECK (char_length(`model_id`) >= 1 AND char_length(`model_id`) <= 128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `conversations_provider_id_check` CHECK (`provider_id` = 'codex'),
+  CONSTRAINT `conversations_workspace_id_conversation_id_key` UNIQUE (`workspace_id`, `conversation_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `execution_jobs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `state` LONGTEXT NOT NULL DEFAULT ('queued'),
+  `lease_owner` LONGTEXT,
+  `lease_until` DATETIME(3),
+  `lease_version` INT NOT NULL DEFAULT 0,
+  `dispatch_started_at` DATETIME(3),
+  `closed_at` DATETIME(3),
+  `created_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `execution_jobs_business_key` UNIQUE (`turn_id`),
+  CONSTRAINT `execution_jobs_state_check` CHECK (`state` IN ('queued', 'claimed', 'dispatched', 'closed'))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `external_identities` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `issuer` VARBINARY(2048) NOT NULL,
+  `subject` VARBINARY(255) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `external_identities_business_key` UNIQUE (`issuer`, `subject`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `idempotency_requests` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `scope_id` VARCHAR(128) NOT NULL,
+  `operation` VARCHAR(64) NOT NULL,
+  `key` VARCHAR(128) NOT NULL,
+  `payload_hash` LONGTEXT NOT NULL,
+  `result` JSON,
+  `created_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `idempotency_requests_business_key` UNIQUE (`workspace_id`, `user_id`, `scope_id`, `operation`, `key`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `local_credentials` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `user_id` VARCHAR(128) NOT NULL,
+  `email` VARCHAR(254) NOT NULL,
+  `password_hash` LONGTEXT NOT NULL,
+  `version` INT NOT NULL DEFAULT 1,
+  `verified_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `local_credentials_email_key` UNIQUE (`email`),
+  CONSTRAINT `local_credentials_business_key` UNIQUE (`user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `message_files` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `message_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `position` INT NOT NULL,
+  `kind` LONGTEXT NOT NULL,
+  `file_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `library_version_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `message_files_kind_check` CHECK ((`kind` IN ('attachment', 'library')) AND `library_version_id` IS NULL OR `kind` = 'library-version' AND `library_version_id` IS NOT NULL AND `library_version_id` = `file_id`),
+  CONSTRAINT `message_files_business_key` UNIQUE (`message_id`, `position`),
+  CONSTRAINT `message_files_position_check` CHECK (`position` >= 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `messages` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `message_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `message_seq` INT NOT NULL,
+  `role` VARCHAR(32) NOT NULL,
+  `body` LONGTEXT NOT NULL,
+  `reply_to_turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `created_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  CONSTRAINT `messages_check` CHECK ((`role` = 'assistant') = (`reply_to_turn_id` IS NOT NULL)),
+  CONSTRAINT `messages_business_key` UNIQUE (`message_id`),
+  CONSTRAINT `messages_conversation_id_message_seq_key` UNIQUE (`conversation_id`, `message_seq`),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `messages_reply_to_turn_id_key` UNIQUE (`reply_to_turn_id`),
+  CONSTRAINT `messages_role_check` CHECK (`role` IN ('user', 'assistant')),
+  CONSTRAINT `messages_workspace_id_conversation_id_message_id_key` UNIQUE (`workspace_id`, `conversation_id`, `message_id`),
+  CONSTRAINT `messages_workspace_id_conversation_id_message_id_role_key` UNIQUE (`workspace_id`, `conversation_id`, `message_id`, `role`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `provider_threads` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `provider_id` VARCHAR(32) NOT NULL,
+  `runtime_scope_id` VARCHAR(128) NOT NULL,
+  `provider_thread_id` VARCHAR(128) NOT NULL,
+  `bound_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `provider_threads_business_key` UNIQUE (`conversation_id`),
+  CONSTRAINT `provider_threads_provider_id_check` CHECK (`provider_id` = 'codex'),
+  CONSTRAINT `provider_threads_provider_id_runtime_scope_id_provider_thre_key` UNIQUE (`provider_id`, `runtime_scope_id`, `provider_thread_id`),
+  CONSTRAINT `provider_threads_workspace_id_conversation_id_key` UNIQUE (`workspace_id`, `conversation_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `provider_turn_refs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `provider_turn_id` VARCHAR(128) NOT NULL,
+  `observed_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `provider_turn_refs_conversation_id_provider_turn_id_key` UNIQUE (`conversation_id`, `provider_turn_id`),
+  CONSTRAINT `provider_turn_refs_business_key` UNIQUE (`turn_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `scheduled_task_runs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `task_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `trigger` LONGTEXT NOT NULL,
+  `started_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `scheduled_task_runs_business_key` UNIQUE (`turn_id`),
+  CONSTRAINT `scheduled_task_runs_trigger_check` CHECK (`trigger` IN ('scheduled', 'manual'))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `scheduled_tasks` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `task_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `owner_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `prompt` LONGTEXT NOT NULL,
+  `frequency` LONGTEXT NOT NULL,
+  `start_at` DATETIME(3) NOT NULL,
+  `time_zone` LONGTEXT NOT NULL,
+  `status` LONGTEXT NOT NULL,
+  `next_run_at` DATETIME(3),
+  `created_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  CONSTRAINT `scheduled_tasks_check` CHECK ((`status` = 'enabled') = (`next_run_at` IS NOT NULL)),
+  CONSTRAINT `scheduled_tasks_business_key` UNIQUE (`task_id`),
+  CONSTRAINT `scheduled_tasks_conversation_id_key` UNIQUE (`conversation_id`),
+  CONSTRAINT `scheduled_tasks_frequency_check` CHECK (`frequency` IN ('once', 'daily', 'weekly')),
+  CONSTRAINT `scheduled_tasks_task_id_workspace_id_conversation_id_key` UNIQUE (`task_id`, `workspace_id`, `conversation_id`),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `scheduled_tasks_status_check` CHECK (`status` IN ('enabled', 'paused', 'completed'))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `schema_migrations` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `version` INT NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `schema_migrations_business_key` UNIQUE (`version`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `turn_library_inputs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `position` INT NOT NULL,
+  `version_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `characters` INT NOT NULL,
+  `digest` LONGTEXT NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `turn_library_inputs_characters_check` CHECK (`characters` >= 0),
+  CONSTRAINT `turn_library_inputs_digest_check` CHECK (char_length(`digest`) = 64),
+  CONSTRAINT `turn_library_inputs_business_key` UNIQUE (`turn_id`, `position`),
+  CONSTRAINT `turn_library_inputs_position_check` CHECK (`position` >= 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `turns` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_message_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `input_role` VARCHAR(32) NOT NULL DEFAULT 'user' CHECK (`input_role` = 'user'),
+  `retry_of_turn_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `expert_id` LONGTEXT,
+  `status` LONGTEXT NOT NULL,
+  `stop_requested_at` DATETIME(3),
+  `started_at` DATETIME(3),
+  `finished_at` DATETIME(3),
+  `error_code` LONGTEXT,
+  `execution_outcome` LONGTEXT,
+  `attempt` INT NOT NULL DEFAULT 1,
+  `expert_version` INT,
+  `expert_name` LONGTEXT,
+  `expert_resources` JSON,
+  `model_id` LONGTEXT,
+  `feedback` LONGTEXT,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  `_one_active_turn` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (CASE WHEN `status` IN ('queued', 'running', 'stopping') THEN `conversation_id` ELSE NULL END) VIRTUAL,
+  CONSTRAINT `turns_attempt_check` CHECK (`attempt` > 0),
+  CONSTRAINT `turns_business_key` UNIQUE (`turn_id`),
+  CONSTRAINT `turns_conversation_id_user_message_id_attempt_key` UNIQUE (`conversation_id`, `user_message_id`, `attempt`),
+  CONSTRAINT `turns_execution_outcome_check` CHECK (`execution_outcome` IN ('known', 'unknown')),
+  CONSTRAINT `turns_expert_version_check` CHECK (`expert_version` > 0),
+  CONSTRAINT `turns_feedback_check` CHECK (`feedback` IN ('helpful', 'unhelpful')),
+  CONSTRAINT `turns_model_id_check` CHECK (char_length(`model_id`) >= 1 AND char_length(`model_id`) <= 128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `turns_status_check` CHECK (`status` IN ('queued', 'running', 'stopping', 'completed', 'stopped', 'failed')),
+  CONSTRAINT `turns_workspace_id_conversation_id_turn_id_key` UNIQUE (`workspace_id`, `conversation_id`, `turn_id`),
+  CONSTRAINT `turns_workspace_id_conversation_id_user_message_id_turn_id_key` UNIQUE (`workspace_id`, `conversation_id`, `user_message_id`, `turn_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `users` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `user_id` VARCHAR(128) NOT NULL,
+  `display_name` LONGTEXT NOT NULL DEFAULT (''),
+  `active` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`active` IN (0, 1)),
+  `auth_version` INT NOT NULL DEFAULT 1,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `users_business_key` UNIQUE (`user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `workspace_memberships` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `active` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`active` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `workspace_memberships_business_key` UNIQUE (`workspace_id`, `user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `workspaces` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `name` LONGTEXT NOT NULL DEFAULT (''),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `workspaces_business_key` UNIQUE (`workspace_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `business_system_categories` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `category_id` VARCHAR(128) NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `sort_order` INT,
+  `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `business_system_categories_id_check` CHECK (char_length(trim(`category_id`)) > 0),
+  CONSTRAINT `business_system_categories_name_check` CHECK (char_length(trim(`name`)) > 0),
+  CONSTRAINT `business_system_categories_business_key` UNIQUE (`workspace_id`, `category_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `business_systems` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `system_id` VARCHAR(128) NOT NULL,
+  `category_id` VARCHAR(128) NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `description` LONGTEXT,
+  `product_owner_name` LONGTEXT,
+  `technical_owner_name` LONGTEXT,
+  `url` LONGTEXT,
+  `sort_order` INT,
+  `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `business_systems_id_check` CHECK (char_length(trim(`system_id`)) > 0),
+  CONSTRAINT `business_systems_name_check` CHECK (char_length(trim(`name`)) > 0),
+  CONSTRAINT `business_systems_business_key` UNIQUE (`workspace_id`, `system_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_category_initializations` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_category_initializations_business_key` UNIQUE (`workspace_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_folders` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `owner_id` VARCHAR(128),
+  `name` LONGTEXT NOT NULL,
+  `name_key` VARCHAR(256) NOT NULL,
+  `default_kind` VARCHAR(32),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  `_expert_category_default_kind` VARCHAR(32) GENERATED ALWAYS AS (CASE WHEN `default_kind` IS NOT NULL THEN `default_kind` ELSE NULL END) VIRTUAL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_folders_default_kind_check` CHECK (`default_kind` IN ('engineering', 'quality')),
+  CONSTRAINT `expert_folders_name_check` CHECK (char_length(`name`) >= 1 AND char_length(`name`) <= 80),
+  CONSTRAINT `expert_folders_business_key` UNIQUE (`workspace_id`, `folder_id`),
+  CONSTRAINT `expert_folders_workspace_id_name_key_key` UNIQUE (`workspace_id`, `name_key`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_pins` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_pins_business_key` UNIQUE (`workspace_id`, `user_id`, `expert_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_revisions` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `version` INT NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `description` LONGTEXT NOT NULL,
+  `category` LONGTEXT NOT NULL,
+  `instruction` LONGTEXT NOT NULL,
+  `skill_ids` JSON NOT NULL CHECK (JSON_TYPE(`skill_ids`) = 'ARRAY'),
+  `plugin_ids` JSON NOT NULL CHECK (JSON_TYPE(`plugin_ids`) = 'ARRAY'),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_revisions_business_key` UNIQUE (`workspace_id`, `expert_id`, `version`),
+  CONSTRAINT `expert_revisions_version_check` CHECK (`version` > 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+-- Set the staged revision pointer in the same transaction.
+CREATE TABLE `experts` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `owner_id` VARCHAR(128) NOT NULL,
+  `code` VARCHAR(48) NOT NULL,
+  `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `version` INT,
+  `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `removed_at` DATETIME(3),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  `_active_expert_code` VARCHAR(48) GENERATED ALWAYS AS (CASE WHEN `removed_at` IS NULL THEN `code` ELSE NULL END) VIRTUAL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `experts_code_check` CHECK (char_length(`code`) >= 2 AND char_length(`code`) <= 48 AND `code` REGEXP '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$'),
+  CONSTRAINT `experts_business_key` UNIQUE (`workspace_id`, `expert_id`),
+  CONSTRAINT `experts_version_check` CHECK (`version` > 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_feishu_flows` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `state_digest` VARCHAR(128) NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `session_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `client_id` LONGTEXT NOT NULL,
+  `tenant_key` LONGTEXT NOT NULL,
+  `code_verifier` LONGTEXT NOT NULL,
+  `started_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `expires_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_feishu_flows_business_key` UNIQUE (`state_digest`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_feishu_grants` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `client_id` VARCHAR(128) NOT NULL,
+  `tenant_key` VARCHAR(128) NOT NULL,
+  `subject` VARCHAR(255) NOT NULL,
+  `account_version` INT NOT NULL,
+  `sealed_tokens` LONGTEXT NOT NULL,
+  `access_expires_at` DATETIME(3) NOT NULL,
+  `refresh_expires_at` DATETIME(3),
+  `version` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `started_at` DATETIME(3) NOT NULL,
+  `refresh_lease` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `refresh_until` DATETIME(3),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_feishu_grants_check` CHECK ((`refresh_lease` IS NULL) = (`refresh_until` IS NULL)),
+  CONSTRAINT `library_feishu_grants_business_key` UNIQUE (`workspace_id`, `user_id`),
+  CONSTRAINT `library_feishu_grants_workspace_id_client_id_tenant_key_sub_key` UNIQUE (`workspace_id`, `client_id`, `tenant_key`, `subject`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_item_recents` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `used_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_item_recents_business_key` UNIQUE (`workspace_id`, `item_id`, `user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_item_saves` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_item_saves_business_key` UNIQUE (`workspace_id`, `item_id`, `user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_item_versions` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `version_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `revision` VARCHAR(255) NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `can_read` BOOLEAN NOT NULL CHECK (`can_read` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_item_versions_business_key` UNIQUE (`workspace_id`, `version_id`),
+  CONSTRAINT `library_item_versions_workspace_id_item_id_id_key` UNIQUE (`workspace_id`, `item_id`, `version_id`),
+  CONSTRAINT `library_item_versions_workspace_id_item_id_revision_key` UNIQUE (`workspace_id`, `item_id`, `revision`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_items` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `source_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `remote_key` VARBINARY(2048),
+  `name` LONGTEXT NOT NULL,
+  `item_type` LONGTEXT NOT NULL,
+  `source_url` LONGTEXT,
+  `version_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `updated_at` DATETIME(3) NOT NULL DEFAULT (UTC_TIMESTAMP(3)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_items_item_type_check` CHECK (`item_type` IN ('markdown', 'text', 'document', 'spreadsheet', 'base', 'image', 'slides', 'site', 'file')),
+  CONSTRAINT `library_items_business_key` UNIQUE (`workspace_id`, `item_id`),
+  CONSTRAINT `library_items_workspace_id_source_id_id_key` UNIQUE (`workspace_id`, `source_id`, `item_id`),
+  CONSTRAINT `library_items_workspace_id_source_id_remote_key_key` UNIQUE (`workspace_id`, `source_id`, `remote_key`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_sources` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `source_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `kind` VARCHAR(32) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_sources_kind_check` CHECK (`kind` IN ('model', 'feishu', 'bos')),
+  CONSTRAINT `library_sources_business_key` UNIQUE (`workspace_id`, `source_id`),
+  CONSTRAINT `library_sources_workspace_id_kind_key` UNIQUE (`workspace_id`, `kind`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_space_items` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `source_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `space_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_space_items_business_key` UNIQUE (`workspace_id`, `space_id`, `item_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_space_memberships` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `space_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `role` LONGTEXT NOT NULL,
+  `active` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`active` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  `_library_space_owner` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin GENERATED ALWAYS AS (CASE WHEN `role` = 'owner' THEN `space_id` ELSE NULL END) VIRTUAL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_space_memberships_business_key` UNIQUE (`workspace_id`, `space_id`, `user_id`),
+  CONSTRAINT `library_space_memberships_role_check` CHECK (`role` IN ('owner', 'member'))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `library_spaces` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `space_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `source_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `name` VARCHAR(100) NOT NULL,
+  `name_key` VARCHAR(256) NOT NULL,
+  `overview_markdown` LONGTEXT NOT NULL DEFAULT (''),
+  `overview_revision` INT NOT NULL DEFAULT 0,
+  `overview_edited_at` DATETIME(3),
+  `overview_edited_by` VARCHAR(128),
+  `archived_at` DATETIME(3),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  `_library_space_name` VARCHAR(256) GENERATED ALWAYS AS (CASE WHEN `archived_at` IS NULL THEN `name_key` ELSE NULL END) VIRTUAL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `library_spaces_overview_revision_check` CHECK (`overview_revision` >= 0),
+  CONSTRAINT `library_spaces_business_key` UNIQUE (`workspace_id`, `space_id`),
+  CONSTRAINT `library_spaces_workspace_id_source_id_id_key` UNIQUE (`workspace_id`, `source_id`, `space_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `project_catalog_items` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `project_id` VARCHAR(128) NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `project_catalog_items_business_key` UNIQUE (`workspace_id`, `project_id`, `item_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `project_library_files` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `project_id` VARCHAR(128) NOT NULL,
+  `source_name` VARCHAR(255) NOT NULL,
+  `source_version` LONGTEXT NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `project_library_files_business_key` UNIQUE (`workspace_id`, `project_id`, `source_name`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `project_memberships` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `project_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `active` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`active` IN (0, 1)),
+  `role` LONGTEXT NOT NULL DEFAULT ('member'),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  `_project_owner` VARCHAR(128) GENERATED ALWAYS AS (CASE WHEN `role` = 'owner' THEN `project_id` ELSE NULL END) VIRTUAL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `project_memberships_business_key` UNIQUE (`workspace_id`, `project_id`, `user_id`),
+  CONSTRAINT `project_memberships_role_check` CHECK (`role` IN ('owner', 'member'))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `project_pins` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `project_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `project_pins_business_key` UNIQUE (`workspace_id`, `project_id`, `user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `projects` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `project_id` VARCHAR(128) NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `icon` LONGTEXT,
+  `description` LONGTEXT NOT NULL DEFAULT (''),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `directory_owner_id` VARCHAR(128),
+  `directory_name_key` VARCHAR(256),
+  `removed_at` DATETIME(3),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `projects_directory_owner_id_directory_name_key_key` UNIQUE (`directory_owner_id`, `directory_name_key`),
+  CONSTRAINT `projects_business_key` UNIQUE (`workspace_id`, `project_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE INDEX `auth_oidc_flows_expiry` ON `auth_oidc_flows` (`expires_at`);
+
+CREATE INDEX `auth_sessions_active_user` ON `auth_sessions` (`user_id`);
+
+CREATE INDEX `conversation_pinned` ON `conversation_user_states` (`workspace_id`, `user_id`, `pinned_at` DESC, `conversation_id` DESC);
+
+CREATE INDEX `conversation_library_space` ON `conversations` (`workspace_id`, `owner_id`, `library_space_id`, `last_activity_at` DESC, `conversation_id` DESC);
+
+CREATE INDEX `conversation_project` ON `conversations` (`workspace_id`, `owner_id`, `project_id`, `last_activity_at` DESC, `conversation_id` DESC);
+
+CREATE INDEX `conversation_recent` ON `conversations` (`workspace_id`, `owner_id`, `last_activity_at` DESC, `conversation_id` DESC);
+
+CREATE INDEX `execution_jobs_expiry` ON `execution_jobs` (`lease_until`, `turn_id`);
+
+CREATE INDEX `execution_jobs_queue` ON `execution_jobs` (`created_at`, `turn_id`);
+
+CREATE INDEX `message_library_versions` ON `message_files` (`conversation_id`, `library_version_id`);
+
+CREATE INDEX `scheduled_task_runs_recent` ON `scheduled_task_runs` (`task_id`, `started_at` DESC, `turn_id` DESC);
+
+CREATE INDEX `scheduled_tasks_due` ON `scheduled_tasks` (`next_run_at`, `task_id`);
+
+CREATE INDEX `scheduled_tasks_owner` ON `scheduled_tasks` (`workspace_id`, `owner_id`, `created_at` DESC, `task_id` DESC);
+
+CREATE UNIQUE INDEX `one_active_turn` ON `turns` (`_one_active_turn`);
+
+CREATE INDEX `business_systems_category` ON `business_systems` (`workspace_id`, `category_id`);
+
+CREATE UNIQUE INDEX `expert_category_default_kind` ON `expert_folders` (`workspace_id`, `_expert_category_default_kind`);
+
+CREATE UNIQUE INDEX `active_expert_code` ON `experts` (`workspace_id`, `_active_expert_code`);
+
+CREATE INDEX `library_feishu_flows_expiry` ON `library_feishu_flows` (`expires_at`);
+
+CREATE INDEX `library_feishu_flows_session` ON `library_feishu_flows` (`session_id`);
+
+CREATE INDEX `library_item_recent` ON `library_item_recents` (`workspace_id`, `user_id`, `used_at` DESC, `item_id` DESC);
+
+CREATE INDEX `library_item_catalog` ON `library_items` (`workspace_id`, `updated_at` DESC, `item_id` DESC);
+
+CREATE INDEX `library_item_spaces` ON `library_space_items` (`workspace_id`, `item_id`, `space_id`);
+
+CREATE INDEX `library_space_member` ON `library_space_memberships` (`workspace_id`, `user_id`, `space_id`);
+
+CREATE UNIQUE INDEX `library_space_owner` ON `library_space_memberships` (`workspace_id`, `_library_space_owner`);
+
+CREATE UNIQUE INDEX `library_space_name` ON `library_spaces` (`workspace_id`, `source_id`, `_library_space_name`);
+
+CREATE UNIQUE INDEX `project_owner` ON `project_memberships` (`workspace_id`, `_project_owner`);
+
+ALTER TABLE `auth_account_tokens` ADD CONSTRAINT `auth_account_tokens_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
+
+ALTER TABLE `auth_account_tokens` ADD CONSTRAINT `auth_account_tokens_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+ALTER TABLE `auth_sessions` ADD CONSTRAINT `auth_sessions_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
+
+ALTER TABLE `conversation_events` ADD CONSTRAINT `conversation_events_workspace_id_conversation_id_turn_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `turn_id`);
+
+ALTER TABLE `conversation_user_states` ADD CONSTRAINT `conversation_user_states_workspace_id_conversation_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`) REFERENCES `conversations` (`workspace_id`, `conversation_id`);
+
+ALTER TABLE `conversation_user_states` ADD CONSTRAINT `conversation_user_states_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `conversations` ADD CONSTRAINT `conversations_workspace_id_library_space_id_fkey` FOREIGN KEY (`workspace_id`, `library_space_id`) REFERENCES `library_spaces` (`workspace_id`, `space_id`);
+
+ALTER TABLE `conversations` ADD CONSTRAINT `conversations_workspace_id_owner_id_fkey` FOREIGN KEY (`workspace_id`, `owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `conversations` ADD CONSTRAINT `conversations_workspace_id_project_id_fkey` FOREIGN KEY (`workspace_id`, `project_id`) REFERENCES `projects` (`workspace_id`, `project_id`);
+
+ALTER TABLE `execution_jobs` ADD CONSTRAINT `execution_jobs_workspace_id_conversation_id_turn_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `turn_id`);
+
+ALTER TABLE `external_identities` ADD CONSTRAINT `external_identities_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
+
+ALTER TABLE `idempotency_requests` ADD CONSTRAINT `idempotency_requests_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `local_credentials` ADD CONSTRAINT `local_credentials_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
+
+ALTER TABLE `message_files` ADD CONSTRAINT `message_files_workspace_id_conversation_id_message_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `message_id`) REFERENCES `messages` (`workspace_id`, `conversation_id`, `message_id`);
+
+ALTER TABLE `message_files` ADD CONSTRAINT `message_files_workspace_id_library_version_id_fkey` FOREIGN KEY (`workspace_id`, `library_version_id`) REFERENCES `library_item_versions` (`workspace_id`, `version_id`);
+
+ALTER TABLE `messages` ADD CONSTRAINT `messages_workspace_id_conversation_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`) REFERENCES `conversations` (`workspace_id`, `conversation_id`);
+
+ALTER TABLE `messages` ADD CONSTRAINT `messages_workspace_id_conversation_id_reply_to_turn_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `reply_to_turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `turn_id`);
+
+ALTER TABLE `provider_threads` ADD CONSTRAINT `provider_threads_workspace_id_conversation_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`) REFERENCES `conversations` (`workspace_id`, `conversation_id`);
+
+ALTER TABLE `provider_turn_refs` ADD CONSTRAINT `provider_turn_refs_workspace_id_conversation_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`) REFERENCES `provider_threads` (`workspace_id`, `conversation_id`);
+
+ALTER TABLE `provider_turn_refs` ADD CONSTRAINT `provider_turn_refs_workspace_id_conversation_id_turn_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `turn_id`);
+
+ALTER TABLE `scheduled_task_runs` ADD CONSTRAINT `scheduled_task_runs_task_id_workspace_id_conversation_id_fkey` FOREIGN KEY (`task_id`, `workspace_id`, `conversation_id`) REFERENCES `scheduled_tasks` (`task_id`, `workspace_id`, `conversation_id`);
+
+ALTER TABLE `scheduled_task_runs` ADD CONSTRAINT `scheduled_task_runs_workspace_id_conversation_id_turn_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `turn_id`);
+
+ALTER TABLE `scheduled_tasks` ADD CONSTRAINT `scheduled_tasks_workspace_id_conversation_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`) REFERENCES `conversations` (`workspace_id`, `conversation_id`);
+
+ALTER TABLE `scheduled_tasks` ADD CONSTRAINT `scheduled_tasks_workspace_id_owner_id_fkey` FOREIGN KEY (`workspace_id`, `owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `turn_library_inputs` ADD CONSTRAINT `turn_library_inputs_workspace_id_conversation_id_turn_id_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `turn_id`);
+
+ALTER TABLE `turn_library_inputs` ADD CONSTRAINT `turn_library_inputs_workspace_id_version_id_fkey` FOREIGN KEY (`workspace_id`, `version_id`) REFERENCES `library_item_versions` (`workspace_id`, `version_id`);
+
+ALTER TABLE `turns` ADD CONSTRAINT `turns_workspace_id_conversation_id_user_message_id_input_r_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `user_message_id`, `input_role`) REFERENCES `messages` (`workspace_id`, `conversation_id`, `message_id`, `role`);
+
+ALTER TABLE `turns` ADD CONSTRAINT `turns_workspace_id_conversation_id_user_message_id_retry_o_fkey` FOREIGN KEY (`workspace_id`, `conversation_id`, `user_message_id`, `retry_of_turn_id`) REFERENCES `turns` (`workspace_id`, `conversation_id`, `user_message_id`, `turn_id`);
+
+ALTER TABLE `workspace_memberships` ADD CONSTRAINT `workspace_memberships_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
+
+ALTER TABLE `workspace_memberships` ADD CONSTRAINT `workspace_memberships_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+ALTER TABLE `business_system_categories` ADD CONSTRAINT `business_system_categories_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+ALTER TABLE `business_systems` ADD CONSTRAINT `business_systems_workspace_id_category_id_fkey` FOREIGN KEY (`workspace_id`, `category_id`) REFERENCES `business_system_categories` (`workspace_id`, `category_id`);
+
+ALTER TABLE `expert_category_initializations` ADD CONSTRAINT `expert_category_initializations_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`) ON DELETE CASCADE;
+
+ALTER TABLE `expert_folders` ADD CONSTRAINT `expert_folders_workspace_id_owner_id_fkey` FOREIGN KEY (`workspace_id`, `owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `expert_pins` ADD CONSTRAINT `expert_pins_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
+
+ALTER TABLE `expert_revisions` ADD CONSTRAINT `expert_revisions_workspace_id_expert_id_fkey` FOREIGN KEY (`workspace_id`, `expert_id`) REFERENCES `experts` (`workspace_id`, `expert_id`);
+
+ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_folder_id_fkey` FOREIGN KEY (`workspace_id`, `folder_id`) REFERENCES `expert_folders` (`workspace_id`, `folder_id`);
+
+ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_id_version_fkey` FOREIGN KEY (`workspace_id`, `expert_id`, `version`) REFERENCES `expert_revisions` (`workspace_id`, `expert_id`, `version`);
+
+ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_owner_id_fkey` FOREIGN KEY (`workspace_id`, `owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `library_feishu_flows` ADD CONSTRAINT `library_feishu_flows_session_id_fkey` FOREIGN KEY (`session_id`) REFERENCES `auth_sessions` (`session_id`) ON DELETE CASCADE;
+
+ALTER TABLE `library_feishu_flows` ADD CONSTRAINT `library_feishu_flows_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
+
+ALTER TABLE `library_feishu_grants` ADD CONSTRAINT `library_feishu_grants_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
+
+ALTER TABLE `library_item_recents` ADD CONSTRAINT `library_item_recents_workspace_id_item_id_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `library_items` (`workspace_id`, `item_id`);
+
+ALTER TABLE `library_item_recents` ADD CONSTRAINT `library_item_recents_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `library_item_saves` ADD CONSTRAINT `library_item_saves_workspace_id_item_id_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `library_items` (`workspace_id`, `item_id`);
+
+ALTER TABLE `library_item_saves` ADD CONSTRAINT `library_item_saves_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `library_item_versions` ADD CONSTRAINT `library_item_versions_workspace_id_item_id_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `library_items` (`workspace_id`, `item_id`);
+
+ALTER TABLE `library_items` ADD CONSTRAINT `library_items_workspace_id_id_version_id_fkey` FOREIGN KEY (`workspace_id`, `item_id`, `version_id`) REFERENCES `library_item_versions` (`workspace_id`, `item_id`, `version_id`);
+
+ALTER TABLE `library_items` ADD CONSTRAINT `library_items_workspace_id_source_id_fkey` FOREIGN KEY (`workspace_id`, `source_id`) REFERENCES `library_sources` (`workspace_id`, `source_id`);
+
+ALTER TABLE `library_sources` ADD CONSTRAINT `library_sources_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+ALTER TABLE `library_space_items` ADD CONSTRAINT `library_space_items_workspace_id_source_id_item_id_fkey` FOREIGN KEY (`workspace_id`, `source_id`, `item_id`) REFERENCES `library_items` (`workspace_id`, `source_id`, `item_id`);
+
+ALTER TABLE `library_space_items` ADD CONSTRAINT `library_space_items_workspace_id_source_id_space_id_fkey` FOREIGN KEY (`workspace_id`, `source_id`, `space_id`) REFERENCES `library_spaces` (`workspace_id`, `source_id`, `space_id`);
+
+ALTER TABLE `library_space_memberships` ADD CONSTRAINT `library_space_memberships_workspace_id_space_id_fkey` FOREIGN KEY (`workspace_id`, `space_id`) REFERENCES `library_spaces` (`workspace_id`, `space_id`);
+
+ALTER TABLE `library_space_memberships` ADD CONSTRAINT `library_space_memberships_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `library_spaces` ADD CONSTRAINT `library_spaces_workspace_id_overview_edited_by_fkey` FOREIGN KEY (`workspace_id`, `overview_edited_by`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `library_spaces` ADD CONSTRAINT `library_spaces_workspace_id_source_id_fkey` FOREIGN KEY (`workspace_id`, `source_id`) REFERENCES `library_sources` (`workspace_id`, `source_id`);
+
+ALTER TABLE `project_catalog_items` ADD CONSTRAINT `project_catalog_items_workspace_id_item_id_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `library_items` (`workspace_id`, `item_id`);
+
+ALTER TABLE `project_catalog_items` ADD CONSTRAINT `project_catalog_items_workspace_id_project_id_fkey` FOREIGN KEY (`workspace_id`, `project_id`) REFERENCES `projects` (`workspace_id`, `project_id`);
+
+ALTER TABLE `project_library_files` ADD CONSTRAINT `project_library_files_workspace_id_project_id_fkey` FOREIGN KEY (`workspace_id`, `project_id`) REFERENCES `projects` (`workspace_id`, `project_id`);
+
+ALTER TABLE `project_memberships` ADD CONSTRAINT `project_memberships_workspace_id_project_id_fkey` FOREIGN KEY (`workspace_id`, `project_id`) REFERENCES `projects` (`workspace_id`, `project_id`);
+
+ALTER TABLE `project_memberships` ADD CONSTRAINT `project_memberships_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `project_pins` ADD CONSTRAINT `project_pins_workspace_id_project_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `project_id`, `user_id`) REFERENCES `project_memberships` (`workspace_id`, `project_id`, `user_id`);
+
+ALTER TABLE `projects` ADD CONSTRAINT `projects_directory_owner_id_fkey` FOREIGN KEY (`directory_owner_id`) REFERENCES `users` (`user_id`);
+
+ALTER TABLE `projects` ADD CONSTRAINT `projects_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
+    VALUES (23, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');

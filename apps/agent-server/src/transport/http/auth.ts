@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { idSchema } from '@agent-server/protocol'
 import { z } from 'zod'
+import { withAuditUser } from '../../audit-actor.js'
 import { validateManagedOrigin } from '../../auth-config.js'
 import { normalizeLoginEmail, type AuthAccounts } from '../../modules/auth/accounts.js'
 import { OidcLoginError, type OidcLogin } from '../../modules/auth/oidc.js'
@@ -17,6 +18,7 @@ type ManagedOptions = {
   allowLoopbackHttp?: boolean
   oidc?: OidcLogin
   trustProxyIp?: boolean
+  allowedUserId?: string
 }
 
 const password = z.string().min(1).max(1024)
@@ -37,14 +39,14 @@ function requireContext(request: IncomingMessage, session: AuthenticatedSession,
   if (request.headers[contextHeader] !== sessionContext(session, workspaceId)) throw new HttpError('AUTH_CONTEXT_CHANGED', 409)
 }
 
-export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trustProxyIp = false, allowLoopbackHttp = false }: ManagedOptions) {
+export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trustProxyIp = false, allowLoopbackHttp = false, allowedUserId }: ManagedOptions) {
   validateManagedOrigin(publicOrigin, allowLoopbackHttp && !oidc)
   const limit = createAuthLimits(trustProxyIp)
 
   async function current(request: IncomingMessage) {
     const credential = readCookie(request, sessionCookie)
     const session = credential ? await sessions.authenticate(credential) : null
-    if (!session) return null
+    if (!session || (allowedUserId && session.userId !== allowedUserId)) return null
     const user = await accounts.activeUser(session.userId)
     return user?.authVersion === session.accountVersion ? { session, user } : null
   }
@@ -111,7 +113,8 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trus
   }
 
   async function issue(request: IncomingMessage, response: ServerResponse, proof: { userId: string; authVersion: number; version?: number }) {
-    const grant = await sessions.issue(proof.userId, proof.authVersion)
+    if (allowedUserId && proof.userId !== allowedUserId) throw new HttpError('AUTH_INVALID_CREDENTIALS', 401)
+    const grant = await withAuditUser(proof.userId, () => sessions.issue(proof.userId, proof.authVersion))
     const user = await accounts.activeUser(proof.userId)
     if (user?.authVersion !== proof.authVersion || (proof.version !== undefined && !await accounts.passwordVersionMatches(proof.userId, proof.version))) {
       const issued = await sessions.authenticate(grant.credential)
@@ -119,7 +122,7 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trus
       throw new HttpError('AUTH_INVALID_CREDENTIALS', 401)
     }
     const previous = await current(request)
-    if (previous) await sessions.revoke(previous.session.sessionId)
+    if (previous) await withAuditUser(proof.userId, () => sessions.revoke(previous.session.sessionId))
     setCookie(response, sessionCookie, grant.credential, Math.max(0, Math.ceil((grant.expiresAt.getTime() - Date.now()) / 1000)))
     setCookie(response, workspaceCookie, '', 0)
   }
@@ -150,7 +153,10 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trus
       const { password: secret } = parse(linkInput, await readJson(request))
       if (!await accounts.verifyUserPassword(link.session.userId, secret)) throw new HttpError('AUTH_INVALID_CREDENTIALS', 401)
     }
-    const { authorizationUrl, flowCredential } = await oidc.begin(returnPath(url.searchParams.get('returnTo')), link?.session.sessionId)
+    const destination = returnPath(url.searchParams.get('returnTo'))
+    const { authorizationUrl, flowCredential } = link
+      ? await withAuditUser(link.session.userId, () => oidc.begin(destination, link.session.sessionId))
+      : await oidc.begin(destination)
     setCookie(response, flowCookie, flowCredential, 600)
     return linking ? success(response, { authorizationUrl }) : redirect(response, authorizationUrl)
   }
@@ -166,9 +172,9 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trus
       if (identity.linkingSessionId) {
         const auth = await current(request)
         const linked = auth?.session.sessionId === identity.linkingSessionId
-          && await accounts.bindExternalIdentity({
+          && await withAuditUser(auth.session.userId, () => accounts.bindExternalIdentity({
             issuer: identity.issuer, subject: identity.subject, userId: auth.session.userId, authVersion: auth.session.accountVersion,
-          })
+          }))
         return redirect(response, linked ? returnPath(identity.returnTo) : '/login?error=sso_link')
       }
       const proof = await accounts.resolveExternalIdentity(identity)
@@ -194,7 +200,7 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trus
         const auth = await current(request)
         if (auth) {
           await checkCurrentContext(request, auth.session)
-          await sessions.revoke(auth.session.sessionId)
+          await withAuditUser(auth.session.userId, () => sessions.revoke(auth.session.sessionId))
         }
         setCookie(response, sessionCookie, '', 0)
         setCookie(response, workspaceCookie, '', 0)

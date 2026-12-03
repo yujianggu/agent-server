@@ -9,7 +9,7 @@ import { createFeishuOAuth } from './adapters/library-auth/service.js'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { openDatabase } from './adapters/persistence/database.js'
 import { Store } from './adapters/persistence/index.js'
-import { authConfig, defaultDataDirectory } from './auth-config.js'
+import { authConfig, defaultDataDirectory, managedCodexUser } from './auth-config.js'
 import { createSessionAuth } from './auth-runtime.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
@@ -58,26 +58,32 @@ async function main() {
   const providerMode = process.env.AGENT_PROVIDER ?? (config.mode === 'managed' ? 'mock' : 'codex')
   if (providerMode !== 'codex' && providerMode !== 'mock') throw new Error('AGENT_PROVIDER must be codex or mock')
   assertLibraryProvider(providerMode, process.env)
-  if (config.mode === 'managed' && (providerMode !== 'mock' || process.env.AGENT_LIBRARY_ROOT)) {
-    throw new Error('Managed authentication requires isolated execution and library access; use AGENT_PROVIDER=mock with no library root')
-  }
-  const executionRoot = runtimePath('AGENT_EXECUTION_ROOT', '.agent-server/workspace')
+  const localCodexUser = managedCodexUser(config, providerMode, process.env)
+  const executionRoot = runtimePath('AGENT_EXECUTION_ROOT', localCodexUser ? '.agent-server/local-codex-workspace' : '.agent-server/workspace')
   const dataDir = runtimePath('AGENT_DATA_DIR', defaultDataDirectory(config.mode, providerMode))
   await mkdir(executionRoot, { recursive: true, mode: 0o700 })
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
+  const codexOptions = { cwd: executionRoot, command: process.env.CODEX_APP_SERVER_BIN, model: process.env.AGENT_CODEX_MODEL }
   const provider = providerMode === 'mock'
-    ? new MockProvider({ delayMs: settingInteger('AGENT_MOCK_DELAY_MS', 150, 10_000) })
-    : new CodexProvider({ cwd: executionRoot, command: process.env.CODEX_APP_SERVER_BIN, model: process.env.AGENT_CODEX_MODEL })
+    ? new MockProvider({
+      delayMs: settingInteger('AGENT_MOCK_DELAY_MS', 150, 10_000),
+      modelCatalog: process.env.AGENT_CODEX_MODEL_CATALOG === '1' ? new CodexProvider(codexOptions) : undefined,
+    })
+    : new CodexProvider(codexOptions)
   const attachments = createAttachmentService({
     root: runtimePath('AGENT_ATTACHMENT_DIR', `${dataDir}.attachments`),
     libraryRoot: process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined,
     libraryWorkspaceId: localActor.workspaceId,
   })
   const database = await openDatabase({ databaseUrl: process.env.DATABASE_URL, dataDir })
-  const store = new Store(database)
+  const store = new Store(database, localCodexUser)
   let app: ReturnType<typeof createAgentServer> | undefined
 
   try {
+    const accounts = createDatabaseAccounts(database)
+    if (localCodexUser && !(await accounts.workspaces(localCodexUser)).length) {
+      throw new Error('The local Codex user must belong to an active workspace')
+    }
     const sessions = config.mode === 'managed' && config.publicOrigin ? createSessionAuth(database, process.env) : undefined
     const feishu = feishuConfig ? createFeishuOAuth(database, feishuConfig) : undefined
     const fileStorage = config.mode === 'development' || process.env.AGENT_LIBRARY_BLOB_DIR
@@ -89,7 +95,8 @@ async function main() {
           publicOrigin: config.publicOrigin,
           allowLoopbackHttp: config.allowLoopbackHttp,
           sessions,
-          accounts: createDatabaseAccounts(database),
+          accounts,
+          allowedUserId: localCodexUser,
           oidc: config.oidc ? createOidcLogin(database, config.oidc) : undefined,
           trustProxyIp: config.trustProxyIp,
         }) }

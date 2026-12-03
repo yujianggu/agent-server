@@ -10,6 +10,7 @@ export interface Execution extends Actor {
   turnId: string
   userMessageId: string
   threadId: string | null
+  modelId?: string
   text: string
   fileRefs: FileRef[]
   librarySpaceId?: string | null

@@ -6,6 +6,7 @@ export interface Draft {
   projectId?: string
   librarySpaceId?: string
   expertId?: string
+  modelId?: string
   pluginIds: string[]
   fileRefs: (FileRef & { name: string })[]
 }
@@ -44,9 +45,13 @@ export type Submission = { scope: string; key: string; draft: Draft } & (
   { newConversation: false; body: TurnInput }
 )
 
-export function createSubmission(scope: string, draft: Draft, key: string): Submission {
+export function createSubmission(scope: string, draft: Draft, key: string, modelSelectionEnabled = true): Submission {
   const fileRefs = draft.fileRefs.map(({ kind, id }) => ({ kind, id }))
-  const payload = { text: draft.text.trim(), ...(fileRefs.length ? { fileRefs } : {}) }
+  const payload = {
+    text: draft.text.trim(),
+    ...(fileRefs.length ? { fileRefs } : {}),
+    ...(modelSelectionEnabled && draft.modelId ? { modelId: draft.modelId } : {}),
+  }
   if (scope === 'new' || scope.startsWith('new:')) {
     return {
       scope, key, draft, newConversation: true,

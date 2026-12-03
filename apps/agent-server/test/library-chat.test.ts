@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'vitest'
 import type { ConversationDetail, FileRef, Submission } from '@agent-server/protocol'
@@ -10,8 +11,6 @@ import type { ProviderInput } from '../src/modules/turns/ports/turn-provider.js'
 import { createAgentServer } from '../src/server.js'
 import { ServiceError } from '../src/service-error.js'
 
-const member = { workspaceId: 'library-chat-workspace', userId: 'member' }
-const owner = { workspaceId: member.workspaceId, userId: 'owner' }
 const sourceId = '6b0267fc-84e5-4017-9e4e-ae75d84e6b10'
 const spaceId = '46d0667e-8257-43b8-8299-b2b94917a309'
 const otherSpaceId = '44fbcdbc-918b-4c16-a76b-6991bdcf2521'
@@ -21,31 +20,33 @@ const fileRefs: FileRef[] = [{ kind: 'library-version', id: versionId }]
 const first = { providerId: 'codex' as const, text: '总结本期资料', librarySpaceId: spaceId, fileRefs }
 
 async function fixture(t: TestContext) {
-  const database = await openDatabase({})
-  const store = new Store(database)
+  const member = { workspaceId: randomUUID(), userId: randomUUID() }
+  const owner = { workspaceId: member.workspaceId, userId: randomUUID() }
+  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
+  const store = new Store(database, member.userId)
   let cleanup = () => store.close()
   t.onTestFinished(() => cleanup())
   await store.ensureLocalActor(owner)
   await store.ensureLocalActor(member)
   await database.transaction(async (tx) => {
-    await tx.rows('INSERT INTO library_sources (workspace_id,id,kind) VALUES ($1,$2,$3)', [member.workspaceId, sourceId, 'model'])
+    await tx.rows('INSERT INTO library_sources (workspace_id,source_id,kind) VALUES ($1,$2,$3)', [member.workspaceId, sourceId, 'model'])
     for (const id of [spaceId, otherSpaceId]) {
-      await tx.rows('INSERT INTO library_spaces (workspace_id,id,source_id,name) VALUES ($1,$2,$3,$4)', [member.workspaceId, id, sourceId, id])
+      await tx.rows('INSERT INTO library_spaces (workspace_id,space_id,source_id,name,name_key) VALUES ($1,$2,$3,$4,$4)', [member.workspaceId, id, sourceId, id])
       await tx.rows("INSERT INTO library_space_memberships (workspace_id,space_id,user_id,role) VALUES ($1,$2,$3,'owner'),($1,$2,$4,'member')",
         [member.workspaceId, id, owner.userId, member.userId])
     }
-    await tx.rows("INSERT INTO library_items (workspace_id,id,source_id,name,item_type) VALUES ($1,$2,$3,'notes.md','markdown')", [member.workspaceId, itemId, sourceId])
-    await tx.rows("INSERT INTO library_item_versions (workspace_id,id,item_id,revision,name,can_read) VALUES ($1,$2,$3,'1','notes.md',true)", [member.workspaceId, versionId, itemId])
+    await tx.rows("INSERT INTO library_items (workspace_id,item_id,source_id,name,item_type) VALUES ($1,$2,$3,'notes.md','markdown')", [member.workspaceId, itemId, sourceId])
+    await tx.rows("INSERT INTO library_item_versions (workspace_id,version_id,item_id,revision,name,can_read) VALUES ($1,$2,$3,'1','notes.md',true)", [member.workspaceId, versionId, itemId])
     await tx.rows('INSERT INTO library_space_items (workspace_id,source_id,space_id,item_id) VALUES ($1,$2,$3,$4)',
       [member.workspaceId, sourceId, spaceId, itemId])
   })
-  return { store, database, closeWith: (close: () => Promise<void>) => { cleanup = close } }
+  return { store, member, owner, database, closeWith: (close: () => Promise<void>) => { cleanup = close } }
 }
 
 const code = (expected: string) => (error: unknown) => error instanceof ServiceError && error.code === expected
 
 test('scoped chats stay personal and reject wrong-space versions, retries and stale access', async (t) => {
-  const { store, database } = await fixture(t)
+  const { store, member, owner, database } = await fixture(t)
   await assert.rejects(store.submit(member, 'wrong-space', { ...first, librarySpaceId: otherSpaceId }), code('NOT_FOUND'))
   const submitted = await store.submit(member, 'first', first)
   assert.deepEqual((await store.detail(member, submitted.conversationId, 20)).messages[0]?.fileRefs, fileRefs)
@@ -55,7 +56,7 @@ test('scoped chats stay personal and reject wrong-space versions, retries and st
   await assert.rejects(store.detail(owner, submitted.conversationId, 20), code('NOT_FOUND'))
 
   const original = (await store.claim('worker', 10_000))!
-  await store.bindThread(original, 'original-thread')
+  await store.bindThread(original, randomUUID())
   const libraryInputs = [{ versionId, characters: 3, digest: 'a'.repeat(64) }]
   await store.beginDispatch(original, libraryInputs)
   await store.finish(original, 'failed', 'UPSTREAM_UNAVAILABLE')
@@ -74,7 +75,7 @@ test('scoped chats stay personal and reject wrong-space versions, retries and st
 })
 
 test('the execution boundary rechecks library permissions immediately before dispatch', async (t) => {
-  const { store, closeWith } = await fixture(t)
+  const { store, member, closeWith } = await fixture(t)
   let allowed = true
   let dispatched = false
   let validatedSpace: string | null | undefined
@@ -126,7 +127,7 @@ test('the execution boundary rechecks library permissions immediately before dis
 })
 
 test('the real-provider safety gate applies before any library or provider calls', async (t) => {
-  const { store, closeWith } = await fixture(t)
+  const { store, member, closeWith } = await fixture(t)
   let used = false
   class UnexpectedProvider extends MockProvider {
     override run(input: ProviderInput) {
@@ -149,7 +150,7 @@ test('the real-provider safety gate applies before any library or provider calls
 
 for (const route of ['', '/messages', '/events']) {
   test(`blocks captured chat data when access is revoked during source permissions: ${route || 'detail'}`, async (t) => {
-    const { store, database, closeWith } = await fixture(t)
+    const { store, member, database, closeWith } = await fixture(t)
     const submitted = await store.submit(member, 'captured-chat', first)
     let checked = false
     const library = {
@@ -172,7 +173,7 @@ for (const route of ['', '/messages', '/events']) {
 }
 
 test('an existing SSE stream withholds its next batch when membership is revoked during the source check', async (t) => {
-  const { store, database, closeWith } = await fixture(t)
+  const { store, member, database, closeWith } = await fixture(t)
   const submitted = await store.submit(member, 'captured-chat', first)
   await store.stop(member, submitted.conversationId, submitted.turnId)
   const cursor = (await store.detail(member, submitted.conversationId, 20)).cursor

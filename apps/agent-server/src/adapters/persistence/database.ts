@@ -1,20 +1,16 @@
-import { PGlite } from '@electric-sql/pglite'
-import { Pool } from 'pg'
-import { mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { initialSchema, libraryChatSchema, projectManagementSchema } from './schema.js'
-import { authSchema } from './auth-schema.js'
-import { tasksSchema } from './tasks-schema.js'
-import { librarySchema } from './library-schema.js'
-import { feishuOAuthSchema } from '../library-auth/schema.js'
-import { projectLibrarySchema } from './project-library-schema.js'
-import { migrateProjectDirectoryNames, projectDirectoryNamesSchema } from './project-directory-names.js'
-import { backfillExpertCategoryAssignments } from './expert-categories.js'
-import { expertCategoryLifecycleSchema, expertFoldersSchemaMigration, expertPinsSchemaMigration, expertSchemaMigration } from './expert-schema.js'
-import { businessSystemSchemaMigration } from './business-system-schema.js'
+import { auditDatabase } from './audit-transaction.js'
+import { isAbsolute } from 'node:path'
+import { initialize } from './initialize.js'
+import { openMysqlConnection } from './mysql-connection.js'
+import { openPgliteConnection, openPostgresConnection } from './postgres-connections.js'
+import { openSqliteConnection } from './sqlite-connection.js'
+
+export type Engine = 'postgres' | 'mysql' | 'sqlite'
 
 export interface Transaction {
+  readonly engine?: Engine
   rows<T extends Record<string, unknown>>(sql: string, values?: unknown[]): Promise<T[]>
+  run(sql: string, values?: unknown[]): Promise<number>
   exec(sql: string): Promise<void>
 }
 
@@ -28,91 +24,43 @@ export interface DatabaseOptions {
   dataDir?: string
 }
 
-function serverDatabase(databaseUrl: string): Database {
-  const pool = new Pool({ connectionString: databaseUrl })
-  return {
-    async transaction(use) {
-      const client = await pool.connect()
-      let discard = false
-      try {
-        await client.query('BEGIN')
-        const result = await use({
-          async rows(sql, values) {
-            return (await client.query(sql, values)).rows
-          },
-          async exec(sql) {
-            await client.query(sql)
-          },
-        })
-        await client.query('COMMIT')
-        return result
-      } catch (error) {
-        try {
-          await client.query('ROLLBACK')
-        } catch {
-          discard = true
-        }
-        throw error
-      } finally {
-        client.release(discard)
-      }
-    },
-    async close() {
-      await pool.end()
-    },
+type Target = { engine: 'pglite', path?: string } | { engine: Engine, path: string }
+
+export function databaseTarget({ databaseUrl, dataDir }: DatabaseOptions): Target {
+  if (!databaseUrl) return { engine: 'pglite', path: dataDir }
+  const invalid = () => new Error('Invalid DATABASE_URL. Expected postgres://, mysql:// or sqlite: with a database name or absolute path')
+  if (databaseUrl.startsWith('sqlite:')) {
+    const path = databaseUrl.slice(7).replace(/^\/\/\//, '/')
+    if ((!isAbsolute(path) && path !== ':memory:') || path.startsWith('//') || /[?#\0]/.test(path)) throw invalid()
+    return { engine: 'sqlite', path }
   }
+  let url: URL
+  try { url = new URL(databaseUrl) } catch { throw invalid() }
+  if (!url.hostname || url.pathname.length < 2 || url.hash) throw invalid()
+  if (url.protocol === 'postgres:' || url.protocol === 'postgresql:') {
+    return { engine: 'postgres', path: databaseUrl }
+  }
+  if (url.protocol === 'mysql:' && !url.searchParams.has('multipleStatements')) {
+    return { engine: 'mysql', path: databaseUrl }
+  }
+  throw invalid()
 }
 
-async function localDatabase(dataDir?: string): Promise<Database> {
-  if (dataDir) await mkdir(dirname(dataDir), { recursive: true })
-  const database = new PGlite(dataDir)
-  return {
-    transaction(use) {
-      return database.transaction((tx) => use({
-        async rows<T extends Record<string, unknown>>(sql: string, values?: unknown[]) {
-          return (await tx.query<T>(sql, values)).rows
-        },
-        async exec(sql) {
-          await tx.exec(sql)
-        },
-      }))
-    },
-    async close() {
-      await database.close()
-    },
+async function connect(target: Target): Promise<Database> {
+  switch (target.engine) {
+    case 'pglite': return openPgliteConnection(target.path)
+    case 'postgres': return openPostgresConnection(target.path)
+    case 'mysql': return openMysqlConnection(target.path)
+    case 'sqlite': return openSqliteConnection(target.path)
   }
 }
 
 export async function openDatabase(options: DatabaseOptions): Promise<Database> {
-  const database = options.databaseUrl
-    ? serverDatabase(options.databaseUrl)
-    : await localDatabase(options.dataDir)
+  const target = databaseTarget(options)
+  const database = await connect(target)
   try {
-    await database.transaction(async (tx) => {
-      if (options.databaseUrl) await tx.exec('SELECT pg_advisory_xact_lock(632819477)')
-      await tx.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)')
-      const applied = await tx.rows<{ version: number }>('SELECT version FROM schema_migrations')
-      const migrations = [
-        [1, initialSchema], [2, projectManagementSchema], [3, authSchema], [5, tasksSchema],
-        [6, librarySchema], [7, libraryChatSchema], [8, feishuOAuthSchema],
-        [9, projectLibrarySchema], [10, projectDirectoryNamesSchema], [11, migrateProjectDirectoryNames],
-        [12, 'ALTER TABLE projects ADD COLUMN removed_at timestamptz(3)'],
-        [13, expertSchemaMigration], [14, businessSystemSchemaMigration],
-        [15, expertPinsSchemaMigration],
-        [16, expertFoldersSchemaMigration],
-        [17, async (tx: Transaction) => {
-          await tx.exec(expertCategoryLifecycleSchema)
-          await backfillExpertCategoryAssignments(tx)
-        }],
-      ] as const
-      for (const [version, migration] of migrations) {
-        if (applied.some((entry) => entry.version === version)) continue
-        if (typeof migration === 'string') await tx.exec(migration)
-        else await migration(tx)
-        await tx.rows('INSERT INTO schema_migrations (version) VALUES ($1)', [version])
-      }
-    })
-    return database
+    await initialize(database, target.engine === 'pglite' ? 'postgres' : target.engine)
+    return auditDatabase(database)
   } catch (error) {
     await database.close()
     throw error

@@ -38,7 +38,7 @@ export function ContextPicker({ kind, close, items = [], selected, choose, libra
     <div className="dialog-results">
       {kind === 'library' ? <LibraryChoices query={query} selected={selected} choose={chooseOne} spaceId={librarySpaceId} /> : <>
         {(kind === 'project' || kind === 'expert') && !query && <ChoiceButton icon={Icon} active={!selected.length}
-          label={kind === 'project' ? '个人会话' : '使用默认专家设置'} onClick={() => chooseOne()} />}
+          label={kind === 'project' ? '个人聊天' : '使用默认专家设置'} onClick={() => chooseOne()} />}
         {options.map((item) => <ChoiceButton key={item.id} icon={kind === 'project' ? projectGlyph(item.icon) : Icon} active={selected.includes(item.id)}
           label={item.name} onClick={() => chooseOne(item)} />)}
         {!options.length && <p className="dialog-status">{query ? '没有匹配的选项' : '暂无可用选项'}</p>}

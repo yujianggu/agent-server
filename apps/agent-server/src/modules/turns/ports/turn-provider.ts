@@ -1,8 +1,11 @@
+import type { ModelCatalog } from '@agent-server/protocol'
+
 export interface ProviderInput {
   threadId: string | null
   text: string
   instruction: string | null
   clearExpertInstruction?: boolean
+  modelId?: string
   clientUserMessageId: string
   signal: AbortSignal
   bindThread(threadId: string): Promise<void>
@@ -13,6 +16,8 @@ export interface ProviderInput {
 }
 
 export interface TurnProvider {
+  readonly simulatedExecution?: boolean
+  listModels?(): Promise<ModelCatalog>
   run(input: ProviderInput): Promise<void>
   reconcile?(input: ProviderReconcileInput): Promise<void>
   close?(): Promise<void>

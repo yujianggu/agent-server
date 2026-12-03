@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import { expect, test } from 'vitest'
-import { authConfig } from '../src/auth-config.js'
+import { authConfig, managedCodexUser } from '../src/auth-config.js'
 import { validateRequestOrigin } from '../src/transport/http/boundary.js'
 
 const publicOrigin = 'http://127.0.0.1:5173'
@@ -27,6 +27,22 @@ test('enterprise login still requires an HTTPS callback origin', () => {
   const oidc = { AGENT_OIDC_ISSUER: 'https://idp.example', AGENT_OIDC_CLIENT_ID: 'fixture', AGENT_OIDC_CLIENT_SECRET: 'fixture' }
   expect(() => authConfig({ ...local, ...oidc })).toThrow()
   expect(authConfig({ ...local, ...oidc, AGENT_PUBLIC_ORIGIN: 'https://agent.example' }).oidc?.redirectUri.protocol).toBe('https:')
+})
+
+test('permits managed Codex only for a configured loopback account with a local database', () => {
+  const userId = '3f276842-4981-484d-8256-1db4c37b8753'
+  const enabled = { ...local, AGENT_LOCAL_CODEX_USER_ID: userId }
+  expect(managedCodexUser(authConfig(enabled), 'codex', enabled)).toBe(userId)
+  expect(managedCodexUser(authConfig(enabled), 'mock', enabled)).toBeUndefined()
+  expect(managedCodexUser(authConfig({}), 'codex', {})).toBeUndefined()
+  expect(() => managedCodexUser(authConfig(local), 'codex', local)).toThrow()
+  for (const overrides of [
+    { AGENT_LOCAL_CODEX_USER_ID: 'invalid' }, { AGENT_TRUST_PROXY_IP: '1' }, { DATABASE_URL: 'postgres://fixture' },
+    { AGENT_PUBLIC_ORIGIN: 'https://agent.example' }, { AGENT_LIBRARY_ROOT: '/fixture' },
+  ]) {
+    const env = { ...enabled, ...overrides }
+    expect(() => managedCodexUser(authConfig(env), 'codex', env)).toThrow()
+  }
 })
 
 test.each(['127.0.0.1:5173', 'localhost:5173'])('permits a same-origin write through the local frontend at %s', host => {

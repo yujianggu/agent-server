@@ -32,7 +32,7 @@ export function ExpertSidebar({
     const label = shortcut ? '取消置顶' : '置顶'
     const showPin = shortcut || !expert.pinned
     return <li key={expert.id} className={'sidebar-row expert-side-row' + (active ? ' selected' : '')}>
-      <InternalLink href={url} className="expert-side-link" title={expert.name} navigate={navigate}
+      <InternalLink href={url} className="sidebar-row-link" title={expert.name} navigate={navigate}
         aria-current={active ? 'page' : undefined}>
         <GraduationCap size={16} aria-hidden="true" /><span>{expert.name}</span>
       </InternalLink>
@@ -87,11 +87,11 @@ export function ExpertSidebar({
             const Icon = expanded ? FolderOpen : Folder
             return <li key={folder.id}>
               <div className={'sidebar-row expert-side-folder' + (active && !selection.id ? ' selected' : '')}>
-                <button type="button" className="icon-button" aria-label={`${expanded ? '折叠' : '展开'} ${folder.name}`}
+                <button type="button" className="icon-button sidebar-row-disclosure" aria-label={`${expanded ? '折叠' : '展开'} ${folder.name}`}
                   aria-expanded={expanded} aria-controls={controls} onClick={() => changeFolder(folder.id, !expanded)}>
                   <Chevron size={15} aria-hidden="true" />
                 </button>
-                <InternalLink className="expert-side-link" href={expertUrl(undefined, folder.id)} title={folder.name}
+                <InternalLink className="sidebar-row-link" href={expertUrl(undefined, folder.id)} title={folder.name}
                   aria-current={active && !selection.id ? 'page' : undefined}
                   navigate={path => { changeFolder(folder.id, true); navigate(path) }}>
                   <Icon size={16} aria-hidden="true" /><span>{folder.name}</span>

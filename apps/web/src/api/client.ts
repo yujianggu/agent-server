@@ -1,6 +1,7 @@
 import {
   attachmentSchema,
   conversationDetailSchema,
+  conversationMessagesPageSchema,
   conversationSchema,
   errorSchema,
   homeOptionsSchema,
@@ -8,7 +9,6 @@ import {
   idSchema,
   libraryFileSchema,
   libraryItemsSchema,
-  messageSchema,
   pageSchema,
   projectDetailSchema,
   projectFileSchema,
@@ -18,10 +18,12 @@ import {
   projectsSchema,
   projectSummarySchema,
   submissionSchema,
+  turnFeedbackUpdateSchema,
   turnSchema,
   type ContinueInput,
   type CreateProjectInput,
   type NewConversationInput,
+  type TurnFeedback,
 } from '@agent-server/protocol'
 
 export const apiRoot = '/api/v1'
@@ -148,9 +150,9 @@ export const api = {
     homeOptionsSchema,
     { signal },
   ),
-  conversations: (view: 'recent' | 'pinned' | 'project', id?: string, cursor?: string, signal?: AbortSignal) =>
+  conversations: (view: 'recent' | 'personal' | 'pinned' | 'project', id?: string, cursor?: string, signal?: AbortSignal) =>
     request('/conversations?' + new URLSearchParams({
-      view, limit: view === 'project' ? '5' : '20', ...(id ? { projectId: id } : {}), ...(cursor ? { cursor } : {}),
+      view, limit: view === 'project' || view === 'personal' ? '5' : '20', ...(id ? { projectId: id } : {}), ...(cursor ? { cursor } : {}),
     }), pageSchema(conversationSchema), { signal }),
   search: (q: string, cursor?: string, signal?: AbortSignal) =>
     request('/conversations/search?' + new URLSearchParams({ q, ...(cursor ? { cursor } : {}) }),
@@ -172,13 +174,16 @@ export const api = {
     request('/attachments', attachmentSchema, write({ name, contentBase64 })),
   detail: (id: string, signal?: AbortSignal) => request(conversationPath(id), conversationDetailSchema, { signal }),
   messages: (id: string, before: string, signal?: AbortSignal) => request(
-    conversationPath(id) + '/messages?' + new URLSearchParams({ before }), pageSchema(messageSchema), { signal },
+    conversationPath(id) + '/messages?' + new URLSearchParams({ before }), conversationMessagesPageSchema, { signal },
   ),
   create: (input: CreateInput, key: string) => request('/conversations', submissionSchema, write(input, 'POST', key)),
   turn: (id: string, input: TurnInput, key: string) =>
     request(conversationPath(id) + '/turns', submissionSchema, write(input, 'POST', key)),
   stop: (id: string, turnId: string) =>
     request(conversationPath(id) + '/turns/' + encodeURIComponent(turnId) + '/stop', turnSchema, write({})),
+  setTurnFeedback: (id: string, turnId: string, feedback: TurnFeedback | null) => request(
+    conversationPath(id) + '/turns/' + encodeURIComponent(turnId) + '/feedback', turnFeedbackUpdateSchema, write({ feedback }, 'PATCH'),
+  ),
   setView: (id: string, state: { pinned?: boolean; archived?: boolean }) =>
     request(conversationPath(id) + '/view-state', conversationSchema, write(state, 'PATCH')),
 }

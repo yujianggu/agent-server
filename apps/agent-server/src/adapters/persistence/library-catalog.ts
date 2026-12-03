@@ -55,24 +55,38 @@ export function catalogItem(row: CatalogRow): LibraryItem {
   }
 }
 
-const catalogFields = `
-  i.*, s.kind, v.can_read, save.item_id IS NOT NULL AS saved, placements.space_ids
+const placements = `
+  FROM library_space_items l
+  JOIN library_spaces p ON (p.workspace_id, p.space_id) = (l.workspace_id, l.space_id)
+  JOIN library_space_memberships m ON (m.workspace_id, m.space_id) = (p.workspace_id, p.space_id)
+  WHERE l.workspace_id = i.workspace_id AND l.item_id = i.item_id
+    AND p.archived_at IS NULL AND m.user_id = $2 AND m.active
 `
+
+function catalogFields(tx: Transaction) {
+  const aggregate = { postgres: 'jsonb_agg', mysql: 'JSON_ARRAYAGG', sqlite: 'json_group_array' }[tx.engine ?? 'postgres']
+  return `
+    i.item_id AS id, i.source_id, s.kind, i.remote_key, i.name, i.item_type, i.source_url, i.updated_at, i.version_id,
+    v.can_read, saved_item.item_id IS NOT NULL AS saved,
+    (SELECT COALESCE(${aggregate}(l.space_id), '[]') ${placements}) AS space_ids
+  `
+}
+
 const catalogTables = `
   FROM library_items i
-  JOIN library_sources s ON (s.workspace_id, s.id) = (i.workspace_id, i.source_id)
-  LEFT JOIN library_item_versions v ON (v.workspace_id, v.id) = (i.workspace_id, i.version_id)
-  LEFT JOIN library_item_saves save ON (save.workspace_id, save.item_id) = (i.workspace_id, i.id) AND save.user_id = $2
-  CROSS JOIN LATERAL (
-    SELECT COALESCE(jsonb_agg(l.space_id ORDER BY l.space_id), '[]'::jsonb) AS space_ids
-    FROM library_space_items l
-    JOIN library_spaces p ON (p.workspace_id, p.id) = (l.workspace_id, l.space_id)
-    JOIN library_space_memberships m ON (m.workspace_id, m.space_id) = (p.workspace_id, p.id)
-    WHERE l.workspace_id = i.workspace_id AND l.item_id = i.id
-      AND p.archived_at IS NULL AND m.user_id = $2 AND m.active
-  ) placements
+  JOIN library_sources s ON (s.workspace_id, s.source_id) = (i.workspace_id, i.source_id)
+  LEFT JOIN library_item_versions v ON (v.workspace_id, v.version_id) = (i.workspace_id, i.version_id)
+  LEFT JOIN library_item_saves saved_item ON (saved_item.workspace_id, saved_item.item_id) = (i.workspace_id, i.item_id)
+    AND saved_item.user_id = $2
 `
-const visibleItem = '(save.item_id IS NOT NULL OR jsonb_array_length(placements.space_ids) > 0)'
+const visibleItem = `(
+  ($4::uuid IS NULL AND saved_item.item_id IS NOT NULL)
+  OR EXISTS (SELECT 1 ${placements} AND ($4::uuid IS NULL OR l.space_id = $4))
+)`
+
+function sortedPlacements<T extends CatalogRow>(row: T): T {
+  return { ...row, space_ids: [...row.space_ids].sort() }
+}
 
 export async function readCatalogPage(
   tx: Transaction, actor: Actor, query: CatalogQuery, cursor: CursorPosition | undefined, limit: number,
@@ -80,37 +94,36 @@ export async function readCatalogPage(
   await checkAccess(tx, actor, null)
   if (query.spaceId) await authorizeSpace(tx, actor, query.spaceId)
   const sort = query.view === 'recent' ? 'recent.used_at' : 'i.updated_at'
-  return tx.rows<CatalogPageRow>(`
-    SELECT ${catalogFields}, ${sort} AS sort_at ${catalogTables}
-    LEFT JOIN library_item_recents recent ON (recent.workspace_id, recent.item_id) = (i.workspace_id, i.id) AND recent.user_id = $2
+  const rows = await tx.rows<CatalogPageRow>(`
+    SELECT ${catalogFields(tx)}, ${sort} AS sort_at ${catalogTables}
+    LEFT JOIN library_item_recents recent ON (recent.workspace_id, recent.item_id) = (i.workspace_id, i.item_id) AND recent.user_id = $2
     WHERE i.workspace_id = $1 AND ${visibleItem}
       AND ($3::uuid IS NULL OR i.source_id = $3)
-      AND ($4::text IS NULL OR placements.space_ids ? $4)
       AND ($5::text IS NULL OR i.item_type = $5)
       AND ($6::text IS NULL OR strpos(lower(i.name), lower($6)) > 0)
-      AND ($7::text <> 'mine' OR save.item_id IS NOT NULL)
+      AND ($7::text <> 'mine' OR saved_item.item_id IS NOT NULL)
       AND ($7 <> 'recent' OR recent.used_at IS NOT NULL)
-      AND ($8::timestamptz IS NULL OR (${sort}, i.id) < ($8::timestamptz, $9::uuid))
-    ORDER BY ${sort} DESC, i.id DESC LIMIT $10
+      AND ($8::timestamptz IS NULL OR (${sort}, i.item_id) < ($8::timestamptz, $9::uuid))
+    ORDER BY ${sort} DESC, i.item_id DESC LIMIT $10
   `, [actor.workspaceId, actor.userId, query.sourceId ?? null, query.spaceId ?? null, query.type ?? null,
     query.q ?? null, query.view, cursor?.time ?? null, cursor?.id ?? null, limit])
+  return rows.map(sortedPlacements)
 }
 
 export async function authorizedItem(tx: Transaction, actor: Actor, itemId: string, spaceId?: string | null) {
   await checkAccess(tx, actor, null)
   if (spaceId) await authorizeSpace(tx, actor, spaceId)
   const [row] = await tx.rows<CatalogRow>(`
-    SELECT ${catalogFields} ${catalogTables}
-    WHERE i.workspace_id = $1 AND i.id = $3 AND ${visibleItem}
-      AND ($4::text IS NULL OR placements.space_ids ? $4)
+    SELECT ${catalogFields(tx)} ${catalogTables}
+    WHERE i.workspace_id = $1 AND i.item_id = $3 AND ${visibleItem}
   `, [actor.workspaceId, actor.userId, itemId, spaceId ?? null])
   if (!row) throw new ServiceError('NOT_FOUND', 404)
-  return row
+  return sortedPlacements(row)
 }
 
 export async function authorizedVersion(tx: Transaction, actor: Actor, id: string, spaceId?: string | null) {
   const [version] = await tx.rows<CatalogVersion>(`
-    SELECT id, item_id, revision, name, can_read FROM library_item_versions WHERE workspace_id = $1 AND id = $2
+    SELECT version_id AS id, item_id, revision, name, can_read FROM library_item_versions WHERE workspace_id = $1 AND version_id = $2
   `, [actor.workspaceId, id])
   if (!version) throw new ServiceError('NOT_FOUND', 404)
   return { version, row: await authorizedItem(tx, actor, version.item_id, spaceId) }

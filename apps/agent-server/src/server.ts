@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { withAuditUser } from './audit-actor.js'
 import type { AttachmentService } from './modules/attachments/ports/attachment-service.js'
 import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
@@ -51,7 +52,7 @@ export function createAgentServer(options: ServerOptions) {
   const shutdown = new AbortController()
   const expertCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
-  const api = createApi({ store, expertCapabilities, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
+  const api = createApi({ store, modelProvider: provider, expertCapabilities, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
 
@@ -75,7 +76,7 @@ export function createAgentServer(options: ServerOptions) {
           return await managedAuth.handle(url, request, response)
         }
         const { actor, isActive } = await managedAuth.authorize(request)
-        return await api(actor, url, request, response, isActive)
+        return await withAuditUser(actor.userId, () => api(actor, url, request, response, isActive))
       }
       const actor = await options.identity?.(request)
       if (request.method === 'GET' && url.pathname === '/api/v1/auth/session') {
@@ -87,7 +88,7 @@ export function createAgentServer(options: ServerOptions) {
         })
       }
       if (!actor) throw new HttpError('AUTH_REQUIRED', 401)
-      await api(actor, url, request, response)
+      await withAuditUser(actor.userId, () => api(actor, url, request, response))
     } catch (error) {
       if (response.destroyed) return
       if (response.headersSent) {

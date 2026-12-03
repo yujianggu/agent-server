@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { ConversationDetail } from '@agent-server/protocol'
-import { ApiError, api, errorText } from '../../api/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ConversationDetail, TurnFeedback } from '@agent-server/protocol'
+import { ApiError, api, currentSessionRevision, errorText } from '../../api/client'
 import { openEventStream } from '../../api/stream'
-import { applyConversationEvent, mergeMessages } from './conversationState'
+import { applyConversationEvent, mergeEarlierTurns, mergeMessages, updateTurnFeedback } from './conversationState'
+
+type EarlierPageRequest = { conversationId: string; feedback: Map<string, { seq: number; value: TurnFeedback | null }> }
 
 export function useConversation(id?: string) {
   const [view, setView] = useState<ConversationDetail | null>(null)
   const [error, setError] = useState('')
   const [connecting, setConnecting] = useState(false)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const earlierRequest = useRef<EarlierPageRequest | null>(null)
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision((value) => value + 1), [])
   const current = id && view?.conversation.id === id ? view : null
@@ -34,6 +37,7 @@ export function useConversation(id?: string) {
             refreshAfterFailure = false
             setView((previous) => previous?.conversation.id === conversationId
               ? { ...snapshot, messages: mergeMessages(previous.messages, snapshot.messages),
+                  turns: mergeEarlierTurns(previous.turns, snapshot.turns),
                   nextCursor: (previous.messages[0]?.sequence ?? Infinity) < (snapshot.messages[0]?.sequence ?? Infinity)
                     ? previous.nextCursor : snapshot.nextCursor }
               : snapshot)
@@ -52,6 +56,10 @@ export function useConversation(id?: string) {
             }
             cursor = event.seq
             retryDelay = 300
+            const pending = earlierRequest.current
+            if (event.type === 'turn.feedback' && pending?.conversationId === conversationId) {
+              pending.feedback.set(event.turnId, { seq: event.seq, value: event.data.feedback })
+            }
             setView((previous) => previous?.conversation.id === conversationId
               ? applyConversationEvent(previous, event) : previous)
           }
@@ -82,18 +90,38 @@ export function useConversation(id?: string) {
   async function loadEarlier() {
     if (!current?.nextCursor || loadingEarlier) return
     const id = current.conversation.id
+    const pending: EarlierPageRequest = { conversationId: id, feedback: new Map() }
+    earlierRequest.current = pending
     setLoadingEarlier(true)
     try {
       const page = await api.messages(id, current.nextCursor)
+      const turns = page.turns.map((turn) => {
+        const feedback = pending.feedback.get(turn.id)
+        return feedback && feedback.seq > page.cursor ? { ...turn, feedback: feedback.value } : turn
+      })
       setView((previous) => previous?.conversation.id === id
-        ? { ...previous, messages: mergeMessages(page.items, previous.messages), nextCursor: page.nextCursor }
+        ? { ...previous, messages: mergeMessages(page.items, previous.messages),
+            turns: mergeEarlierTurns(turns, previous.turns), nextCursor: page.nextCursor }
         : previous)
     } finally {
-      setLoadingEarlier(false)
+      if (earlierRequest.current === pending) {
+        earlierRequest.current = null
+        setLoadingEarlier(false)
+      }
     }
   }
 
-  return { current, error, connecting, loadingEarlier, refresh, loadEarlier }
+  async function setFeedback(turnId: string, feedback: TurnFeedback | null) {
+    if (!current) return
+    const conversationId = current.conversation.id
+    const session = currentSessionRevision()
+    const saved = await api.setTurnFeedback(conversationId, turnId, feedback)
+    if (session !== currentSessionRevision()) return
+    setView((previous) => previous?.conversation.id === conversationId && previous.cursor === current.cursor
+      ? updateTurnFeedback(previous, turnId, saved.feedback) : previous)
+  }
+
+  return { current, error, connecting, loadingEarlier, refresh, loadEarlier, setFeedback }
 }
 
 function pause(ms: number, signal: AbortSignal) {

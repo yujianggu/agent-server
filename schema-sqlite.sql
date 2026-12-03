@@ -1,0 +1,915 @@
+PRAGMA foreign_keys = ON;
+
+BEGIN;
+
+CREATE TABLE "auth_account_tokens" (
+  "id" INTEGER PRIMARY KEY,
+  "token_digest" TEXT NOT NULL CHECK ("token_digest" IS NULL OR (length("token_digest") <= 128)),
+  "kind" TEXT NOT NULL,
+  "email" TEXT NOT NULL,
+  "user_id" TEXT CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "workspace_id" TEXT CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "display_name" TEXT NOT NULL DEFAULT '',
+  "expires_at" INTEGER NOT NULL,
+  "consumed_at" INTEGER,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "auth_account_tokens_kind_check" CHECK ("kind" IN ('invite', 'reset')),
+  CONSTRAINT "auth_account_tokens_business_key" UNIQUE ("token_digest"),
+  CONSTRAINT "auth_account_tokens_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("user_id"),
+  CONSTRAINT "auth_account_tokens_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
+) STRICT;
+
+CREATE TABLE "auth_oidc_flows" (
+  "id" INTEGER PRIMARY KEY,
+  "credential_digest" TEXT NOT NULL CHECK ("credential_digest" IS NULL OR (length("credential_digest") <= 128)),
+  "state" TEXT NOT NULL,
+  "nonce" TEXT NOT NULL,
+  "code_verifier" TEXT NOT NULL,
+  "return_to" TEXT NOT NULL,
+  "linking_session_id" TEXT,
+  "expires_at" INTEGER NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "auth_oidc_flows_business_key" UNIQUE ("credential_digest")
+) STRICT;
+
+CREATE TABLE "auth_sessions" (
+  "id" INTEGER PRIMARY KEY,
+  "session_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "account_version" INTEGER NOT NULL,
+  "credential_digest" TEXT NOT NULL CHECK ("credential_digest" IS NULL OR (length("credential_digest") <= 128)),
+  "expires_at" INTEGER NOT NULL,
+  "revoked_at" INTEGER,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "auth_sessions_credential_digest_key" UNIQUE ("credential_digest"),
+  CONSTRAINT "auth_sessions_business_key" UNIQUE ("session_id"),
+  CONSTRAINT "auth_sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("user_id")
+) STRICT;
+
+CREATE TABLE "conversation_events" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "seq" INTEGER NOT NULL,
+  "turn_id" TEXT NOT NULL,
+  "type" TEXT NOT NULL,
+  "payload" TEXT NOT NULL CHECK ("payload" IS NULL OR (json_valid("payload"))),
+  "occurred_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "conversation_events_business_key" UNIQUE ("conversation_id", "seq"),
+  CONSTRAINT "conversation_events_workspace_id_conversation_id_turn_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "turn_id")
+) STRICT;
+
+CREATE TABLE "conversation_user_states" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "pinned_at" INTEGER,
+  "archived_at" INTEGER,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "conversation_user_states_business_key" UNIQUE ("workspace_id", "conversation_id", "user_id"),
+  CONSTRAINT "conversation_user_states_workspace_id_conversation_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id") REFERENCES "conversations" ("workspace_id", "conversation_id"),
+  CONSTRAINT "conversation_user_states_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "conversations" (
+  "id" INTEGER PRIMARY KEY,
+  "conversation_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "owner_id" TEXT NOT NULL CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
+  "project_id" TEXT CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "title" TEXT NOT NULL,
+  "mode" TEXT NOT NULL DEFAULT 'work',
+  "provider_id" TEXT NOT NULL,
+  "default_expert_id" TEXT,
+  "last_activity_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "last_message_seq" INTEGER NOT NULL DEFAULT 0,
+  "last_event_seq" INTEGER NOT NULL DEFAULT 0,
+  "events_pruned_through_seq" INTEGER NOT NULL DEFAULT 0,
+  "library_space_id" TEXT,
+  "model_id" TEXT,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "conversations_check" CHECK ("events_pruned_through_seq" >= 0 AND "events_pruned_through_seq" <= "last_event_seq"),
+  CONSTRAINT "conversations_business_key" UNIQUE ("conversation_id"),
+  CONSTRAINT "conversations_mode_check" CHECK ("mode" = 'work'),
+  CONSTRAINT "conversations_model_id_check" CHECK (length("model_id") >= 1 AND length("model_id") <= 128),
+  CONSTRAINT "conversations_provider_id_check" CHECK ("provider_id" = 'codex'),
+  CONSTRAINT "conversations_workspace_id_conversation_id_key" UNIQUE ("workspace_id", "conversation_id"),
+  CONSTRAINT "conversations_workspace_id_library_space_id_fkey" FOREIGN KEY ("workspace_id", "library_space_id") REFERENCES "library_spaces" ("workspace_id", "space_id"),
+  CONSTRAINT "conversations_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
+  CONSTRAINT "conversations_workspace_id_project_id_fkey" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "projects" ("workspace_id", "project_id")
+) STRICT;
+
+CREATE TABLE "execution_jobs" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "turn_id" TEXT NOT NULL,
+  "state" TEXT NOT NULL DEFAULT 'queued',
+  "lease_owner" TEXT,
+  "lease_until" INTEGER,
+  "lease_version" INTEGER NOT NULL DEFAULT 0,
+  "dispatch_started_at" INTEGER,
+  "closed_at" INTEGER,
+  "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "execution_jobs_business_key" UNIQUE ("turn_id"),
+  CONSTRAINT "execution_jobs_state_check" CHECK ("state" IN ('queued', 'claimed', 'dispatched', 'closed')),
+  CONSTRAINT "execution_jobs_workspace_id_conversation_id_turn_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "turn_id")
+) STRICT;
+
+CREATE TABLE "external_identities" (
+  "id" INTEGER PRIMARY KEY,
+  "issuer" TEXT NOT NULL CHECK ("issuer" IS NULL OR (length(CAST("issuer" AS BLOB)) <= 2048)),
+  "subject" TEXT NOT NULL CHECK ("subject" IS NULL OR (length(CAST("subject" AS BLOB)) <= 255)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "external_identities_business_key" UNIQUE ("issuer", "subject"),
+  CONSTRAINT "external_identities_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("user_id")
+) STRICT;
+
+CREATE TABLE "idempotency_requests" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "scope_id" TEXT NOT NULL CHECK ("scope_id" IS NULL OR (length("scope_id") <= 128)),
+  "operation" TEXT NOT NULL CHECK ("operation" IS NULL OR (length("operation") <= 64)),
+  "key" TEXT NOT NULL CHECK ("key" IS NULL OR (length("key") <= 128)),
+  "payload_hash" TEXT NOT NULL,
+  "result" TEXT CHECK ("result" IS NULL OR (json_valid("result"))),
+  "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "idempotency_requests_business_key" UNIQUE ("workspace_id", "user_id", "scope_id", "operation", "key"),
+  CONSTRAINT "idempotency_requests_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "local_credentials" (
+  "id" INTEGER PRIMARY KEY,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "email" TEXT NOT NULL CHECK ("email" IS NULL OR (length("email") <= 254)),
+  "password_hash" TEXT NOT NULL,
+  "version" INTEGER NOT NULL DEFAULT 1,
+  "verified_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "local_credentials_email_key" UNIQUE ("email"),
+  CONSTRAINT "local_credentials_business_key" UNIQUE ("user_id"),
+  CONSTRAINT "local_credentials_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("user_id")
+) STRICT;
+
+CREATE TABLE "message_files" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "message_id" TEXT NOT NULL,
+  "position" INTEGER NOT NULL,
+  "kind" TEXT NOT NULL,
+  "file_id" TEXT NOT NULL,
+  "library_version_id" TEXT,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "message_files_kind_check" CHECK (("kind" IN ('attachment', 'library')) AND "library_version_id" IS NULL OR "kind" = 'library-version' AND "library_version_id" IS NOT NULL AND "library_version_id" = "file_id"),
+  CONSTRAINT "message_files_business_key" UNIQUE ("message_id", "position"),
+  CONSTRAINT "message_files_position_check" CHECK ("position" >= 0),
+  CONSTRAINT "message_files_workspace_id_conversation_id_message_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "message_id") REFERENCES "messages" ("workspace_id", "conversation_id", "message_id"),
+  CONSTRAINT "message_files_workspace_id_library_version_id_fkey" FOREIGN KEY ("workspace_id", "library_version_id") REFERENCES "library_item_versions" ("workspace_id", "version_id")
+) STRICT;
+
+CREATE TABLE "messages" (
+  "id" INTEGER PRIMARY KEY,
+  "message_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "message_seq" INTEGER NOT NULL,
+  "role" TEXT NOT NULL CHECK ("role" IS NULL OR (length("role") <= 32)),
+  "body" TEXT NOT NULL,
+  "reply_to_turn_id" TEXT,
+  "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "messages_check" CHECK (("role" = 'assistant') = ("reply_to_turn_id" IS NOT NULL)),
+  CONSTRAINT "messages_business_key" UNIQUE ("message_id"),
+  CONSTRAINT "messages_conversation_id_message_seq_key" UNIQUE ("conversation_id", "message_seq"),
+  CONSTRAINT "messages_reply_to_turn_id_key" UNIQUE ("reply_to_turn_id"),
+  CONSTRAINT "messages_role_check" CHECK ("role" IN ('user', 'assistant')),
+  CONSTRAINT "messages_workspace_id_conversation_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id") REFERENCES "conversations" ("workspace_id", "conversation_id"),
+  CONSTRAINT "messages_workspace_id_conversation_id_message_id_key" UNIQUE ("workspace_id", "conversation_id", "message_id"),
+  CONSTRAINT "messages_workspace_id_conversation_id_message_id_role_key" UNIQUE ("workspace_id", "conversation_id", "message_id", "role"),
+  CONSTRAINT "messages_workspace_id_conversation_id_reply_to_turn_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "reply_to_turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "turn_id")
+) STRICT;
+
+CREATE TABLE "provider_threads" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "provider_id" TEXT NOT NULL CHECK ("provider_id" IS NULL OR (length("provider_id") <= 32)),
+  "runtime_scope_id" TEXT NOT NULL CHECK ("runtime_scope_id" IS NULL OR (length("runtime_scope_id") <= 128)),
+  "provider_thread_id" TEXT NOT NULL CHECK ("provider_thread_id" IS NULL OR (length("provider_thread_id") <= 128)),
+  "bound_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "provider_threads_business_key" UNIQUE ("conversation_id"),
+  CONSTRAINT "provider_threads_provider_id_check" CHECK ("provider_id" = 'codex'),
+  CONSTRAINT "provider_threads_provider_id_runtime_scope_id_provider_thre_key" UNIQUE ("provider_id", "runtime_scope_id", "provider_thread_id"),
+  CONSTRAINT "provider_threads_workspace_id_conversation_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id") REFERENCES "conversations" ("workspace_id", "conversation_id"),
+  CONSTRAINT "provider_threads_workspace_id_conversation_id_key" UNIQUE ("workspace_id", "conversation_id")
+) STRICT;
+
+CREATE TABLE "provider_turn_refs" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "turn_id" TEXT NOT NULL,
+  "provider_turn_id" TEXT NOT NULL CHECK ("provider_turn_id" IS NULL OR (length("provider_turn_id") <= 128)),
+  "observed_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "provider_turn_refs_conversation_id_provider_turn_id_key" UNIQUE ("conversation_id", "provider_turn_id"),
+  CONSTRAINT "provider_turn_refs_business_key" UNIQUE ("turn_id"),
+  CONSTRAINT "provider_turn_refs_workspace_id_conversation_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id") REFERENCES "provider_threads" ("workspace_id", "conversation_id"),
+  CONSTRAINT "provider_turn_refs_workspace_id_conversation_id_turn_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "turn_id")
+) STRICT;
+
+CREATE TABLE "scheduled_task_runs" (
+  "id" INTEGER PRIMARY KEY,
+  "task_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "turn_id" TEXT NOT NULL,
+  "trigger" TEXT NOT NULL,
+  "started_at" INTEGER NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "scheduled_task_runs_business_key" UNIQUE ("turn_id"),
+  CONSTRAINT "scheduled_task_runs_task_id_workspace_id_conversation_id_fkey" FOREIGN KEY ("task_id", "workspace_id", "conversation_id") REFERENCES "scheduled_tasks" ("task_id", "workspace_id", "conversation_id"),
+  CONSTRAINT "scheduled_task_runs_trigger_check" CHECK ("trigger" IN ('scheduled', 'manual')),
+  CONSTRAINT "scheduled_task_runs_workspace_id_conversation_id_turn_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "turn_id")
+) STRICT;
+
+CREATE TABLE "scheduled_tasks" (
+  "id" INTEGER PRIMARY KEY,
+  "task_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "owner_id" TEXT NOT NULL CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "prompt" TEXT NOT NULL,
+  "frequency" TEXT NOT NULL,
+  "start_at" INTEGER NOT NULL,
+  "time_zone" TEXT NOT NULL,
+  "status" TEXT NOT NULL,
+  "next_run_at" INTEGER,
+  "created_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "scheduled_tasks_check" CHECK (("status" = 'enabled') = ("next_run_at" IS NOT NULL)),
+  CONSTRAINT "scheduled_tasks_business_key" UNIQUE ("task_id"),
+  CONSTRAINT "scheduled_tasks_conversation_id_key" UNIQUE ("conversation_id"),
+  CONSTRAINT "scheduled_tasks_frequency_check" CHECK ("frequency" IN ('once', 'daily', 'weekly')),
+  CONSTRAINT "scheduled_tasks_task_id_workspace_id_conversation_id_key" UNIQUE ("task_id", "workspace_id", "conversation_id"),
+  CONSTRAINT "scheduled_tasks_status_check" CHECK ("status" IN ('enabled', 'paused', 'completed')),
+  CONSTRAINT "scheduled_tasks_workspace_id_conversation_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id") REFERENCES "conversations" ("workspace_id", "conversation_id"),
+  CONSTRAINT "scheduled_tasks_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "schema_migrations" (
+  "id" INTEGER PRIMARY KEY,
+  "version" INTEGER NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "schema_migrations_business_key" UNIQUE ("version")
+) STRICT;
+
+CREATE TABLE "turn_library_inputs" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "turn_id" TEXT NOT NULL,
+  "position" INTEGER NOT NULL,
+  "version_id" TEXT NOT NULL,
+  "characters" INTEGER NOT NULL,
+  "digest" TEXT NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "turn_library_inputs_characters_check" CHECK ("characters" >= 0),
+  CONSTRAINT "turn_library_inputs_digest_check" CHECK (length("digest") = 64),
+  CONSTRAINT "turn_library_inputs_business_key" UNIQUE ("turn_id", "position"),
+  CONSTRAINT "turn_library_inputs_position_check" CHECK ("position" >= 0),
+  CONSTRAINT "turn_library_inputs_workspace_id_conversation_id_turn_id_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "turn_id"),
+  CONSTRAINT "turn_library_inputs_workspace_id_version_id_fkey" FOREIGN KEY ("workspace_id", "version_id") REFERENCES "library_item_versions" ("workspace_id", "version_id")
+) STRICT;
+
+CREATE TABLE "turns" (
+  "id" INTEGER PRIMARY KEY,
+  "turn_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "conversation_id" TEXT NOT NULL,
+  "user_message_id" TEXT NOT NULL,
+  "input_role" TEXT GENERATED ALWAYS AS ('user') STORED NOT NULL CHECK ("input_role" IS NULL OR (length("input_role") <= 32)),
+  "retry_of_turn_id" TEXT,
+  "expert_id" TEXT,
+  "status" TEXT NOT NULL,
+  "stop_requested_at" INTEGER,
+  "started_at" INTEGER,
+  "finished_at" INTEGER,
+  "error_code" TEXT,
+  "execution_outcome" TEXT,
+  "attempt" INTEGER NOT NULL DEFAULT 1,
+  "expert_version" INTEGER,
+  "expert_name" TEXT,
+  "expert_resources" TEXT CHECK ("expert_resources" IS NULL OR (json_valid("expert_resources"))),
+  "model_id" TEXT,
+  "feedback" TEXT,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "turns_attempt_check" CHECK ("attempt" > 0),
+  CONSTRAINT "turns_business_key" UNIQUE ("turn_id"),
+  CONSTRAINT "turns_conversation_id_user_message_id_attempt_key" UNIQUE ("conversation_id", "user_message_id", "attempt"),
+  CONSTRAINT "turns_execution_outcome_check" CHECK ("execution_outcome" IN ('known', 'unknown')),
+  CONSTRAINT "turns_expert_version_check" CHECK ("expert_version" > 0),
+  CONSTRAINT "turns_feedback_check" CHECK ("feedback" IN ('helpful', 'unhelpful')),
+  CONSTRAINT "turns_model_id_check" CHECK (length("model_id") >= 1 AND length("model_id") <= 128),
+  CONSTRAINT "turns_status_check" CHECK ("status" IN ('queued', 'running', 'stopping', 'completed', 'stopped', 'failed')),
+  CONSTRAINT "turns_workspace_id_conversation_id_turn_id_key" UNIQUE ("workspace_id", "conversation_id", "turn_id"),
+  CONSTRAINT "turns_workspace_id_conversation_id_user_message_id_turn_id_key" UNIQUE ("workspace_id", "conversation_id", "user_message_id", "turn_id"),
+  CONSTRAINT "turns_workspace_id_conversation_id_user_message_id_input_r_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "user_message_id", "input_role") REFERENCES "messages" ("workspace_id", "conversation_id", "message_id", "role"),
+  CONSTRAINT "turns_workspace_id_conversation_id_user_message_id_retry_o_fkey" FOREIGN KEY ("workspace_id", "conversation_id", "user_message_id", "retry_of_turn_id") REFERENCES "turns" ("workspace_id", "conversation_id", "user_message_id", "turn_id")
+) STRICT;
+
+CREATE TABLE "users" (
+  "id" INTEGER PRIMARY KEY,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "display_name" TEXT NOT NULL DEFAULT '',
+  "active" INTEGER NOT NULL DEFAULT 1 CHECK ("active" IS NULL OR ("active" IN (0, 1))),
+  "auth_version" INTEGER NOT NULL DEFAULT 1,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "users_business_key" UNIQUE ("user_id")
+) STRICT;
+
+CREATE TABLE "workspace_memberships" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "active" INTEGER NOT NULL DEFAULT 1 CHECK ("active" IS NULL OR ("active" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "workspace_memberships_business_key" UNIQUE ("workspace_id", "user_id"),
+  CONSTRAINT "workspace_memberships_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("user_id"),
+  CONSTRAINT "workspace_memberships_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
+) STRICT;
+
+CREATE TABLE "workspaces" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "name" TEXT NOT NULL DEFAULT '',
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "workspaces_business_key" UNIQUE ("workspace_id")
+) STRICT;
+
+CREATE TABLE "business_system_categories" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "category_id" TEXT NOT NULL CHECK ("category_id" IS NULL OR (length("category_id") <= 128)),
+  "name" TEXT NOT NULL,
+  "sort_order" INTEGER,
+  "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "business_system_categories_id_check" CHECK (length(trim("category_id")) > 0),
+  CONSTRAINT "business_system_categories_name_check" CHECK (length(trim("name")) > 0),
+  CONSTRAINT "business_system_categories_business_key" UNIQUE ("workspace_id", "category_id"),
+  CONSTRAINT "business_system_categories_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
+) STRICT;
+
+CREATE TABLE "business_systems" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "system_id" TEXT NOT NULL CHECK ("system_id" IS NULL OR (length("system_id") <= 128)),
+  "category_id" TEXT NOT NULL CHECK ("category_id" IS NULL OR (length("category_id") <= 128)),
+  "name" TEXT NOT NULL,
+  "description" TEXT,
+  "product_owner_name" TEXT,
+  "technical_owner_name" TEXT,
+  "url" TEXT,
+  "sort_order" INTEGER,
+  "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "business_systems_id_check" CHECK (length(trim("system_id")) > 0),
+  CONSTRAINT "business_systems_name_check" CHECK (length(trim("name")) > 0),
+  CONSTRAINT "business_systems_business_key" UNIQUE ("workspace_id", "system_id"),
+  CONSTRAINT "business_systems_workspace_id_category_id_fkey" FOREIGN KEY ("workspace_id", "category_id") REFERENCES "business_system_categories" ("workspace_id", "category_id")
+) STRICT;
+
+CREATE TABLE "expert_category_initializations" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_category_initializations_business_key" UNIQUE ("workspace_id"),
+  CONSTRAINT "expert_category_initializations_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id") ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE "expert_folders" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "folder_id" TEXT NOT NULL,
+  "owner_id" TEXT CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
+  "name" TEXT NOT NULL,
+  "name_key" TEXT NOT NULL CHECK ("name_key" IS NULL OR (length("name_key") <= 256)),
+  "default_kind" TEXT CHECK ("default_kind" IS NULL OR (length("default_kind") <= 32)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_folders_default_kind_check" CHECK ("default_kind" IN ('engineering', 'quality')),
+  CONSTRAINT "expert_folders_name_check" CHECK (length("name") >= 1 AND length("name") <= 80),
+  CONSTRAINT "expert_folders_business_key" UNIQUE ("workspace_id", "folder_id"),
+  CONSTRAINT "expert_folders_workspace_id_name_key_key" UNIQUE ("workspace_id", "name_key"),
+  CONSTRAINT "expert_folders_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "expert_pins" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_pins_business_key" UNIQUE ("workspace_id", "user_id", "expert_id"),
+  CONSTRAINT "expert_pins_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id") ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE "expert_revisions" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "version" INTEGER NOT NULL,
+  "name" TEXT NOT NULL,
+  "description" TEXT NOT NULL,
+  "category" TEXT NOT NULL,
+  "instruction" TEXT NOT NULL,
+  "skill_ids" TEXT NOT NULL CHECK ("skill_ids" IS NULL OR (CASE WHEN json_valid("skill_ids") THEN json_type("skill_ids") = 'array' ELSE 0 END)),
+  "plugin_ids" TEXT NOT NULL CHECK ("plugin_ids" IS NULL OR (CASE WHEN json_valid("plugin_ids") THEN json_type("plugin_ids") = 'array' ELSE 0 END)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_revisions_business_key" UNIQUE ("workspace_id", "expert_id", "version"),
+  CONSTRAINT "expert_revisions_version_check" CHECK ("version" > 0),
+  CONSTRAINT "expert_revisions_workspace_id_expert_id_fkey" FOREIGN KEY ("workspace_id", "expert_id") REFERENCES "experts" ("workspace_id", "expert_id")
+) STRICT;
+
+CREATE TABLE "experts" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "owner_id" TEXT NOT NULL CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
+  "code" TEXT NOT NULL CHECK ("code" IS NULL OR (length("code") <= 48)),
+  "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "version" INTEGER NOT NULL,
+  "folder_id" TEXT,
+  "removed_at" INTEGER,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "experts_code_check" CHECK (length("code") >= 2 AND length("code") <= 48 AND ("code" GLOB '[a-z]*' AND "code" NOT GLOB '*[^a-z0-9_-]*'
+        AND "code" NOT GLOB '*[-_][-_]*' AND "code" NOT GLOB '*[-_]' AND instr("code", char(0)) = 0)),
+  CONSTRAINT "experts_business_key" UNIQUE ("workspace_id", "expert_id"),
+  CONSTRAINT "experts_version_check" CHECK ("version" > 0),
+  CONSTRAINT "experts_workspace_id_folder_id_fkey" FOREIGN KEY ("workspace_id", "folder_id") REFERENCES "expert_folders" ("workspace_id", "folder_id"),
+  CONSTRAINT "experts_workspace_id_id_version_fkey" FOREIGN KEY ("workspace_id", "expert_id", "version") REFERENCES "expert_revisions" ("workspace_id", "expert_id", "version") DEFERRABLE INITIALLY DEFERRED,
+  CONSTRAINT "experts_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "library_feishu_flows" (
+  "id" INTEGER PRIMARY KEY,
+  "state_digest" TEXT NOT NULL CHECK ("state_digest" IS NULL OR (length("state_digest") <= 128)),
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "session_id" TEXT NOT NULL,
+  "client_id" TEXT NOT NULL,
+  "tenant_key" TEXT NOT NULL,
+  "code_verifier" TEXT NOT NULL,
+  "started_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "expires_at" INTEGER NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_feishu_flows_business_key" UNIQUE ("state_digest"),
+  CONSTRAINT "library_feishu_flows_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "auth_sessions" ("session_id") ON DELETE CASCADE,
+  CONSTRAINT "library_feishu_flows_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id") ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE "library_feishu_grants" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "client_id" TEXT NOT NULL CHECK ("client_id" IS NULL OR (length("client_id") <= 128)),
+  "tenant_key" TEXT NOT NULL CHECK ("tenant_key" IS NULL OR (length("tenant_key") <= 128)),
+  "subject" TEXT NOT NULL CHECK ("subject" IS NULL OR (length("subject") <= 255)),
+  "account_version" INTEGER NOT NULL,
+  "sealed_tokens" TEXT NOT NULL,
+  "access_expires_at" INTEGER NOT NULL,
+  "refresh_expires_at" INTEGER,
+  "version" TEXT NOT NULL,
+  "started_at" INTEGER NOT NULL,
+  "refresh_lease" TEXT,
+  "refresh_until" INTEGER,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_feishu_grants_check" CHECK (("refresh_lease" IS NULL) = ("refresh_until" IS NULL)),
+  CONSTRAINT "library_feishu_grants_business_key" UNIQUE ("workspace_id", "user_id"),
+  CONSTRAINT "library_feishu_grants_workspace_id_client_id_tenant_key_sub_key" UNIQUE ("workspace_id", "client_id", "tenant_key", "subject"),
+  CONSTRAINT "library_feishu_grants_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id") ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE "library_item_recents" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "item_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "used_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_item_recents_business_key" UNIQUE ("workspace_id", "item_id", "user_id"),
+  CONSTRAINT "library_item_recents_workspace_id_item_id_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "library_items" ("workspace_id", "item_id"),
+  CONSTRAINT "library_item_recents_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "library_item_saves" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "item_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_item_saves_business_key" UNIQUE ("workspace_id", "item_id", "user_id"),
+  CONSTRAINT "library_item_saves_workspace_id_item_id_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "library_items" ("workspace_id", "item_id"),
+  CONSTRAINT "library_item_saves_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "library_item_versions" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "version_id" TEXT NOT NULL,
+  "item_id" TEXT NOT NULL,
+  "revision" TEXT NOT NULL CHECK ("revision" IS NULL OR (length("revision") <= 255)),
+  "name" TEXT NOT NULL,
+  "can_read" INTEGER NOT NULL CHECK ("can_read" IS NULL OR ("can_read" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_item_versions_business_key" UNIQUE ("workspace_id", "version_id"),
+  CONSTRAINT "library_item_versions_workspace_id_item_id_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "library_items" ("workspace_id", "item_id"),
+  CONSTRAINT "library_item_versions_workspace_id_item_id_id_key" UNIQUE ("workspace_id", "item_id", "version_id"),
+  CONSTRAINT "library_item_versions_workspace_id_item_id_revision_key" UNIQUE ("workspace_id", "item_id", "revision")
+) STRICT;
+
+CREATE TABLE "library_items" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "item_id" TEXT NOT NULL,
+  "source_id" TEXT NOT NULL,
+  "remote_key" TEXT CHECK ("remote_key" IS NULL OR (length(CAST("remote_key" AS BLOB)) <= 2048)),
+  "name" TEXT NOT NULL,
+  "item_type" TEXT NOT NULL,
+  "source_url" TEXT,
+  "version_id" TEXT,
+  "updated_at" INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_items_item_type_check" CHECK ("item_type" IN ('markdown', 'text', 'document', 'spreadsheet', 'base', 'image', 'slides', 'site', 'file')),
+  CONSTRAINT "library_items_business_key" UNIQUE ("workspace_id", "item_id"),
+  CONSTRAINT "library_items_workspace_id_id_version_id_fkey" FOREIGN KEY ("workspace_id", "item_id", "version_id") REFERENCES "library_item_versions" ("workspace_id", "item_id", "version_id"),
+  CONSTRAINT "library_items_workspace_id_source_id_fkey" FOREIGN KEY ("workspace_id", "source_id") REFERENCES "library_sources" ("workspace_id", "source_id"),
+  CONSTRAINT "library_items_workspace_id_source_id_id_key" UNIQUE ("workspace_id", "source_id", "item_id"),
+  CONSTRAINT "library_items_workspace_id_source_id_remote_key_key" UNIQUE ("workspace_id", "source_id", "remote_key")
+) STRICT;
+
+CREATE TABLE "library_sources" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "source_id" TEXT NOT NULL,
+  "kind" TEXT NOT NULL CHECK ("kind" IS NULL OR (length("kind") <= 32)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_sources_kind_check" CHECK ("kind" IN ('model', 'feishu', 'bos')),
+  CONSTRAINT "library_sources_business_key" UNIQUE ("workspace_id", "source_id"),
+  CONSTRAINT "library_sources_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id"),
+  CONSTRAINT "library_sources_workspace_id_kind_key" UNIQUE ("workspace_id", "kind")
+) STRICT;
+
+CREATE TABLE "library_space_items" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "source_id" TEXT NOT NULL,
+  "space_id" TEXT NOT NULL,
+  "item_id" TEXT NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_space_items_business_key" UNIQUE ("workspace_id", "space_id", "item_id"),
+  CONSTRAINT "library_space_items_workspace_id_source_id_item_id_fkey" FOREIGN KEY ("workspace_id", "source_id", "item_id") REFERENCES "library_items" ("workspace_id", "source_id", "item_id"),
+  CONSTRAINT "library_space_items_workspace_id_source_id_space_id_fkey" FOREIGN KEY ("workspace_id", "source_id", "space_id") REFERENCES "library_spaces" ("workspace_id", "source_id", "space_id")
+) STRICT;
+
+CREATE TABLE "library_space_memberships" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "space_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "role" TEXT NOT NULL,
+  "active" INTEGER NOT NULL DEFAULT 1 CHECK ("active" IS NULL OR ("active" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_space_memberships_business_key" UNIQUE ("workspace_id", "space_id", "user_id"),
+  CONSTRAINT "library_space_memberships_role_check" CHECK ("role" IN ('owner', 'member')),
+  CONSTRAINT "library_space_memberships_workspace_id_space_id_fkey" FOREIGN KEY ("workspace_id", "space_id") REFERENCES "library_spaces" ("workspace_id", "space_id"),
+  CONSTRAINT "library_space_memberships_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "library_spaces" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "space_id" TEXT NOT NULL,
+  "source_id" TEXT NOT NULL,
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 100)),
+  "name_key" TEXT NOT NULL CHECK ("name_key" IS NULL OR (length("name_key") <= 256)),
+  "overview_markdown" TEXT NOT NULL DEFAULT '',
+  "overview_revision" INTEGER NOT NULL DEFAULT 0,
+  "overview_edited_at" INTEGER,
+  "overview_edited_by" TEXT CHECK ("overview_edited_by" IS NULL OR (length("overview_edited_by") <= 128)),
+  "archived_at" INTEGER,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "library_spaces_overview_revision_check" CHECK ("overview_revision" >= 0),
+  CONSTRAINT "library_spaces_business_key" UNIQUE ("workspace_id", "space_id"),
+  CONSTRAINT "library_spaces_workspace_id_overview_edited_by_fkey" FOREIGN KEY ("workspace_id", "overview_edited_by") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
+  CONSTRAINT "library_spaces_workspace_id_source_id_fkey" FOREIGN KEY ("workspace_id", "source_id") REFERENCES "library_sources" ("workspace_id", "source_id"),
+  CONSTRAINT "library_spaces_workspace_id_source_id_id_key" UNIQUE ("workspace_id", "source_id", "space_id")
+) STRICT;
+
+CREATE TABLE "project_catalog_items" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "project_id" TEXT NOT NULL CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "item_id" TEXT NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "project_catalog_items_business_key" UNIQUE ("workspace_id", "project_id", "item_id"),
+  CONSTRAINT "project_catalog_items_workspace_id_item_id_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "library_items" ("workspace_id", "item_id"),
+  CONSTRAINT "project_catalog_items_workspace_id_project_id_fkey" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "projects" ("workspace_id", "project_id")
+) STRICT;
+
+CREATE TABLE "project_library_files" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "project_id" TEXT NOT NULL CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "source_name" TEXT NOT NULL CHECK ("source_name" IS NULL OR (length("source_name") <= 255)),
+  "source_version" TEXT NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "project_library_files_business_key" UNIQUE ("workspace_id", "project_id", "source_name"),
+  CONSTRAINT "project_library_files_workspace_id_project_id_fkey" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "projects" ("workspace_id", "project_id")
+) STRICT;
+
+CREATE TABLE "project_memberships" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "project_id" TEXT NOT NULL CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "active" INTEGER NOT NULL DEFAULT 1 CHECK ("active" IS NULL OR ("active" IN (0, 1))),
+  "role" TEXT NOT NULL DEFAULT 'member',
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "project_memberships_business_key" UNIQUE ("workspace_id", "project_id", "user_id"),
+  CONSTRAINT "project_memberships_role_check" CHECK ("role" IN ('owner', 'member')),
+  CONSTRAINT "project_memberships_workspace_id_project_id_fkey" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "projects" ("workspace_id", "project_id"),
+  CONSTRAINT "project_memberships_workspace_id_user_id_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "project_pins" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "project_id" TEXT NOT NULL CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "project_pins_business_key" UNIQUE ("workspace_id", "project_id", "user_id"),
+  CONSTRAINT "project_pins_workspace_id_project_id_user_id_fkey" FOREIGN KEY ("workspace_id", "project_id", "user_id") REFERENCES "project_memberships" ("workspace_id", "project_id", "user_id")
+) STRICT;
+
+CREATE TABLE "projects" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "project_id" TEXT NOT NULL CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "name" TEXT NOT NULL,
+  "icon" TEXT,
+  "description" TEXT NOT NULL DEFAULT '',
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "directory_owner_id" TEXT CHECK ("directory_owner_id" IS NULL OR (length("directory_owner_id") <= 128)),
+  "directory_name_key" TEXT CHECK ("directory_name_key" IS NULL OR (length("directory_name_key") <= 256)),
+  "removed_at" INTEGER,
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "projects_directory_owner_id_directory_name_key_key" UNIQUE ("directory_owner_id", "directory_name_key"),
+  CONSTRAINT "projects_directory_owner_id_fkey" FOREIGN KEY ("directory_owner_id") REFERENCES "users" ("user_id"),
+  CONSTRAINT "projects_business_key" UNIQUE ("workspace_id", "project_id"),
+  CONSTRAINT "projects_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
+) STRICT;
+
+CREATE INDEX "auth_oidc_flows_expiry" ON "auth_oidc_flows" ("expires_at");
+
+CREATE INDEX "auth_sessions_active_user" ON "auth_sessions" ("user_id") WHERE "revoked_at" IS NULL;
+
+CREATE INDEX "conversation_pinned" ON "conversation_user_states" ("workspace_id", "user_id", "pinned_at" DESC, "conversation_id" DESC) WHERE "pinned_at" IS NOT NULL AND "archived_at" IS NULL;
+
+CREATE INDEX "conversation_library_space" ON "conversations" ("workspace_id", "owner_id", "library_space_id", "last_activity_at" DESC, "conversation_id" DESC) WHERE "library_space_id" IS NOT NULL;
+
+CREATE INDEX "conversation_project" ON "conversations" ("workspace_id", "owner_id", "project_id", "last_activity_at" DESC, "conversation_id" DESC);
+
+CREATE INDEX "conversation_recent" ON "conversations" ("workspace_id", "owner_id", "last_activity_at" DESC, "conversation_id" DESC);
+
+CREATE INDEX "execution_jobs_expiry" ON "execution_jobs" ("lease_until", "turn_id") WHERE "state" IN ('claimed', 'dispatched');
+
+CREATE INDEX "execution_jobs_queue" ON "execution_jobs" ("created_at", "turn_id") WHERE "state" = 'queued';
+
+CREATE INDEX "message_library_versions" ON "message_files" ("conversation_id", "library_version_id") WHERE "library_version_id" IS NOT NULL;
+
+CREATE INDEX "scheduled_task_runs_recent" ON "scheduled_task_runs" ("task_id", "started_at" DESC, "turn_id" DESC);
+
+CREATE INDEX "scheduled_tasks_due" ON "scheduled_tasks" ("next_run_at", "task_id") WHERE "status" = 'enabled';
+
+CREATE INDEX "scheduled_tasks_owner" ON "scheduled_tasks" ("workspace_id", "owner_id", "created_at" DESC, "task_id" DESC);
+
+CREATE UNIQUE INDEX "one_active_turn" ON "turns" ("conversation_id") WHERE "status" IN ('queued', 'running', 'stopping');
+
+CREATE INDEX "business_systems_category" ON "business_systems" ("workspace_id", "category_id");
+
+CREATE UNIQUE INDEX "expert_category_default_kind" ON "expert_folders" ("workspace_id", "default_kind") WHERE "default_kind" IS NOT NULL;
+
+CREATE UNIQUE INDEX "active_expert_code" ON "experts" ("workspace_id", "code") WHERE "removed_at" IS NULL;
+
+CREATE INDEX "library_feishu_flows_expiry" ON "library_feishu_flows" ("expires_at");
+
+CREATE INDEX "library_feishu_flows_session" ON "library_feishu_flows" ("session_id");
+
+CREATE INDEX "library_item_recent" ON "library_item_recents" ("workspace_id", "user_id", "used_at" DESC, "item_id" DESC);
+
+CREATE INDEX "library_item_catalog" ON "library_items" ("workspace_id", "updated_at" DESC, "item_id" DESC);
+
+CREATE INDEX "library_item_spaces" ON "library_space_items" ("workspace_id", "item_id", "space_id");
+
+CREATE INDEX "library_space_member" ON "library_space_memberships" ("workspace_id", "user_id", "space_id") WHERE "active";
+
+CREATE UNIQUE INDEX "library_space_owner" ON "library_space_memberships" ("workspace_id", "space_id") WHERE "role" = 'owner';
+
+CREATE UNIQUE INDEX "library_space_name" ON "library_spaces" ("workspace_id", "source_id", "name_key") WHERE "archived_at" IS NULL;
+
+CREATE UNIQUE INDEX "project_owner" ON "project_memberships" ("workspace_id", "project_id") WHERE "role" = 'owner';
+
+INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
+    VALUES (23, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
+
+COMMIT;

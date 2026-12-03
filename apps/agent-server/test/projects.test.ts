@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,6 @@ import { test } from 'vitest'
 import { createAttachmentService } from '../src/adapters/attachments/text-files.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { openStore, Store } from '../src/adapters/persistence/index.js'
-import { initialSchema } from '../src/adapters/persistence/schema.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAgentServer } from '../src/server.js'
 
@@ -194,116 +193,27 @@ test('reserves directory names per creator across workspaces, including seeds an
   assert.ok(!(await store.projects(otherWorkspace)).some(project => project.name === 'SEED'))
 })
 
-test('upgrades version 10 name reservations and replays only the matching pre-NFC create request', async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'agent-project-names-v10-'))
+test('rejects legacy project data without renaming its primary key or rewriting rows', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'agent-legacy-projects-'))
   t.onTestFinished(() => rm(dataDir, { recursive: true, force: true }))
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
-  const bootstrap = await openStore({ dataDir })
-  await bootstrap.ensureLocalActor(actor)
-  await bootstrap.close()
   const original = new PGlite(dataDir)
-  const key = randomUUID()
-  const projectId = randomUUID()
-  const legacyName = 'Cafe\u0301 Straße'
-  const normalizedName = legacyName.normalize('NFC')
-  const description = '原始描述'
   try {
-    await original.query('DELETE FROM schema_migrations WHERE version = 11')
-    await original.query(`
-      INSERT INTO projects (workspace_id, id, name, icon, description, directory_owner_id, directory_name_key)
-      VALUES ($1, $2, $3, 'folder', $4, $5, $6)
-    `, [actor.workspaceId, projectId, legacyName, description, actor.userId, normalizedName.toLowerCase()])
-    await original.query(`
-      INSERT INTO project_memberships (workspace_id, project_id, user_id, role) VALUES ($1, $2, $3, 'owner')
-    `, [actor.workspaceId, projectId, actor.userId])
-    const oldHash = createHash('sha256').update(JSON.stringify({ description, icon: 'folder', name: legacyName })).digest('hex')
-    await original.query(`
-      INSERT INTO idempotency_requests (workspace_id, user_id, scope_id, operation, key, payload_hash, result)
-      VALUES ($1, $2, $1, 'create-project', $3, $4, $5)
-    `, [actor.workspaceId, actor.userId, key, oldHash, JSON.stringify({ projectId })])
+    await original.exec(`
+      CREATE TABLE schema_migrations (version integer PRIMARY KEY);
+      INSERT INTO schema_migrations VALUES (20);
+      CREATE TABLE projects (workspace_id text, id text, name text, PRIMARY KEY (workspace_id, id));
+      INSERT INTO projects VALUES ('w', 'p', '已有项目');
+    `)
   } finally {
     await original.close()
   }
-  const upgraded = await openStore({ dataDir })
+  await assert.rejects(openStore({ dataDir }), /Incompatible database schema/)
+  const reopened = new PGlite(dataDir)
   try {
-    const input = { description, icon: 'folder' as const, name: normalizedName }
-    const replay = await upgraded.projectManagement.create(actor, key, input)
-    assert.equal(replay.id, projectId)
-    assert.equal(replay.name, legacyName)
-    for (const changed of [{ description: '其他描述' }, { icon: 'rocket' as const }, { name: '其他项目' }]) {
-      await assert.rejects(upgraded.projectManagement.create(actor, key, { ...input, ...changed }), {
-        code: 'IDEMPOTENCY_CONFLICT',
-      })
-    }
-    await assert.rejects(upgraded.projectManagement.create(actor, randomUUID(), { ...input, name: 'CAFÉ STRASSE' }), {
-      code: 'PROJECT_NAME_TAKEN',
-    })
+    assert.deepEqual((await reopened.query('SELECT * FROM projects')).rows, [{ workspace_id: 'w', id: 'p', name: '已有项目' }])
+    assert.deepEqual((await reopened.query('SELECT * FROM schema_migrations')).rows, [{ version: 20 }])
   } finally {
-    await upgraded.close()
-  }
-})
-
-test('upgrades a version 1 workspace while retaining its seeded project and conversations', async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'agent-projects-v1-'))
-  t.onTestFinished(() => rm(dataDir, { recursive: true, force: true }))
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
-  const project = { id: randomUUID(), name: '已有项目', icon: 'users' }
-  const legacyDuplicate = { id: randomUUID(), name: project.name }
-  const conversationId = randomUUID()
-  const original = new PGlite(dataDir)
-  try {
-    await original.exec('CREATE TABLE schema_migrations (version integer PRIMARY KEY); INSERT INTO schema_migrations VALUES (1);')
-    await original.exec(initialSchema)
-    await original.query('INSERT INTO workspaces VALUES ($1)', [actor.workspaceId])
-    await original.query('INSERT INTO users VALUES ($1)', [actor.userId])
-    await original.query('INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [actor.workspaceId, actor.userId])
-    await original.query('INSERT INTO projects (workspace_id, id, name) VALUES ($1, $2, $3)', [actor.workspaceId, project.id, project.name])
-    await original.query('INSERT INTO project_memberships (workspace_id, project_id, user_id) VALUES ($1, $2, $3)', [
-      actor.workspaceId, project.id, actor.userId,
-    ])
-    await original.query('INSERT INTO projects (workspace_id, id, name) VALUES ($1, $2, $3)', [actor.workspaceId, legacyDuplicate.id, legacyDuplicate.name])
-    await original.query('INSERT INTO project_memberships (workspace_id, project_id, user_id) VALUES ($1, $2, $3)', [
-      actor.workspaceId, legacyDuplicate.id, actor.userId,
-    ])
-    await original.query(`
-      INSERT INTO conversations (id, workspace_id, owner_id, project_id, title, provider_id, last_message_seq)
-      VALUES ($1, $2, $3, $4, '已有会话', 'codex', 1)
-    `, [conversationId, actor.workspaceId, actor.userId, project.id])
-    await original.query(`
-      INSERT INTO messages (id, workspace_id, conversation_id, message_seq, role, body)
-      VALUES ($1, $2, $3, 1, 'user', '保留旧问题')
-    `, [randomUUID(), actor.workspaceId, conversationId])
-  } finally {
-    await original.close()
-  }
-  const upgraded = await openStore({ dataDir })
-  try {
-    await upgraded.ensureLocalActor(actor, [project])
-    assert.deepEqual(await upgraded.projects(actor), [project, legacyDuplicate].sort((a, b) => a.id.localeCompare(b.id)))
-    await assert.rejects(upgraded.projectManagement.create(actor, randomUUID(), {
-      name: project.name, icon: 'folder', description: '重名',
-    }), { code: 'PROJECT_NAME_TAKEN' })
-    const detail = await upgraded.projectManagement.detail(actor, project.id)
-    assert.equal(detail.role, 'owner')
-    assert.equal(detail.latestDiscussion?.question, '保留旧问题')
-    assert.equal(detail.latestDiscussion?.id, conversationId)
-    await upgraded.projectManagement.pin(actor, project.id, true)
-  } finally {
-    await upgraded.close()
-  }
-  const restarted = await openStore({ dataDir })
-  try {
-    await restarted.ensureLocalActor(actor, [{ ...project, icon: 'code' }])
-    assert.deepEqual(await restarted.projects(actor), [project, legacyDuplicate].sort((a, b) => a.id.localeCompare(b.id)))
-    assert.equal((await restarted.projectManagement.detail(actor, project.id)).pinned, true)
-    const [first, last] = [project, legacyDuplicate].sort((a, b) => a.id.localeCompare(b.id))
-    const input = { name: project.name, icon: 'folder' as const, description: '新项目' }
-    await restarted.projectManagement.remove(actor, first!.id)
-    await assert.rejects(restarted.projectManagement.create(actor, randomUUID(), input), { code: 'PROJECT_NAME_TAKEN' })
-    await restarted.projectManagement.remove(actor, last!.id)
-    assert.equal((await restarted.projectManagement.create(actor, randomUUID(), input)).name, input.name)
-  } finally {
-    await restarted.close()
+    await reopened.close()
   }
 })
 

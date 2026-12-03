@@ -15,6 +15,32 @@ const input: TaskInput = {
   startAt: '2040-03-10T14:00:00.000Z', timeZone: 'America/New_York',
 }
 
+test('a scoped local Codex worker leaves other accounts’ queued chats and schedules untouched', async t => {
+  const workspaceId = randomUUID()
+  const owner = { workspaceId, userId: randomUUID() }
+  const other = { workspaceId, userId: randomUUID() }
+  const database = await openDatabase({})
+  const store = new Store(database, owner.userId)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(other)
+  await store.ensureLocalActor(owner)
+  const otherTask = await store.schedules.create(other, 'foreign-task', input)
+  const ownTask = await store.schedules.create(owner, 'own-task', input)
+  const body = { providerId: 'codex' as const, text: 'Test isolated queue' }
+  const leftover = await store.submit(other, 'foreign-turn', body)
+  const own = await store.submit(owner, 'own-turn', body)
+  const workerId = randomUUID()
+  expect((await store.claim(workerId, 30_000))?.turnId).toBe(own.turnId)
+  expect(await store.claim(workerId, 30_000)).toBeNull()
+
+  const dueAt = new Date('2040-03-10T14:10:00.000Z')
+  expect(await store.schedules.dispatchNext(dueAt)).toBe(true)
+  expect(await store.schedules.dispatchNext(dueAt)).toBe(false)
+  expect((await store.schedules.detail(other, otherTask.id)).runs).toHaveLength(0)
+  expect((await store.schedules.detail(owner, ownTask.id)).runs).toHaveLength(1)
+  expect((await store.detail(other, leftover.conversationId, 20)).turns[0]?.status).toBe('queued')
+})
+
 test('manages personal tasks, runs them in their own conversation and retains a single idempotent run', async (t) => {
   const workspaceId = randomUUID()
   const owner = { workspaceId, userId: randomUUID() }

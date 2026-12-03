@@ -11,13 +11,14 @@ import type { Execution } from '../../modules/turns/ports/turn-repository.js'
 export type { Execution }
 
 export type ConversationRow = {
-  id: string
+  conversation_id: string
   workspace_id: string
   owner_id: string
   project_id: string | null
   library_space_id: string | null
   title: string
   provider_id: 'codex'
+  model_id: string | null
   default_expert_id: string | null
   last_activity_at: Date
   last_event_seq: number
@@ -27,7 +28,7 @@ export type ConversationRow = {
 }
 
 export type MessageRow = {
-  id: string
+  message_id: string
   role: Message['role']
   body: string
   reply_to_turn_id: string | null
@@ -37,23 +38,26 @@ export type MessageRow = {
 }
 
 export type TurnRow = {
-  id: string
+  turn_id: string
   user_message_id: string
+  model_id: string | null
   expert_id?: string | null
   expert_name?: string | null
   expert_version?: number | null
   status: Turn['status']
+  feedback: Turn['feedback']
   error_code: string | null
   execution_outcome: Turn['outcome']
 }
 
 export function conversation(row: ConversationRow): Conversation {
   return {
-    id: row.id,
+    id: row.conversation_id,
     title: row.title,
     projectId: row.project_id,
     ...(row.library_space_id ? { librarySpaceId: row.library_space_id } : {}),
     providerId: row.provider_id,
+    ...(row.model_id === null ? {} : { modelId: row.model_id }),
     defaultExpertId: row.default_expert_id,
     pinned: row.pinned_at !== null,
     archived: row.archived_at !== null,
@@ -63,7 +67,7 @@ export function conversation(row: ConversationRow): Conversation {
 
 export function message(row: MessageRow): Message {
   return {
-    id: row.id,
+    id: row.message_id,
     role: row.role,
     text: row.body,
     turnId: row.reply_to_turn_id,
@@ -75,11 +79,13 @@ export function message(row: MessageRow): Message {
 
 export function turn(row: TurnRow): Turn {
   return {
-    id: row.id,
+    id: row.turn_id,
     userMessageId: row.user_message_id,
+    ...(row.model_id === null ? {} : { modelId: row.model_id }),
     ...(row.expert_id && row.expert_name && row.expert_version
       ? { expert: { id: row.expert_id, name: row.expert_name, version: row.expert_version } } : {}),
     status: row.status,
+    ...(row.feedback ? { feedback: row.feedback } : {}),
     errorCode: row.error_code,
     outcome: row.execution_outcome,
   }
@@ -93,15 +99,53 @@ export function requiredRow<T>(rows: T[]): T {
   return row
 }
 
-export const fileRefsQuery = `
-  (SELECT jsonb_agg(jsonb_build_object('kind', f.kind, 'id', f.file_id) ORDER BY f.position)
-   FROM message_files f WHERE f.message_id = m.id)
-`
+// Keep the generated bigint out of protocol objects and JavaScript number conversions.
+const businessRows = {
+  messages: {
+    key: 'message_id', fields: ['role', 'body', 'reply_to_turn_id', 'message_seq', 'created_at'],
+  },
+  turns: {
+    key: 'turn_id', fields: ['user_message_id', 'model_id', 'expert_id', 'expert_name', 'expert_version',
+      'status', 'feedback', 'error_code', 'execution_outcome'],
+  },
+  scheduled_tasks: {
+    key: 'task_id', fields: ['workspace_id', 'owner_id', 'conversation_id', 'name', 'prompt', 'frequency',
+      'time_zone', 'start_at', 'status', 'next_run_at'],
+  },
+} as const
+
+export function rowColumns(table: keyof typeof businessRows, prefix: '' | 'm.' | 't.' = '') {
+  const { key, fields } = businessRows[table]
+  return [key, ...fields].map(field => prefix + field).join(', ')
+}
+
+// MySQL has no RETURNING, so read the saved row by its unique business key in the same transaction.
+export async function writeByBusinessId<T extends Record<string, unknown>>(
+  tx: Transaction, table: keyof typeof businessRows, sql: string, values: [string, ...unknown[]],
+): Promise<T> {
+  const columns = rowColumns(table)
+  if (tx.engine !== 'mysql') return requiredRow(await tx.rows<T>(`${sql} RETURNING ${columns}`, values))
+  await tx.run(sql, values)
+  return requiredRow(await tx.rows<T>(`SELECT ${columns} FROM ${table} WHERE ${businessRows[table].key} = $1`, [values[0]]))
+}
+
+export async function messageFiles(tx: Transaction, messageIds: string[]): Promise<Map<string, FileRef[]>> {
+  const refs = new Map<string, FileRef[]>()
+  if (!messageIds.length) return refs
+  const keys = messageIds.map((_, i) => `$${i + 1}`).join(', ')
+  const rows = await tx.rows<{ message_id: string; file_id: string; kind: FileRef['kind'] }>(`
+    SELECT message_id, kind, file_id FROM message_files WHERE message_id IN (${keys}) ORDER BY position
+  `, messageIds)
+  for (const { message_id, file_id, kind } of rows) {
+    refs.set(message_id, [...(refs.get(message_id) ?? []), { kind, id: file_id }])
+  }
+  return refs
+}
 
 export const visiblePredicate = `
   c.workspace_id = $1 AND c.owner_id = $2
   AND EXISTS (
-    SELECT 1 FROM workspace_memberships w JOIN users u ON u.id = w.user_id AND u.active
+    SELECT 1 FROM workspace_memberships w JOIN users u ON u.user_id = w.user_id AND u.active
       WHERE w.workspace_id = c.workspace_id AND w.user_id = c.owner_id AND w.active
   )
   AND (c.project_id IS NULL OR EXISTS (
@@ -110,16 +154,18 @@ export const visiblePredicate = `
   ))
   AND (c.library_space_id IS NULL OR EXISTS (
     SELECT 1 FROM library_space_memberships membership
-    JOIN library_spaces space ON (space.workspace_id, space.id) = (membership.workspace_id, membership.space_id)
-    WHERE space.workspace_id = c.workspace_id AND space.id = c.library_space_id AND space.archived_at IS NULL
+    JOIN library_spaces space ON (space.workspace_id, space.space_id) = (membership.workspace_id, membership.space_id)
+    WHERE space.workspace_id = c.workspace_id AND space.space_id = c.library_space_id AND space.archived_at IS NULL
       AND membership.user_id = c.owner_id AND membership.active
   ))
 `
 
-export const conversationColumns = 'c.*, s.pinned_at, s.archived_at'
+export const conversationColumns = `c.conversation_id, c.workspace_id, c.owner_id, c.project_id,
+  c.library_space_id, c.title, c.provider_id, c.model_id, c.default_expert_id, c.last_activity_at,
+  c.last_event_seq, c.events_pruned_through_seq, s.pinned_at, s.archived_at`
 export const stateJoin = `
   LEFT JOIN conversation_user_states s
-    ON (s.workspace_id, s.conversation_id, s.user_id) = (c.workspace_id, c.id, c.owner_id)
+    ON (s.workspace_id, s.conversation_id, s.user_id) = (c.workspace_id, c.conversation_id, c.owner_id)
 `
 
 export async function visibleConversation(
@@ -132,7 +178,7 @@ export async function visibleConversation(
   const [row] = await tx.rows<ConversationRow>(`
     SELECT ${conversationColumns}
     FROM conversations c ${stateJoin}
-    WHERE ${visiblePredicate} AND c.id = $3
+    WHERE ${visiblePredicate} AND c.conversation_id = $3
     ${rowLock}
   `, [actor.workspaceId, actor.userId, id])
   if (!row) throw new StoreError('NOT_FOUND', 404)
@@ -141,14 +187,14 @@ export async function visibleConversation(
 
 // New bindings take this lock before membership checks. Existing chats already hold a conversation row lock.
 export async function lockActiveProject(tx: Transaction, workspaceId: string, id: string): Promise<void> {
-  const rows = await tx.rows('SELECT 1 FROM projects WHERE workspace_id = $1 AND id = $2 AND removed_at IS NULL FOR SHARE',
+  const rows = await tx.rows('SELECT 1 FROM projects WHERE workspace_id = $1 AND project_id = $2 AND removed_at IS NULL FOR SHARE',
     [workspaceId, id])
   if (!rows.length) throw new StoreError('FORBIDDEN', 403)
 }
 
 export async function checkAccess(tx: Transaction, actor: Actor, projectId: string | null, librarySpaceId?: string | null): Promise<void> {
   const member = await tx.rows(`
-    SELECT 1 FROM workspace_memberships w JOIN users u ON u.id = w.user_id AND u.active
+    SELECT 1 FROM workspace_memberships w JOIN users u ON u.user_id = w.user_id AND u.active
     WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.active
     FOR SHARE
   `, [actor.workspaceId, actor.userId])
@@ -172,14 +218,11 @@ export async function appendEvent<Type extends keyof EventPayload>(
   type: Type,
   data: EventPayload[Type],
 ): Promise<void> {
-  const conversation = requiredRow(await tx.rows<{ last_event_seq: number }>(`
-    UPDATE conversations SET last_event_seq = last_event_seq + 1
-    WHERE workspace_id = $1 AND id = $2 RETURNING last_event_seq
-  `, [ids.workspaceId, ids.conversationId]))
+  const seq = await incrementSequence(tx, ids.workspaceId, ids.conversationId, 'last_event_seq')
   await tx.rows(`
     INSERT INTO conversation_events (workspace_id, conversation_id, seq, turn_id, type, payload)
     VALUES ($1, $2, $3, $4, $5, $6)
-  `, [ids.workspaceId, ids.conversationId, conversation.last_event_seq, ids.turnId, type, JSON.stringify(data)])
+  `, [ids.workspaceId, ids.conversationId, seq, ids.turnId, type, JSON.stringify(data)])
 }
 
 export async function nextMessageSequence(
@@ -187,9 +230,18 @@ export async function nextMessageSequence(
   workspaceId: string,
   conversationId: string,
 ): Promise<number> {
-  const row = requiredRow(await tx.rows<{ last_message_seq: number }>(`
-    UPDATE conversations SET last_message_seq = last_message_seq + 1
-    WHERE workspace_id = $1 AND id = $2 RETURNING last_message_seq
-  `, [workspaceId, conversationId]))
-  return row.last_message_seq
+  return incrementSequence(tx, workspaceId, conversationId, 'last_message_seq')
+}
+
+async function incrementSequence(
+  tx: Transaction, workspaceId: string, conversationId: string, column: 'last_message_seq' | 'last_event_seq',
+): Promise<number> {
+  const values = [workspaceId, conversationId]
+  const where = 'WHERE workspace_id = $1 AND conversation_id = $2'
+  const update = `UPDATE conversations SET ${column} = ${column} + 1 ${where}`
+  if (tx.engine === 'mysql') await tx.rows(update, values)
+  const read = tx.engine === 'mysql'
+    ? `SELECT ${column} AS seq FROM conversations ${where}`
+    : `${update} RETURNING ${column} AS seq`
+  return requiredRow(await tx.rows<{ seq: number }>(read, values)).seq
 }

@@ -1,8 +1,17 @@
-import type { ConversationDetail, ConversationEvent, Message, Turn } from '@agent-server/protocol'
+import type { ConversationDetail, ConversationEvent, Message, Turn, TurnFeedback } from '@agent-server/protocol'
 
 export function mergeMessages(older: Message[], latest: Message[]): Message[] {
   const byId = new Map([...older, ...latest].map((message) => [message.id, message]))
   return [...byId.values()].sort((a, b) => a.sequence - b.sequence)
+}
+
+export function mergeEarlierTurns(earlier: Turn[], latest: Turn[]): Turn[] {
+  const latestIds = new Set(latest.map((turn) => turn.id))
+  return [...earlier.filter((turn) => !latestIds.has(turn.id)), ...latest]
+}
+
+export function updateTurnFeedback(state: ConversationDetail, turnId: string, feedback: TurnFeedback | null): ConversationDetail {
+  return { ...state, turns: state.turns.map((turn) => turn.id === turnId ? { ...turn, feedback } : turn) }
 }
 
 export function setTurn(state: ConversationDetail, turn: Turn): ConversationDetail {
@@ -17,11 +26,17 @@ export function applyConversationEvent(state: ConversationDetail, event: Convers
   if (event.seq <= state.cursor || event.conversationId !== state.conversation.id) return state
   const current = { ...state, cursor: event.seq }
   switch (event.type) {
-    case 'turn.queued':
+    case 'turn.queued': {
+      const { conversationModelId, turn } = event.data
+      const queued = setTurn(current, turn)
+      return conversationModelId ? { ...queued, conversation: { ...queued.conversation, modelId: conversationModelId } } : queued
+    }
     case 'turn.started':
     case 'turn.stopping':
     case 'turn.finished':
       return setTurn(current, event.data.turn)
+    case 'turn.feedback':
+      return updateTurnFeedback(current, event.turnId, event.data.feedback)
     case 'message.updated':
       return { ...current, messages: mergeMessages(current.messages, [event.data.message]) }
     case 'message.delta': {

@@ -5,7 +5,7 @@ import type { ExpertCapabilityRef } from '../../modules/experts/application/capa
 import { resolveExpert } from './experts.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { authorizedVersion } from './library-catalog.js'
-import { activeTurnPredicate, appendEvent, checkAccess, lockActiveProject, message, nextMessageSequence, requiredRow, StoreError, turn, visibleConversation } from './model.js'
+import { activeTurnPredicate, appendEvent, checkAccess, lockActiveProject, message, nextMessageSequence, rowColumns, writeByBusinessId, StoreError, turn, visibleConversation } from './model.js'
 import type { Actor, MessageRow, TurnRow } from './model.js'
 
 type SubmissionInput = NewConversationInput | ContinueInput
@@ -29,10 +29,10 @@ async function addUserMessage(
 ): Promise<Message> {
   const messageId = randomUUID()
   const sequence = await nextMessageSequence(tx, actor.workspaceId, id)
-  const row = requiredRow(await tx.rows<MessageRow>(`
-    INSERT INTO messages (id, workspace_id, conversation_id, message_seq, role, body)
-    VALUES ($1, $2, $3, $4, 'user', $5) RETURNING *
-  `, [messageId, actor.workspaceId, id, sequence, input.text]))
+  const row = await writeByBusinessId<MessageRow>(tx, 'messages', `
+    INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body)
+    VALUES ($1, $2, $3, $4, 'user', $5)
+  `, [messageId, actor.workspaceId, id, sequence, input.text])
   for (const [position, { kind, id: fileId }] of (input.fileRefs ?? []).entries()) {
     await tx.rows(`
       INSERT INTO message_files (workspace_id, conversation_id, message_id, position, kind, file_id, library_version_id)
@@ -44,10 +44,11 @@ async function addUserMessage(
 
 async function retrySource(tx: Transaction, id: string, retryId: string) {
   const [latest] = await tx.rows<TurnRow & { expert_resources: ExpertCapabilityRef[] | null; attempt: number }>(`
-    SELECT t.* FROM turns t JOIN messages m ON m.id = t.user_message_id
+    SELECT ${rowColumns('turns', 't.')}, t.expert_resources, t.attempt
+    FROM turns t JOIN messages m ON m.message_id = t.user_message_id
     WHERE t.conversation_id = $1 ORDER BY m.message_seq DESC, t.attempt DESC LIMIT 1
   `, [id])
-  if (!latest || latest.id !== retryId || latest.status !== 'failed') throw new StoreError('INVALID_RETRY', 409)
+  if (!latest || latest.turn_id !== retryId || latest.status !== 'failed') throw new StoreError('INVALID_RETRY', 409)
   return latest
 }
 
@@ -72,6 +73,7 @@ export async function submitInTransaction(
 ): Promise<Submission> {
   const first = 'providerId' in input ? input : null
   const retryId = 'retryOfTurnId' in input ? input.retryOfTurnId : null
+  const selectedModelId = 'text' in input ? input.modelId : undefined
   const operation = first ? 'create' : retryId ? 'retry' : 'continue'
   const scopeId = requestedId ?? actor.workspaceId
   if (Boolean(first) === Boolean(requestedId)) throw new StoreError('INVALID_INPUT', 400)
@@ -93,17 +95,17 @@ export async function submitInTransaction(
   if (first) {
     const title = [...first.text.trim().replace(/\s+/gu, ' ')].slice(0, 80).join('')
     await tx.rows(`
-      INSERT INTO conversations (id, workspace_id, owner_id, project_id, title, provider_id, default_expert_id, library_space_id)
+      INSERT INTO conversations (conversation_id, workspace_id, owner_id, project_id, title, provider_id, default_expert_id, library_space_id)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     `, [
       conversationId, actor.workspaceId, actor.userId, first.projectId ?? null, title,
       first.providerId, first.defaultExpertId ?? null, librarySpaceId,
     ])
   } else {
-    const [active] = await tx.rows<{ id: string }>(`
-      SELECT id FROM turns WHERE conversation_id = $1 AND ${activeTurnPredicate}
+    const [active] = await tx.rows<{ turn_id: string }>(`
+      SELECT turn_id FROM turns WHERE conversation_id = $1 AND ${activeTurnPredicate}
     `, [conversationId])
-    if (active) throw new StoreError('TURN_ACTIVE', 409, active.id)
+    if (active) throw new StoreError('TURN_ACTIVE', 409, active.turn_id)
   }
 
   const previous = retryId === null ? null : await retrySource(tx, conversationId, retryId)
@@ -115,24 +117,29 @@ export async function submitInTransaction(
   const expert = expertId ? await resolveExpert(tx, actor, expertId, previous?.expert_version ?? undefined) : null
   if (expertId && !expert) throw new StoreError('EXPERT_UNAVAILABLE', 422)
 
+  const modelId = previous ? previous.model_id : selectedModelId ?? existing?.model_id ?? null
   const turnId = randomUUID()
-  const queued = requiredRow(await tx.rows<TurnRow>(`
+  const queued = await writeByBusinessId<TurnRow>(tx, 'turns', `
     INSERT INTO turns (
-      id, workspace_id, conversation_id, user_message_id, retry_of_turn_id,
-      expert_id, expert_name, expert_version, expert_resources, status, attempt
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'queued', $10) RETURNING *
+      turn_id, workspace_id, conversation_id, user_message_id, retry_of_turn_id,
+      expert_id, expert_name, expert_version, expert_resources, status, attempt, model_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'queued', $10, $11)
   `, [
     turnId, actor.workspaceId, conversationId, messageId, retryId, expert?.id ?? null, expert?.name ?? null,
     expert?.version ?? null, previous?.expert_resources ? JSON.stringify(previous.expert_resources) : null,
-    (previous?.attempt ?? 0) + 1,
-  ]))
+    (previous?.attempt ?? 0) + 1, modelId,
+  ])
   await tx.rows(`
     INSERT INTO execution_jobs (workspace_id, conversation_id, turn_id) VALUES ($1, $2, $3)
   `, [actor.workspaceId, conversationId, turnId])
   const ids = { workspaceId: actor.workspaceId, conversationId, turnId }
   if (userMessage) await appendEvent(tx, ids, 'message.updated', { message: userMessage })
-  await appendEvent(tx, ids, 'turn.queued', { turn: turn(queued) })
-  await tx.rows('UPDATE conversations SET last_activity_at = clock_timestamp() WHERE id = $1', [conversationId])
+  await appendEvent(tx, ids, 'turn.queued', {
+    turn: turn(queued), ...(selectedModelId ? { conversationModelId: selectedModelId } : {}),
+  })
+  await tx.rows(`
+    UPDATE conversations SET last_activity_at = clock_timestamp(), model_id = COALESCE($2, model_id) WHERE conversation_id = $1
+  `, [conversationId, selectedModelId ?? null])
   const result = { conversationId, messageId, turnId }
   if (identity) await recordRequest(tx, identity, result)
   return result

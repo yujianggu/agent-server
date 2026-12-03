@@ -1,0 +1,155 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'vitest'
+import { withAuditUser } from '../src/audit-actor.js'
+import { openDatabase, type Transaction } from '../src/adapters/persistence/database.js'
+import { initialize } from '../src/adapters/persistence/initialize.js'
+import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
+import { renderDatabaseSchema, schemaVersion } from '../schema/index.mjs'
+
+async function readAudit(tx: Transaction, table: 'users' | 'turns', businessId: string) {
+  const [row] = await tx.rows(`SELECT id, created_at, created_by_user_id, updated_at, updated_by_user_id
+    FROM ${table} WHERE ${table === 'users' ? 'user_id' : 'turn_id'} = $1`, [businessId])
+  return row
+}
+
+const engines = [
+  { name: 'PGlite', databaseUrl: undefined },
+  ...(isBuiltin('node:sqlite') ? [{ name: 'SQLite', databaseUrl: 'sqlite::memory:' }] : []),
+  ...(process.env.TEST_DATABASE_URL ? [{ name: 'external', databaseUrl: process.env.TEST_DATABASE_URL }] : []),
+]
+
+test.for(engines)('preserves audit metadata across no-op and real changes ($name)', async (options, t) => {
+  const db = await openDatabase(options)
+  t.onTestFinished(() => db.close())
+  await db.transaction(async tx => {
+    const query = tx.engine === 'sqlite'
+      ? `SELECT name FROM main.sqlite_schema WHERE type = 'trigger'
+         UNION ALL SELECT name FROM temp.sqlite_schema WHERE type = 'trigger'`
+      : `SELECT trigger_name FROM information_schema.triggers
+         WHERE trigger_schema = ${tx.engine === 'mysql' ? 'DATABASE()' : 'current_schema()'}`
+    expect(await tx.rows(query)).toEqual([])
+    const [marker] = await tx.rows('SELECT * FROM schema_migrations')
+    expect(marker).toMatchObject({
+      version: schemaVersion, created_by_user_id: 'system', updated_by_user_id: 'system',
+      created_at: expect.any(Date), updated_at: expect.any(Date),
+    })
+    expect(marker?.updated_at).toEqual(marker?.created_at)
+  })
+  const workspace = randomUUID()
+  const owner = randomUUID()
+  const message = randomUUID()
+  const conversation = randomUUID()
+  const turn = randomUUID()
+  const before = await withAuditUser(owner, () => db.transaction(async (tx) => {
+    await tx.rows("INSERT INTO users (user_id, display_name, created_by_user_id) VALUES ($1, 'Member', 'forged')", [owner])
+    await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [workspace])
+    await tx.rows('INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [workspace, owner])
+    await tx.rows(`INSERT INTO conversations (conversation_id, workspace_id, owner_id, title, provider_id)
+      VALUES ($1, $2, $3, 'Title', 'codex')`, [conversation, workspace, owner])
+    await tx.rows(`INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body)
+      VALUES ($1, $2, $3, 1, 'user', 'Hello')`, [message, workspace, conversation])
+    await tx.rows(`INSERT INTO turns (turn_id, workspace_id, conversation_id, user_message_id, status)
+      VALUES ($1, $2, $3, $4, 'queued')`, [turn, workspace, conversation, message])
+    return readAudit(tx, 'users', owner)
+  }))
+  expect(before).toMatchObject({
+    created_at: expect.any(Date), updated_at: expect.any(Date), created_by_user_id: owner, updated_by_user_id: owner,
+  })
+  await db.transaction(async (tx) => {
+    const originalTurn = await readAudit(tx, 'turns', turn)
+    await tx.rows("UPDATE turns SET status = 'queued' WHERE turn_id = $1", [turn])
+    expect(await readAudit(tx, 'turns', turn)).toEqual(originalTurn)
+    await tx.rows(`UPDATE users SET display_name = 'Member', created_by_user_id = 'forged',
+      created_at = NULL, updated_by_user_id = 'forged', updated_at = NULL WHERE user_id = $1`, [owner])
+    expect(await readAudit(tx, 'users', owner)).toEqual(before)
+    await tx.rows("UPDATE users SET display_name = 'Renamed' WHERE user_id = $1", [owner])
+    expect(await readAudit(tx, 'users', owner)).toMatchObject({
+      created_at: before?.created_at, created_by_user_id: owner, updated_by_user_id: 'system', updated_at: expect.any(Date),
+    })
+  })
+  const editor = randomUUID()
+  await withAuditUser(editor, () => db.transaction(async tx => {
+    const previous = await readAudit(tx, 'users', owner)
+    const upsert = `INSERT INTO users (user_id, display_name) VALUES ($1, $2)
+      ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name`
+    await tx.run(upsert, [owner, 'Renamed'])
+    expect(await readAudit(tx, 'users', owner)).toEqual(previous)
+    await tx.run(upsert, [owner, 'Edited'])
+    expect(await readAudit(tx, 'users', owner)).toMatchObject({
+      id: before?.id, created_at: before?.created_at, created_by_user_id: owner,
+      updated_by_user_id: editor, updated_at: expect.any(Date),
+    })
+  }))
+})
+
+test('rejects legacy databases before any changes', async (t) => {
+  const db = await openPgliteConnection()
+  t.onTestFinished(() => db.close())
+  await db.transaction(tx => tx.exec('CREATE TABLE schema_migrations (version integer PRIMARY KEY); INSERT INTO schema_migrations VALUES (20)'))
+  await expect(initialize(db, 'postgres')).rejects.toThrow(/empty database/)
+  expect(await db.transaction(tx => tx.rows('SELECT * FROM schema_migrations'))).toEqual([{ version: 20 }])
+  expect(await db.transaction(tx => tx.rows('SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()')))
+    .toEqual([{ table_name: 'schema_migrations' }])
+})
+
+test('accepts the standalone CLI schema, rejects partial installs and v22 without modifying them', async (t) => {
+  const db = await openPgliteConnection()
+  t.onTestFinished(() => db.close())
+  await db.transaction(tx => tx.exec(renderDatabaseSchema('postgres').replace(/^BEGIN;|COMMIT;\s*$/g, '')))
+  await initialize(db, 'postgres')
+  await db.transaction(tx => tx.exec('UPDATE schema_migrations SET version = 22'))
+  await expect(initialize(db, 'postgres')).rejects.toThrow(/unexpected or missing version/)
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 22 }])
+  await db.transaction(tx => tx.exec(`UPDATE schema_migrations SET version = ${schemaVersion}`))
+  await db.transaction(tx => tx.exec('ALTER TABLE users DROP COLUMN display_name'))
+  await expect(initialize(db, 'postgres')).rejects.toThrow(/empty database/)
+})
+
+test.skipIf(!isBuiltin('node:sqlite'))('SQLite application writes remain audited after reopening a CLI-created database', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'agent-audit-'))
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const filename = join(root, 'store.db')
+  const { DatabaseSync } = await import('node:sqlite')
+  const cli = new DatabaseSync(filename)
+  try { cli.exec(renderDatabaseSchema('sqlite')) } finally { cli.close() }
+  const options = { databaseUrl: `sqlite:${filename}` }
+  const first = await openDatabase(options)
+  try {
+    await withAuditUser('creator', () => first.transaction(tx => tx.exec("INSERT INTO users (user_id) VALUES ('user')")))
+  } finally {
+    await first.close()
+  }
+  const second = await openDatabase(options)
+  try {
+    await withAuditUser('editor', () => second.transaction(async tx => {
+      await tx.exec("UPDATE users SET display_name = 'Edited' WHERE user_id = 'user'")
+      expect(await readAudit(tx, 'users', 'user')).toMatchObject({ created_by_user_id: 'creator', updated_by_user_id: 'editor' })
+      await tx.exec('DELETE FROM schema_migrations')
+    }))
+  } finally {
+    await second.close()
+  }
+  await expect(openDatabase(options)).rejects.toThrow(/unexpected or missing version/)
+})
+
+test('MySQL releases the schema lock and does not mark an interrupted install complete', async () => {
+  const writes: string[] = []
+  const tx: Transaction = {
+    async rows<T extends Record<string, unknown>>(sql: string) {
+      return (sql.includes('GET_LOCK') ? [{ acquired: 1 }] : []) as unknown as T[]
+    },
+    async run() { throw new Error('unexpected write') },
+    async exec(sql) {
+      writes.push(sql)
+      if (sql.startsWith('ALTER TABLE')) throw new Error('simulated DDL error')
+    },
+  }
+  const db = { transaction: <T>(run: (tx: Transaction) => Promise<T>) => run(tx), async close() {} }
+  await expect(initialize(db, 'mysql')).rejects.toThrow('simulated DDL error')
+  expect(writes.at(-1)).toContain('RELEASE_LOCK')
+  expect(writes.some(sql => sql.startsWith('INSERT INTO schema_migrations'))).toBe(false)
+})

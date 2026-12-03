@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConversationDetail, Turn } from '@agent-server/protocol'
-import { applyConversationEvent, mergeMessages } from '../src/features/chat/conversationState'
+import { applyConversationEvent, mergeEarlierTurns, mergeMessages } from '../src/features/chat/conversationState'
 
 const createdAt = '2026-12-02T00:00:00.000Z'
 const turn: Turn = { id: 'turn', userMessageId: 'user', status: 'running', errorCode: null, outcome: null }
@@ -30,8 +30,34 @@ describe('conversation snapshots', () => {
     expect(state.cursor).toBe(3)
   })
 
+  it('syncs the explicitly selected model from another tab without changing it for retries', () => {
+    const state = { ...details, conversation: { ...details.conversation, modelId: 'mock-standard' } }
+    const event = {
+      type: 'turn.queued', conversationId: 'chat', turnId: 'another-turn', seq: 2, occurredAt: createdAt,
+      data: { turn: { ...turn, id: 'another-turn', status: 'queued', modelId: 'mock-fast' }, conversationModelId: 'mock-fast' },
+    } as const
+    const updated = applyConversationEvent(state, event)
+    expect(updated.conversation.modelId).toBe('mock-fast')
+    const retried = applyConversationEvent(updated, {
+      ...event, seq: 3, data: { turn: { ...turn, status: 'queued', modelId: 'mock-standard' } },
+    })
+    expect(retried.conversation.modelId).toBe('mock-fast')
+    expect(retried.activeTurn?.modelId).toBe('mock-standard')
+  })
+
   it('adds older pages without replacing current message revisions', () => {
     const earlier = { ...user, sequence: 0, id: 'earlier', text: '之前的话' }
     expect(mergeMessages([earlier, { ...user, text: '旧内容' }], details.messages)).toEqual([earlier, user])
+  })
+
+  it('keeps the latest turn in place when loading older turns and updating their feedback', () => {
+    const earlier: Turn = { ...turn, id: 'earlier', status: 'completed', feedback: 'helpful' }
+    const state = { ...details, turns: mergeEarlierTurns([earlier, { ...turn, status: 'queued' }], details.turns) }
+    const next = applyConversationEvent(state, {
+      type: 'turn.feedback', conversationId: 'chat', turnId: earlier.id, seq: 2, occurredAt: createdAt,
+      data: { feedback: null },
+    })
+    expect(next.turns).toEqual([{ ...earlier, feedback: null }, turn])
+    expect(next.activeTurn).toBe(turn)
   })
 })

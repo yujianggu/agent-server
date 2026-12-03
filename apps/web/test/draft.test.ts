@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { createSubmission, draftFromLibraryItem, draftFromProjectFile, emptyDraft, finalizeSubmission, type Draft } from '../src/features/chat/draft'
 
 describe('chat submission snapshots', () => {
+  it('includes a selected model for both a new conversation and a continuation', () => {
+    const draft = { ...emptyDraft, text: '执行任务', modelId: 'mock-fast' }
+
+    expect(createSubmission('new', draft, 'new-key').body).toEqual({
+      providerId: 'codex', text: '执行任务', modelId: 'mock-fast',
+    })
+    expect(createSubmission('conversation', draft, 'turn-key').body).toEqual({
+      text: '执行任务', modelId: 'mock-fast',
+    })
+  })
+
+  it('omits model overrides when sending on a surface that does not expose model selection', () => {
+    const draft = { ...emptyDraft, text: '手动继续定时任务', modelId: 'mock-fast' }
+
+    const submission = createSubmission('task-conversation', draft, 'key', false)
+    expect(submission.body).toEqual({ text: '手动继续定时任务' })
+    expect(finalizeSubmission(submission, draft)).toBe(emptyDraft)
+  })
+
   it('keeps the original request and key when a failed submission is recovered', () => {
     const original = { ...emptyDraft, text: '第一次', projectId: 'project', expertId: 'expert' }
     const pending = createSubmission('new', original, 'key')

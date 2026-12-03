@@ -1,0 +1,542 @@
+[
+  {
+    "name": "business_system_categories",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "category_id","type": "text","nullable": false,"limit": 128},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "sort_order","type": "integer","nullable": true},
+      {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "business_system_categories_pkey","kind": "primary","columns": ["id"]},
+      {"name": "business_system_categories_id_check","kind": "check","expression": "char_length(trim(category_id)) > 0"},
+      {"name": "business_system_categories_name_check","kind": "check","expression": "char_length(trim(name)) > 0"},
+      {"name": "business_system_categories_business_key","kind": "unique","columns": ["workspace_id","category_id"]},
+      {"name": "business_system_categories_workspace_id_fkey","kind": "foreign","columns": ["workspace_id"],"references": {"table": "workspaces","columns": ["workspace_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "business_systems",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "system_id","type": "text","nullable": false,"limit": 128},
+      {"name": "category_id","type": "text","nullable": false,"limit": 128},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "description","type": "text","nullable": true},
+      {"name": "product_owner_name","type": "text","nullable": true},
+      {"name": "technical_owner_name","type": "text","nullable": true},
+      {"name": "url","type": "text","nullable": true},
+      {"name": "sort_order","type": "integer","nullable": true},
+      {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "business_systems_pkey","kind": "primary","columns": ["id"]},
+      {"name": "business_systems_id_check","kind": "check","expression": "char_length(trim(system_id)) > 0"},
+      {"name": "business_systems_name_check","kind": "check","expression": "char_length(trim(name)) > 0"},
+      {"name": "business_systems_business_key","kind": "unique","columns": ["workspace_id","system_id"]},
+      {"name": "business_systems_workspace_id_category_id_fkey","kind": "foreign","columns": ["workspace_id","category_id"],"references": {"table": "business_system_categories","columns": ["workspace_id","category_id"]}}
+    ],
+    "indexes": [
+      {"name": "business_systems_category","unique": false,"columns": ["workspace_id","category_id"]}
+    ]
+  },
+  {
+    "name": "expert_category_initializations",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_category_initializations_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_category_initializations_business_key","kind": "unique","columns": ["workspace_id"]},
+      {"name": "expert_category_initializations_workspace_id_fkey","kind": "foreign","columns": ["workspace_id"],"references": {"table": "workspaces","columns": ["workspace_id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_folders",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "folder_id","type": "uuid","nullable": false},
+      {"name": "owner_id","type": "text","nullable": true,"limit": 128},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "name_key","type": "text","nullable": false,"limit": 256},
+      {"name": "default_kind","type": "text","nullable": true,"limit": 32},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_folders_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_folders_default_kind_check","kind": "check","expression": "default_kind IN ('engineering', 'quality')"},
+      {"name": "expert_folders_name_check","kind": "check","expression": "char_length(name) >= 1 AND char_length(name) <= 80"},
+      {"name": "expert_folders_business_key","kind": "unique","columns": ["workspace_id","folder_id"]},
+      {"name": "expert_folders_workspace_id_name_key_key","kind": "unique","columns": ["workspace_id","name_key"]},
+      {"name": "expert_folders_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": [
+      {"name": "expert_category_default_kind","unique": true,"columns": ["workspace_id","default_kind"],"where": "default_kind IS NOT NULL"}
+    ]
+  },
+  {
+    "name": "expert_pins",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_pins_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_pins_business_key","kind": "unique","columns": ["workspace_id","user_id","expert_id"]},
+      {"name": "expert_pins_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_revisions",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "version","type": "integer","nullable": false},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "description","type": "text","nullable": false},
+      {"name": "category","type": "text","nullable": false},
+      {"name": "instruction","type": "text","nullable": false},
+      {"name": "skill_ids","type": "text-list","nullable": false},
+      {"name": "plugin_ids","type": "text-list","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_revisions_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_revisions_business_key","kind": "unique","columns": ["workspace_id","expert_id","version"]},
+      {"name": "expert_revisions_version_check","kind": "check","expression": "version > 0"},
+      {"name": "expert_revisions_workspace_id_expert_id_fkey","kind": "foreign","columns": ["workspace_id","expert_id"],"references": {"table": "experts","columns": ["workspace_id","expert_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "experts",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "owner_id","type": "text","nullable": false,"limit": 128},
+      {"name": "code","type": "text","nullable": false,"limit": 48},
+      {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "version","type": "integer","nullable": false},
+      {"name": "folder_id","type": "uuid","nullable": true},
+      {"name": "removed_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "experts_pkey","kind": "primary","columns": ["id"]},
+      {"name": "experts_code_check","kind": "check","expression": "char_length(code) >= 2 AND char_length(code) <= 48 AND code REGEXP '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$'"},
+      {"name": "experts_business_key","kind": "unique","columns": ["workspace_id","expert_id"]},
+      {"name": "experts_version_check","kind": "check","expression": "version > 0"},
+      {"name": "experts_workspace_id_folder_id_fkey","kind": "foreign","columns": ["workspace_id","folder_id"],"references": {"table": "expert_folders","columns": ["workspace_id","folder_id"]}},
+      {"name": "experts_workspace_id_id_version_fkey","kind": "foreign","columns": ["workspace_id","expert_id","version"],"references": {"table": "expert_revisions","columns": ["workspace_id","expert_id","version"]},"deferred": true},
+      {"name": "experts_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": [
+      {"name": "active_expert_code","unique": true,"columns": ["workspace_id","code"],"where": "removed_at IS NULL"}
+    ]
+  },
+  {
+    "name": "library_feishu_flows",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "state_digest","type": "text","nullable": false,"limit": 128},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "session_id","type": "uuid","nullable": false},
+      {"name": "client_id","type": "text","nullable": false},
+      {"name": "tenant_key","type": "text","nullable": false},
+      {"name": "code_verifier","type": "text","nullable": false},
+      {"name": "started_at","type": "instant","nullable": false,"default": {"now": true}},
+      {"name": "expires_at","type": "instant","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_feishu_flows_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_feishu_flows_business_key","kind": "unique","columns": ["state_digest"]},
+      {"name": "library_feishu_flows_session_id_fkey","kind": "foreign","columns": ["session_id"],"references": {"table": "auth_sessions","columns": ["session_id"]},"onDelete": "cascade"},
+      {"name": "library_feishu_flows_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]},"onDelete": "cascade"}
+    ],
+    "indexes": [
+      {"name": "library_feishu_flows_expiry","unique": false,"columns": ["expires_at"]},
+      {"name": "library_feishu_flows_session","unique": false,"columns": ["session_id"]}
+    ]
+  },
+  {
+    "name": "library_feishu_grants",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "client_id","type": "text","nullable": false,"limit": 128},
+      {"name": "tenant_key","type": "text","nullable": false,"limit": 128},
+      {"name": "subject","type": "text","nullable": false,"limit": 255},
+      {"name": "account_version","type": "integer","nullable": false},
+      {"name": "sealed_tokens","type": "text","nullable": false},
+      {"name": "access_expires_at","type": "instant","nullable": false},
+      {"name": "refresh_expires_at","type": "instant","nullable": true},
+      {"name": "version","type": "uuid","nullable": false},
+      {"name": "started_at","type": "instant","nullable": false},
+      {"name": "refresh_lease","type": "uuid","nullable": true},
+      {"name": "refresh_until","type": "instant","nullable": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_feishu_grants_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_feishu_grants_check","kind": "check","expression": "(refresh_lease IS NULL) = (refresh_until IS NULL)"},
+      {"name": "library_feishu_grants_business_key","kind": "unique","columns": ["workspace_id","user_id"]},
+      {"name": "library_feishu_grants_workspace_id_client_id_tenant_key_sub_key","kind": "unique","columns": ["workspace_id","client_id","tenant_key","subject"]},
+      {"name": "library_feishu_grants_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "library_item_recents",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "used_at","type": "instant","nullable": false,"precision": 3,"default": {"now": true}},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_item_recents_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_item_recents_business_key","kind": "unique","columns": ["workspace_id","item_id","user_id"]},
+      {"name": "library_item_recents_workspace_id_item_id_fkey","kind": "foreign","columns": ["workspace_id","item_id"],"references": {"table": "library_items","columns": ["workspace_id","item_id"]}},
+      {"name": "library_item_recents_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": [
+      {"name": "library_item_recent","unique": false,"columns": ["workspace_id","user_id","used_at DESC","item_id DESC"]}
+    ]
+  },
+  {
+    "name": "library_item_saves",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_item_saves_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_item_saves_business_key","kind": "unique","columns": ["workspace_id","item_id","user_id"]},
+      {"name": "library_item_saves_workspace_id_item_id_fkey","kind": "foreign","columns": ["workspace_id","item_id"],"references": {"table": "library_items","columns": ["workspace_id","item_id"]}},
+      {"name": "library_item_saves_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "library_item_versions",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "version_id","type": "uuid","nullable": false},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "revision","type": "text","nullable": false,"limit": 255},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "can_read","type": "boolean","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_item_versions_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_item_versions_business_key","kind": "unique","columns": ["workspace_id","version_id"]},
+      {"name": "library_item_versions_workspace_id_item_id_fkey","kind": "foreign","columns": ["workspace_id","item_id"],"references": {"table": "library_items","columns": ["workspace_id","item_id"]}},
+      {"name": "library_item_versions_workspace_id_item_id_id_key","kind": "unique","columns": ["workspace_id","item_id","version_id"]},
+      {"name": "library_item_versions_workspace_id_item_id_revision_key","kind": "unique","columns": ["workspace_id","item_id","revision"]}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "library_items",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "source_id","type": "uuid","nullable": false},
+      {"name": "remote_key","type": "text","nullable": true,"byteLimit": 2048},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "item_type","type": "text","nullable": false},
+      {"name": "source_url","type": "text","nullable": true},
+      {"name": "version_id","type": "uuid","nullable": true},
+      {"name": "updated_at","type": "instant","nullable": false,"precision": 3,"default": {"now": true}},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_items_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_items_item_type_check","kind": "check","expression": "item_type IN ('markdown', 'text', 'document', 'spreadsheet', 'base', 'image', 'slides', 'site', 'file')"},
+      {"name": "library_items_business_key","kind": "unique","columns": ["workspace_id","item_id"]},
+      {"name": "library_items_workspace_id_id_version_id_fkey","kind": "foreign","columns": ["workspace_id","item_id","version_id"],"references": {"table": "library_item_versions","columns": ["workspace_id","item_id","version_id"]}},
+      {"name": "library_items_workspace_id_source_id_fkey","kind": "foreign","columns": ["workspace_id","source_id"],"references": {"table": "library_sources","columns": ["workspace_id","source_id"]}},
+      {"name": "library_items_workspace_id_source_id_id_key","kind": "unique","columns": ["workspace_id","source_id","item_id"]},
+      {"name": "library_items_workspace_id_source_id_remote_key_key","kind": "unique","columns": ["workspace_id","source_id","remote_key"]}
+    ],
+    "indexes": [
+      {"name": "library_item_catalog","unique": false,"columns": ["workspace_id","updated_at DESC","item_id DESC"]}
+    ]
+  },
+  {
+    "name": "library_sources",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "source_id","type": "uuid","nullable": false},
+      {"name": "kind","type": "text","nullable": false,"limit": 32},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_sources_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_sources_kind_check","kind": "check","expression": "kind IN ('model', 'feishu', 'bos')"},
+      {"name": "library_sources_business_key","kind": "unique","columns": ["workspace_id","source_id"]},
+      {"name": "library_sources_workspace_id_fkey","kind": "foreign","columns": ["workspace_id"],"references": {"table": "workspaces","columns": ["workspace_id"]}},
+      {"name": "library_sources_workspace_id_kind_key","kind": "unique","columns": ["workspace_id","kind"]}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "library_space_items",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "source_id","type": "uuid","nullable": false},
+      {"name": "space_id","type": "uuid","nullable": false},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_space_items_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_space_items_business_key","kind": "unique","columns": ["workspace_id","space_id","item_id"]},
+      {"name": "library_space_items_workspace_id_source_id_item_id_fkey","kind": "foreign","columns": ["workspace_id","source_id","item_id"],"references": {"table": "library_items","columns": ["workspace_id","source_id","item_id"]}},
+      {"name": "library_space_items_workspace_id_source_id_space_id_fkey","kind": "foreign","columns": ["workspace_id","source_id","space_id"],"references": {"table": "library_spaces","columns": ["workspace_id","source_id","space_id"]}}
+    ],
+    "indexes": [
+      {"name": "library_item_spaces","unique": false,"columns": ["workspace_id","item_id","space_id"]}
+    ]
+  },
+  {
+    "name": "library_space_memberships",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "space_id","type": "uuid","nullable": false},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "role","type": "text","nullable": false},
+      {"name": "active","type": "boolean","nullable": false,"default": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_space_memberships_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_space_memberships_business_key","kind": "unique","columns": ["workspace_id","space_id","user_id"]},
+      {"name": "library_space_memberships_role_check","kind": "check","expression": "role IN ('owner', 'member')"},
+      {"name": "library_space_memberships_workspace_id_space_id_fkey","kind": "foreign","columns": ["workspace_id","space_id"],"references": {"table": "library_spaces","columns": ["workspace_id","space_id"]}},
+      {"name": "library_space_memberships_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": [
+      {"name": "library_space_member","unique": false,"columns": ["workspace_id","user_id","space_id"],"where": "active"},
+      {"name": "library_space_owner","unique": true,"columns": ["workspace_id","space_id"],"where": "role = 'owner'"}
+    ]
+  },
+  {
+    "name": "library_spaces",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "space_id","type": "uuid","nullable": false},
+      {"name": "source_id","type": "uuid","nullable": false},
+      {"name": "name","type": "text","nullable": false,"limit": 100},
+      {"name": "name_key","type": "text","nullable": false,"limit": 256},
+      {"name": "overview_markdown","type": "text","nullable": false,"default": ""},
+      {"name": "overview_revision","type": "integer","nullable": false,"default": 0},
+      {"name": "overview_edited_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "overview_edited_by","type": "text","nullable": true,"limit": 128},
+      {"name": "archived_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "library_spaces_pkey","kind": "primary","columns": ["id"]},
+      {"name": "library_spaces_overview_revision_check","kind": "check","expression": "overview_revision >= 0"},
+      {"name": "library_spaces_business_key","kind": "unique","columns": ["workspace_id","space_id"]},
+      {"name": "library_spaces_workspace_id_overview_edited_by_fkey","kind": "foreign","columns": ["workspace_id","overview_edited_by"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}},
+      {"name": "library_spaces_workspace_id_source_id_fkey","kind": "foreign","columns": ["workspace_id","source_id"],"references": {"table": "library_sources","columns": ["workspace_id","source_id"]}},
+      {"name": "library_spaces_workspace_id_source_id_id_key","kind": "unique","columns": ["workspace_id","source_id","space_id"]}
+    ],
+    "indexes": [
+      {"name": "library_space_name","unique": true,"columns": ["workspace_id","source_id","name_key"],"where": "archived_at IS NULL"}
+    ]
+  },
+  {
+    "name": "project_catalog_items",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "project_id","type": "text","nullable": false,"limit": 128},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "project_catalog_items_pkey","kind": "primary","columns": ["id"]},
+      {"name": "project_catalog_items_business_key","kind": "unique","columns": ["workspace_id","project_id","item_id"]},
+      {"name": "project_catalog_items_workspace_id_item_id_fkey","kind": "foreign","columns": ["workspace_id","item_id"],"references": {"table": "library_items","columns": ["workspace_id","item_id"]}},
+      {"name": "project_catalog_items_workspace_id_project_id_fkey","kind": "foreign","columns": ["workspace_id","project_id"],"references": {"table": "projects","columns": ["workspace_id","project_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "project_library_files",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "project_id","type": "text","nullable": false,"limit": 128},
+      {"name": "source_name","type": "text","nullable": false,"limit": 255},
+      {"name": "source_version","type": "text","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "project_library_files_pkey","kind": "primary","columns": ["id"]},
+      {"name": "project_library_files_business_key","kind": "unique","columns": ["workspace_id","project_id","source_name"]},
+      {"name": "project_library_files_workspace_id_project_id_fkey","kind": "foreign","columns": ["workspace_id","project_id"],"references": {"table": "projects","columns": ["workspace_id","project_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "project_memberships",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "project_id","type": "text","nullable": false,"limit": 128},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "active","type": "boolean","nullable": false,"default": true},
+      {"name": "role","type": "text","nullable": false,"default": "member"},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "project_memberships_pkey","kind": "primary","columns": ["id"]},
+      {"name": "project_memberships_business_key","kind": "unique","columns": ["workspace_id","project_id","user_id"]},
+      {"name": "project_memberships_role_check","kind": "check","expression": "role IN ('owner', 'member')"},
+      {"name": "project_memberships_workspace_id_project_id_fkey","kind": "foreign","columns": ["workspace_id","project_id"],"references": {"table": "projects","columns": ["workspace_id","project_id"]}},
+      {"name": "project_memberships_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": [
+      {"name": "project_owner","unique": true,"columns": ["workspace_id","project_id"],"where": "role = 'owner'"}
+    ]
+  },
+  {
+    "name": "project_pins",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "project_id","type": "text","nullable": false,"limit": 128},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "project_pins_pkey","kind": "primary","columns": ["id"]},
+      {"name": "project_pins_business_key","kind": "unique","columns": ["workspace_id","project_id","user_id"]},
+      {"name": "project_pins_workspace_id_project_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","project_id","user_id"],"references": {"table": "project_memberships","columns": ["workspace_id","project_id","user_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "projects",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "project_id","type": "text","nullable": false,"limit": 128},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "icon","type": "text","nullable": true},
+      {"name": "description","type": "text","nullable": false,"default": ""},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "directory_owner_id","type": "text","nullable": true,"limit": 128},
+      {"name": "directory_name_key","type": "text","nullable": true,"limit": 256},
+      {"name": "removed_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "projects_pkey","kind": "primary","columns": ["id"]},
+      {"name": "projects_directory_owner_id_directory_name_key_key","kind": "unique","columns": ["directory_owner_id","directory_name_key"]},
+      {"name": "projects_directory_owner_id_fkey","kind": "foreign","columns": ["directory_owner_id"],"references": {"table": "users","columns": ["user_id"]}},
+      {"name": "projects_business_key","kind": "unique","columns": ["workspace_id","project_id"]},
+      {"name": "projects_workspace_id_fkey","kind": "foreign","columns": ["workspace_id"],"references": {"table": "workspaces","columns": ["workspace_id"]}}
+    ],
+    "indexes": []
+  }
+]

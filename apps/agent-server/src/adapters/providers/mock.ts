@@ -1,10 +1,26 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import type { ModelCatalog } from '@agent-server/protocol'
 import { ProviderFailure, type ProviderInput, type TurnProvider } from '../../modules/turns/ports/turn-provider.js'
 
 export class MockProvider implements TurnProvider {
+  readonly simulatedExecution = true
   private readonly lifetime = new AbortController()
 
-  constructor(private readonly options: { delayMs?: number } = {}) {}
+  constructor(private readonly options: {
+    delayMs?: number
+    modelCatalog?: Required<Pick<TurnProvider, 'listModels' | 'close'>>
+  } = {}) {}
+
+  async listModels(): Promise<ModelCatalog> {
+    if (this.options.modelCatalog) return this.options.modelCatalog.listModels()
+    return {
+      models: [
+        { id: 'mock-standard', name: '模拟标准模型' },
+        { id: 'mock-fast', name: '模拟快速模型' },
+      ],
+      defaultModelId: 'mock-standard',
+    }
+  }
 
   async run(input: ProviderInput) {
     const { delayMs = 100 } = this.options
@@ -41,5 +57,6 @@ export class MockProvider implements TurnProvider {
 
   async close() {
     this.lifetime.abort()
+    await this.options.modelCatalog?.close()
   }
 }

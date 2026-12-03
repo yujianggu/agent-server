@@ -3,7 +3,6 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { feishuOAuthConfig } from '../src/adapters/library-auth/config.js'
-import { feishuOAuthSchema } from '../src/adapters/library-auth/schema.js'
 import { createFeishuOAuth } from '../src/adapters/library-auth/service.js'
 import { createDatabaseSessionAuth } from '../src/adapters/persistence/auth-sessions.js'
 import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
@@ -24,13 +23,7 @@ const subject = 'ou_example_subject'
 let database: Database
 
 beforeAll(async () => {
-  database = await openDatabase({})
-  await database.transaction(async (tx) => {
-    const [result] = await tx.rows<{ present: boolean }>(
-      "SELECT to_regclass('library_feishu_flows') IS NOT NULL AS present",
-    )
-    if (!result?.present) await tx.exec(feishuOAuthSchema)
-  })
+  database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
 }, 20_000)
 
 afterAll(async () => {
@@ -40,8 +33,8 @@ afterAll(async () => {
 async function member() {
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
   await database.transaction(async (tx) => {
-    await tx.rows('INSERT INTO workspaces (id) VALUES ($1)', [actor.workspaceId])
-    await tx.rows('INSERT INTO users (id) VALUES ($1)', [actor.userId])
+    await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [actor.workspaceId])
+    await tx.rows('INSERT INTO users (user_id) VALUES ($1)', [actor.userId])
     await tx.rows('INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [actor.workspaceId, actor.userId])
   })
   const sessions = createDatabaseSessionAuth(database)
@@ -50,10 +43,10 @@ async function member() {
   return { actor, session, sessions, credential: grant.credential }
 }
 
-function fakeFeishu({ tenantKey = configEnv.AGENT_FEISHU_TENANT_KEY, accessLifetime = 7_200 } = {}) {
+function fakeFeishu({ tenantKey = configEnv.AGENT_FEISHU_TENANT_KEY, accessLifetime = 7_200, openId = subject } = {}) {
   return vi.fn<typeof fetch>(async (url, init) => {
     if (url === 'https://open.feishu.cn/open-apis/authen/v1/user_info') {
-      return Response.json({ code: 0, data: { open_id: subject, tenant_key: tenantKey } })
+      return Response.json({ code: 0, data: { open_id: openId, tenant_key: tenantKey } })
     }
     expect(url).toBe('https://accounts.feishu.cn/oauth/v3/token')
     const body = new URLSearchParams(init?.body as URLSearchParams)
@@ -110,6 +103,37 @@ describe('Feishu library OAuth', () => {
     expect(rows).toHaveLength(1)
     expect(JSON.stringify(rows)).not.toContain(access)
     expect(JSON.stringify(rows)).not.toContain(refresh)
+  })
+
+  it('claims a Feishu callback once even when requests race', async () => {
+    const { actor, session } = await member()
+    const fetcher = fakeFeishu()
+    const oauth = createFeishuOAuth(database, config(), { fetch: fetcher })
+    const input = callback(await oauth.begin(actor, session))
+    const claims = await Promise.all([oauth.complete(input, session), oauth.complete(input, session)])
+    expect(claims.filter(Boolean)).toHaveLength(1)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('protects the current owner when two workspace users claim the same Feishu identity', async () => {
+    const first = await member()
+    const second = await member()
+    const other = { ...second.actor, workspaceId: first.actor.workspaceId }
+    await database.transaction(tx => tx.rows(
+      'INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [other.workspaceId, other.userId],
+    ))
+    const oauth = createFeishuOAuth(database, config(), { fetch: fakeFeishu() })
+    const link = async (actor: typeof other, session: typeof first.session) =>
+      oauth.complete(callback(await oauth.begin(actor, session)), session)
+    expect(await link(first.actor, first.session)).toBe(true)
+    expect(await link(first.actor, first.session)).toBe(true)
+    expect(await link(other, second.session)).toBe(false)
+    expect(await oauth.getUserAccessToken(other)).toBeNull()
+    const alternate = createFeishuOAuth(database, config(), { fetch: fakeFeishu({ openId: 'ou_other_subject' }) })
+    expect(await alternate.complete(callback(await alternate.begin(other, second.session)), second.session)).toBe(true)
+    expect(await link(other, second.session)).toBe(false)
+    expect(await alternate.getUserAccessToken(other)).toBe(access)
+    expect(await oauth.getUserAccessToken(first.actor)).toBe(access)
   })
 
   it('rejects revoked sessions and Feishu profiles outside the configured tenant', async () => {
@@ -190,6 +214,10 @@ describe('Feishu library OAuth', () => {
       const originalHeaders = { Cookie: sessionCookie + '=' + credential }
       const authorize = await fetch(base + '/api/v1/library/feishu/authorize', { method: 'POST', headers: originalHeaders })
       expect(authorize.status).toBe(200)
+      const flow = await database.transaction(tx => tx.rows(
+        'SELECT created_by_user_id, updated_by_user_id FROM library_feishu_flows WHERE user_id = $1', [actor.userId],
+      ))
+      expect(flow).toEqual([{ created_by_user_id: actor.userId, updated_by_user_id: actor.userId }])
       expect((await fetch(base + '/api/v1/library/feishu/authorize', { method: 'POST' })).status).toBe(400)
       const body = await authorize.json() as { data: { url: string } }
       expect(Object.keys(body.data)).toEqual(['url'])
@@ -206,6 +234,10 @@ describe('Feishu library OAuth', () => {
       expect(linked.headers.get('location')).toBe('/library?feishu=linked')
       expect(linked.headers.get('cache-control')).toBe('no-store')
       expect(linked.headers.get('referrer-policy')).toBe('no-referrer')
+      const grant = await database.transaction(tx => tx.rows(
+        'SELECT created_by_user_id, updated_by_user_id FROM library_feishu_grants WHERE user_id = $1', [actor.userId],
+      ))
+      expect(grant).toEqual([{ created_by_user_id: actor.userId, updated_by_user_id: actor.userId }])
       const status = await fetch(base + '/api/v1/library/feishu/status', { headers: originalHeaders })
       expect(await status.json()).toEqual({ success: true, data: { connected: true } })
     } finally {

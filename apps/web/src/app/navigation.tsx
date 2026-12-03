@@ -1,5 +1,5 @@
 import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from 'react'
-import { BookOpen, CalendarClock, ChartNoAxesCombined, Compass, Folder, GraduationCap, House, Puzzle } from 'lucide-react'
+import { BookOpen, CalendarClock, ChartNoAxesCombined, FlaskConical, Folder, GraduationCap, House, Puzzle } from 'lucide-react'
 import { BusinessSystemsRailButton, type BusinessSystemsPreview } from './BusinessSystemsRailButton'
 
 export type Navigate = (path: string) => void
@@ -21,7 +21,7 @@ export function conversationUrl(id: string) {
 
 const upper = [
   ['专家', GraduationCap], ['资料空间', BookOpen],
-  ['定时任务', CalendarClock], ['插件', Puzzle], ['探索', Compass],
+  ['定时任务', CalendarClock], ['插件', Puzzle], ['实验室', FlaskConical],
 ] as const
 
 export function PrimaryRail({ section, onHome, onExperts, onProjects, onBusinessSystems, businessSystemsPreview,

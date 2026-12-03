@@ -40,23 +40,23 @@ function subject(value: string | undefined) {
 async function allowSso(database: Database, issuer: string, sub: string, workspaceId: string, displayName: string) {
   return database.transaction(async tx => {
     const candidate = randomUUID()
-    await tx.rows('INSERT INTO users (id, display_name) VALUES ($1, $2)', [candidate, displayName])
-    const bound = await tx.rows(
-      'INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING user_id',
+    await tx.run('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [candidate, displayName])
+    const bound = await tx.run(
+      'INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
       [issuer, sub, candidate],
     )
-    if (!bound.length) await tx.rows('DELETE FROM users WHERE id = $1', [candidate])
-    const [owner] = await tx.rows<{ id: string }>(`
-      SELECT u.id FROM users u
-      JOIN external_identities e ON e.user_id = u.id
+    if (!bound) await tx.run('DELETE FROM users WHERE user_id = $1', [candidate])
+    const [owner] = await tx.rows<{ user_id: string }>(`
+      SELECT u.user_id FROM users u
+      JOIN external_identities e ON e.user_id = u.user_id
       WHERE e.issuer = $1 AND e.subject = $2 AND u.active FOR UPDATE OF u
     `, [issuer, sub])
     if (!owner) throw new Error('The OIDC identity is unavailable')
-    await tx.rows(`
+    await tx.run(`
       INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
       ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
-    `, [workspaceId, owner.id])
-    return owner.id
+    `, [workspaceId, owner.user_id])
+    return owner.user_id
   })
 }
 
@@ -76,7 +76,7 @@ async function main() {
     switch (command) {
       case 'workspace-create': {
         const workspaceId = randomUUID()
-        await database.transaction(tx => tx.rows('INSERT INTO workspaces (id, name) VALUES ($1, $2)', [workspaceId, text(first)]))
+        await database.transaction(tx => tx.run('INSERT INTO workspaces (workspace_id, name) VALUES ($1, $2)', [workspaceId, text(first)]))
         console.log(workspaceId)
         break
       }
@@ -114,25 +114,29 @@ async function main() {
       }
       case 'members': {
         const members = await database.transaction(tx => tx.rows(`
-          SELECT u.id, u.display_name AS "displayName", c.email, u.active AND m.active AS active
-          FROM workspace_memberships m JOIN users u ON u.id = m.user_id
-          LEFT JOIN local_credentials c ON c.user_id = u.id
-          WHERE m.workspace_id = $1 ORDER BY u.display_name, u.id
+          SELECT u.user_id AS id, u.display_name AS "displayName", c.email, u.active AND m.active AS active
+          FROM workspace_memberships m JOIN users u ON u.user_id = m.user_id
+          LEFT JOIN local_credentials c ON c.user_id = u.user_id
+          WHERE m.workspace_id = $1 ORDER BY u.display_name, u.user_id
         `, [id(first)]))
         console.log(JSON.stringify(members, null, 2))
         break
       }
       case 'member-add': {
-        const added = await database.transaction(tx => tx.rows(`
-          INSERT INTO workspace_memberships (workspace_id, user_id)
-          SELECT $1, u.id FROM users u WHERE u.id = $2 AND u.active
-          ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true RETURNING user_id
-        `, [id(first), id(second)]))
-        if (!added.length) throw new Error('Could not add the user to this workspace')
+        const workspaceId = id(first)
+        const userId = id(second)
+        await database.transaction(async tx => {
+          const [user] = await tx.rows('SELECT user_id FROM users WHERE user_id = $1 AND active FOR UPDATE', [userId])
+          if (!user) throw new Error('Could not add the user to this workspace')
+          await tx.run(`
+            INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
+            ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
+          `, [workspaceId, userId])
+        })
         break
       }
       case 'member-remove': {
-        await database.transaction(tx => tx.rows(
+        await database.transaction(tx => tx.run(
           'UPDATE workspace_memberships SET active = false WHERE workspace_id = $1 AND user_id = $2', [id(first), id(second)],
         ))
         break

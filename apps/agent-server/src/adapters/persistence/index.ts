@@ -21,13 +21,13 @@ export class Store extends ConversationQueries implements TurnRepository {
   readonly businessSystems: BusinessSystemQueries
   readonly schedules: TaskQueries
 
-  constructor(private readonly adapter: Database) {
+  constructor(private readonly adapter: Database, executionUserId?: string) {
     super(adapter)
-    this.jobs = new ExecutionJobs(adapter)
+    this.jobs = new ExecutionJobs(adapter, executionUserId)
     this.projectManagement = new ProjectQueries(adapter)
     this.expertManagement = new ExpertQueries(adapter)
     this.businessSystems = new BusinessSystemQueries(adapter)
-    this.schedules = new TaskQueries(adapter)
+    this.schedules = new TaskQueries(adapter, executionUserId)
   }
 
   submit(

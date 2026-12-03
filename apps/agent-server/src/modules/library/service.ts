@@ -155,7 +155,7 @@ export function createLibraryService(database: Database, options: Options = {}) 
     } finally {
       if (upload && !adopted) {
         const isRecorded = await database.transaction(async (tx) => {
-          const rows = await tx.rows('SELECT 1 FROM library_item_versions WHERE workspace_id = $1 AND id = $2', [actor.workspaceId, versionId])
+          const rows = await tx.rows('SELECT 1 FROM library_item_versions WHERE workspace_id = $1 AND version_id = $2', [actor.workspaceId, versionId])
           return Boolean(rows.length)
         }).catch(() => true)
         if (!isRecorded) await blobs?.remove(versionId).catch(() => {})

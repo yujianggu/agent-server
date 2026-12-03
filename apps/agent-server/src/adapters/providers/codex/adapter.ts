@@ -1,8 +1,11 @@
 import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
+import { modelIdSchema, type ModelCatalog } from '@agent-server/protocol'
+import { isMockProviderId } from '../../../modules/turns/mock-provider-id.js'
 import { ProviderFailure, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../../../modules/turns/ports/turn-provider.js'
 import { CodexConnection, object, RpcFailure, type NotificationInbox, type RpcObject, type SpawnCodex } from './connection.js'
 import { CodexMessages, itemsIn } from './messages.js'
+import { readModelCatalog } from './models.js'
 
 const args = [
   'app-server', '--listen', 'stdio://',
@@ -35,6 +38,7 @@ const unavailable = () => new ProviderFailure('PROVIDER_UNAVAILABLE')
 const stopped = () => new ProviderFailure('TURN_STOPPED')
 const unknownOutcome = () => new ProviderFailure('PROVIDER_OUTCOME_UNKNOWN', 'unknown')
 const mcpName = /^[a-zA-Z0-9_-]{1,128}$/
+const modelCacheMs = 30_000
 
 function disableMcp(names: string[]) {
   if (names.some((name) => !mcpName.test(name))) throw unavailable()
@@ -70,10 +74,32 @@ export class CodexProvider implements TurnProvider {
   private connection: CodexConnection | undefined
   private connecting: CodexConnection | undefined
   private opening: Promise<CodexConnection> | undefined
+  private configuredModel: string | undefined
+  private cachedModels: { connection: CodexConnection; catalog: ModelCatalog; expiresAt: number } | undefined
+  private loadingModels: Promise<ModelCatalog> | undefined
   private closing = false
 
   constructor(private readonly options: CodexProviderOptions) {
     if (!isAbsolute(options.cwd)) throw new Error('Codex workspace path must be absolute')
+  }
+
+  async listModels(): Promise<ModelCatalog> {
+    if (this.closing) throw unavailable()
+    const cache = this.cachedModels
+    if (cache && !cache.connection.closed && cache.expiresAt > Date.now()) return cache.catalog
+    this.loadingModels ??= this.loadModels().finally(() => { this.loadingModels = undefined })
+    return this.loadingModels
+  }
+
+  private async loadModels(): Promise<ModelCatalog> {
+    try {
+      const connection = await this.connect()
+      const catalog = await readModelCatalog(connection, this.options.model ?? this.configuredModel)
+      this.cachedModels = { connection, catalog, expiresAt: Date.now() + modelCacheMs }
+      return catalog
+    } catch {
+      throw unavailable()
+    }
   }
 
   private connect() {
@@ -93,6 +119,8 @@ export class CodexProvider implements TurnProvider {
       }
       if (result.enabledMcp.length > 0 || this.closing) throw unavailable()
       this.connection = result.connection
+      this.configuredModel = result.configuredModel
+      this.cachedModels = undefined
       return result.connection
     } catch {
       await this.connecting?.close()
@@ -118,13 +146,15 @@ export class CodexProvider implements TurnProvider {
     if (rawServers != null && (typeof rawServers !== 'object' || Array.isArray(rawServers))) throw unavailable()
     const servers = object(rawServers)
     const enabledMcp = Object.keys(servers).filter((name) => object(servers[name]).enabled !== false)
-    return { connection, enabledMcp }
+    const configuredModel = modelIdSchema.safeParse(object(config).model).data
+    return { connection, enabledMcp, configuredModel }
   }
 
   private async thread(connection: CodexConnection, input: ProviderInput) {
-    const { cwd, model } = this.options
+    const { cwd } = this.options
+    const model = input.modelId ?? this.options.model
     const policy = { cwd, model, approvalPolicy: 'never', sandbox: 'read-only' }
-    const existing = input.threadId
+    const existing = isMockProviderId(input.threadId, 'thread') ? null : input.threadId
     const result = await (existing
       ? connection.loadedThreads.has(existing)
         ? connection.request('thread/read', { threadId: existing, includeTurns: false })
@@ -172,6 +202,7 @@ export class CodexProvider implements TurnProvider {
         : input.clearExpertInstruction ? '本轮未指定专家。请按本轮用户消息处理，先前回合的专家指引不适用于本轮。' : null
       result = await connection.request('turn/start', {
         threadId,
+        model: input.modelId ?? this.options.model,
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
         clientUserMessageId: input.clientUserMessageId,
@@ -250,6 +281,7 @@ export class CodexProvider implements TurnProvider {
 
   async reconcile(input: ProviderReconcileInput) {
     const { threadId, providerTurnId, clientUserMessageId } = input
+    if (isMockProviderId(threadId, 'thread') || isMockProviderId(providerTurnId, 'turn')) throw unknownOutcome()
     let matched: RpcObject | undefined
     try {
       const connection = await this.connect()

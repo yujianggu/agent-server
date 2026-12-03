@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pin, PinOff, Save, Share } from 'lucide-react'
-import type { Conversation, ConversationDetail, Message, Project } from '@agent-server/protocol'
+import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pin, PinOff, Save, Share, ThumbsDown, ThumbsUp } from 'lucide-react'
+import type { Conversation, ConversationDetail, Message, Project, Turn, TurnFeedback } from '@agent-server/protocol'
 import { projectGlyph } from '../projects/model'
 import { Modal } from '../../app/Modal'
+import { errorText } from '../../api/client'
 
 const Markdown = lazy(() => import('react-markdown'))
 
@@ -84,7 +85,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
         <div><dt>会话</dt><dd>{conversation.title}</dd></div>
         <div><dt>模式</dt><dd>工作</dd></div>
         <div><dt>后端</dt><dd>Codex</dd></div>
-        <div><dt>项目</dt><dd>{project?.name || '个人会话'}</dd></div>
+        <div><dt>项目</dt><dd>{project?.name || '个人聊天'}</dd></div>
         <div><dt>默认专家</dt><dd>{expert || '未指定'}</dd></div>
         <div><dt>状态</dt><dd>{conversation.archived ? '已归档' : '可见'}</dd></div>
       </dl>
@@ -94,17 +95,19 @@ export function ConversationHeader({ conversation, project, expert, view, change
 
 interface ScrollPosition { atBottom: boolean; top: number }
 
-export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier, retry, canRetry, positions, notify, empty, saveReply }: {
+export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier, retry, canRetry, modelSelectionEnabled, positions, notify, empty, saveReply, setFeedback }: {
   view: ConversationDetail
   connecting: boolean
   loadingEarlier: boolean
   loadEarlier: () => Promise<void>
   retry: (id: string) => void
   canRetry: boolean
+  modelSelectionEnabled: boolean
   positions: Map<string, ScrollPosition>
   notify: (text: string) => void
   empty?: ReactNode
   saveReply?: (message: Message) => Promise<void>
+  setFeedback: (turnId: string, feedback: TurnFeedback | null) => Promise<void>
 }) {
   const id = view.conversation.id
   const feed = useRef<HTMLDivElement>(null)
@@ -112,8 +115,11 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   const restore = useRef<{ height: number; top: number } | undefined>(undefined)
   const active = view.activeTurn
   const latest = view.turns.at(-1)
+  const turnsById = new Map(view.turns.map((turn) => [turn.id, turn]))
+  const modelUnavailable = latest?.errorCode === 'MODEL_UNAVAILABLE'
   const failureLabels: Record<string, string> = {
     PROVIDER_UNAVAILABLE: 'Codex 暂时无法执行任务',
+    MODEL_UNAVAILABLE: modelSelectionEnabled ? '本轮模型已不可用，请更换模型后重新发送消息。' : '本轮模型已不可用。',
     EXPERT_UNAVAILABLE: '该专家不可用，请选择其他专家后发送新消息。',
     EXPERT_CAPABILITY_UNAVAILABLE: '专家绑定的技能或插件不可用，请更新绑定后发送新消息。',
   }
@@ -172,7 +178,8 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
         {view.messages[0] && <time className="thread-date" dateTime={view.messages[0].createdAt}>
           {new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(view.messages[0].createdAt))}
         </time>}
-        {view.messages.map((message) => <MessageItem key={message.id} message={message} notify={notify}
+        {view.messages.map((message) => <MessageItem key={message.id} message={message} notify={notify} setFeedback={setFeedback}
+          turn={message.turnId ? turnsById.get(message.turnId) : undefined}
           saveReply={active?.id === message.turnId ? undefined : saveReply} />)}
         {active && <p className="turn-status" role="status">
           <span className="status-dot" />
@@ -180,8 +187,8 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
         </p>}
         {!active && latest?.status === 'failed' && <div className="turn-error" role="status">
           <span>{failureText}</span>
-          <button className="text-button" type="button" disabled={!canRetry}
-            onClick={() => retry(latest.id)}>重试本轮</button>
+          {!modelUnavailable && <button className="text-button" type="button" disabled={!canRetry}
+            onClick={() => retry(latest.id)}>重试本轮</button>}
         </div>}
         {!active && latest?.status === 'stopped' && <p className="turn-status" role="status">已停止生成</p>}
         {connecting && <p className="turn-status" role="status">正在重新连接会话…</p>}
@@ -192,11 +199,17 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   </section>
 }
 
-function MessageItem({ message, notify, saveReply }: {
-  message: Message; notify: (text: string) => void; saveReply?: (message: Message) => Promise<void>
+function MessageItem({ message, turn, notify, saveReply, setFeedback }: {
+  message: Message
+  turn?: Turn
+  notify: (text: string) => void
+  saveReply?: (message: Message) => Promise<void>
+  setFeedback: (turnId: string, feedback: TurnFeedback | null) => Promise<void>
 }) {
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
+  const ended = turn?.status === 'completed' || turn?.status === 'stopped' || turn?.status === 'failed'
+  const showReplyActions = ended && !!message.text.trim()
 
   async function copy() {
     try {
@@ -228,13 +241,82 @@ function MessageItem({ message, notify, saveReply }: {
           }}>{message.text}</Markdown>
         </Suspense>
       </div>
-      {message.text && <button className="icon-button copy-message" type="button" onClick={() => void copy()}
-        aria-label={copied ? '已复制回复' : '复制回复'} title={copied ? '已复制回复' : '复制回复'}>
-        {copied ? <Check size={16} /> : <Copy size={16} />}
-      </button>}
-      {message.text && saveReply && <button className="icon-button copy-message" type="button" disabled={saving} onClick={() => void save()}
-        aria-label="保存回复到模型存储空间" title="保存回复到模型存储空间">
-        <Save size={16} />
-      </button>}
+      {(showReplyActions || message.text && saveReply) && <div className="reply-actions" role="group" aria-label="回复操作">
+        {showReplyActions && <button className="icon-button reply-action" type="button" onClick={() => void copy()}
+          aria-label={copied ? '已复制回复' : '复制回复'} title={copied ? '已复制回复' : '复制回复'}>
+          {copied ? <Check size={16} /> : <Copy size={16} />}
+        </button>}
+        {showReplyActions && turn && <ReplyFeedback value={turn.feedback} notify={notify}
+          setValue={(value) => setFeedback(turn.id, value)} />}
+        {message.text && saveReply && <button className="icon-button reply-action" type="button" disabled={saving} onClick={() => void save()}
+          aria-label="保存回复到模型存储空间" title="保存回复到模型存储空间">
+          <Save size={16} />
+        </button>}
+      </div>}
     </article>
+}
+
+const replyFeedbackOptions = [
+  { value: 'helpful', label: '有帮助', Icon: ThumbsUp },
+  { value: 'unhelpful', label: '没帮助', Icon: ThumbsDown },
+] as const
+
+function ReplyFeedback({ value, setValue, notify }: {
+  value?: TurnFeedback | null
+  setValue: (feedback: TurnFeedback | null) => Promise<void>
+  notify: (text: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const region = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const optionsId = useId()
+  const selected = replyFeedbackOptions.find((option) => option.value === value)
+
+  useEffect(() => {
+    if (!open) return
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !region.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
+
+  function close() {
+    setOpen(false)
+    if (region.current?.contains(document.activeElement)) trigger.current?.focus()
+  }
+
+  async function choose(next: TurnFeedback) {
+    if (saving) return
+    setSaving(true)
+    try {
+      await setValue(value === next ? null : next)
+      close()
+    } catch (error) {
+      notify(errorText(error, '反馈保存失败，请重试'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <div className="reply-feedback" ref={region} onKeyDown={(event) => {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation()
+      close()
+    }
+  }}>
+    <button ref={trigger} className="icon-button reply-action" type="button" aria-label="回复反馈"
+      title={selected ? '回复反馈 · ' + selected.label : '回复反馈'} aria-description={selected?.label}
+      aria-expanded={open} aria-controls={open ? optionsId : undefined} data-feedback={value ?? undefined}
+      onClick={() => setOpen((previous) => !previous)}>
+      {selected ? <selected.Icon size={16} /> : <><ThumbsUp size={12} /><ThumbsDown size={11} /></>}
+    </button>
+    {open && <div className="reply-feedback-options" id={optionsId} role="group" aria-label="回复反馈选项">
+      {replyFeedbackOptions.map(({ value: choice, label, Icon }) => <button key={choice} type="button"
+        aria-pressed={choice === value} aria-disabled={saving} onClick={() => void choose(choice)}>
+        <Icon size={15} />{label}
+      </button>)}
+    </div>}
+  </div>
 }

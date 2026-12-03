@@ -139,7 +139,7 @@ async function mockIdentityProvider(t: TestContext, discoveryFailures: number) {
 
 async function setup(t: TestContext, options: { flowLifetimeSeconds?: number; discoveryFailures?: number } = {}) {
   const identityProvider = await mockIdentityProvider(t, options.discoveryFailures ?? 0)
-  const database = await openDatabase({})
+  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   t.onTestFinished(() => database.close())
   const settings = { issuer, clientId, clientSecret, redirectUri, flowLifetimeSeconds: options.flowLifetimeSeconds }
   const oidc = createOidcLogin(database, { ...settings, fetch: identityProvider.fetch })

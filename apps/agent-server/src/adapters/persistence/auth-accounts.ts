@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { hash, verify } from '@node-rs/argon2'
+import { withAuditUser } from '../../audit-actor.js'
 import {
   normalizeAccountPassword, normalizeLoginEmail, parseNewAccountPassword,
   type Account, type AccountIdentity, type AccountInvite, type AccountToken, type AccountWorkspace,
@@ -28,12 +29,12 @@ function grantDetails(now: Date, lifetimeMs: number): AccountToken {
 }
 
 function validExternalIdentity({ issuer, subject }: ExternalIdentity) {
-  return issuer.length > 0 && issuer.length <= 2048 && /^[\x20-\x7e]{1,255}$/.test(subject)
+  return issuer.length > 0 && Buffer.byteLength(issuer) <= 2048 && /^[\x20-\x7e]{1,255}$/.test(subject)
 }
 
 async function lockActiveAccount(tx: Transaction, userId: string, authVersion?: number) {
   const [user] = await tx.rows(`
-    SELECT id FROM users WHERE id = $1 AND active AND ($2::integer IS NULL OR auth_version = $2) FOR UPDATE
+    SELECT user_id FROM users WHERE user_id = $1 AND active AND (auth_version = $2 OR $2 IS NULL) FOR UPDATE
   `, [userId, authVersion ?? null])
   return Boolean(user)
 }
@@ -44,9 +45,9 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
 
   async function passwordVersionMatches(userId: string, version: number, authVersion?: number) {
     const [match] = await database.transaction((tx) => tx.rows(`
-      SELECT 1 FROM local_credentials c JOIN users u ON u.id = c.user_id
+      SELECT 1 FROM local_credentials c JOIN users u ON u.user_id = c.user_id
       WHERE c.user_id = $1 AND c.version = $2 AND u.active
-        AND ($3::integer IS NULL OR u.auth_version = $3)
+        AND (u.auth_version = $3 OR $3 IS NULL)
     `, [userId, version, authVersion ?? null]))
     return Boolean(match)
   }
@@ -56,7 +57,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     if (!normalized) return null
     const [row] = await database.transaction((tx) => tx.rows<Credential>(`
       SELECT c.user_id AS "userId", c.password_hash AS "passwordHash", c.version, u.auth_version AS "authVersion"
-      FROM local_credentials c JOIN users u ON u.id = c.user_id
+      FROM local_credentials c JOIN users u ON u.user_id = c.user_id
       WHERE (c.email = $1 OR c.user_id = $2) AND u.active
     `, 'email' in lookup ? [lookup.email, null] : [null, lookup.userId]))
     dummyPasswordHash ??= hash(randomBytes(32), passwordHashOptions)
@@ -80,11 +81,10 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     const grant = grantDetails(now(), inviteLifetimeMs)
     return database.transaction(async (tx) => {
       if (userId !== undefined && !(await lockActiveAccount(tx, userId))) return null
-      const [issued] = await tx.rows(`
+      const issued = await tx.run(`
         INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, workspace_id, display_name, expires_at)
-        SELECT $1, 'invite', $2, $3, w.id, $5, $6 FROM workspaces w
-        WHERE w.id = $4 AND NOT EXISTS (SELECT 1 FROM local_credentials WHERE email = $2 OR user_id = $3)
-        RETURNING token_digest
+        SELECT $1, 'invite', $2, $3, w.workspace_id, $5, $6 FROM workspaces w
+        WHERE w.workspace_id = $4 AND NOT EXISTS (SELECT 1 FROM local_credentials WHERE email = $2 OR user_id = $3)
       `, [tokenDigest(grant.token), email, userId ?? null, workspaceId, displayName?.trim() ?? '', grant.expiresAt])
       return issued ? grant : null
     })
@@ -95,29 +95,33 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     const digest = tokenDigest(token)
     const pending = await database.transaction((tx) => pendingGrant(tx, digest, 'invite'))
     if (!pending?.workspace_id) return null
+    const userId = pending.user_id ?? randomUUID()
     const passwordHash = await hash(parseNewAccountPassword(password), passwordHashOptions)
     try {
-      return await database.transaction(async (tx) => {
+      return await withAuditUser(userId, () => database.transaction(async (tx) => {
         if (pending.user_id && !(await lockActiveAccount(tx, pending.user_id))) return null
-        const [grant] = await tx.rows<Grant>(`
+        const claimed = await tx.run(`
           UPDATE auth_account_tokens SET consumed_at = $2
           WHERE token_digest = $1 AND kind = 'invite' AND consumed_at IS NULL AND expires_at > $2
-          RETURNING email, user_id, workspace_id, display_name
-        `, [digest, now()])
-        if (!grant?.workspace_id) return null
-        const userId = grant.user_id ?? randomUUID()
+            AND (user_id = $3 OR (user_id IS NULL AND $3 IS NULL))
+        `, [digest, now(), pending.user_id])
+        if (!claimed) return null
+        const [grant] = await tx.rows<Grant>(`
+          SELECT email, user_id, workspace_id, display_name FROM auth_account_tokens WHERE token_digest = $1
+        `, [digest])
+        if (!grant?.workspace_id) throw new InviteConflict()
         const displayName = grant.display_name || grant.email.split('@')[0]
         if (!grant.user_id) {
-          await tx.rows('INSERT INTO users (id, display_name) VALUES ($1, $2)', [userId, displayName])
+          await tx.run('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [userId, displayName])
         } else {
-          await tx.rows("UPDATE users SET display_name = $2 WHERE id = $1 AND display_name = ''", [userId, displayName])
+          await tx.run("UPDATE users SET display_name = $2 WHERE user_id = $1 AND display_name = ''", [userId, displayName])
         }
-        const [credential] = await tx.rows(`
+        const credential = await tx.run(`
           INSERT INTO local_credentials (user_id, email, password_hash) VALUES ($1, $2, $3)
-          ON CONFLICT DO NOTHING RETURNING user_id
+          ON CONFLICT DO NOTHING
         `, [userId, grant.email, passwordHash])
         if (!credential) throw new InviteConflict()
-        await tx.rows(`
+        await tx.run(`
           INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
           ON CONFLICT (workspace_id, user_id) DO NOTHING
         `, [grant.workspace_id, userId])
@@ -126,7 +130,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
         `, [grant.workspace_id, userId])
         if (!membership) throw new InviteConflict()
         return { userId }
-      })
+      }))
     } catch (error) {
       if (error instanceof InviteConflict) return null
       throw error
@@ -140,7 +144,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     return database.transaction(async (tx) => {
       const [credential] = await tx.rows<{ user_id: string }>('SELECT user_id FROM local_credentials WHERE email = $1', [email])
       if (!credential || !(await lockActiveAccount(tx, credential.user_id))) return null
-      await tx.rows(`
+      await tx.run(`
         INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, expires_at)
         VALUES ($1, 'reset', $2, $3, $4)
       `, [tokenDigest(grant.token), email, credential.user_id, grant.expiresAt])
@@ -155,44 +159,46 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     if (!pending?.user_id) return null
     const userId = pending.user_id
     const passwordHash = await hash(parseNewAccountPassword(password), passwordHashOptions)
-    return database.transaction(async (tx) => {
-      if (!(await lockActiveAccount(tx, userId)) || !(await pendingGrant(tx, digest, 'reset'))) return null
-      const [updated] = await tx.rows(`
+    return withAuditUser(userId, () => database.transaction(async (tx) => {
+      if (!(await lockActiveAccount(tx, userId))) return null
+      const grant = await pendingGrant(tx, digest, 'reset')
+      if (grant?.user_id !== userId) return null
+      const updated = await tx.run(`
         UPDATE local_credentials SET password_hash = $2, version = version + 1
-        WHERE user_id = $1 AND email = $3 RETURNING user_id
-      `, [userId, passwordHash, pending.email])
+        WHERE user_id = $1 AND email = $3
+      `, [userId, passwordHash, grant.email])
       if (!updated) return null
-      await tx.rows('UPDATE users SET auth_version = auth_version + 1 WHERE id = $1', [userId])
-      await tx.rows(`
+      await tx.run('UPDATE users SET auth_version = auth_version + 1 WHERE user_id = $1', [userId])
+      await tx.run(`
         UPDATE auth_account_tokens SET consumed_at = $2 WHERE user_id = $1 AND kind = 'reset' AND consumed_at IS NULL
       `, [userId, now()])
       return { userId }
-    })
+    }))
   }
 
   return {
     async activeUser(userId) {
       const [user] = await database.transaction((tx) => tx.rows<Account>(`
-        SELECT id, display_name AS "displayName", auth_version AS "authVersion" FROM users WHERE id = $1 AND active
+        SELECT user_id AS id, display_name AS "displayName", auth_version AS "authVersion" FROM users WHERE user_id = $1 AND active
       `, [userId]))
       return user ?? null
     },
     workspaces(userId) {
       return database.transaction((tx) => tx.rows<AccountWorkspace>(`
-        SELECT w.id, w.name FROM workspaces w JOIN workspace_memberships m ON m.workspace_id = w.id
-        JOIN users u ON u.id = m.user_id WHERE m.user_id = $1 AND m.active AND u.active ORDER BY w.name, w.id
+        SELECT w.workspace_id AS id, w.name FROM workspaces w JOIN workspace_memberships m ON m.workspace_id = w.workspace_id
+        JOIN users u ON u.user_id = m.user_id WHERE m.user_id = $1 AND m.active AND u.active ORDER BY w.name, w.workspace_id
       `, [userId]))
     },
     async hasWorkspace(userId, workspaceId) {
       const [membership] = await database.transaction((tx) => tx.rows(`
-        SELECT 1 FROM workspace_memberships m JOIN users u ON u.id = m.user_id
+        SELECT 1 FROM workspace_memberships m JOIN users u ON u.user_id = m.user_id
         WHERE m.user_id = $1 AND m.workspace_id = $2 AND m.active AND u.active
       `, [userId, workspaceId]))
       return Boolean(membership)
     },
     async hasLocalPassword(userId) {
       const [credential] = await database.transaction((tx) => tx.rows(`
-        SELECT 1 FROM local_credentials c JOIN users u ON u.id = c.user_id WHERE c.user_id = $1 AND u.active
+        SELECT 1 FROM local_credentials c JOIN users u ON u.user_id = c.user_id WHERE c.user_id = $1 AND u.active
       `, [userId]))
       return Boolean(credential)
     },
@@ -210,16 +216,16 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     resetPassword,
     setUserActive(userId, active) {
       return database.transaction(async (tx) => {
-        const [updated] = await tx.rows(`
+        const updated = await tx.run(`
           UPDATE users SET active = $2, auth_version = auth_version + 1
-          WHERE id = $1 AND active IS DISTINCT FROM $2 RETURNING id
+          WHERE user_id = $1 AND active <> $2
         `, [userId, active])
         if (!updated) {
-          const [existing] = await tx.rows('SELECT id FROM users WHERE id = $1', [userId])
+          const [existing] = await tx.rows('SELECT user_id FROM users WHERE user_id = $1', [userId])
           return Boolean(existing)
         }
         if (!active) {
-          await tx.rows('UPDATE auth_account_tokens SET consumed_at = $2 WHERE user_id = $1 AND consumed_at IS NULL', [userId, now()])
+          await tx.run('UPDATE auth_account_tokens SET consumed_at = $2 WHERE user_id = $1 AND consumed_at IS NULL', [userId, now()])
         }
         return true
       })
@@ -228,7 +234,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
       if (!validExternalIdentity({ issuer, subject })) return false
       return database.transaction(async (tx) => {
         if (!(await lockActiveAccount(tx, userId, authVersion))) return false
-        await tx.rows(`
+        await tx.run(`
           INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3)
           ON CONFLICT (issuer, subject) DO NOTHING
         `, [issuer, subject, userId])
@@ -241,8 +247,8 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     async resolveExternalIdentity(identity) {
       if (!validExternalIdentity(identity)) return null
       const [user] = await database.transaction((tx) => tx.rows<AccountIdentity>(`
-        SELECT u.id AS "userId", u.auth_version AS "authVersion"
-        FROM external_identities i JOIN users u ON u.id = i.user_id
+        SELECT u.user_id AS "userId", u.auth_version AS "authVersion"
+        FROM external_identities i JOIN users u ON u.user_id = i.user_id
         WHERE i.issuer = $1 AND i.subject = $2 AND u.active
       `, [identity.issuer, identity.subject]))
       return user ?? null

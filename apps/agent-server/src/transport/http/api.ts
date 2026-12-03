@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  continueSchema, idSchema, newConversationSchema, uploadAttachmentSchema, viewStateSchema,
+  continueSchema, idSchema, newConversationSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
   type FileRef,
 } from '@agent-server/protocol'
 import { z } from 'zod'
@@ -13,6 +13,8 @@ import type { Actor, ConversationRepository } from '../../modules/conversations/
 import type { ProjectRepository } from '../../modules/projects/ports/project-repository.js'
 import type { TaskRepository } from '../../modules/tasks/ports/task-repository.js'
 import type { TurnRepository } from '../../modules/turns/ports/turn-repository.js'
+import { availableModels, validateSelectedModel } from '../../modules/turns/application/model-selection.js'
+import type { TurnProvider } from '../../modules/turns/ports/turn-provider.js'
 import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
 import { createEventStream } from './events.js'
 import { createProjectApi } from './projects.js'
@@ -28,6 +30,7 @@ type RouteContext = {
     expertManagement: ExpertRepository
     businessSystems: BusinessSystemRepository
   }
+  modelProvider: Pick<TurnProvider, 'listModels' | 'simulatedExecution'>
   expertCapabilities: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
@@ -38,13 +41,13 @@ type RouteContext = {
   onStop(turnId: string): void
 }
 
-const viewSchema = z.enum(['recent', 'pinned', 'project', 'library-space'])
+const viewSchema = z.enum(['recent', 'personal', 'pinned', 'project', 'library-space'])
 const querySchema = z.string().trim().min(1).max(120)
 const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-export function createApi({ store, expertCapabilities, attachments, library, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
+export function createApi({ store, modelProvider, expertCapabilities, attachments, library, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
   const tasks = createTaskApi(store.schedules)
@@ -76,6 +79,9 @@ export function createApi({ store, expertCapabilities, attachments, library, all
     const path = url.pathname.slice('/api/v1'.length)
     const route = `${request.method} ${path}`
     const params = url.searchParams
+    const requireActiveSession = async () => {
+      if (isSessionActive && !await isSessionActive()) throw new HttpError('AUTH_REQUIRED', 401)
+    }
     if (path === '/projects' || path.startsWith('/projects/')) return projects(actor, path, request, response)
     if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
     if (path === '/experts' || path.startsWith('/experts/')) return experts(actor, path, request, response)
@@ -89,18 +95,26 @@ export function createApi({ store, expertCapabilities, attachments, library, all
     if (libraryApi && path.startsWith('/library/') && !legacyFiles) return libraryApi(actor, path, request, response)
     if (route === 'GET /home') {
       await store.authorize(actor)
-      const [projects, pinned, recent] = await Promise.all([
-        store.projects(actor), store.list(actor, { view: 'pinned', limit: 20 }), store.list(actor, { view: 'recent', limit: 20 }),
+      const [projects, pinned, personal, recent] = await Promise.all([
+        store.projects(actor),
+        store.list(actor, { view: 'pinned', limit: 20 }),
+        store.list(actor, { view: 'personal', limit: 5 }),
+        store.list(actor, { view: 'recent', limit: 20 }),
       ])
-      return success(response, { projects, pinned: pinned.items, recent: recent.items })
+      return success(response, { projects, pinned: pinned.items, personal, recent: recent.items })
     }
     if (route === 'GET /home/options') {
       parse(providerSchema, params.get('providerId') ?? 'codex')
       const projectId = parse(idSchema.nullable(), params.get('projectId'))
       const librarySpaceId = parse(idSchema.nullable(), params.get('librarySpaceId'))
       await store.authorize(actor, projectId, librarySpaceId)
-      const [projectOptions, expertOptions] = await Promise.all([store.projects(actor), store.expertManagement.list(actor)])
+      const [projectOptions, expertOptions, models] = await Promise.all([
+        store.projects(actor), store.expertManagement.list(actor), availableModels(modelProvider),
+      ])
+      await requireActiveSession()
       return success(response, {
+        ...models,
+        simulatedExecution: modelProvider.simulatedExecution,
         providerId: 'codex', available: !librarySpaceId || Boolean(library && allowLibraryExecution),
         projects: projectOptions, experts: expertOptions.filter(expert => expert.enabled).map(({ id, name }) => ({ id, name })), plugins: [],
         capabilities: {
@@ -125,11 +139,13 @@ export function createApi({ store, expertCapabilities, attachments, library, all
     if (route === 'POST /conversations') {
       const key = idempotencyKey(request)
       const body = parse(newConversationSchema, await readJson(request))
-      if (body.librarySpaceId || body.fileRefs?.some(({ kind }) => kind === 'library-version')) {
-        await store.authorize(actor, body.projectId, body.librarySpaceId)
-        await prepareLibrarySubmission(actor, body.librarySpaceId, body.fileRefs ?? [])
-      }
+      const hasLibrary = body.librarySpaceId || body.fileRefs?.some(({ kind }) => kind === 'library-version')
+      if (body.modelId || hasLibrary) await store.authorize(actor, body.projectId, body.librarySpaceId)
+      if (hasLibrary) await prepareLibrarySubmission(actor, body.librarySpaceId, body.fileRefs ?? [])
+      const models = body.modelId ? await availableModels(modelProvider) : undefined
+      if (body.modelId) await requireActiveSession()
       const result = await store.submit(actor, key, body, undefined, async () => {
+        validateSelectedModel(body.modelId, models)
         if (body.pluginIds?.length) throw new HttpError('PLUGIN_UNAVAILABLE', 422)
         await verifyLocalFiles(actor, body.fileRefs)
       })
@@ -157,7 +173,7 @@ export function createApi({ store, expertCapabilities, attachments, library, all
     const authorizeHistory = async () => {
       const context = await store.libraryContext(actor, conversationId)
       await verifyLibraryFiles(actor, context.refs, context.spaceId)
-      if (isSessionActive && !await isSessionActive()) throw new HttpError('AUTH_REQUIRED', 401)
+      await requireActiveSession()
       // Source authorization can take network time. Recheck local access to the captured data before releasing it.
       await store.authorizeConversation(actor, conversationId, context.refs)
     }
@@ -183,13 +199,24 @@ export function createApi({ store, expertCapabilities, attachments, library, all
       const input = parse(continueSchema, await readJson(request))
       const context = await store.libraryContext(actor, conversationId)
       await prepareLibrarySubmission(actor, context.spaceId, 'text' in input ? input.fileRefs ?? [] : [], context.refs)
+      const modelId = 'text' in input ? input.modelId : undefined
+      const models = modelId ? await availableModels(modelProvider) : undefined
+      if (modelId) await requireActiveSession()
       const result = await store.submit(actor, key, input, conversationId, async () => {
         if (!('text' in input)) return
+        validateSelectedModel(modelId, models)
         await verifyLocalFiles(actor, input.fileRefs)
       })
       return success(response, result, 202)
     }
     if (action === 'GET /events') return stream(actor, conversationId, url, request, response, isSessionActive, authorizeHistory)
+    const feedbackRoute = /^PATCH \/turns\/([^/]+)\/feedback$/.exec(action)
+    if (feedbackRoute) {
+      const turnId = parse(idSchema, feedbackRoute[1])
+      const { feedback } = parse(turnFeedbackUpdateSchema, await readJson(request))
+      await authorizeHistory()
+      return success(response, await store.setTurnFeedback(actor, conversationId, turnId, feedback))
+    }
     const stop = /^POST \/turns\/([^/]+)\/stop$/.exec(action)
     if (stop) {
       const turnId = parse(idSchema, stop[1])

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { FileRef, Turn } from '@agent-server/protocol'
+import type { Turn } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
 import { authorizedVersion } from './library-catalog.js'
 import { resolveExpert } from './experts.js'
 import type { ExpertCapabilityRef } from '../../modules/experts/application/capabilities.js'
+import { isMockProviderId } from '../../modules/turns/mock-provider-id.js'
 import {
-  activeTurnPredicate, appendEvent, checkAccess, fileRefsQuery, message, nextMessageSequence, requiredRow,
+  activeTurnPredicate, appendEvent, checkAccess, messageFiles, message, nextMessageSequence, rowColumns, writeByBusinessId,
   StoreError, turn, visibleConversation,
 } from './model.js'
 import type { Actor, ConversationRow, Execution, MessageRow, TurnRow } from './model.js'
@@ -21,12 +22,12 @@ type JobRow = TurnRow & { state: JobState }
 async function activeJob(tx: Transaction, job: Execution) {
   const [scope] = await tx.rows<Pick<ConversationRow, 'project_id' | 'library_space_id'>>(`
     SELECT project_id, library_space_id FROM conversations
-    WHERE workspace_id = $1 AND id = $2 AND owner_id = $3 FOR UPDATE
+    WHERE workspace_id = $1 AND conversation_id = $2 AND owner_id = $3 FOR UPDATE
   `, [job.workspaceId, job.conversationId, job.userId])
   if (!scope) return
   const [row] = await tx.rows<JobRow>(`
-    SELECT t.*, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.id
-    WHERE (t.id, t.workspace_id, t.conversation_id) = ($1, $2, $3)
+    SELECT ${rowColumns('turns', 't.')}, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.turn_id
+    WHERE (t.turn_id, t.workspace_id, t.conversation_id) = ($1, $2, $3)
       AND j.lease_owner = $4 AND j.lease_version = $5 AND j.lease_until > clock_timestamp()
       AND j.state IN ('claimed', 'dispatched') AND t.${activeTurnPredicate}
     FOR UPDATE OF j
@@ -57,15 +58,15 @@ async function terminal(
   errorCode: string | null,
   outcome: Outcome,
 ): Promise<Turn> {
-  const row = requiredRow(await tx.rows<TurnRow>(`
+  const row = await writeByBusinessId<TurnRow>(tx, 'turns', `
     UPDATE turns SET status = $2, finished_at = clock_timestamp(), error_code = $3, execution_outcome = $4
-    WHERE id = $1 RETURNING *
-  `, [ids.turnId, status, errorCode, outcome]))
+    WHERE turn_id = $1
+  `, [ids.turnId, status, errorCode, outcome])
   await tx.rows(`
     UPDATE execution_jobs SET state = 'closed', closed_at = clock_timestamp(), lease_owner = NULL, lease_until = NULL
     WHERE turn_id = $1
   `, [ids.turnId])
-  await tx.rows('UPDATE conversations SET last_activity_at = clock_timestamp() WHERE id = $1', [ids.conversationId])
+  await tx.rows('UPDATE conversations SET last_activity_at = clock_timestamp() WHERE conversation_id = $1', [ids.conversationId])
   const complete = turn(row)
   await appendEvent(tx, ids, 'turn.finished', { turn: complete })
   return complete
@@ -82,72 +83,94 @@ type ClaimRow = {
   has_library_history: boolean
   has_expert_history: boolean
   expert_id: string | null
+  model_id: string | null
   expert_resources: ExpertCapabilityRef[] | null
   user_message_id: string
   body: string
-  file_refs: FileRef[] | null
-  previous_library_inputs: LibraryInput[] | null
+  lease_version: number
+  retry_of_turn_id: string | null
   provider_thread_id: string | null
   provider_turn_id: string | null
 }
 
-async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number): Promise<Execution | null> {
+// Base every lease on the database clock, including across remote workers.
+function leaseDeadline(tx: Transaction): string {
+  if (tx.engine === 'mysql') return 'TIMESTAMPADD(MICROSECOND, $3 * 1000, UTC_TIMESTAMP(3))'
+  if (tx.engine === 'sqlite') return 'clock_timestamp() + $3'
+  return "clock_timestamp() + $3 * interval '1 millisecond'"
+}
+
+async function previousInputs(tx: Transaction, retryOf: string | null): Promise<LibraryInput[] | undefined> {
+  if (!retryOf) return undefined
+  const inputs = await tx.rows<LibraryInput>(`
+    SELECT version_id AS "versionId", characters, digest FROM turn_library_inputs WHERE turn_id = $1 ORDER BY position
+  `, [retryOf])
+  return inputs.length ? inputs : undefined
+}
+
+async function nextCandidate(tx: Transaction, executionUserId?: string) {
   const [candidate] = await tx.rows<ClaimRow>(`
     SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id, c.library_space_id,
-      t.status, t.user_message_id, t.expert_id, t.expert_resources, m.body, p.provider_thread_id, ref.provider_turn_id,
-      ${fileRefsQuery} AS file_refs,
+      t.status, t.user_message_id, t.expert_id, t.expert_resources, t.model_id, m.body, p.provider_thread_id, ref.provider_turn_id,
+      j.lease_version, t.retry_of_turn_id,
       EXISTS (
-        SELECT 1 FROM turns previous JOIN execution_jobs dispatched ON dispatched.turn_id = previous.id
-        WHERE previous.conversation_id = c.id AND previous.id <> t.id
+        SELECT 1 FROM turns previous JOIN execution_jobs dispatched ON dispatched.turn_id = previous.turn_id
+        WHERE previous.conversation_id = c.conversation_id AND previous.turn_id <> t.turn_id
           AND previous.expert_id IS NOT NULL AND dispatched.dispatch_started_at IS NOT NULL
       ) AS has_expert_history,
-      EXISTS (SELECT 1 FROM message_files f WHERE f.conversation_id = c.id AND f.library_version_id IS NOT NULL) AS has_library_history,
-      (SELECT jsonb_agg(jsonb_build_object('versionId', i.version_id, 'characters', i.characters, 'digest', i.digest) ORDER BY i.position)
-        FROM turn_library_inputs i WHERE i.turn_id = t.retry_of_turn_id) AS previous_library_inputs
+      EXISTS (SELECT 1 FROM message_files f WHERE f.conversation_id = c.conversation_id AND f.library_version_id IS NOT NULL) AS has_library_history
     FROM execution_jobs j
-    JOIN conversations c ON c.id = j.conversation_id
-    JOIN turns t ON t.id = j.turn_id
-    JOIN messages m ON m.id = t.user_message_id
-    LEFT JOIN provider_threads p ON p.conversation_id = c.id
-    LEFT JOIN provider_turn_refs ref ON ref.turn_id = t.id
-    WHERE (j.state = 'queued' AND t.status IN ('queued', 'running'))
-       OR (j.state = 'dispatched' AND j.lease_until <= clock_timestamp() AND t.status IN ('running', 'stopping'))
+    JOIN conversations c ON c.conversation_id = j.conversation_id
+    JOIN turns t ON t.turn_id = j.turn_id
+    JOIN messages m ON m.message_id = t.user_message_id
+    LEFT JOIN provider_threads p ON p.conversation_id = c.conversation_id
+    LEFT JOIN provider_turn_refs ref ON ref.turn_id = t.turn_id
+    WHERE ($1::text IS NULL OR c.owner_id = $1) AND (
+      (j.state = 'queued' AND t.status IN ('queued', 'running'))
+      OR (j.state = 'dispatched' AND j.lease_until <= clock_timestamp() AND t.status IN ('running', 'stopping'))
+    )
     ORDER BY j.created_at, j.turn_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED
-  `)
+  `, [executionUserId ?? null])
+  return candidate
+}
+
+async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number, executionUserId?: string): Promise<Execution | null> {
+  const candidate = await nextCandidate(tx, executionUserId)
   if (!candidate) return null
-  const [lease] = await tx.rows<{ lease_version: number }>(`
+  const lease = await tx.run(`
     UPDATE execution_jobs SET state = CASE WHEN state = 'queued' THEN 'claimed' ELSE state END,
       lease_owner = $2, lease_version = lease_version + 1,
-      lease_until = clock_timestamp() + $3 * interval '1 millisecond'
+      lease_until = ${leaseDeadline(tx)}
     WHERE turn_id = $1 AND state = $4 AND (state = 'queued' OR lease_until <= clock_timestamp())
-    RETURNING lease_version
-  `, [candidate.turn_id, workerId, leaseMs, candidate.state])
+      AND lease_version = $5
+  `, [candidate.turn_id, workerId, leaseMs, candidate.state, candidate.lease_version])
   if (!lease) return null
   const job = {
     workspaceId: candidate.workspace_id, userId: candidate.owner_id,
-    librarySpaceId: candidate.library_space_id, previousLibraryInputs: candidate.previous_library_inputs ?? undefined,
+    librarySpaceId: candidate.library_space_id, previousLibraryInputs: await previousInputs(tx, candidate.retry_of_turn_id),
     hasLibraryHistory: candidate.has_library_history,
     conversationId: candidate.conversation_id, turnId: candidate.turn_id, userMessageId: candidate.user_message_id,
     expertId: candidate.expert_id, hasExpertHistory: candidate.has_expert_history,
+    ...(candidate.model_id === null ? {} : { modelId: candidate.model_id }),
     expertResources: candidate.expert_resources ?? undefined,
-    text: candidate.body, fileRefs: candidate.file_refs ?? [],
-    threadId: candidate.provider_thread_id, workerId, leaseVersion: lease.lease_version,
+    text: candidate.body, fileRefs: (await messageFiles(tx, [candidate.user_message_id])).get(candidate.user_message_id) ?? [],
+    threadId: candidate.provider_thread_id, workerId, leaseVersion: candidate.lease_version + 1,
     ...(candidate.state === 'dispatched' ? { recovery: { providerTurnId: candidate.provider_turn_id } } : {}),
   }
   if (candidate.status === 'queued') {
-    const running = requiredRow(await tx.rows<TurnRow>(`
-      UPDATE turns SET status = 'running', started_at = clock_timestamp() WHERE id = $1 RETURNING *
-    `, [job.turnId]))
+    const running = await writeByBusinessId<TurnRow>(tx, 'turns', `
+      UPDATE turns SET status = 'running', started_at = clock_timestamp() WHERE turn_id = $1
+    `, [job.turnId])
     await appendEvent(tx, job, 'turn.started', { turn: turn(running) })
   }
   return job
 }
 
 export class ExecutionJobs {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly executionUserId?: string) {}
 
   claim(workerId: string, leaseMs: number): Promise<Execution | null> {
-    return this.database.transaction((tx) => claimAvailable(tx, workerId, leaseMs))
+    return this.database.transaction((tx) => claimAvailable(tx, workerId, leaseMs, this.executionUserId))
   }
 
   authorizeExecution(job: Execution) {
@@ -159,16 +182,13 @@ export class ExecutionJobs {
 
   renew(job: Execution, leaseMs: number): Promise<WorkingStatus | null> {
     return this.database.transaction(async (tx) => {
-      const [row] = await tx.rows<{ status: WorkingStatus }>(`
-        UPDATE execution_jobs j
-        SET lease_until = clock_timestamp() + $5 * interval '1 millisecond'
-        FROM turns t
-        WHERE t.id = j.turn_id AND (j.turn_id, j.workspace_id, j.conversation_id) = ($1, $2, $3)
-          AND j.lease_owner = $4 AND j.lease_version = $6 AND j.lease_until > clock_timestamp()
-          AND j.state IN ('claimed', 'dispatched') AND t.status IN ('running', 'stopping')
-        RETURNING t.status
-      `, [job.turnId, job.workspaceId, job.conversationId, job.workerId, leaseMs, job.leaseVersion])
-      return row?.status ?? null
+      const row = await activeJob(tx, job)
+      if (!row || (row.status !== 'running' && row.status !== 'stopping')) return null
+      await tx.rows(`
+        UPDATE execution_jobs SET lease_until = ${leaseDeadline(tx)}
+        WHERE turn_id = $1 AND lease_version = $2
+      `, [job.turnId, job.leaseVersion, leaseMs])
+      return row.status
     })
   }
 
@@ -176,10 +196,11 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const expired = await tx.rows<{ turn_id: string }>(`
         SELECT j.turn_id
-        FROM execution_jobs j JOIN conversations c ON c.id = j.conversation_id
+        FROM execution_jobs j JOIN conversations c ON c.conversation_id = j.conversation_id
         WHERE j.state = 'claimed' AND j.lease_until <= clock_timestamp()
+          AND ($1::text IS NULL OR c.owner_id = $1)
         ORDER BY j.lease_until, j.turn_id LIMIT 100 FOR UPDATE OF c SKIP LOCKED
-      `)
+      `, [this.executionUserId ?? null])
       for (const { turn_id } of expired) {
         await tx.rows(`
           UPDATE execution_jobs SET state = 'queued', lease_owner = NULL, lease_until = NULL
@@ -208,7 +229,7 @@ export class ExecutionJobs {
       const expert = await resolveTurnExpert(tx, job, row)
       if (expert) {
         await tx.rows(`
-          UPDATE turns SET expert_name = $2, expert_version = $3, expert_resources = $4::jsonb WHERE id = $1
+          UPDATE turns SET expert_name = $2, expert_version = $3, expert_resources = $4::jsonb WHERE turn_id = $1
         `, [job.turnId, expert.name, expert.version, JSON.stringify(expertResources)])
       }
       await tx.rows(`
@@ -221,14 +242,29 @@ export class ExecutionJobs {
   bindThread(job: Execution, threadId: string): Promise<void> {
     return this.database.transaction(async (tx) => {
       await authorizeJob(tx, job, 'claimed')
-      const written = await tx.rows(`
+      const previousMockThread = isMockProviderId(job.threadId, 'thread') && !isMockProviderId(threadId, 'thread') ? job.threadId : null
+      // authorizeJob already holds the conversation lock. A provider ID may
+      // also conflict with a different conversation; never upsert that row.
+      const [previous] = await tx.rows<{ provider_thread_id: string }>(`
+        SELECT provider_thread_id FROM provider_threads WHERE conversation_id = $1
+      `, [job.conversationId])
+      if (previous?.provider_thread_id === threadId) return
+      if (previous) {
+        if (previous.provider_thread_id !== previousMockThread) throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
+        try {
+          await tx.rows('UPDATE provider_threads SET provider_thread_id = $2 WHERE conversation_id = $1',
+            [job.conversationId, threadId])
+        } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === '23505') throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
+          throw error
+        }
+        return
+      }
+      const written = await tx.run(`
         INSERT INTO provider_threads (workspace_id, conversation_id, provider_id, runtime_scope_id, provider_thread_id)
-        VALUES ($1, $2, 'codex', $1, $3)
-        ON CONFLICT (conversation_id) DO UPDATE SET provider_thread_id = EXCLUDED.provider_thread_id
-          WHERE provider_threads.provider_thread_id = EXCLUDED.provider_thread_id
-        RETURNING conversation_id
+        VALUES ($1, $2, 'codex', $1, $3) ON CONFLICT DO NOTHING
       `, [job.workspaceId, job.conversationId, threadId])
-      if (written.length === 0) throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
+      if (!written) throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
     })
   }
 
@@ -236,14 +272,15 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const row = await activeJob(tx, job)
       if (!row || row.state !== 'dispatched') throw new StoreError('LEASE_LOST', 409)
-      const written = await tx.rows(`
+      const written = await tx.run(`
         INSERT INTO provider_turn_refs (workspace_id, conversation_id, turn_id, provider_turn_id)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (turn_id) DO UPDATE SET provider_turn_id = EXCLUDED.provider_turn_id
-          WHERE provider_turn_refs.provider_turn_id = EXCLUDED.provider_turn_id
-        RETURNING turn_id
+        VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
       `, [job.workspaceId, job.conversationId, job.turnId, providerTurnId])
-      if (written.length === 0) throw new StoreError('PROVIDER_TURN_CONFLICT', 409)
+      if (!written) {
+        const [previous] = await tx.rows<{ provider_turn_id: string }>(
+          'SELECT provider_turn_id FROM provider_turn_refs WHERE turn_id = $1', [job.turnId])
+        if (previous?.provider_turn_id !== providerTurnId) throw new StoreError('PROVIDER_TURN_CONFLICT', 409)
+      }
     })
   }
 
@@ -258,20 +295,20 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       await visibleConversation(tx, actor, id, 'write')
       const [row] = await tx.rows<JobRow>(`
-        SELECT t.*, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.id
-        WHERE t.conversation_id = $1 AND t.id = $2
+        SELECT ${rowColumns('turns', 't.')}, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.turn_id
+        WHERE t.conversation_id = $1 AND t.turn_id = $2
       `, [id, turnId])
       if (!row) throw new StoreError('NOT_FOUND', 404)
       if (row.status !== 'queued' && row.status !== 'running') return turn(row)
       const ids = { workspaceId: actor.workspaceId, conversationId: id, turnId }
       if (row.state !== 'dispatched') {
-        await tx.rows('UPDATE turns SET stop_requested_at = clock_timestamp() WHERE id = $1', [turnId])
+        await tx.rows('UPDATE turns SET stop_requested_at = clock_timestamp() WHERE turn_id = $1', [turnId])
         return terminal(tx, ids, 'stopped', null, 'known')
       }
-      const stopping = requiredRow(await tx.rows<TurnRow>(`
+      const stopping = await writeByBusinessId<TurnRow>(tx, 'turns', `
         UPDATE turns SET status = 'stopping', stop_requested_at = clock_timestamp()
-        WHERE id = $1 RETURNING *
-      `, [turnId]))
+        WHERE turn_id = $1
+      `, [turnId])
       await appendEvent(tx, ids, 'turn.stopping', { turn: turn(stopping) })
       return turn(stopping)
     })
@@ -289,19 +326,22 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const active = await activeJob(tx, job)
       if (!active || active.state !== 'dispatched') return
-      const [previous] = await tx.rows<MessageRow>('SELECT * FROM messages WHERE reply_to_turn_id = $1', [job.turnId])
+      const [previous] = await tx.rows<MessageRow>(`SELECT ${rowColumns('messages')} FROM messages WHERE reply_to_turn_id = $1`, [job.turnId])
       if (mode === 'replace' && text === (previous?.body ?? '')) return
-      const reply = previous
-        ? requiredRow(await tx.rows<MessageRow>('UPDATE messages SET body = $2 WHERE id = $1 RETURNING *', [
-          previous.id, mode === 'append' ? previous.body + text : text,
-        ]))
-        : requiredRow(await tx.rows<MessageRow>(`
-          INSERT INTO messages (id, workspace_id, conversation_id, message_seq, role, body, reply_to_turn_id)
-          VALUES ($1, $2, $3, $4, 'assistant', $5, $6) RETURNING *
+      let reply: MessageRow
+      if (previous) {
+        const body = mode === 'append' ? previous.body + text : text
+        await tx.rows('UPDATE messages SET body = $2 WHERE message_id = $1', [previous.message_id, body])
+        reply = { ...previous, body }
+      } else {
+        reply = await writeByBusinessId<MessageRow>(tx, 'messages', `
+          INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body, reply_to_turn_id)
+          VALUES ($1, $2, $3, $4, 'assistant', $5, $6)
         `, [
           randomUUID(), job.workspaceId, job.conversationId,
           await nextMessageSequence(tx, job.workspaceId, job.conversationId), text, job.turnId,
-        ]))
+        ])
+      }
       const recorded = message(reply)
       if (mode === 'append') {
         const { id: messageId, sequence, createdAt } = recorded

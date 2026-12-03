@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import * as openid from 'openid-client'
 import { OidcLoginError, safeOidcReturnTo, type OidcLogin } from '../../modules/auth/oidc.js'
+import { databaseDeadline } from '../persistence/auth-clock.js'
 import type { Database } from '../persistence/database.js'
 
 type OidcOptions = {
@@ -116,21 +117,29 @@ export function createOidcLogin(database: Database, options: OidcOptions): OidcL
         nonce,
       })
       await database.transaction(async tx => {
-        await tx.exec('DELETE FROM auth_oidc_flows WHERE expires_at <= clock_timestamp()')
-        await tx.rows(`INSERT INTO auth_oidc_flows
+        await tx.run('DELETE FROM auth_oidc_flows WHERE expires_at <= clock_timestamp()')
+        const expiresAt = await databaseDeadline(tx, lifetime * 1000)
+        await tx.run(`INSERT INTO auth_oidc_flows
           (credential_digest, state, nonce, code_verifier, return_to, linking_session_id, expires_at)
-          VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7))`,
-        [digest(flowCredential), state, nonce, codeVerifier, safeOidcReturnTo(returnTo), linkingSessionId ?? null, lifetime])
+          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [digest(flowCredential), state, nonce, codeVerifier, safeOidcReturnTo(returnTo), linkingSessionId ?? null, expiresAt])
       })
       return { authorizationUrl: authorizationUrl.href, flowCredential }
     },
 
     async complete(callbackUrl, flowCredential) {
       if (!validCallback(callbackUrl, redirectUri, flowCredential)) throw new OidcLoginError('OIDC_CALLBACK_INVALID')
-      const [flow] = await database.transaction(tx => tx.rows<OidcFlow>(`DELETE FROM auth_oidc_flows
-        WHERE credential_digest = $1 AND state = $2 AND expires_at > clock_timestamp()
-        RETURNING state, nonce, code_verifier, return_to, linking_session_id`,
-      [digest(flowCredential), callbackUrl.searchParams.get('state')]))
+      const flow = await database.transaction(async tx => {
+        const key = [digest(flowCredential), callbackUrl.searchParams.get('state')]
+        const [pending] = await tx.rows<OidcFlow>(`
+          SELECT state, nonce, code_verifier, return_to, linking_session_id FROM auth_oidc_flows
+          WHERE credential_digest = $1 AND state = $2 FOR UPDATE
+        `, key)
+        if (!pending) return null
+        const claimed = await tx.run(`DELETE FROM auth_oidc_flows
+          WHERE credential_digest = $1 AND state = $2 AND expires_at > clock_timestamp()`, key)
+        return claimed ? pending : null
+      })
       if (!flow) throw new OidcLoginError('OIDC_CALLBACK_INVALID')
 
       const config = await getConfiguration()

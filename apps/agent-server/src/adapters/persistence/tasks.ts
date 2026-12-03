@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { Temporal } from '@js-temporal/polyfill'
 import type { ScheduledTask, TaskDetail, TaskInput, TaskPatch, TaskRun } from '@agent-server/protocol'
 import type { TaskRepository } from '../../modules/tasks/ports/task-repository.js'
 import type { Database, Transaction } from './database.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
-import { activeTurnPredicate, checkAccess, requiredRow, StoreError, type Actor } from './model.js'
+import { activeTurnPredicate, checkAccess, rowColumns, writeByBusinessId, StoreError, type Actor } from './model.js'
 import { submitInTransaction } from './submissions.js'
 
 type TaskRow = {
-  id: string
+  task_id: string
   workspace_id: string
   owner_id: string
   conversation_id: string
@@ -29,7 +30,7 @@ type RunRow = {
 
 function toTask(row: TaskRow): ScheduledTask {
   return {
-    id: row.id, conversationId: row.conversation_id, name: row.name, prompt: row.prompt,
+    id: row.task_id, conversationId: row.conversation_id, name: row.name, prompt: row.prompt,
     frequency: row.frequency, timeZone: row.time_zone, startAt: row.start_at.toISOString(),
     status: row.status, nextRunAt: row.next_run_at?.toISOString() ?? null,
   }
@@ -42,44 +43,41 @@ function toRun(row: RunRow): TaskRun {
 async function ownedTask(tx: Transaction, actor: Actor, id: string, lock = false): Promise<TaskRow> {
   await checkAccess(tx, actor, null)
   const [row] = await tx.rows<TaskRow>(`
-    SELECT * FROM scheduled_tasks WHERE workspace_id = $1 AND owner_id = $2 AND id = $3
+    SELECT ${rowColumns('scheduled_tasks')} FROM scheduled_tasks WHERE workspace_id = $1 AND owner_id = $2 AND task_id = $3
     ${lock ? 'FOR UPDATE' : ''}
   `, [actor.workspaceId, actor.userId, id])
   if (!row) throw new StoreError('NOT_FOUND', 404)
   return row
 }
 
-async function checkTimeZone(tx: Transaction, timeZone: string) {
-  const zones = await tx.rows('SELECT 1 FROM pg_timezone_names WHERE lower(name) = lower($1)', [timeZone])
-  if (!zones.length) throw new StoreError('INVALID_INPUT', 400)
-}
-
-async function nextOccurrence(tx: Transaction, input: TaskInput, now: Date): Promise<Date> {
+function nextOccurrence(input: TaskInput, now: Date): Date {
   const start = new Date(input.startAt)
   if (start > now || input.frequency === 'once') return start
   const intervalDays = input.frequency === 'daily' ? 1 : 7
-  // Compute from the original local clock time so a DST transition cannot move future slots.
-  return requiredRow(await tx.rows<{ next_run_at: Date }>(`
-    WITH local_times AS (
-      SELECT $1::timestamptz AT TIME ZONE $2 AS anchor, $3::timestamptz AT TIME ZONE $2 AS local_now
-    ), occurrence AS (
-      SELECT anchor, ((local_now::date - anchor::date) / $4::integer * $4) * INTERVAL '1 day' AS span
-      FROM local_times
-    ), resolved AS (
-      SELECT anchor + span AS candidate,
-        CASE WHEN span = INTERVAL '0' THEN $1::timestamptz ELSE (anchor + span) AT TIME ZONE $2 END AS instant
-      FROM occurrence
-    )
-    SELECT CASE WHEN instant > $3::timestamptz THEN instant
-      ELSE (candidate + $4::integer * INTERVAL '1 day') AT TIME ZONE $2 END AS next_run_at
-    FROM resolved
-  `, [input.startAt, input.timeZone, now.toISOString(), intervalDays])).next_run_at
+  const zone = input.timeZone
+  const localTime = (date: Date) =>
+    Temporal.Instant.fromEpochMilliseconds(date.getTime()).toZonedDateTimeISO(zone).toPlainDateTime()
+  const anchor = localTime(start)
+  const days = anchor.toPlainDate().until(localTime(now).toPlainDate()).days
+  const span = Math.max(0, Math.floor(days / intervalDays)) * intervalDays
+
+  // Preserve the exact first instant. For later occurrences, shift gaps
+  // forward and choose the later instant when the clock repeats an hour.
+  const instant = (offset: number) => offset === 0 ? start : new Date(
+    anchor.add({ days: offset }).toZonedDateTime(zone, { disambiguation: 'later' }).epochMilliseconds,
+  )
+  const candidate = instant(span)
+  return candidate > now ? candidate : instant(span + intervalDays)
 }
 
-async function scheduleInput(tx: Transaction, input: TaskInput): Promise<Date> {
-  await checkTimeZone(tx, input.timeZone)
+function scheduleInput(input: TaskInput): Date {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: input.timeZone })
+  } catch {
+    throw new StoreError('INVALID_INPUT', 400)
+  }
   const now = new Date()
-  const next = await nextOccurrence(tx, input, now)
+  const next = nextOccurrence(input, now)
   if (next <= now) throw new StoreError('TASK_START_IN_PAST', 400)
   return next
 }
@@ -88,9 +86,9 @@ async function enqueueRun(tx: Transaction, task: TaskRow, trigger: TaskRun['trig
   const actor = { workspaceId: task.workspace_id, userId: task.owner_id }
   const { turnId } = await submitInTransaction(tx, actor, undefined, { text: task.prompt }, task.conversation_id)
   await tx.rows(`
-    INSERT INTO scheduled_task_runs (task_id, workspace_id, conversation_id, turn_id, trigger, started_at)
+    INSERT INTO scheduled_task_runs (task_id, workspace_id, conversation_id, turn_id, "trigger", started_at)
     VALUES ($1, $2, $3, $4, $5, $6)
-  `, [task.id, task.workspace_id, task.conversation_id, turnId, trigger, now.toISOString()])
+  `, [task.task_id, task.workspace_id, task.conversation_id, turnId, trigger, now])
   return { turnId, trigger, startedAt: now.toISOString(), status: 'queued' }
 }
 
@@ -100,20 +98,20 @@ async function changeStatus(
   if (previous.status === status || (previous.status === 'completed' && status === 'paused')) return toTask(previous)
   const task = toTask(previous)
   const next = status === 'paused' ? null
-    : previous.status === 'completed' ? await scheduleInput(tx, task) : await nextOccurrence(tx, task, new Date())
-  return toTask(requiredRow(await tx.rows<TaskRow>(`
-    UPDATE scheduled_tasks SET status = $2, next_run_at = $3 WHERE id = $1 RETURNING *
-  `, [task.id, status, next?.toISOString() ?? null])))
+    : previous.status === 'completed' ? scheduleInput(task) : nextOccurrence(task, new Date())
+  return toTask(await writeByBusinessId<TaskRow>(tx, 'scheduled_tasks', `
+    UPDATE scheduled_tasks SET status = $2, next_run_at = $3 WHERE task_id = $1
+  `, [task.id, status, next]))
 }
 
 export class TaskQueries implements TaskRepository {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly executionUserId?: string) {}
 
   list(actor: Actor): Promise<ScheduledTask[]> {
     return this.database.transaction(async (tx) => {
       await checkAccess(tx, actor, null)
       const rows = await tx.rows<TaskRow>(`
-        SELECT * FROM scheduled_tasks WHERE workspace_id = $1 AND owner_id = $2 ORDER BY created_at DESC, id DESC
+        SELECT ${rowColumns('scheduled_tasks')} FROM scheduled_tasks WHERE workspace_id = $1 AND owner_id = $2 ORDER BY created_at DESC, task_id DESC
       `, [actor.workspaceId, actor.userId])
       return rows.map(toTask)
     })
@@ -123,14 +121,14 @@ export class TaskQueries implements TaskRepository {
     return this.database.transaction(async (tx) => {
       const task = await ownedTask(tx, actor, id)
       const runs = await tx.rows<RunRow>(`
-        SELECT latest.id AS turn_id, r.trigger, r.started_at, latest.status
+        SELECT latest.turn_id, r."trigger", r.started_at, latest.status
         FROM scheduled_task_runs r JOIN turns original
-          ON (original.workspace_id, original.conversation_id, original.id) = (r.workspace_id, r.conversation_id, r.turn_id)
-        CROSS JOIN LATERAL (
-          SELECT id, status FROM turns
-          WHERE conversation_id = original.conversation_id AND user_message_id = original.user_message_id
-          ORDER BY attempt DESC LIMIT 1
-        ) latest
+          ON (original.workspace_id, original.conversation_id, original.turn_id) = (r.workspace_id, r.conversation_id, r.turn_id)
+        JOIN turns latest ON latest.turn_id = (
+          SELECT retry.turn_id FROM turns retry
+          WHERE retry.conversation_id = original.conversation_id AND retry.user_message_id = original.user_message_id
+          ORDER BY retry.attempt DESC LIMIT 1
+        )
         WHERE r.task_id = $1 ORDER BY r.started_at DESC, r.turn_id DESC LIMIT 20
       `, [id])
       return { task: toTask(task), runs: runs.map(toRun) }
@@ -143,17 +141,17 @@ export class TaskQueries implements TaskRepository {
       const identity = requestKey(actor, actor.workspaceId, 'create-task', key)
       const replay = await claimRequest<ScheduledTask>(tx, identity, input)
       if (replay) return replay
-      const next = await scheduleInput(tx, input)
+      const next = scheduleInput(input)
       const conversationId = randomUUID()
       await tx.rows(`
-        INSERT INTO conversations (id, workspace_id, owner_id, title, provider_id) VALUES ($1, $2, $3, $4, 'codex')
+        INSERT INTO conversations (conversation_id, workspace_id, owner_id, title, provider_id) VALUES ($1, $2, $3, $4, 'codex')
       `, [conversationId, actor.workspaceId, actor.userId, input.name])
-      const created = toTask(requiredRow(await tx.rows<TaskRow>(`
-        INSERT INTO scheduled_tasks (id, workspace_id, owner_id, conversation_id, name, prompt, frequency,
+      const created = toTask(await writeByBusinessId<TaskRow>(tx, 'scheduled_tasks', `
+        INSERT INTO scheduled_tasks (task_id, workspace_id, owner_id, conversation_id, name, prompt, frequency,
           start_at, time_zone, status, next_run_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'enabled', $10) RETURNING *
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'enabled', $10)
       `, [randomUUID(), actor.workspaceId, actor.userId, conversationId, input.name, input.prompt,
-        input.frequency, input.startAt, input.timeZone, next.toISOString()])))
+        input.frequency, new Date(input.startAt), input.timeZone, next]))
       await recordRequest(tx, identity, created)
       return created
     })
@@ -166,16 +164,16 @@ export class TaskQueries implements TaskRepository {
 
       const scheduleChanged = previous.frequency !== input.frequency || previous.time_zone !== input.timeZone
         || previous.start_at.getTime() !== new Date(input.startAt).getTime()
-      const next = scheduleChanged ? await scheduleInput(tx, input) : previous.next_run_at
+      const next = scheduleChanged ? scheduleInput(input) : previous.next_run_at
       const status = scheduleChanged && previous.status === 'completed' ? 'enabled' : previous.status
-      const updated = requiredRow(await tx.rows<TaskRow>(`
+      const updated = await writeByBusinessId<TaskRow>(tx, 'scheduled_tasks', `
         UPDATE scheduled_tasks SET name = $2, prompt = $3, frequency = $4, start_at = $5,
-          time_zone = $6, status = $7, next_run_at = $8 WHERE id = $1 RETURNING *
-      `, [id, input.name, input.prompt, input.frequency, input.startAt, input.timeZone, status,
-        status === 'enabled' ? next?.toISOString() : null]))
+          time_zone = $6, status = $7, next_run_at = $8 WHERE task_id = $1
+      `, [id, input.name, input.prompt, input.frequency, new Date(input.startAt), input.timeZone, status,
+        status === 'enabled' ? next : null])
       if (input.name !== previous.name) {
         await tx.rows(`
-          UPDATE conversations SET title = $4 WHERE workspace_id = $1 AND owner_id = $2 AND id = $3
+          UPDATE conversations SET title = $4 WHERE workspace_id = $1 AND owner_id = $2 AND conversation_id = $3
         `, [actor.workspaceId, actor.userId, previous.conversation_id, input.name])
       }
       return toTask(updated)
@@ -198,21 +196,21 @@ export class TaskQueries implements TaskRepository {
     try {
       return await this.database.transaction(async (tx) => {
         const [task] = await tx.rows<TaskRow>(`
-          SELECT t.* FROM scheduled_tasks t
+          SELECT ${rowColumns('scheduled_tasks', 't.')} FROM scheduled_tasks t
           JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (t.workspace_id, t.owner_id) AND w.active
-          JOIN users u ON u.id = t.owner_id AND u.active
-          WHERE t.status = 'enabled' AND t.next_run_at <= $1 AND NOT EXISTS (
+          JOIN users u ON u.user_id = t.owner_id AND u.active
+          WHERE t.status = 'enabled' AND t.next_run_at <= $1 AND ($2::text IS NULL OR t.owner_id = $2) AND NOT EXISTS (
             SELECT 1 FROM turns WHERE conversation_id = t.conversation_id AND ${activeTurnPredicate}
           )
-          ORDER BY t.next_run_at, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED
-        `, [now.toISOString()])
+          ORDER BY t.next_run_at, t.task_id LIMIT 1 FOR UPDATE OF t SKIP LOCKED
+        `, [now, this.executionUserId ?? null])
         if (!task) return false
 
         await enqueueRun(tx, task, 'scheduled', now)
         const completed = task.frequency === 'once'
-        const next = completed ? null : await nextOccurrence(tx, toTask(task), now)
-        await tx.rows('UPDATE scheduled_tasks SET status = $2, next_run_at = $3 WHERE id = $1', [
-          task.id, completed ? 'completed' : 'enabled', next?.toISOString() ?? null,
+        const next = completed ? null : nextOccurrence(toTask(task), now)
+        await tx.rows('UPDATE scheduled_tasks SET status = $2, next_run_at = $3 WHERE task_id = $1', [
+          task.task_id, completed ? 'completed' : 'enabled', next,
         ])
         return true
       })

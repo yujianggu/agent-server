@@ -11,7 +11,7 @@ import { createAgentServer } from '../src/server.js'
 import { ServiceError } from '../src/service-error.js'
 
 test('a shared space has an isolated overview and versioned uploads with live membership', async (t) => {
-  const db = await openDatabase({})
+  const db = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   t.onTestFinished(() => db.close())
   const workspaceId = randomUUID()
   const owner = { workspaceId, userId: randomUUID() }
@@ -20,8 +20,8 @@ test('a shared space has an isolated overview and versioned uploads with live me
   const outside = { workspaceId: randomUUID(), userId: randomUUID() }
   await db.transaction(async (tx) => {
     for (const actor of [owner, member, third, outside]) {
-      await tx.rows('INSERT INTO workspaces (id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.workspaceId])
-      await tx.rows('INSERT INTO users (id) VALUES ($1)', [actor.userId])
+      await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.workspaceId])
+      await tx.rows('INSERT INTO users (user_id) VALUES ($1)', [actor.userId])
       await tx.rows('INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ($1,$2)', [actor.workspaceId, actor.userId])
     }
   })
@@ -69,15 +69,15 @@ test('a shared space has an isolated overview and versioned uploads with live me
 })
 
 test('revalidates the reader at the source and resolves exact versions after source revisions change', async (t) => {
-  const db = await openDatabase({})
+  const db = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   t.onTestFinished(() => db.close())
   const workspaceId = randomUUID()
   const owner = { workspaceId, userId: randomUUID() }
   const member = { workspaceId, userId: randomUUID() }
   await db.transaction(async (tx) => {
-    await tx.rows('INSERT INTO workspaces (id) VALUES ($1)', [workspaceId])
+    await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [workspaceId])
     for (const actor of [owner, member]) {
-      await tx.rows('INSERT INTO users (id) VALUES ($1)', [actor.userId])
+      await tx.rows('INSERT INTO users (user_id) VALUES ($1)', [actor.userId])
       await tx.rows('INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ($1,$2)', [workspaceId, actor.userId])
     }
   })
@@ -138,7 +138,7 @@ test('revalidates the reader at the source and resolves exact versions after sou
 })
 
 test('routes catalog search, attachment downloads and membership changes through the authenticated HTTP boundary', async (t) => {
-  const db = await openDatabase({})
+  const db = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const workspaceId = randomUUID()
   const owner = { workspaceId, userId: randomUUID() }
   const member = { workspaceId, userId: randomUUID() }

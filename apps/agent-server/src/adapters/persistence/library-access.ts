@@ -7,10 +7,10 @@ async function spaceRole(tx: Transaction, actor: Actor, spaceId: string, write: 
   const [space] = await tx.rows<{ role: 'owner' | 'member' }>(`
     SELECT m.role
     FROM library_spaces s
-    JOIN library_space_memberships m ON (m.workspace_id, m.space_id) = (s.workspace_id, s.id)
+    JOIN library_space_memberships m ON (m.workspace_id, m.space_id) = (s.workspace_id, s.space_id)
     JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (m.workspace_id, m.user_id)
-    JOIN users u ON u.id = w.user_id
-    WHERE s.workspace_id = $1 AND m.user_id = $2 AND s.id = $3
+    JOIN users u ON u.user_id = w.user_id
+    WHERE s.workspace_id = $1 AND m.user_id = $2 AND s.space_id = $3
       AND s.archived_at IS NULL AND m.active AND w.active AND u.active
     ${lock}
   `, [actor.workspaceId, actor.userId, spaceId])

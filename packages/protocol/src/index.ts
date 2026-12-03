@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { idSchema, timestamp, turnStatusSchema } from './primitives.js'
+import { modelCatalogSchema, modelIdSchema } from './models.js'
 
 export { idSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
@@ -7,6 +8,7 @@ export * from './tasks.js'
 export * from './library.js'
 export * from './experts.js'
 export * from './business-systems.js'
+export * from './models.js'
 
 export const minimumPasswordLength = 8
 
@@ -33,11 +35,12 @@ export const newConversationSchema = z.strictObject({
   projectId: idSchema.optional(),
   librarySpaceId: idSchema.optional(),
   defaultExpertId: idSchema.optional(),
+  modelId: modelIdSchema.optional(),
   pluginIds: z.array(idSchema).max(20).optional(),
   fileRefs,
 })
 export const continueSchema = z.union([
-  z.strictObject({ text: messageText, expertOverrideId: idSchema.optional(), fileRefs }),
+  z.strictObject({ text: messageText, expertOverrideId: idSchema.optional(), modelId: modelIdSchema.optional(), fileRefs }),
   z.strictObject({ retryOfTurnId: idSchema }),
 ])
 export const viewStateSchema = z.strictObject({ pinned: z.boolean().optional(), archived: z.boolean().optional() }).refine(
@@ -94,6 +97,8 @@ export const projectFilesSchema = z.object({
 export const projectFilePreviewSchema = projectFileSchema.extend({ text: z.string() })
 const namedOption = projectSchema.pick({ id: true, name: true })
 export const homeOptionsSchema = z.object({
+  ...modelCatalogSchema.partial().shape,
+  simulatedExecution: z.boolean().optional(),
   providerId,
   available: z.boolean(),
   projects: z.array(projectSchema),
@@ -108,6 +113,7 @@ export const conversationSchema = z.object({
   librarySpaceId: idSchema.optional(),
   providerId,
   defaultExpertId: idSchema.nullable(),
+  modelId: modelIdSchema.optional(),
   pinned: z.boolean(),
   archived: z.boolean(),
   updatedAt: timestamp,
@@ -115,6 +121,7 @@ export const conversationSchema = z.object({
 export const homeSchema = z.object({
   projects: z.array(projectSchema),
   pinned: z.array(conversationSchema),
+  personal: pageSchema(conversationSchema),
   recent: z.array(conversationSchema),
 })
 export const messageSchema = z.object({
@@ -126,13 +133,17 @@ export const messageSchema = z.object({
   createdAt: timestamp,
   fileRefs,
 })
+const turnFeedbackSchema = z.enum(['helpful', 'unhelpful'])
+export const turnFeedbackUpdateSchema = z.strictObject({ feedback: turnFeedbackSchema.nullable() })
 export const turnSchema = z.object({
   id: idSchema,
   userMessageId: idSchema,
+  modelId: modelIdSchema.optional(),
   expert: z.object({ id: idSchema, name: z.string(), version: z.number().int().positive() }).optional(),
   status: turnStatusSchema,
   errorCode: z.string().nullable(),
   outcome: z.enum(['known', 'unknown']).nullable(),
+  feedback: turnFeedbackSchema.nullable().optional(),
 })
 export const conversationDetailSchema = z.object({
   conversation: conversationSchema,
@@ -146,10 +157,11 @@ export const submissionSchema = z.object({ conversationId: idSchema, messageId: 
 const eventFields = { conversationId: idSchema, turnId: idSchema, seq: positiveSequence, occurredAt: timestamp }
 const turnPayload = z.object({ turn: turnSchema })
 export const conversationEventSchema = z.discriminatedUnion('type', [
-  z.object({ ...eventFields, type: z.literal('turn.queued'), data: turnPayload }),
+  z.object({ ...eventFields, type: z.literal('turn.queued'), data: turnPayload.extend({ conversationModelId: modelIdSchema.optional() }) }),
   z.object({ ...eventFields, type: z.literal('turn.started'), data: turnPayload }),
   z.object({ ...eventFields, type: z.literal('turn.stopping'), data: turnPayload }),
   z.object({ ...eventFields, type: z.literal('turn.finished'), data: turnPayload }),
+  z.object({ ...eventFields, type: z.literal('turn.feedback'), data: turnFeedbackUpdateSchema }),
   z.object({ ...eventFields, type: z.literal('message.delta'), data: z.object({ messageId: idSchema, text: z.string(), sequence: positiveSequence, createdAt: timestamp }) }),
   z.object({ ...eventFields, type: z.literal('message.updated'), data: z.object({ message: messageSchema }) }),
 ])
@@ -159,7 +171,10 @@ export const responseSchema = <T extends z.ZodType>(data: T) => z.discriminatedU
   z.object({ success: z.literal(true), data }),
   z.object({ success: z.literal(false), error: errorSchema }),
 ])
-export const pageSchema = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), nextCursor: z.string().nullable() })
+export function pageSchema<T extends z.ZodType>(item: T) {
+  return z.object({ items: z.array(item), nextCursor: z.string().nullable() })
+}
+export const conversationMessagesPageSchema = pageSchema(messageSchema).extend({ turns: z.array(turnSchema), cursor })
 
 export type FileRef = z.infer<typeof fileRefSchema>
 export type UploadAttachmentInput = z.infer<typeof uploadAttachmentSchema>
@@ -180,8 +195,10 @@ export type Home = z.infer<typeof homeSchema>
 export type HomeOptions = z.infer<typeof homeOptionsSchema>
 export type Conversation = z.infer<typeof conversationSchema>
 export type ConversationDetail = z.infer<typeof conversationDetailSchema>
+export type ConversationMessagesPage = z.infer<typeof conversationMessagesPageSchema>
 export type Message = z.infer<typeof messageSchema>
 export type Turn = z.infer<typeof turnSchema>
+export type TurnFeedback = z.infer<typeof turnFeedbackSchema>
 export type TurnStatus = z.infer<typeof turnStatusSchema>
 export type Submission = z.infer<typeof submissionSchema>
 export type ConversationEvent = z.infer<typeof conversationEventSchema>

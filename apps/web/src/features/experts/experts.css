@@ -1,19 +1,12 @@
 .expert-workspace { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .expert-content { width: min(100%, 1000px); margin-inline: auto; padding: 46px clamp(18px, 4.8vw, 62px) 64px; }
 .workspace:not(.sidebar-open) .expert-content { padding-top: 63px; }
-.expert-side-group { margin-block: 5px; }
+.expert-side-group { margin-block: var(--sidebar-group-spacing); }
 .expert-side-heading { display: flex; align-items: center; gap: 4px; }
 .expert-side-heading .sidebar-item { flex: 1; }
 .expert-side-list { list-style: none; padding: 0; margin: 0; }
-.expert-side-row { padding-inline-start: 25px; }
-.expert-side-row .row-actions, .expert-side-folder .row-actions { width: auto; }
-.expert-side-link { display: flex; flex: 1; align-items: center; align-self: stretch; min-width: 0; gap: 8px; }
-.expert-side-link svg { flex: none; }
-.expert-side-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.expert-side-empty { padding: 6px 8px 6px 25px; font-size: 12px; }
-.expert-side-folder { padding-inline-start: 8px; }
-.expert-side-folder > .icon-button { width: 24px; height: 28px; color: var(--muted); margin-inline-end: 2px; }
-.expert-side-children .expert-side-row { padding-inline-start: 44px; }
+.sidebar-row.expert-side-row, .sidebar-empty.expert-side-empty { padding-inline-start: var(--sidebar-group-indent); }
+.expert-side-children .expert-side-row { padding-inline-start: var(--sidebar-child-indent); }
 @media (any-pointer: coarse) {
   .expert-side-row .row-actions, .expert-side-folder .row-actions { visibility: visible; }
 }

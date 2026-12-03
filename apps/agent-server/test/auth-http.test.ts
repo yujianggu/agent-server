@@ -7,26 +7,27 @@ import { Store } from '../src/adapters/persistence/index.js'
 import { createDatabaseAccounts } from '../src/adapters/persistence/auth-accounts.js'
 import { createDatabaseSessionAuth } from '../src/adapters/persistence/auth-sessions.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
+import type { TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
 import type { OidcLogin } from '../src/modules/auth/oidc.js'
 import type { AuthenticatedSession, SessionAuth } from '../src/modules/auth/session-auth.js'
 import { createManagedAuth } from '../src/transport/http/auth.js'
 import { createAgentServer } from '../src/server.js'
 
 const publicOrigin = 'https://agent.example'
-const email = 'member@example.test'
 const password = 'example synthetic passphrase'
 
-async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: SessionAuth) {
-  const database = await openDatabase({})
+async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: SessionAuth, provider: TurnProvider = new MockProvider({ delayMs: 5_000 }), restrictToInvitedUser = false) {
+  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
   const accounts = createDatabaseAccounts(database)
   const sessions = sessionOverride ?? createDatabaseSessionAuth(database)
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const email = `member+${actor.userId}@example.test`
   await store.ensureLocalActor(actor)
   const invite = await accounts.createInvite({ email, workspaceId: actor.workspaceId, userId: actor.userId })
   if (!invite) throw new Error('Could not create fixture invitation')
-  const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin, oidc })
-  const app = createAgentServer({ store, provider: new MockProvider({ delayMs: 5_000 }), managedAuth, publicOrigin, pollMs: 20 })
+  const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin, oidc, allowedUserId: restrictToInvitedUser ? actor.userId : undefined })
+  const app = createAgentServer({ store, provider, managedAuth, publicOrigin, pollMs: 20 })
   t.onTestFinished(() => app.close())
   const origin = await app.start(0)
   function request(path: string, options: RequestInit = {}) {
@@ -56,7 +57,7 @@ async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: Sessi
     const headers = cookie ? await sessionHeaders(cookie) : {}
     return request(path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Origin: requestOrigin }, body: JSON.stringify(data) })
   }
-  return { database, accounts, actor, token: invite.token, request, post, sessionHeaders }
+  return { email, database, accounts, actor, token: invite.token, request, post, sessionHeaders }
 }
 
 function getCookie(response: Response, name: string) {
@@ -74,7 +75,7 @@ function credential(response: Response) {
 }
 
 test('requires a managed login, establishes a cookie, and refuses cross-origin writes', async t => {
-  const { token, actor, request, post, sessionHeaders } = await fixture(t)
+  const { email, token, actor, request, post, sessionHeaders } = await fixture(t)
   expect((await request('/home')).status).toBe(401)
   expect((await post('/auth/login', { email, password })).status).toBe(401)
   expect((await post('/auth/invitations/accept', { token, password }, '', 'https://other.example')).status).toBe(403)
@@ -90,8 +91,93 @@ test('requires a managed login, establishes a cookie, and refuses cross-origin w
   expect((await request('/home', { headers: { Cookie: cookie } })).status).toBe(401)
 })
 
+test('audits account activation, session changes and password reset as the verified user', async t => {
+  const { email, token, actor, accounts, database, post } = await fixture(t)
+  const { userId } = actor
+  expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
+  const cookie = credential(await post('/auth/login', { email, password }))
+  expect((await post('/auth/logout', {}, cookie)).status).toBe(200)
+  const reset = await accounts.createReset(email)
+  expect((await post('/auth/password/reset', { token: reset!.token, password: randomUUID() })).status).toBe(200)
+
+  const audit = await database.transaction(async (tx) => ({
+    user: (await tx.rows('SELECT created_by_user_id, updated_by_user_id FROM users WHERE user_id = $1', [userId]))[0],
+    credentials: (await tx.rows('SELECT created_by_user_id, updated_by_user_id FROM local_credentials WHERE user_id = $1', [userId]))[0],
+    session: (await tx.rows('SELECT created_by_user_id, updated_by_user_id FROM auth_sessions WHERE user_id = $1', [userId]))[0],
+    tokens: await tx.rows('SELECT created_by_user_id, updated_by_user_id FROM auth_account_tokens WHERE user_id = $1', [userId]),
+  }))
+  expect(audit).toEqual({
+    user: { created_by_user_id: 'system', updated_by_user_id: userId },
+    credentials: { created_by_user_id: userId, updated_by_user_id: userId },
+    session: { created_by_user_id: userId, updated_by_user_id: userId },
+    tokens: [
+      { created_by_user_id: 'system', updated_by_user_id: userId },
+      { created_by_user_id: 'system', updated_by_user_id: userId },
+    ],
+  })
+
+  const newEmail = `new+${actor.userId}@example.test`
+  const newInvite = await accounts.createInvite({ email: newEmail, workspaceId: actor.workspaceId })
+  expect((await post('/auth/invitations/accept', { token: newInvite!.token, password })).status).toBe(200)
+  const [newUser] = await database.transaction(tx => tx.rows(
+    'SELECT u.user_id AS id, u.created_by_user_id, u.updated_by_user_id FROM users u JOIN local_credentials c ON c.user_id = u.user_id WHERE c.email = $1',
+    [newEmail],
+  ))
+  expect(newUser).toMatchObject({ created_by_user_id: newUser?.id, updated_by_user_id: newUser?.id })
+})
+
+test('rejects model requests when the session is revoked during catalog discovery', async t => {
+  let catalogCalls = 0
+  let entered!: () => void
+  let release!: () => void
+  const bothWaiting = new Promise<void>(resolve => { entered = resolve })
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  const models = [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }]
+  const provider = new MockProvider({ delayMs: 0, modelCatalog: {
+    async listModels() {
+      if (++catalogCalls === 2) entered()
+      await blocked
+      return { models }
+    },
+    async close() { release() },
+  } })
+  const { email, token, request, post, sessionHeaders } = await fixture(t, undefined, undefined, provider)
+  expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const headers = await sessionHeaders(cookie)
+  const options = request('/home/options', { headers })
+  const submit = request('/conversations', {
+    method: 'POST',
+    headers: { ...headers, Origin: publicOrigin, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ text: 'Check model catalog authorization', providerId: 'codex', modelId: models[0]!.id }),
+  })
+  try {
+    await bothWaiting
+    expect((await post('/auth/logout', {}, cookie)).status).toBe(200)
+  } finally { release() }
+  expect((await options).status).toBe(401)
+  expect((await submit).status).toBe(401)
+})
+
+test('restricts local Codex sign-ins and existing sessions to the configured account', async t => {
+  const { email, token, actor, accounts, database, request, post, sessionHeaders } = await fixture(t, undefined, undefined, undefined, true)
+  const otherEmail = `another+${actor.userId}@example.test`
+  const invite = await accounts.createInvite({ workspaceId: actor.workspaceId, email: otherEmail })
+  expect((await post('/auth/invitations/accept', { token: invite!.token, password })).status).toBe(200)
+  expect((await post('/auth/login', { email: otherEmail, password })).status).toBe(401)
+  const proof = await accounts.authenticatePassword(otherEmail, password)
+  const sessions = createDatabaseSessionAuth(database)
+  const grant = await sessions.issue(proof!.userId, proof!.authVersion)
+  const oldCookie = '__Host-agent_session=' + grant.credential
+  expect((await request('/home/options', { headers: await sessionHeaders(oldCookie) })).status).toBe(401)
+
+  expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
+  const cookie = credential(await post('/auth/login', { email, password }))
+  expect((await request('/home/options', { headers: await sessionHeaders(cookie) })).status).toBe(200)
+})
+
 test('ends an open managed SSE connection on account disable', async t => {
-  const { accounts, actor, token, request, post, sessionHeaders } = await fixture(t)
+  const { email, accounts, actor, token, request, post, sessionHeaders } = await fixture(t)
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
   const cookie = credential(await post('/auth/login', { email, password }))
   const headers = await sessionHeaders(cookie)
@@ -111,7 +197,7 @@ test('ends an open managed SSE connection on account disable', async t => {
 })
 
 test('revokes old login on password reset and scopes workspace selection to the authenticated member', async t => {
-  const { database, accounts, token, actor, request, post, sessionHeaders } = await fixture(t)
+  const { email, database, accounts, token, actor, request, post, sessionHeaders } = await fixture(t)
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
   const old = credential(await post('/auth/login', { email, password }))
   const reset = await accounts.createReset(email)
@@ -123,7 +209,7 @@ test('revokes old login on password reset and scopes workspace selection to the 
   const cookie = credential(await post('/auth/login', { email, password: newPassword }))
   const secondWorkspace = randomUUID()
   await database.transaction(async tx => {
-    await tx.rows('INSERT INTO workspaces (id) VALUES ($1)', [secondWorkspace])
+    await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [secondWorkspace])
     await tx.rows('INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [secondWorkspace, actor.userId])
   })
   expect((await request('/home', { headers: { Cookie: cookie } })).status).toBe(403)
@@ -152,11 +238,11 @@ test('revokes old login on password reset and scopes workspace selection to the 
 
 test('admits only a bound SSO subject and lets a freshly verified password account bind it explicitly', async t => {
   const issuer = 'https://idp.example'
-  const subject = 'known-employee'
+  const subject = `known-employee-${randomUUID()}`
   const authorizationUrl = issuer + '/authorize'
   const flowCredential = 'browser-flow-credential'
   let flow: { returnTo: string; linkingSessionId?: string }
-  const { actor, token, request, post } = await fixture(t, {
+  const { email, actor, token, request, post, database } = await fixture(t, {
     async begin(returnTo, linkingSessionId) {
       flow = { returnTo, linkingSessionId }
       return { authorizationUrl, flowCredential }
@@ -182,6 +268,10 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
   expect(await linking.json()).toMatchObject({ data: { authorizationUrl } })
   const link = await request(callback, { headers: { Cookie: localCookie + '; ' + getCookie(linking, '__Host-agent_oidc') } })
   expect(link.headers.get('location')).toBe('/')
+  const binding = await database.transaction(tx => tx.rows(
+    'SELECT created_by_user_id, updated_by_user_id FROM external_identities WHERE issuer = $1 AND subject = $2', [issuer, subject],
+  ))
+  expect(binding).toEqual([{ created_by_user_id: actor.userId, updated_by_user_id: actor.userId }])
   const sso = await request(callback, { headers: { Cookie: await startSso() } })
   expect(sso.headers.get('location')).toBe('/')
   const state = await request('/auth/session', { headers: { Cookie: credential(sso) } })
@@ -206,7 +296,7 @@ test('HTTP and cookie authentication work with a different SessionAuth implement
       for (const [token, session] of stored) if (session.userId === userId) stored.delete(token)
     },
   }
-  const { token, request, post, sessionHeaders } = await fixture(t, undefined, fake)
+  const { email, token, request, post, sessionHeaders } = await fixture(t, undefined, fake)
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
   const cookie = credential(await post('/auth/login', { email, password }))
   expect((await request('/home', { headers: await sessionHeaders(cookie) })).status).toBe(200)

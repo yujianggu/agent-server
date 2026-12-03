@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { businessSystemDirectorySchema } from '@agent-server/protocol'
 import { test, type TestContext } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
@@ -6,13 +7,13 @@ import { Store } from '../src/adapters/persistence/index.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAgentServer } from '../src/server.js'
 
-const owner = { workspaceId: 'quality-east', userId: 'catalog-reader' }
-const other = { workspaceId: 'quality-west', userId: owner.userId }
 const route = '/api/v1/business-systems'
 
 async function start(t: TestContext) {
-  const database = await openDatabase({})
-  const store = new Store(database)
+  const owner = { workspaceId: randomUUID(), userId: randomUUID() }
+  const other = { workspaceId: randomUUID(), userId: owner.userId }
+  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
+  const store = new Store(database, owner.userId)
   const app = createAgentServer({
     store, provider: new MockProvider(),
     identity(request) {
@@ -25,7 +26,7 @@ async function start(t: TestContext) {
   await store.ensureLocalActor(owner)
   await store.ensureLocalActor(other)
   const origin = await app.start(0)
-  return { database, request(region?: 'east' | 'west', path = route, method = 'GET') {
+  return { database, owner, other, request(region?: 'east' | 'west', path = route, method = 'GET') {
     return fetch(origin + path, { method, headers: region ? { Authorization: `Test ${region}` } : undefined })
   } }
 }
@@ -39,12 +40,12 @@ async function read(response: Response) {
 }
 
 test('reads active workspace categories and systems directly from published rows', async (t) => {
-  const { database, request } = await start(t)
+  const { database, owner, other, request } = await start(t)
   assert.deepEqual(await read(await request('east')), { categories: [] })
 
   await database.transaction(async (tx) => {
     await tx.rows(`
-      INSERT INTO business_system_categories (workspace_id, id, name, sort_order, enabled) VALUES
+      INSERT INTO business_system_categories (workspace_id, category_id, name, sort_order, enabled) VALUES
         ($1, 'quality', '质量管理', NULL, true),
         ($1, 'safety', '安全管理', 10, true),
         ($1, 'draft', '草稿分类', 0, false),
@@ -53,7 +54,7 @@ test('reads active workspace categories and systems directly from published rows
     `, [owner.workspaceId, other.workspaceId])
     await tx.rows(`
       INSERT INTO business_systems
-        (workspace_id, id, category_id, name, description, product_owner_name, technical_owner_name, url, sort_order, enabled) VALUES
+        (workspace_id, system_id, category_id, name, description, product_owner_name, technical_owner_name, url, sort_order, enabled) VALUES
         ($1, 'inspection', 'quality', '质量巡检', '检查计划', '林雨桐', '周明远', 'https://quality.example/inspection', 5, true),
         ($1, 'hazard-b', 'safety', 'A 隐患', '', NULL, '   ', 'javascript:alert(1)', 20, true),
         ($1, 'hazard-a', 'safety', 'A 隐患', NULL, NULL, NULL, 'http://safety.example/hazards', 20, true),
@@ -82,8 +83,8 @@ test('reads active workspace categories and systems directly from published rows
   ] })
 
   await database.transaction(async (tx) => {
-    await tx.rows("UPDATE business_systems SET product_owner_name = '许晨阳' WHERE workspace_id = $1 AND id = 'inspection'", [owner.workspaceId])
-    await tx.rows("UPDATE business_system_categories SET enabled = false WHERE workspace_id = $1 AND id = 'safety'", [owner.workspaceId])
+    await tx.rows("UPDATE business_systems SET product_owner_name = '许晨阳' WHERE workspace_id = $1 AND system_id = 'inspection'", [owner.workspaceId])
+    await tx.rows("UPDATE business_system_categories SET enabled = false WHERE workspace_id = $1 AND category_id = 'safety'", [owner.workspaceId])
   })
   assert.deepEqual(await read(await request('east')), { categories: [
     { id: 'quality', name: '质量管理', systems: [
@@ -93,7 +94,7 @@ test('reads active workspace categories and systems directly from published rows
 })
 
 test('requires current workspace membership and exposes only GET', async (t) => {
-  const { database, request } = await start(t)
+  const { database, owner, request } = await start(t)
   assert.equal((await request()).status, 401)
   assert.deepEqual(await read(await request('east')), { categories: [] })
   for (const method of ['POST', 'PATCH', 'DELETE']) {

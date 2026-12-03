@@ -71,6 +71,42 @@ test('recent, project, pin and title search consistently filter archived convers
   assert.equal((await store.list(actor, { view: 'pinned', limit: 10 })).items[0]?.id, first.conversationId)
 })
 
+test('personal pages filter in storage and include conversations detached from a removed project', async (t) => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  await store.ensureLocalActor(other)
+  const personalInput = { text: '个人会话', providerId: 'codex' as const }
+  const earlier = await store.submit(actor, 'personal-earlier', personalInput)
+  const latest = await store.submit(actor, 'personal-latest', personalInput)
+  const archived = await store.submit(actor, 'personal-archived', personalInput)
+  const foreign = await store.submit(other, 'personal-foreign', personalInput)
+  const projectChats = await Promise.all(['project-first', 'project-second', 'project-third'].map(key =>
+    store.submit(actor, key, newConversation)))
+  await database.transaction(async tx => {
+    const ordered = [earlier, latest, archived, foreign, ...projectChats]
+    for (const [position, { conversationId }] of ordered.entries()) {
+      await tx.rows('UPDATE conversations SET last_activity_at = $2 WHERE conversation_id = $1',
+        [conversationId, new Date(Date.UTC(2025, 0, position + 1)).toISOString()])
+    }
+  })
+  await store.viewState(actor, archived.conversationId, { archived: true })
+
+  const first = await store.list(actor, { view: 'personal', limit: 1 })
+  assert.deepEqual(first.items.map(({ id }) => id), [latest.conversationId])
+  assert.ok(first.nextCursor)
+  const second = await store.list(actor, { view: 'personal', limit: 1, cursor: first.nextCursor })
+  assert.deepEqual(second.items.map(({ id }) => id), [earlier.conversationId])
+  assert.equal(second.nextCursor, null)
+
+  await store.projectManagement.remove(actor, project.id)
+  const afterRemoval = await store.list(actor, { view: 'personal', limit: 10 })
+  assert.deepEqual(afterRemoval.items.map(({ id }) => id),
+    [...projectChats].reverse().concat(latest, earlier).map(({ conversationId }) => conversationId))
+  assert.ok(afterRemoval.items.every(({ projectId }) => projectId === null))
+})
+
 test('retry preserves the input message and failed reply, and details use the persisted stream cursor', async (t) => {
   const store = await openStore({})
   t.onTestFinished(() => store.close())
@@ -120,6 +156,45 @@ test('stop closes queued jobs and reports a durable stopping request for active 
   assert.equal(await store.renew(job, 10_000), 'stopping')
   await store.finish(job, 'stopped', undefined, 'known')
   assert.equal((await store.stop(actor, active.conversationId, active.turnId)).status, 'stopped')
+})
+
+test('promotes a legacy mock binding once and retains its messages and provider turn reference', async t => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  const first = await store.submit(actor, 'mock-first', newConversation)
+  const mock = (await store.claim('mock', 10_000))!
+  const mockThread = 'mock-thread-' + mock.turnId
+  const mockTurn = 'mock-turn-' + mock.turnId
+  await store.bindThread(mock, mockThread)
+  await store.beginDispatch(mock)
+  await store.bindTurn(mock, mockTurn)
+  await store.delta(mock, 'saved mock reply')
+  await store.finish(mock, 'completed')
+
+  await store.submit(actor, 'native-next', { text: 'new prompt' }, first.conversationId)
+  const next = (await store.claim('native', 10_000))!
+  assert.equal(next.threadId, mockThread)
+  await assert.rejects(store.bindThread(mock, 'native-thread'), matchesCode('LEASE_LOST'))
+  await assert.rejects(store.bindThread(next, 'mock-thread-' + next.turnId), matchesCode('PROVIDER_THREAD_CONFLICT'))
+  await store.bindThread(next, 'native-thread')
+  await store.bindThread(next, 'native-thread')
+  await assert.rejects(store.bindThread(next, 'other-native-thread'), matchesCode('PROVIDER_THREAD_CONFLICT'))
+  await store.beginDispatch(next)
+  await store.bindTurn(next, 'native-turn')
+  await store.delta(next, 'saved native reply')
+  await store.finish(next, 'completed')
+
+  const detail = await store.detail(actor, first.conversationId, 20)
+  assert.deepEqual(detail.messages.map(({ text }) => text), [newConversation.text, 'saved mock reply', 'new prompt', 'saved native reply'])
+  const refs = await database.transaction(tx => tx.rows<{ provider_turn_id: string }>(
+    'SELECT provider_turn_id FROM provider_turn_refs WHERE conversation_id = $1 ORDER BY provider_turn_id',
+    [first.conversationId],
+  ))
+  assert.deepEqual(refs.map(({ provider_turn_id }) => provider_turn_id), [mockTurn, 'native-turn'])
+  await store.submit(actor, 'native-again', { text: 'follow-up' }, first.conversationId)
+  assert.equal((await store.claim('native', 10_000))?.threadId, 'native-thread')
 })
 
 test('restart reclaims an expired undispatched job, then fences an expired dispatched job', async () => {
@@ -257,7 +332,7 @@ test('replay rejects cursors behind the retained event watermark and accepts the
   const first = await store.submit(actor, 'first', newConversation)
   await database.transaction(async (tx) => {
     await tx.rows('DELETE FROM conversation_events WHERE conversation_id = $1 AND seq <= 1', [first.conversationId])
-    await tx.rows('UPDATE conversations SET events_pruned_through_seq = 1 WHERE id = $1', [first.conversationId])
+    await tx.rows('UPDATE conversations SET events_pruned_through_seq = 1 WHERE conversation_id = $1', [first.conversationId])
   })
   await assert.rejects(store.events(actor, first.conversationId, 0), matchesCode('CURSOR_EXPIRED'))
   await assert.rejects(store.events(actor, first.conversationId, 3), matchesCode('INVALID_CURSOR'))

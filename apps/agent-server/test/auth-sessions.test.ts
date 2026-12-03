@@ -6,7 +6,7 @@ import { openDatabase, type Database } from '../src/adapters/persistence/databas
 let database: Database
 
 beforeAll(async () => {
-  database = await openDatabase({})
+  database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
 }, 20_000)
 
 afterAll(async () => {
@@ -15,7 +15,7 @@ afterAll(async () => {
 
 async function createUser() {
   const userId = randomUUID()
-  await database.transaction((tx) => tx.rows('INSERT INTO users (id) VALUES ($1)', [userId]))
+  await database.transaction((tx) => tx.rows('INSERT INTO users (user_id) VALUES ($1)', [userId]))
   return userId
 }
 
@@ -35,9 +35,11 @@ describe('database session authentication', () => {
     expect(await sessions.isActive({ ...identity, accountVersion: 3 })).toBe(false)
     expect(await sessions.authenticate(identity.sessionId)).toBe(null)
 
-    const [row] = await database.transaction((tx) => tx.rows<{ credential_digest: string }>(
-      'SELECT credential_digest FROM auth_sessions WHERE id = $1', [identity.sessionId],
+    const [row] = await database.transaction((tx) => tx.rows<{ id: string | number; credential_digest: string }>(
+      'SELECT id, credential_digest FROM auth_sessions WHERE session_id = $1', [identity.sessionId],
     ))
+    expect(BigInt(row!.id)).toBeGreaterThan(0n)
+    expect(identity.sessionId).toMatch(/^[a-f0-9-]{36}$/)
     const digest = createHash('sha256').update(grant.credential).digest('hex')
     expect(row?.credential_digest).toBe(digest)
   })
@@ -49,8 +51,8 @@ describe('database session authentication', () => {
     const identity = await sessions.authenticate(grant.credential)
     if (!identity) throw new Error('Expected the issued credential to authenticate')
     await database.transaction((tx) => tx.rows(`
-      UPDATE auth_sessions SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1
-    `, [identity.sessionId]))
+      UPDATE auth_sessions SET expires_at = $2 WHERE session_id = $1
+    `, [identity.sessionId, new Date(0)]))
 
     expect(await sessions.authenticate(grant.credential)).toBe(null)
     expect(await sessions.isActive(identity)).toBe(false)

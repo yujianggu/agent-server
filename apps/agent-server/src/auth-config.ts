@@ -1,3 +1,5 @@
+import { idSchema } from '@agent-server/protocol'
+
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 
 export function validateManagedOrigin(publicOrigin: string | undefined, allowLoopbackHttp: boolean) {
@@ -46,4 +48,17 @@ export function authConfig(env: NodeJS.ProcessEnv) {
 export function defaultDataDirectory(mode: string, providerMode: string) {
   if (mode === 'managed') return '.agent-server/managed-data'
   return providerMode === 'mock' ? '.agent-server/mock-data' : '.agent-server/data'
+}
+
+export function managedCodexUser(config: ReturnType<typeof authConfig>, provider: 'codex' | 'mock', env: NodeJS.ProcessEnv) {
+  if (config.mode !== 'managed') return undefined
+  if (env.AGENT_LIBRARY_ROOT) throw new Error('Managed authentication does not support AGENT_LIBRARY_ROOT')
+  if (provider === 'mock') return undefined
+
+  const user = idSchema.safeParse(env.AGENT_LOCAL_CODEX_USER_ID)
+  if (!user.success || !config.allowLoopbackHttp || !config.publicOrigin?.startsWith('http://')
+    || config.trustProxyIp || env.DATABASE_URL) {
+    throw new Error('Managed Codex requires an explicit local user, loopback HTTP, and a local database')
+  }
+  return user.data
 }

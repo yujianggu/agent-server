@@ -258,64 +258,6 @@ test('seeds defaults once and deletes categories and experts without dropping hi
   assert.notEqual((await experts.create(owner, { ...input, category: '' })).id, created.id)
 })
 
-test('upgrades older experts and preserves explicit folder assignments and category ownership', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'agent-expert-category-migration-'))
-  const dataDir = join(root, 'db')
-  let store: Store | undefined
-  t.onTestFinished(async () => {
-    await store?.close()
-    await rm(root, { recursive: true, force: true })
-  })
-  const database = await openDatabase({ dataDir })
-  store = new Store(database)
-  await store.ensureLocalActor(owner)
-  await store.ensureLocalActor(member)
-  const existingFolder = randomUUID()
-  const legacyWithFolder = randomUUID()
-  const legacyUnfiled = randomUUID()
-  const equivalentUnfiled = randomUUID()
-  await database.transaction(async (tx) => {
-    // Reconstruct migration 16 before inserting data through its storage layout.
-    await tx.exec(`
-      DELETE FROM schema_migrations WHERE version = 17;
-      DROP TABLE expert_category_initializations;
-      ALTER TABLE expert_folders DROP COLUMN default_kind;
-      ALTER TABLE expert_folders ALTER COLUMN owner_id SET NOT NULL;
-      DROP INDEX active_expert_code;
-      ALTER TABLE experts DROP COLUMN removed_at;
-      ALTER TABLE experts ADD UNIQUE (workspace_id, code);
-    `)
-    await tx.rows(`
-      INSERT INTO expert_folders (workspace_id, id, owner_id, name, name_key) VALUES ($1, $2, $3, '研发协作', '研发协作')
-    `, [owner.workspaceId, existingFolder, owner.userId])
-    for (const [id, code, folderId, category] of [
-      [legacyWithFolder, 'previous-folder', existingFolder, '不同的旧分类'],
-      [legacyUnfiled, 'used-to-be-unfiled', null, 'Café'],
-      [equivalentUnfiled, 'same-legacy-category', null, 'CAFE\u0301'],
-    ]) {
-      await tx.rows('INSERT INTO experts (workspace_id, id, owner_id, code, version, folder_id) VALUES ($1, $2, $3, $4, 1, $5)',
-        [owner.workspaceId, id, owner.userId, code, folderId])
-      await tx.rows(`
-        INSERT INTO expert_revisions (workspace_id, expert_id, version, name, description, category, instruction, skill_ids, plugin_ids)
-        VALUES ($1, $2, 1, $3, '', $4, '核对资料', ARRAY[]::text[], ARRAY[]::text[])
-      `, [owner.workspaceId, id, code, category])
-    }
-  })
-  await store.close()
-  store = await openStore({ dataDir })
-
-  const experts = store.expertManagement
-  const folders = await experts.listFolders(member)
-  assert.equal(folders.length, 3)
-  assert.deepEqual(folders.find(({ id }) => id === existingFolder), { id: existingFolder, name: '研发协作', canManage: false })
-  assert.equal((await experts.detail(member, presetId)).folderId, existingFolder)
-  assert.equal((await experts.detail(member, legacyWithFolder)).folderId, existingFolder)
-  assert.equal((await experts.detail(member, legacyWithFolder)).category, '研发协作')
-  const assigned = await experts.detail(member, legacyUnfiled)
-  assert.equal(assigned.category.toLowerCase(), 'café')
-  assert.equal((await experts.detail(member, equivalentUnfiled)).folderId, assigned.folderId)
-})
-
 test('serializes deletion with concurrent expert assignment', async (t) => {
   const store = await openStore({})
   t.onTestFinished(() => store.close())

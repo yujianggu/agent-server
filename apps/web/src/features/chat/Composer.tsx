@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type Ref, type KeyboardEvent } from 'react'
 import {
-  ArrowUp, Braces, File, Globe, GraduationCap, Image, Library, Paperclip, PenLine, Plus, Puzzle,
+  ArrowUp, Braces, ChevronDown, File, Globe, GraduationCap, Image, Library, Paperclip, PenLine, Plus, Puzzle,
   Square, Terminal, X,
 } from 'lucide-react'
 import { attachmentExtensions, attachmentSizeLimit, type HomeOptions, type Turn } from '@agent-server/protocol'
@@ -22,6 +22,8 @@ interface ComposerProps {
   conversationProject?: string | null
   librarySpaceId?: string
   defaultExpert?: string | null
+  conversationModel?: string
+  modelSelectionEnabled: boolean
   active?: Turn | null
   submitting: boolean
   pending: boolean
@@ -51,6 +53,15 @@ export function Composer(props: ComposerProps) {
   const ProjectIcon = projectGlyph(project?.icon)
   const selectedExpert = draft.expertId ?? props.defaultExpert ?? undefined
   const expertUnavailable = !!options && !!selectedExpert && !experts.some((choice) => choice.id === selectedExpert)
+  const models = props.modelSelectionEnabled ? options?.models : undefined
+  const providerDefault = models?.find(({ id }) => id === options?.defaultModelId)
+  const configuredModel = props.modelSelectionEnabled ? draft.modelId ?? props.conversationModel : undefined
+  const selectedModel = configuredModel ?? providerDefault?.id
+  const selectedModelName = models?.find(({ id }) => id === selectedModel)?.name
+  const modelUnavailable = !!configuredModel && !!models && !selectedModelName
+  const modelListUnavailable = props.modelSelectionEnabled && !!options && !models?.length && !modelUnavailable
+  const canClearModel = props.modelSelectionEnabled && !!options && !!draft.modelId &&
+    (!models || (!models.length && !props.conversationModel))
   const libraryKind = props.librarySpaceId ? 'library-version' : 'library'
   const fileCapability = !props.librarySpaceId && !!options?.capabilities.files
   const libraryCapability = options?.capabilities.library ?? false
@@ -64,7 +75,7 @@ export function Composer(props: ComposerProps) {
       return kind === 'library-version' ? !libraryVersions : !libraryCapability
     })
   )
-  const canSend = !props.optionsLoading && !uploading && (pending || (!expertUnavailable && !staleContext &&
+  const canSend = !props.optionsLoading && !uploading && (pending || (!expertUnavailable && !modelUnavailable && !staleContext &&
     options?.available && !!draft.text.trim()))
 
   useLayoutEffect(() => {
@@ -247,7 +258,23 @@ export function Composer(props: ComposerProps) {
           onClick={() => pick('expert')}><GraduationCap size={17} />{contextHint(experts, selectedExpert)}</button>}
         <span className="composer-spacer" />
         {uploading && <small role="status">正在上传</small>}
-        <span className="provider-label"><Terminal size={15} />Codex</span>
+        {props.modelSelectionEnabled && options?.simulatedExecution && <small className="execution-mode">模拟执行</small>}
+        {models?.length ? <label className="provider-label model-picker">
+          <Terminal className="model-picker-icon" size={15} aria-hidden="true" />
+          <select aria-label="选择模型" title={selectedModelName ?? configuredModel}
+            value={selectedModel ?? ''} disabled={submitting}
+            onChange={(event) => {
+              const modelId = event.target.value || undefined
+              change((current) => ({ ...current, modelId }))
+            }}>
+            {!props.conversationModel && !providerDefault && <option value="">默认模型</option>}
+            {modelUnavailable && <option value={configuredModel} disabled>{configuredModel}（不可用）</option>}
+            {models.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <ChevronDown className="model-picker-arrow" size={13} aria-hidden="true" />
+        </label> : <span className="provider-label">
+          <Terminal size={15} aria-hidden="true" /><span>{configuredModel ?? 'Codex'}</span>
+        </span>}
         {active ? <button type="button" className="send-button" aria-label="停止生成" title="停止生成"
           disabled={active.status === 'stopping' || submitting} onClick={props.stop}>
           <Square size={15} fill="currentColor" />
@@ -273,6 +300,18 @@ export function Composer(props: ComposerProps) {
       </button>
     </div>}
     {expertUnavailable && <p className="composer-note" role="alert">所选专家已不可用，请重新选择。</p>}
+    {modelUnavailable && <p className="composer-note" role="alert">
+      {models?.length ? '所选模型已不可用，请重新选择。' : '所选模型已不可用，列表暂无可选模型。'}
+      {!models?.length && <>{' '}<button className="text-button" type="button" onClick={props.reloadOptions}>刷新模型列表</button></>}
+    </p>}
+    {(modelListUnavailable || canClearModel) && <p className="composer-note" role="status">
+      {modelListUnavailable && <>{models ? '暂无可选模型。' : '暂时无法获取模型列表。'}{' '}
+        <button className="text-button" type="button" onClick={props.reloadOptions}>刷新模型列表</button>{' '}
+      </>}
+      {canClearModel && <button className="text-button" type="button" onClick={() => change((current) => ({ ...current, modelId: undefined }))}>
+        使用当前默认模型
+      </button>}
+    </p>}
     {staleContext && <p className="composer-note" role="alert">所选上下文已不可用，请调整后再发送。</p>}
     {(contextError || error) && <p className="composer-note" role="alert">{contextError || error}</p>}
     {props.optionsError && <p className="composer-note" role="alert">{props.optionsError}{' '}

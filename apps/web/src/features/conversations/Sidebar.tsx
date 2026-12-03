@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { Conversation, Home, Project } from '@agent-server/protocol'
-import { Archive, ChevronDown, ChevronRight, PanelLeftClose, PencilLine, Pin, PinOff, Search } from 'lucide-react'
+import { Archive, Clock3, Folder, MessageSquare, PanelLeftClose, PencilLine, Pin, PinOff, Search } from 'lucide-react'
 import { projectGlyph } from '../projects/model'
 import { api, errorText } from '../../api/client'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
@@ -19,10 +19,15 @@ export interface SidebarProps {
 
 export function Sidebar({ home, active, revision, newChatActive, navigation, newProjectChat, search, collapse, changeView }: SidebarProps) {
   const [projectsOpen, setProjectsOpen] = useState(true)
-  const [recentOpen, setRecentOpen] = useState(false)
+  const [personalOpen, setPersonalOpen] = useState(true)
+  const [pinnedOpen, setPinnedOpen] = useState(true)
+  const [recentOpen, setRecentOpen] = useState(true)
+  const personalId = useId()
+  const pinnedId = useId()
+  const recentId = useId()
   const row = (conversation: Conversation) => <ConversationRow conversation={conversation}
     active={active === conversation.id} navigation={navigation} changeView={changeView} key={conversation.id} />
-  return <aside className="sidebar" aria-label="首页菜单">
+  return <aside className="sidebar home-sidebar" aria-label="首页菜单">
     <header className="sidebar-header">
       <h2>首页</h2>
       <div className="sidebar-actions">
@@ -37,25 +42,43 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, new
       <InternalLink className="sidebar-item new-link" href="/" navigate={navigation} aria-current={newChatActive ? 'page' : undefined}>
         <PencilLine size={17} />新聊天
       </InternalLink>
-      {!!home?.pinned.length && <section className="sidebar-section" aria-label="置顶">
-        <h3>置顶</h3>
-        <ConversationList initial={home.pinned} view="pinned" revision={revision} render={row} />
+      {!!home?.pinned.length && <section className="sidebar-section sidebar-chat-group" aria-labelledby={pinnedId + '-label'}>
+        <button id={pinnedId + '-label'} type="button" className="sidebar-item" aria-expanded={pinnedOpen}
+          aria-controls={pinnedId} onClick={() => setPinnedOpen((value) => !value)}>
+          <Pin size={17} aria-hidden="true" />置顶聊天
+        </button>
+        <div id={pinnedId} hidden={!pinnedOpen}>
+          <ConversationList initial={{ items: home.pinned }} view="pinned" revision={revision} render={row} />
+        </div>
       </section>}
+      <section className="sidebar-section sidebar-chat-group" aria-labelledby={personalId + '-label'}>
+        <button id={personalId + '-label'} type="button" className="sidebar-item" aria-expanded={personalOpen}
+          aria-controls={personalId} onClick={() => setPersonalOpen((value) => !value)}>
+          <MessageSquare size={17} aria-hidden="true" />个人聊天
+        </button>
+        <div id={personalId} hidden={!personalOpen}>
+          {home && <ConversationList initial={home.personal} view="personal" revision={revision}
+            render={row} emptyMessage="未选择项目的聊天会显示在这里" />}
+        </div>
+      </section>
       {!!home?.projects.length && <section className="sidebar-section">
-        <button type="button" className="section-toggle" aria-expanded={projectsOpen}
-          onClick={() => setProjectsOpen((value) => !value)}>项目<ChevronDown size={14} /></button>
+        <button type="button" className="sidebar-item" aria-expanded={projectsOpen}
+          onClick={() => setProjectsOpen((value) => !value)}>
+          <Folder size={17} aria-hidden="true" />项目
+        </button>
         <div hidden={!projectsOpen}>
           {home.projects.map((project) => <ProjectFolder project={project} key={project.id}
             revision={revision} render={row} newChat={() => newProjectChat(project)} />)}
         </div>
       </section>}
-      <section className="sidebar-section">
-        <button type="button" className="section-toggle" aria-expanded={recentOpen}
-          onClick={() => setRecentOpen((value) => !value)}>最近<ChevronDown size={14} /></button>
-        <div hidden={!recentOpen}>
-          {home?.recent.length
-            ? <ConversationList initial={home.recent} view="recent" revision={revision} render={row} />
-            : <p className="sidebar-empty">还没有会话</p>}
+      <section className="sidebar-section sidebar-chat-group" aria-labelledby={recentId + '-label'}>
+        <button id={recentId + '-label'} type="button" className="sidebar-item" aria-expanded={recentOpen}
+          aria-controls={recentId} onClick={() => setRecentOpen((value) => !value)}>
+          <Clock3 size={17} aria-hidden="true" />最近聊天
+        </button>
+        <div id={recentId} hidden={!recentOpen}>
+          {home && <ConversationList initial={{ items: home.recent }} view="recent" revision={revision}
+            render={row} emptyMessage="暂无最近聊天" />}
         </div>
       </section>
     </div>
@@ -69,8 +92,10 @@ function ConversationRow({ conversation, active, navigation, changeView }: {
   changeView: SidebarProps['changeView']
 }) {
   return <div className={'sidebar-row conversation-row' + (active ? ' selected' : '')}>
-    <InternalLink href={conversationUrl(conversation.id)} navigate={navigation} title={conversation.title}
-      aria-current={active ? 'page' : undefined}>{conversation.title}</InternalLink>
+    <InternalLink className="sidebar-row-link" href={conversationUrl(conversation.id)} navigate={navigation}
+      title={conversation.title} aria-current={active ? 'page' : undefined}>
+      <span>{conversation.title}</span>
+    </InternalLink>
     <div className="row-actions">
       <button type="button" className="icon-button" title={conversation.pinned ? '取消置顶' : '置顶'}
         aria-label={conversation.pinned ? '取消置顶' : '置顶'}
@@ -85,12 +110,13 @@ function ConversationRow({ conversation, active, navigation, changeView }: {
 
 type Renderer = (conversation: Conversation) => React.ReactNode
 
-function ConversationList({ initial, revision, view, id, render }: {
-  initial?: Conversation[]
+function ConversationList({ initial, revision, view, id, render, emptyMessage = '还没有会话' }: {
+  initial?: { items: Conversation[]; nextCursor?: string | null }
   revision: number
-  view: 'recent' | 'pinned' | 'project'
+  view: 'personal' | 'pinned' | 'project' | 'recent'
   id?: string
   render: Renderer
+  emptyMessage?: string
 }) {
   const [page, setPage] = useState<{ items: Conversation[]; nextCursor: string | null }>()
   const [error, setError] = useState('')
@@ -121,7 +147,9 @@ function ConversationList({ initial, revision, view, id, render }: {
     setBusy(true)
     setError('')
     try {
-      const firstPage = page ?? await api.conversations(view, id, undefined, signal)
+      const firstPage = page ?? (initial?.nextCursor !== undefined
+        ? { items: initial.items, nextCursor: initial.nextCursor }
+        : await api.conversations(view, id, undefined, signal))
       if (!firstPage.nextCursor) {
         if (!signal?.aborted) setPage(firstPage)
         return
@@ -137,12 +165,13 @@ function ConversationList({ initial, revision, view, id, render }: {
     }
   }
 
-  const items = page?.items ?? initial
-  const more = page ? !!page.nextCursor : (initial?.length ?? 0) >= 20
+  const items = (page ?? initial)?.items
+  const nextCursor = (page ?? initial)?.nextCursor
+  const more = nextCursor !== undefined ? nextCursor !== null : (initial?.items.length ?? 0) >= 20
   return <>
     {items?.map(render)}
     {busy && <p className="sidebar-empty" role="status">正在加载…</p>}
-    {!busy && !error && !items?.length && <p className="sidebar-empty">还没有会话</p>}
+    {!busy && !error && !items?.length && <p className="sidebar-empty">{emptyMessage}</p>}
     {!busy && more && <button className="sidebar-more" type="button" onClick={() => void showMore()}>展开显示</button>}
     {error && <div className="sidebar-empty" role="alert">{error} <button className="text-button" type="button"
       onClick={() => setRetry((value) => value + 1)}>重试</button></div>}
@@ -153,11 +182,10 @@ function ProjectFolder({ project, revision, render, newChat }: { project: Projec
   const [open, setOpen] = useState(false)
   const Icon = projectGlyph(project.icon)
   return <div className="project-folder">
-    <div className="project-folder-row">
-      <button className="sidebar-item folder-toggle" type="button" aria-expanded={open}
+    <div className="sidebar-row project-folder-row">
+      <button className="folder-toggle" type="button" aria-expanded={open}
         onClick={() => setOpen((value) => !value)}>
-        <Icon size={17} /><span>{project.name}</span>
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span className="sidebar-row-link"><Icon size={16} aria-hidden="true" /><span>{project.name}</span></span>
       </button>
       <button className="icon-button project-new-chat" type="button" title="新建聊天"
         aria-label={`在${project.name}中新建聊天`} onClick={newChat}><PencilLine size={15} /></button>

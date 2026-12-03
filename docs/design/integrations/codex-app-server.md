@@ -25,6 +25,8 @@ Codex App Server 是首页首版的实际执行后端。Agent Server 保存自�
 
 本机 Schema 确认 `TurnStartParams` 必需字段为 `threadId`、`input`，当前版本也声明了 `clientUserMessageId`。如部署版本采用该字段，可传入自有消息 ID 便于关联。提交幂等由 Agent Server 的请求记录与持久化约束保证。
 
+Agent Server 通过 `model/list` 读取 Codex 提供的模型选项。前端提交的模型 ID 经过校验。适配器将已选模型传给 `turn/start`，同一上游线程可随回合切换模型。模拟环境使用独立标记的模拟模型。
+
 ## 事件、停止与恢复
 
 | App Server 通知 | Agent Server 处理 |

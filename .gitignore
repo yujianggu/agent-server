@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .agent-server/
+apps/agent-server/dev.local.env
 coverage/
 playwright-report/
 test-results/

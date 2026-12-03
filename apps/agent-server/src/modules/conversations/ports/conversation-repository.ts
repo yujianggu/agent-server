@@ -1,4 +1,4 @@
-import type { Conversation, ConversationDetail, ConversationEvent, FileRef, Message, Page, Project, ViewStateInput } from '@agent-server/protocol'
+import type { Conversation, ConversationDetail, ConversationEvent, ConversationMessagesPage, FileRef, Page, Project, TurnFeedback, ViewStateInput } from '@agent-server/protocol'
 
 export interface Actor {
   workspaceId: string
@@ -6,7 +6,7 @@ export interface Actor {
 }
 
 export interface ConversationQuery {
-  view?: 'recent' | 'pinned' | 'project' | 'library-space'
+  view?: 'recent' | 'personal' | 'pinned' | 'project' | 'library-space'
   projectId?: string
   librarySpaceId?: string
   q?: string
@@ -21,7 +21,8 @@ export interface ConversationRepository {
   projects(actor: Actor): Promise<Project[]>
   list(actor: Actor, query: ConversationQuery): Promise<Page<Conversation>>
   detail(actor: Actor, id: string, limit: number): Promise<ConversationDetail>
-  messages(actor: Actor, id: string, before: string | undefined, limit: number): Promise<Page<Message>>
+  messages(actor: Actor, id: string, before: string | undefined, limit: number): Promise<ConversationMessagesPage>
   viewState(actor: Actor, id: string, patch: ViewStateInput): Promise<Conversation>
+  setTurnFeedback(actor: Actor, id: string, turnId: string, feedback: TurnFeedback | null): Promise<{ feedback: TurnFeedback | null }>
   events(actor: Actor, id: string, after: number): Promise<ConversationEvent[]>
 }

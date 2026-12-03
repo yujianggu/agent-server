@@ -106,12 +106,13 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const [lastLibraryChats, setLastLibraryChats] = useState<Record<string, string>>({})
   const chatFloat = useRef<HTMLButtonElement>(null)
   const locks = useRef(new Set<string>())
+  const refreshedModelFailures = useRef<ReadonlySet<string>>(new Set())
   const scrollPositions = useRef(new Map<string, { atBottom: boolean; top: number }>())
   const reopen = useRef<HTMLButtonElement>(null)
   const projectMenu = useRef<HTMLElement>(null)
   const workspaceMain = useRef<HTMLElement>(null)
   const projectDirectory = useProjects(inProjects)
-  const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier } = useConversation(id)
+  const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback } = useConversation(id)
   const draft = drafts[scope] ?? initialDraft(scope)
   const projectId = current?.conversation.projectId ?? draft.projectId
   const spaceId = current?.conversation.librarySpaceId ?? draft.librarySpaceId
@@ -119,6 +120,15 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const libraryDirectory = useLibraryDirectory(librarySection)
   const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId, spaceId)
   const active = current?.activeTurn
+  const latestTurn = current?.turns.at(-1)
+  const unavailableModelTurnId = !inTasks && latestTurn?.status === 'failed' && latestTurn.errorCode === 'MODEL_UNAVAILABLE'
+    ? latestTurn.id : undefined
+
+  useEffect(() => {
+    if (!unavailableModelTurnId || refreshedModelFailures.current.has(unavailableModelTurnId)) return
+    refreshedModelFailures.current = new Set([...refreshedModelFailures.current, unavailableModelTurnId])
+    reloadOptions()
+  }, [unavailableModelTurnId, reloadOptions])
 
   useEffect(() => {
     if (inProjects) recentProjectRoute.current = route
@@ -358,7 +368,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     if (!retryOf && !existing && !draft.text.trim()) return
     const submission = retryOf && !existing ? {
       scope, key: crypto.randomUUID(), draft, newConversation: false as const, body: { retryOfTurnId: retryOf },
-    } : existing ?? createSubmission(scope, draft, crypto.randomUUID())
+    } : existing ?? createSubmission(scope, draft, crypto.randomUUID(), !inTasks)
 
     locks.current.add(scope)
     setSending((previous) => ({ ...previous, [scope]: true }))
@@ -390,12 +400,14 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       }
       reloadHome()
     } catch (failure) {
-      const unknown = !(failure instanceof ApiError) || failure.status >= 500
+      const modelListUnavailable = failure instanceof ApiError && failure.code === 'MODEL_LIST_UNAVAILABLE'
+      const unknown = !(failure instanceof ApiError) || (failure.status >= 500 && !modelListUnavailable)
       const needsConfirmation = unknown || (existing && failure instanceof ApiError && failure.code === 'AUTH_CONTEXT_CHANGED')
       setPending((previous) => ({ ...previous, [scope]: needsConfirmation ? submission : undefined }))
       const message = unknown ? '未确认提交结果。请使用原提交继续确认。' : errorText(failure)
       setSubmitErrors((previous) => ({ ...previous, [scope]: message }))
       if (failure instanceof ApiError && failure.code === 'TURN_ACTIVE' && id) refresh()
+      if (modelListUnavailable || (failure instanceof ApiError && failure.code === 'MODEL_UNAVAILABLE')) reloadOptions()
     } finally {
       locks.current.delete(scope)
       setSending((previous) => ({ ...previous, [scope]: false }))
@@ -428,7 +440,8 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
 
   const composer = <Composer inputRef={composerInput} projectBound={scope.startsWith('new:')} key={scope} draft={draft} change={(update) => updateDraft(scope, update)}
     options={options} optionsLoading={optionsLoading} optionsError={optionsError} reloadOptions={reloadOptions}
-    detail={!!id} conversationProject={current?.conversation.projectId} defaultExpert={current?.conversation.defaultExpertId} librarySpaceId={spaceId}
+    detail={!!id} conversationProject={current?.conversation.projectId} defaultExpert={current?.conversation.defaultExpertId}
+    modelSelectionEnabled={!inTasks} conversationModel={current?.conversation.modelId} librarySpaceId={spaceId}
     active={active} submitting={!!sending[scope]} pending={!!pending[scope]} error={submitErrors[scope]}
     send={() => void submit()} stop={() => void stop()} />
   const project = home?.projects.find((item) => item.id === projectId)
@@ -509,7 +522,8 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
           changeView={(state) => void setView(current.conversation, state)} notify={notify} />}
         <ConversationFeed key={id} view={current} connecting={connecting} loadingEarlier={loadingEarlier}
           positions={scrollPositions.current} loadEarlier={loadEarlier} notify={notify} retry={(turnId) => void submit(turnId)}
-          canRetry={!sending[scope] && !pending[scope] && !!options?.available} saveReply={saveLibraryReply}
+          canRetry={!sending[scope] && !pending[scope] && !!options?.available} modelSelectionEnabled={!inTasks}
+          saveReply={saveLibraryReply} setFeedback={setFeedback}
           empty={inTasks ? <p className="task-feed-empty">运行结果会出现在这个会话中。</p> : undefined} />
         <footer className="thread-footer"><div className="reading-width">{spaceChat ?? composer}</div></footer>
       </> : <div className="workspace-message">

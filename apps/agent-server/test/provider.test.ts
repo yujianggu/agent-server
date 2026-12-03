@@ -11,6 +11,7 @@ const server = String.raw`
   let initialized = false;
   let nextThread = 0;
   let nextTurn = 0;
+  let initialModelPages = 0;
   let pending;
   const complete = (threadId, turnId, status, items = []) => event('turn/completed', {
     threadId, turn: { id: turnId, status, items },
@@ -42,8 +43,38 @@ const server = String.raw`
         send({ config: { mcp_servers: { inherited: { enabled: false }, 'read-only_child': { enabled: false } } } });
       } else if (scenario === 'mcp-invalid') {
         send({ config: { mcp_servers: { 'a.b': { enabled: true } } } });
+      } else if (scenario === 'model-config-default') {
+        send({ config: { model: 'alias-fast' } });
       } else {
         send({ config: scenario === 'mcp' ? { mcp_servers: { external: { enabled: true } } } : {} });
+      }
+      return;
+    }
+    if (method === 'model/list') {
+      if (params.includeHidden !== false || !Number.isInteger(params.limit) || params.limit < 1) process.exit(23);
+      const model = (id, name, details = {}) => ({
+        id: 'alias-' + id, model: id, displayName: name, description: '', hidden: false, isDefault: false, ...details,
+      });
+      if (!params.cursor) initialModelPages++;
+      if (scenario === 'model-cycle') {
+        send({ data: [], nextCursor: 'repeat' });
+      } else if (scenario === 'model-retry') {
+        send(initialModelPages === 1 ? { data: 'malformed' } : { data: [model('standard', 'Standard')], nextCursor: null });
+      } else if (params.cursor === 'second-model-page') {
+        send({
+          data: [model('standard', 'Duplicate'), model('fast', 'Fast')],
+          nextCursor: null,
+        });
+      } else {
+        if (params.cursor !== undefined || initialModelPages !== 1) process.exit(24);
+        send({
+          data: [
+            model('standard', 'Standard', { isDefault: true, description: 'General model' }),
+            model('hidden', 'Hidden', { hidden: true, isDefault: true }),
+            model('not valid', 'Malformed'),
+          ],
+          nextCursor: 'second-model-page',
+        });
       }
       return;
     }
@@ -53,6 +84,8 @@ const server = String.raw`
       if (method !== 'thread/read' && (params.sandbox !== 'read-only' || params.approvalPolicy !== 'never')) process.exit(12);
       if (method === 'thread/start' && params.ephemeral !== false) process.exit(13);
       if (scenario === 'resume' && method !== 'thread/resume') process.exit(14);
+      if (scenario === 'model-overrides' && method === 'thread/start' && params.model !== 'fresh-model') process.exit(25);
+      if (scenario === 'legacy-mock' && (method !== 'thread/start' || params.threadId !== undefined)) process.exit(27);
       const threadId = params.threadId || 'thread-' + ++nextThread;
       send({ thread: { id: threadId, status: { type: scenario === 'busy' ? 'active' : 'idle' } } });
       return;
@@ -73,6 +106,8 @@ const server = String.raw`
       if (scenario === 'disconnect') process.exit(16);
       if (scenario === 'recovered') process.exit(17);
       if (scenario === 'reject') { reject(); return; }
+      if (scenario === 'model-overrides' && params.model !== ['fresh-model', 'updated-model', 'configured-default'][nextTurn - 1]) process.exit(26);
+      if (scenario === 'legacy-mock' && (params.input.length !== 1 || params.input[0].text !== 'Prompt')) process.exit(28);
       if (scenario === 'expert') {
         const guidance = turnId === 'turn-1' ? 'Expert guidance' : '本轮未指定专家';
         if (params.input.length !== 2 || !params.input[0].text.includes(guidance) || params.input[1].text !== 'Prompt') process.exit(18);
@@ -107,7 +142,7 @@ const server = String.raw`
   });
 `
 
-function setup(first = 'complete', restarted = first) {
+function setup(first = 'complete', restarted = first, model?: string) {
   let launches = 0
   const spawner = vi.fn<NonNullable<ConstructorParameters<typeof CodexProvider>[0]['spawn']>>(
     (_command, args, options) => spawn(
@@ -121,6 +156,7 @@ function setup(first = 'complete', restarted = first) {
     spawn: spawner,
     requestTimeoutMs: first === 'timeout' ? 60 : 2_000,
     interruptTimeoutMs: 35,
+    model,
   })
   return { provider, spawner }
 }
@@ -131,6 +167,7 @@ function attempt(overrides: Partial<ProviderInput> = {}) {
     text: overrides.text ?? 'Prompt',
     instruction: overrides.instruction ?? null,
     clearExpertInstruction: overrides.clearExpertInstruction,
+    modelId: overrides.modelId,
     clientUserMessageId: overrides.clientUserMessageId ?? 'attempt-1',
     signal: overrides.signal ?? new AbortController().signal,
     bindThread: vi.fn(async (_id: string) => {}),
@@ -142,6 +179,69 @@ function attempt(overrides: Partial<ProviderInput> = {}) {
 }
 
 describe('Codex App Server provider over stdio', () => {
+  it('pages the visible model catalog once across concurrent and cached requests', async () => {
+    const { provider } = setup('model-catalog')
+    const expected = {
+      models: [{ id: 'standard', name: 'Standard', description: 'General model' }, { id: 'fast', name: 'Fast' }],
+      defaultModelId: 'standard',
+    }
+    try {
+      const catalogs = await Promise.all([provider.listModels(), provider.listModels()])
+      expect(catalogs).toEqual([expected, expected])
+      await expect(provider.listModels()).resolves.toEqual(expected)
+    } finally {
+      await provider.close()
+    }
+  })
+
+  it('selects the configured model default using the upstream alias when necessary', async () => {
+    const { provider } = setup('model-catalog', 'model-catalog', 'alias-fast')
+    try {
+      await expect(provider.listModels()).resolves.toHaveProperty('defaultModelId', 'fast')
+    } finally {
+      await provider.close()
+    }
+  })
+
+  it('advertises the effective Codex config model when no server override is set', async () => {
+    const { provider } = setup('model-config-default')
+    try {
+      await expect(provider.listModels()).resolves.toHaveProperty('defaultModelId', 'fast')
+    } finally {
+      await provider.close()
+    }
+  })
+
+  it('retries discovery after invalid responses and stops on a repeated cursor', async () => {
+    const { provider } = setup('model-retry')
+    const { provider: cyclicProvider } = setup('model-cycle')
+    try {
+      await expect(provider.listModels()).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+      await expect(provider.listModels()).resolves.toMatchObject({ models: [{ id: 'standard', name: 'Standard' }] })
+      await expect(cyclicProvider.listModels()).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+    } finally {
+      await Promise.all([provider.close(), cyclicProvider.close()])
+    }
+  })
+
+  it('sends selected models on the first and later turns of an already loaded thread', async () => {
+    const { provider, spawner } = setup('model-overrides', 'model-overrides', 'configured-default')
+    try {
+      const first = attempt({ modelId: 'fresh-model' })
+      await provider.run(first)
+      const next = attempt({ threadId: 'thread-1', modelId: 'updated-model' })
+      await provider.run(next)
+      const fallback = attempt({ threadId: 'thread-1' })
+      await provider.run(fallback)
+      expect(first.bindThread).toHaveBeenCalledExactlyOnceWith('thread-1')
+      expect(next.bindTurn).toHaveBeenCalledExactlyOnceWith('turn-2')
+      expect(fallback.bindTurn).toHaveBeenCalledExactlyOnceWith('turn-3')
+      expect(spawner).toHaveBeenCalledTimes(1)
+    } finally {
+      await provider.close()
+    }
+  })
+
   it('persists IDs in order, buffers early deltas, and corrects final text once', async () => {
     const { provider } = setup()
     const input = attempt()
@@ -154,6 +254,18 @@ describe('Codex App Server provider over stdio', () => {
       expect(input.bindThread).toHaveBeenCalledBefore(input.beforeDispatch)
       expect(input.beforeDispatch).toHaveBeenCalledBefore(input.bindTurn)
       expect(input.bindTurn).toHaveBeenCalledBefore(input.delta)
+    } finally {
+      await provider.close()
+    }
+  })
+
+  it('starts a native thread when continuing a legacy mock conversation', async () => {
+    const { provider } = setup('legacy-mock')
+    const input = attempt({ threadId: 'mock-thread-9eaddb13-8f0a-4aa5-a557-ea2bbaa3f32d' })
+    try {
+      await provider.run(input)
+      expect(input.bindThread).toHaveBeenCalledExactlyOnceWith('thread-1')
+      expect(input.bindTurn).toHaveBeenCalledExactlyOnceWith('turn-1')
     } finally {
       await provider.close()
     }
@@ -289,6 +401,21 @@ describe('Codex App Server provider over stdio', () => {
     }
   })
 
+  it.each([
+    ['mock-thread-9eaddb13-8f0a-4aa5-a557-ea2bbaa3f32d', null],
+    ['native-thread', 'mock-turn-9eaddb13-8f0a-4aa5-a557-ea2bbaa3f32d'],
+  ])('does not recover legacy mock references through Codex (%s)', async (threadId, providerTurnId) => {
+    const { provider, spawner } = setup()
+    const input = attempt()
+    try {
+      await expect(provider.reconcile({ ...input, threadId, providerTurnId }))
+        .rejects.toMatchObject({ code: 'PROVIDER_OUTCOME_UNKNOWN', outcome: 'unknown' })
+      expect(spawner).not.toHaveBeenCalled()
+    } finally {
+      await provider.close()
+    }
+  })
+
   it('closes an unfinished startup without waiting for the request timeout', async () => {
     const { provider, spawner } = setup('timeout')
     const execution = expect(provider.run(attempt())).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
@@ -328,6 +455,14 @@ describe('Codex App Server provider over stdio', () => {
 })
 
 describe('local mock provider', () => {
+  it('advertises only labeled simulated models', async () => {
+    const provider = new MockProvider()
+    const { models, defaultModelId } = await provider.listModels()
+    expect(models.map(({ id }) => id)).toEqual(['mock-standard', 'mock-fast'])
+    expect(models.every(({ name }) => name.startsWith('模拟'))).toBe(true)
+    expect(defaultModelId).toBe('mock-standard')
+  })
+
   it('produces repeatable text in multiple deltas with durable mapping callbacks', async () => {
     const provider = new MockProvider({ delayMs: 0 })
     const input = attempt({ threadId: 'mock-persisted' })

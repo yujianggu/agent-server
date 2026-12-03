@@ -7,6 +7,7 @@ import { ServiceError } from '../../../service-error.js'
 import type { ConversationRepository } from '../../conversations/ports/conversation-repository.js'
 import type { Execution, TurnRepository } from '../ports/turn-repository.js'
 import { executionContext } from './context.js'
+import { availableModels, validateSelectedModel } from './model-selection.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from '../../experts/application/capabilities.js'
 
 const leaseMs = 20_000
@@ -74,6 +75,8 @@ export function createRunner(
         if (!job.threadId || !provider.reconcile) throw new ProviderFailure('PROVIDER_OUTCOME_UNKNOWN', 'unknown')
         await provider.reconcile({ ...mapping, threadId: job.threadId, providerTurnId: job.recovery.providerTurnId })
       } else {
+        const models = job.modelId ? await availableModels(provider) : undefined
+        if (models) validateSelectedModel(job.modelId, models)
         const hasCapabilities = expert && (expert.skillIds.length || expert.pluginIds.length)
         const capabilities = hasCapabilities ? await expertCapabilities.resolve(job, expert, job.expertResources) : undefined
         const instruction = [expert?.instruction, capabilities?.instruction].filter(Boolean).join('\n\n') || null
@@ -82,6 +85,7 @@ export function createRunner(
           ...mapping,
           ...context,
           threadId: job.threadId,
+          modelId: job.modelId,
           clearExpertInstruction: !expert && job.hasExpertHistory,
           signal: controller.signal,
           bindThread: threadId => store.bindThread(job, threadId),

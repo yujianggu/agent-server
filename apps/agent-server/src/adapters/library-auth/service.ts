@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { AuthenticatedSession } from '../../modules/auth/session-auth.js'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
+import { databaseDeadline } from '../persistence/auth-clock.js'
 import type { Database } from '../persistence/database.js'
 import type { FeishuOAuthConfig } from './config.js'
 import { createFeishuRemote, type FeishuTokens } from './remote.js'
@@ -24,7 +25,7 @@ const randomCredential = () => randomBytes(32).toString('base64url')
 const hash = (text: string) => createHash('sha256').update(text)
 
 const activeSession = `
-  s.user_id = m.user_id AND u.id = s.user_id AND u.active AND m.active
+  s.user_id = m.user_id AND u.user_id = s.user_id AND u.active AND m.active
   AND s.account_version = u.auth_version AND s.revoked_at IS NULL
   AND s.expires_at > clock_timestamp()
 `
@@ -70,51 +71,69 @@ export function createFeishuOAuth(database: Database, config: FeishuOAuthConfig,
     const state = randomCredential()
     const verifier = randomCredential()
     const inserted = await database.transaction(async (tx) => {
-      await tx.rows(`DELETE FROM library_feishu_flows
+      await tx.run(`DELETE FROM library_feishu_flows
         WHERE expires_at <= clock_timestamp() OR (session_id = $1 AND workspace_id = $2)`,
       [session.sessionId, actor.workspaceId])
-      return tx.rows(`
+      const expiresAt = await databaseDeadline(tx, 10 * 60_000)
+      return tx.run(`
         INSERT INTO library_feishu_flows (state_digest, workspace_id, user_id, session_id, client_id, tenant_key, code_verifier, expires_at)
-        SELECT $1, m.workspace_id, m.user_id, s.id, $5, $6, $7, clock_timestamp() + interval '10 minutes'
+        SELECT $1, m.workspace_id, m.user_id, s.session_id, $5, $6, $7, $8
         FROM workspace_memberships m, auth_sessions s, users u
-        WHERE m.workspace_id = $2 AND m.user_id = $3 AND s.id = $4 AND ${activeSession}
-        RETURNING state_digest
-      `, [hash(state).digest('hex'), actor.workspaceId, actor.userId, session.sessionId, config.clientId, config.tenantKey, verifier])
+        WHERE m.workspace_id = $2 AND m.user_id = $3 AND s.session_id = $4 AND ${activeSession}
+      `, [hash(state).digest('hex'), actor.workspaceId, actor.userId, session.sessionId, config.clientId, config.tenantKey, verifier, expiresAt])
     })
-    if (!inserted.length) throw new ServiceError('FORBIDDEN', 403)
+    if (!inserted) throw new ServiceError('FORBIDDEN', 403)
     return remote.authorize(state, hash(verifier).digest('base64url'))
   }
 
   async function consume(state: string, session: AuthenticatedSession) {
-    const [row] = await database.transaction((tx) => tx.rows<Flow>(`
-      DELETE FROM library_feishu_flows f USING workspace_memberships m, auth_sessions s, users u
-      WHERE f.state_digest = $1 AND f.session_id = $2 AND f.user_id = $3
-        AND f.client_id = $4 AND f.tenant_key = $5 AND f.expires_at > clock_timestamp()
-        AND m.workspace_id = f.workspace_id AND m.user_id = f.user_id AND s.id = f.session_id AND ${activeSession}
-      RETURNING f.workspace_id, f.user_id, f.code_verifier, f.started_at
-    `, [hash(state).digest('hex'), session.sessionId, session.userId, config.clientId, config.tenantKey]))
-    return row
+    const digest = hash(state).digest('hex')
+    return database.transaction(async tx => {
+      const [row] = await tx.rows<Flow>(`
+        SELECT f.workspace_id, f.user_id, f.code_verifier, f.started_at
+        FROM library_feishu_flows f, workspace_memberships m, auth_sessions s, users u
+        WHERE f.state_digest = $1 AND f.session_id = $2 AND f.user_id = $3
+          AND f.client_id = $4 AND f.tenant_key = $5
+          AND m.workspace_id = f.workspace_id AND m.user_id = f.user_id AND s.session_id = f.session_id AND ${activeSession}
+        FOR UPDATE
+      `, [digest, session.sessionId, session.userId, config.clientId, config.tenantKey])
+      if (!row) return null
+      const claimed = await tx.run(
+        'DELETE FROM library_feishu_flows WHERE state_digest = $1 AND expires_at > clock_timestamp()', [digest],
+      )
+      return claimed ? row : null
+    })
   }
 
   async function bind(actor: Actor, flow: Flow, session: AuthenticatedSession, subject: string, tokens: FeishuTokens, from: number) {
     const [accessExpires, refreshExpires] = timestamps(tokens, from)
     try {
-      const rows = await database.transaction((tx) => tx.rows(`
-        INSERT INTO library_feishu_grants
-          (workspace_id, user_id, client_id, tenant_key, subject, account_version,
-           sealed_tokens, access_expires_at, refresh_expires_at, version, started_at)
-        SELECT m.workspace_id, m.user_id, $3, $4, $5, s.account_version, $6, $7, $8, $9, $10
-        FROM workspace_memberships m, auth_sessions s, users u
-        WHERE m.workspace_id = $1 AND m.user_id = $2 AND s.id = $11 AND ${activeSession}
-        ON CONFLICT (workspace_id, user_id) DO UPDATE SET
-          client_id = EXCLUDED.client_id, tenant_key = EXCLUDED.tenant_key, subject = EXCLUDED.subject,
-          account_version = EXCLUDED.account_version, sealed_tokens = EXCLUDED.sealed_tokens,
-          access_expires_at = EXCLUDED.access_expires_at, refresh_expires_at = EXCLUDED.refresh_expires_at,
-          version = EXCLUDED.version, started_at = EXCLUDED.started_at, refresh_lease = NULL, refresh_until = NULL
-        WHERE library_feishu_grants.started_at <= EXCLUDED.started_at
-        RETURNING version
-      `, [...grantScope(actor), subject, seal(actor, subject, tokens), accessExpires, refreshExpires, randomUUID(), flow.started_at, session.sessionId]))
-      return rows.length > 0
+      return await database.transaction(async tx => {
+        const [active] = await tx.rows<{ account_version: number }>(`
+          SELECT s.account_version FROM workspace_memberships m, auth_sessions s, users u
+          WHERE m.workspace_id = $1 AND m.user_id = $2 AND s.session_id = $3 AND ${activeSession}
+          FOR UPDATE
+        `, [actor.workspaceId, actor.userId, session.sessionId])
+        if (!active) return false
+
+        // The subject has its own unique key. Never let a collision update someone else's grant.
+        const values = [...grantScope(actor), subject, active.account_version, seal(actor, subject, tokens),
+          accessExpires, refreshExpires, randomUUID(), flow.started_at]
+        const updated = await tx.run(`
+          UPDATE library_feishu_grants SET client_id = $3, tenant_key = $4, subject = $5,
+            account_version = $6, sealed_tokens = $7, access_expires_at = $8, refresh_expires_at = $9,
+            version = $10, started_at = $11, refresh_lease = NULL, refresh_until = NULL
+          WHERE workspace_id = $1 AND user_id = $2 AND started_at <= $11
+        `, values)
+        if (updated) return true
+        const inserted = await tx.run(`
+          INSERT INTO library_feishu_grants
+            (workspace_id, user_id, client_id, tenant_key, subject, account_version,
+             sealed_tokens, access_expires_at, refresh_expires_at, version, started_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT DO NOTHING
+        `, values)
+        return inserted > 0
+      })
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') return false
       throw error
@@ -138,7 +157,7 @@ export function createFeishuOAuth(database: Database, config: FeishuOAuthConfig,
       SELECT g.subject, g.version, g.sealed_tokens, g.access_expires_at, g.refresh_expires_at
       FROM library_feishu_grants g
       JOIN workspace_memberships m ON (m.workspace_id, m.user_id) = (g.workspace_id, g.user_id) AND m.active
-      JOIN users u ON u.id = g.user_id AND u.active AND u.auth_version = g.account_version
+      JOIN users u ON u.user_id = g.user_id AND u.active AND u.auth_version = g.account_version
       WHERE g.workspace_id = $1 AND g.user_id = $2 AND g.client_id = $3 AND g.tenant_key = $4
     `, grantScope(actor)))
     return grant
@@ -146,19 +165,19 @@ export function createFeishuOAuth(database: Database, config: FeishuOAuthConfig,
 
   async function refreshGrant(actor: Actor, grant: Grant, refreshToken: string) {
     const leaseId = randomUUID()
-    const claim = await database.transaction((tx) => tx.rows(`
+    const claim = await database.transaction(async tx => tx.run(`
       UPDATE library_feishu_grants
-      SET refresh_lease = $6, refresh_until = clock_timestamp() + interval '30 seconds'
+      SET refresh_lease = $6, refresh_until = $7
       WHERE workspace_id = $1 AND user_id = $2 AND client_id = $3 AND tenant_key = $4 AND version = $5
         AND refresh_expires_at > clock_timestamp()
         AND EXISTS (
-          SELECT 1 FROM workspace_memberships m JOIN users u ON u.id = m.user_id AND u.active
+          SELECT 1 FROM workspace_memberships m JOIN users u ON u.user_id = m.user_id AND u.active
           WHERE (m.workspace_id, m.user_id) = (library_feishu_grants.workspace_id, library_feishu_grants.user_id)
             AND m.active AND u.auth_version = library_feishu_grants.account_version
         )
-        AND (refresh_until IS NULL OR refresh_until <= clock_timestamp()) RETURNING version
-    `, [...grantScope(actor), grant.version, leaseId]))
-    if (!claim.length) {
+        AND (refresh_until IS NULL OR refresh_until <= clock_timestamp())
+    `, [...grantScope(actor), grant.version, leaseId, await databaseDeadline(tx, 30_000)]))
+    if (!claim) {
       const latest = await grantFor(actor)
       if (!latest) return null
       if (latest.access_expires_at.getTime() > Date.now()) return unseal(actor, latest).access
@@ -170,21 +189,21 @@ export function createFeishuOAuth(database: Database, config: FeishuOAuthConfig,
       const renewedFrom = Date.now()
       const tokens = await remote.refresh(refreshToken)
       if (!tokens || await remote.subject(tokens.access_token) !== grant.subject) {
-        await database.transaction((tx) => tx.rows(`DELETE FROM library_feishu_grants WHERE ${leaseCondition}`, lease))
+        await database.transaction((tx) => tx.run(`DELETE FROM library_feishu_grants WHERE ${leaseCondition}`, lease))
         return null
       }
       const [accessExpires, refreshExpires] = timestamps(tokens, renewedFrom)
-      const updated = await database.transaction((tx) => tx.rows(`
+      const updated = await database.transaction((tx) => tx.run(`
         UPDATE library_feishu_grants
         SET sealed_tokens = $7, access_expires_at = $8, refresh_expires_at = $9, version = $10,
             refresh_lease = NULL, refresh_until = NULL
-        WHERE ${leaseCondition} RETURNING version
+        WHERE ${leaseCondition}
       `, [...lease, seal(actor, grant.subject, tokens), accessExpires, refreshExpires, randomUUID()]))
       const current = await grantFor(actor)
-      return updated.length && current?.access_expires_at && current.access_expires_at.getTime() > Date.now()
+      return updated && current?.access_expires_at && current.access_expires_at.getTime() > Date.now()
         ? unseal(actor, current).access : null
     } finally {
-      await database.transaction((tx) => tx.rows(`
+      await database.transaction((tx) => tx.run(`
         UPDATE library_feishu_grants SET refresh_lease = NULL, refresh_until = NULL WHERE ${leaseCondition}
       `, lease))
     }

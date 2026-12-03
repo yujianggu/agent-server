@@ -17,9 +17,12 @@
     "build": "npm run build -w @agent-server/protocol && npm run build -w @agent-server/api && npm run build -w @agent-server/web",
     "start": "node apps/agent-server/dist/main.js",
     "auth:admin": "node apps/agent-server/dist/auth-admin.js",
+    "db:schema": "node scripts/database-schema.mjs",
     "typecheck": "npm run build -w @agent-server/protocol && npm run typecheck --workspaces --if-present",
     "pretest": "npm run build -w @agent-server/protocol",
     "test": "vitest run",
+    "test:db": "vitest run --no-file-parallelism portable- sql-drivers database-target audit- auth-accounts auth-http auth-oidc auth-sessions library-feishu-auth library.test library-chat project-catalog business-systems",
+    "test:schema": "node --test apps/agent-server/schema/*.test.mjs",
     "test:coverage": "npm run pretest && node scripts/coverage.mjs",
     "test:e2e": "playwright test"
   },

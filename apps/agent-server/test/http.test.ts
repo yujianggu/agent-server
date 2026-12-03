@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'vitest'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Attachment, Conversation, ConversationDetail, HomeOptions, Submission, Turn } from '@agent-server/protocol'
+import type { Attachment, Conversation, ConversationDetail, ConversationMessagesPage, Home, HomeOptions, Page, Submission, Turn } from '@agent-server/protocol'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAttachmentService } from '../src/adapters/attachments/text-files.js'
 import { ProviderFailure, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
+import type { Actor } from '../src/modules/conversations/ports/conversation-repository.js'
 import { openStore } from '../src/adapters/persistence/index.js'
 import { createAgentServer } from '../src/server.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from '../src/modules/experts/application/capabilities.js'
@@ -20,13 +21,15 @@ const actor = {
 const project = { id: 'a7c31f7b-73ab-4ae6-94e6-0b23c70fd024', name: '开发项目' }
 const api = '/api/v1'
 
-async function start(t: TestContext, options: { provider?: TurnProvider, attachments?: boolean, dataDir?: string, expertCapabilities?: ExpertCapabilityCatalog } = {}) {
+async function start(t: TestContext, options: { provider?: TurnProvider, attachments?: boolean, dataDir?: string, expertCapabilities?: ExpertCapabilityCatalog, otherActor?: Actor } = {}) {
   const store = await openStore({ dataDir: options.dataDir })
   await store.ensureLocalActor(actor, [project])
+  if (options.otherActor) await store.ensureLocalActor(options.otherActor)
   const webRoot = await mkdtemp(join(tmpdir(), 'agent-web-'))
   await writeFile(join(webRoot, 'index.html'), '<main>Agent Server</main>')
   const attachments = options.attachments ? createAttachmentService({ root: join(webRoot, 'attachments') }) : undefined
-  const app = createAgentServer({ store, provider: options.provider ?? new MockProvider({ delayMs: 35 }), expertCapabilities: options.expertCapabilities, attachments, identity: () => actor, webRoot, pollMs: 20 })
+  const app = createAgentServer({ store, provider: options.provider ?? new MockProvider({ delayMs: 35 }), expertCapabilities: options.expertCapabilities, attachments,
+    identity: request => request.headers['x-fixture-user'] ? options.otherActor ?? null : actor, webRoot, pollMs: 20 })
   const origin = await app.start(0)
   t.onTestFinished(async () => {
     try { await app.close() } finally {
@@ -56,6 +59,51 @@ async function waitForFinished(get: Awaited<ReturnType<typeof start>>, path: str
   }
   throw new Error('Execution did not finish')
 }
+
+test('records feedback only for visible finished replies and returns it in older pages', async t => {
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const mock = new MockProvider({ delayMs: 0 })
+  const get = await start(t, {
+    otherActor: { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' },
+    provider: {
+      async run(input) { await held; await mock.run(input) },
+      async close() { release(); await mock.close() },
+    },
+  })
+  const { conversationId, turnId } = await decode<Submission>(await get(api + '/conversations', submit({
+    text: '请先给出可反馈的回复', providerId: 'codex',
+  }, 'feedback-chat')), 201)
+  const path = `${api}/conversations/${conversationId}`
+  const route = `${path}/turns/${turnId}/feedback`
+  const rate = (feedback: unknown, headers = {}) => get(route, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ feedback }),
+  })
+  try {
+    assert.equal((await rate('helpful')).status, 409)
+  } finally { release() }
+  const first = await waitForFinished(get, path)
+  assert.equal(first.turns[0]?.status, 'completed')
+  assert.equal((await rate('good')).status, 400)
+  assert.equal((await rate('helpful', { 'X-Fixture-User': 'other' })).status, 404)
+  assert.deepEqual(await decode(await rate('helpful')), { feedback: 'helpful' })
+  const rated = await decode<ConversationDetail>(await get(path))
+  assert.equal(rated.turns[0]?.feedback, 'helpful')
+  assert.equal(rated.cursor, first.cursor + 1)
+  await decode(await rate('helpful'))
+  assert.equal((await decode<ConversationDetail>(await get(path))).cursor, rated.cursor)
+  assert.deepEqual(await decode(await rate('unhelpful')), { feedback: 'unhelpful' })
+
+  await decode(await get(path + '/turns', submit({ text: '然后发送第二轮' }, 'feedback-next')), 202)
+  const second = await waitForFinished(get, path)
+  assert.equal(second.turns[1]?.feedback, undefined)
+  const tail = await decode<ConversationDetail>(await get(path + '?limit=1'))
+  const earlier = await decode<ConversationMessagesPage>(await get(path + '/messages?before=' + tail.nextCursor))
+  assert.equal(earlier.turns.find(turn => turn.id === turnId)?.feedback, 'unhelpful')
+  assert.equal(earlier.cursor, tail.cursor)
+  assert.deepEqual(await decode(await rate(null)), { feedback: null })
+  assert.equal((await decode<ConversationDetail>(await get(path))).turns[0]?.feedback, undefined)
+})
 
 test('submits idempotently, keeps executing after SSE disconnect, and replays saved events', async t => {
   const get = await start(t)
@@ -135,6 +183,33 @@ test('validates write intent and inputs, and updates all visible conversation gr
     assert.equal((await get(path)).status, 200)
   }
   assert.equal((await get('/library/spaces/invalid')).status, 404)
+})
+
+test('returns a separate personal conversation page without narrowing recent conversations', async t => {
+  const get = await start(t)
+  async function create(title: string, key: string, projectId?: string) {
+    const { conversationId } = await decode<Submission>(await get(`${api}/conversations`,
+      submit({ text: title, providerId: 'codex', projectId }, key)), 201)
+    await waitForFinished(get, `${api}/conversations/${conversationId}`)
+    return conversationId
+  }
+
+  const earlier = await create('较早的个人会话', 'personal-earlier')
+  const latest = await create('最近的个人会话', 'personal-latest')
+  const projectChat = await create('项目对话', 'project-chat', project.id)
+
+  const first = await decode<Page<Conversation>>(await get(`${api}/conversations?view=personal&limit=1`))
+  assert.deepEqual(first.items.map(({ id }) => id), [latest])
+  assert.ok(first.nextCursor)
+  const second = await decode<Page<Conversation>>(await get(`${api}/conversations?view=personal&limit=1&cursor=${first.nextCursor}`))
+  assert.deepEqual(second.items.map(({ id }) => id), [earlier])
+  assert.equal(second.nextCursor, null)
+
+  const { personal, pinned, recent } = await decode<Home>(await get(`${api}/home`))
+  assert.deepEqual(personal.items.map(({ id }) => id), [latest, earlier])
+  assert.equal(personal.nextCursor, null)
+  assert.deepEqual(pinned, [])
+  assert.deepEqual(recent.map(({ id }) => id), [projectChat, latest, earlier])
 })
 
 test('applies authorized attachments and experts and replays an acceptance after the file is removed', async t => {
@@ -430,4 +505,107 @@ test('manages shared business categories through the expert API', async t => {
   assert.deepEqual(await decode<Folder[]>(await get(path + '/folders')), defaults)
   assert.deepEqual(await decode(await get(detail, { method: 'DELETE' })), { id: expert.id })
   assert.equal((await get(detail)).status, 404)
+})
+
+test('uses the configured Codex catalog while the mock provider executes the turn', async t => {
+  const models = [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }]
+  let available = true
+  const provider = new MockProvider({
+    delayMs: 0,
+    modelCatalog: {
+      async listModels() {
+        if (!available) throw new ProviderFailure('PROVIDER_UNAVAILABLE')
+        return { models, defaultModelId: 'gpt-6.2-sol' }
+      },
+      async close() {},
+    },
+  })
+  const get = await start(t, { provider })
+  const optionsPath = api + '/home/options'
+  const conversationPath = api + '/conversations'
+  const options = await decode<HomeOptions>(await get(optionsPath))
+  assert.deepEqual(options.models, models)
+  assert.equal(options.defaultModelId, 'gpt-6.2-sol')
+  assert.equal(options.simulatedExecution, true)
+
+  const body = { text: '验证模型目录', providerId: 'codex' }
+  assert.equal((await get(conversationPath, submit({ ...body, modelId: 'mock-fast' }, 'mock-model'))).status, 422)
+  const { conversationId } = await decode<Submission>(await get(conversationPath, submit({
+    ...body, modelId: 'gpt-6.2-sol',
+  }, 'catalog-model')), 201)
+  const detail = await waitForFinished(get, conversationPath + '/' + conversationId)
+  assert.equal(detail.turns.at(-1)?.status, 'completed')
+  assert.equal(detail.turns.at(-1)?.modelId, 'gpt-6.2-sol')
+  assert.ok(detail.messages.some(message => message.role === 'assistant' && message.text.includes('本地模拟回复')))
+
+  available = false
+  const unavailable = await decode<HomeOptions>(await get(optionsPath))
+  assert.equal(unavailable.models, undefined)
+  assert.equal(unavailable.simulatedExecution, true)
+  assert.equal((await get(conversationPath, submit({ ...body, modelId: 'gpt-6.2-sol' }, 'offline-model'))).status, 503)
+})
+
+test('lists backend models, validates supplied IDs, and runs each chat turn with its recorded model', async t => {
+  const initialModels = [
+    { id: 'mock-standard', name: '标准模拟模型' },
+    { id: 'mock-fast', name: '快速模拟模型' },
+  ]
+  let models = [...initialModels]
+  let discoveryFailed = false
+  const applied: (string | undefined)[] = []
+  const mock = new MockProvider({ delayMs: 0 })
+  const get = await start(t, {
+    provider: {
+      async listModels() {
+        if (discoveryFailed) throw new ProviderFailure('PROVIDER_UNAVAILABLE')
+        return { models, defaultModelId: 'mock-standard' }
+      },
+      async run(input) {
+        applied.push(input.modelId)
+        await mock.run(input)
+      },
+      close: () => mock.close(),
+    },
+  })
+
+  const optionsPath = api + '/home/options'
+  const options = await decode<HomeOptions>(await get(optionsPath))
+  assert.deepEqual(options.models, initialModels)
+  assert.equal(options.defaultModelId, 'mock-standard')
+  const create = (body: unknown, key: string) => get(api + '/conversations', submit(body, key))
+  const firstMessage = { text: '开始整理模型测试记录', providerId: 'codex', modelId: 'mock-standard' }
+  const invalid = await create({ ...firstMessage, modelId: 'unlisted-model' }, 'unlisted-model')
+  assert.equal(invalid.status, 422)
+  assert.equal((await invalid.json() as { error: { code: string } }).error.code, 'MODEL_UNAVAILABLE')
+  const createKey = 'first-model-selection'
+  const first = await decode<Submission>(await create(firstMessage, createKey), 201)
+  const path = api + '/conversations/' + first.conversationId
+  const firstResult = await waitForFinished(get, path)
+  assert.equal(firstResult.conversation.modelId, 'mock-standard')
+  assert.equal(firstResult.turns.at(-1)?.modelId, 'mock-standard')
+
+  const followUp = (body: unknown, key: string) => get(path + '/turns', submit(body, key))
+  await decode(await followUp({ text: '切换模型继续', modelId: 'mock-fast' }, 'change-model'), 202)
+  const switched = await waitForFinished(get, path)
+  assert.equal(switched.conversation.modelId, 'mock-fast')
+  assert.equal(switched.turns.at(-1)?.modelId, 'mock-fast')
+  assert.deepEqual(applied, ['mock-standard', 'mock-fast'])
+
+  discoveryFailed = true
+  assert.equal((await decode<HomeOptions>(await get(optionsPath))).models, undefined)
+  const unavailable = await followUp({ text: '重新显式选择', modelId: 'mock-fast' }, 'explicit-during-outage')
+  assert.equal(unavailable.status, 503)
+  assert.equal((await unavailable.json() as { error: { code: string } }).error.code, 'MODEL_LIST_UNAVAILABLE')
+  await decode(await followUp({ text: '沿用已经保存的模型' }, 'implicit-during-outage'), 202)
+  assert.equal((await waitForFinished(get, path)).turns.at(-1)?.status, 'completed')
+  assert.deepEqual(applied, ['mock-standard', 'mock-fast', 'mock-fast'])
+
+  discoveryFailed = false
+  models = initialModels.slice(0, 1)
+  await decode(await followUp({ text: '当前绑定的模型已下线' }, 'removed-model'), 202)
+  assert.equal((await waitForFinished(get, path)).turns.at(-1)?.errorCode, 'MODEL_UNAVAILABLE')
+  assert.equal(applied.length, 3)
+
+  models = []
+  assert.deepEqual(await decode<Submission>(await create(firstMessage, createKey), 201), first)
 })
