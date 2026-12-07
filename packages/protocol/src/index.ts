@@ -9,6 +9,7 @@ export * from './tasks.js'
 
 export * from './library.js'
 export * from './market.js'
+export * from './managed-skills.js'
 export * from './experts.js'
 export * from './business-systems.js'
 export * from './models.js'

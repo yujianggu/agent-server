@@ -5,6 +5,7 @@ import { withAuditUser } from './audit-actor.js'
 import type { AttachmentService } from './modules/attachments/ports/attachment-service.js'
 import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
+import type { ManagedSkills } from './modules/managed-skills/service.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import type { ExpertRepository } from './modules/experts/ports/expert-repository.js'
 import type { MarketplaceRepository } from './modules/marketplace/marketplace-repository.js'
@@ -37,6 +38,7 @@ type ServerOptions = {
   expertCapabilities?: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
+  managedSkills?: ManagedSkills
   allowLibraryExecution?: boolean
   feishuOAuth?: FeishuOAuthHttp
   publicOrigin?: string
@@ -57,7 +59,8 @@ export function createAgentServer(options: ServerOptions) {
   const expertCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
   const api = createApi({ store, modelProvider: provider, executionUserId, marketAdminUserIds: options.marketAdminUserIds,
-    expertCapabilities, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
+    expertCapabilities, attachments, library, managedSkills: options.managedSkills, allowLibraryExecution, feishuOAuth,
+    shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
 

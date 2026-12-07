@@ -1,4 +1,4 @@
-import { schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
+import { managedSkillSchemaStatements, schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
 import type { Database, Engine, Transaction } from './database.js'
 
 type Field = { table_name: string; column_name: string; is_primary: number; generated_bigint: number; is_required: number }
@@ -32,8 +32,8 @@ function inventoryQuery(engine: Engine): string {
     WHERE n.nspname = current_schema() AND t.relkind IN ('r', 'p', 'v', 'm', 'f')`
 }
 
-function verifyInstalled(fields: Field[]): void {
-  for (const table of schemaTables) {
+function verifyInstalled(fields: Field[], tables = schemaTables): void {
+  for (const table of tables) {
     const columns = fields.filter(field => field.table_name === table.name)
     const primary = columns.filter(field => Number(field.is_primary) > 0)
     if (primary.length !== 1 || primary[0]?.column_name !== 'id') incompatible(`expected ${table.name}.id primary key`)
@@ -47,11 +47,35 @@ function verifyInstalled(fields: Field[]): void {
   if (Number(project?.is_required) !== 1) incompatible('expected required conversations.project_id')
 }
 
-async function prepareInstalled(tx: Transaction, fields: Field[]): Promise<void> {
+async function migrateManagedSkills(tx: Transaction, engine: Engine, fields: Field[]) {
+  verifyInstalled(fields, schemaTables.filter(table => !table.name.startsWith('managed_skill')))
+  const statements = managedSkillSchemaStatements(engine)
+  if (engine === 'mysql') {
+    // MySQL commits DDL implicitly. A restart can complete a partially applied migration.
+    const tables = new Set(fields.map(field => field.table_name))
+    const indexes = await tx.rows<{ index_name: string }>(`SELECT DISTINCT index_name AS index_name FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name LIKE 'managed_skill%'`)
+    const constraints = await tx.rows<{ constraint_name: string }>(`SELECT constraint_name AS constraint_name FROM information_schema.table_constraints
+      WHERE constraint_schema = DATABASE() AND table_name LIKE 'managed_skill%'`)
+    const existing = new Set([...indexes.map(row => row.index_name), ...constraints.map(row => row.constraint_name), ...tables])
+    for (const statement of statements) {
+      const object = /(?:^CREATE TABLE|^CREATE INDEX|ADD CONSTRAINT) `([^\x60]+)`/.exec(statement)?.[1]
+      if (!object || !existing.has(object)) await tx.exec(statement)
+    }
+  } else {
+    await tx.exec(statements.join('\n'))
+  }
+  verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)))
+  await tx.run(`UPDATE schema_migrations SET version = $1, updated_at = $2::timestamptz, updated_by_user_id = 'system'
+    WHERE version = 34`, [schemaVersion, new Date()])
+}
+
+async function prepareInstalled(tx: Transaction, engine: Engine, fields: Field[]): Promise<void> {
   if (!fields.some(field => field.table_name === 'schema_migrations' && field.column_name === 'version')) {
     incompatible('missing schema_migrations.version')
   }
   const versions = await tx.rows<{ version: number }>('SELECT version FROM schema_migrations')
+  if (versions.length === 1 && versions[0]?.version === 34) return migrateManagedSkills(tx, engine, fields)
   if (versions.length !== 1 || versions[0]?.version !== schemaVersion) incompatible('unexpected or missing version')
   verifyInstalled(fields)
 }
@@ -59,7 +83,7 @@ async function prepareInstalled(tx: Transaction, fields: Field[]): Promise<void>
 async function prepare(tx: Transaction, engine: Engine): Promise<void> {
   const fields = await tx.rows<Field>(inventoryQuery(engine))
   if (fields.length) {
-    await prepareInstalled(tx, fields)
+    await prepareInstalled(tx, engine, fields)
   } else {
     const statements = schemaStatements(engine)
     if (engine === 'mysql') {

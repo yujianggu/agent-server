@@ -3,10 +3,14 @@ import { mysqlStatements } from './mysql.mjs'
 import { postgresStatements } from './postgres.mjs'
 import { epochMilliseconds, sqliteStatements } from './sqlite.mjs'
 
-export const schemaTables = ['core', 'catalog', 'market'].flatMap((name) =>
-  JSON.parse(readFileSync(new URL(`./model/${name}.json`, import.meta.url), 'utf8')))
+function model(name) {
+  return JSON.parse(readFileSync(new URL(`./model/${name}.json`, import.meta.url), 'utf8'))
+}
 
-export const schemaVersion = 34
+const managedSkillTables = model('managed-skills')
+export const schemaTables = [...['core', 'catalog', 'market'].flatMap(model), ...managedSkillTables]
+
+export const schemaVersion = 35
 
 const auditNow = { postgres: 'CURRENT_TIMESTAMP(3)', mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
@@ -54,15 +58,21 @@ function marker(now) {
     VALUES (${schemaVersion}, ${now}, ${now}, 'system', 'system');`
 }
 
-export function schemaStatements(engine) {
-  let statements
+function statementsFor(engine, tables) {
   switch (engine) {
-    case 'postgres': statements = postgresStatements(schemaTables); break
-    case 'mysql': statements = mysqlStatements(schemaTables); break
-    case 'sqlite': statements = sqliteStatements(schemaTables); break
+    case 'postgres': return postgresStatements(tables)
+    case 'mysql': return mysqlStatements(tables)
+    case 'sqlite': return sqliteStatements(tables)
     default: throw new Error('数据库类型必须是 postgres、mysql 或 sqlite')
   }
-  return [...statements, ...expertMarketTaxonomySeedStatements(engine), marker(auditNow[engine])]
+}
+
+export function managedSkillSchemaStatements(engine) {
+  return statementsFor(engine, managedSkillTables)
+}
+
+export function schemaStatements(engine) {
+  return [...statementsFor(engine, schemaTables), ...expertMarketTaxonomySeedStatements(engine), marker(auditNow[engine])]
 }
 
 export function renderDatabaseSchema(engine) {

@@ -1,0 +1,39 @@
+.skill-source-tree-folder { min-width: 0; }
+.skill-source-tree-row, .skill-source-create-field { display: flex; gap: 2px; align-items: center; }
+.skill-source-tree-toggle {
+  display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 33px;
+  padding: 4px 6px; border-radius: 6px; color: var(--muted); font-size: 13px; text-align: start;
+}
+.skill-source-tree-toggle span { overflow-wrap: anywhere; }
+.skill-source-tree-toggle svg, .skill-source-tree-add svg { flex: none; }
+.skill-source-tree-toggle[aria-expanded="false"] svg:first-child { transform: rotate(-90deg); }
+.skill-source-tree-root { color: var(--ink); font-weight: 600; }
+.skill-source-tree-add, .skill-source-create-field button {
+  display: grid; place-items: center; flex: none; width: 28px; min-height: 30px;
+  border-radius: 5px; color: var(--muted);
+}
+.skill-source-tree-toggle:not(:disabled):hover, .skill-source-tree-add:not(:disabled):hover,
+.skill-source-create-field button:not(:disabled):hover, .skill-source-create-options button:not(:disabled):hover { background: var(--wash); }
+.skill-source-tree-toggle:focus-visible, .skill-source-tree-add:focus-visible, .skill-source-create button:focus-visible,
+.skill-source-create-options button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.skill-source-tree-add:disabled, .skill-source-create-field button:disabled { opacity: .55; }
+.skill-source-create-options { display: flex; flex-wrap: wrap; gap: 3px; margin-block: 2px 4px; }
+.skill-source-create-options button {
+  display: flex; align-items: center; gap: 4px; padding: 4px; color: var(--accent-dark);
+  min-height: 28px; border-radius: 5px; font-size: 12px; white-space: nowrap;
+}
+.skill-source-create { min-width: 0; margin-block: 2px 4px; }
+.skill-source-create input {
+  flex: 1; min-width: 0; min-height: 30px; padding: 4px 5px; font: inherit; font-size: 12px;
+  border: 1px solid var(--line); border-radius: 5px; background: white;
+}
+.skill-source-create input[aria-invalid="true"] { border-color: #a4382d; }
+.skill-source-create [role="alert"] { font-size: 12px; overflow-wrap: anywhere; margin: 3px 2px; }
+.skill-source-dirty {
+  flex: none; width: 7px; height: 7px; border-radius: 50%; margin-inline-start: auto; background: var(--accent-dark);
+}
+@media (pointer: coarse) {
+  .skill-source-tree-toggle, .skill-source-tree-add, .skill-source-create-options button,
+  .skill-source-create-field button, .skill-source-create input { min-height: 44px; }
+  .skill-source-tree-add, .skill-source-create-field button { width: 44px; }
+}

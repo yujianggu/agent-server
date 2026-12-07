@@ -946,6 +946,115 @@ CREATE TABLE `market_items` (
   CONSTRAINT `market_items_status_check` CHECK (`status` IN ('draft', 'published', 'unlisted') AND (`status` = 'draft') = (`published_at` IS NULL))
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE `managed_skill_spaces` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `draft_branch` VARCHAR(24) NOT NULL,
+  `user_path` VARCHAR(384) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_skill_spaces_member_key` UNIQUE (`workspace_id`, `user_id`),
+  CONSTRAINT `managed_skill_spaces_path_key` UNIQUE (`user_path`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_skills` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `skill_id` VARCHAR(64) NOT NULL,
+  `owner_user_id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(80) NOT NULL,
+  `summary` VARCHAR(500) NOT NULL,
+  `icon` VARCHAR(64),
+  `archived_at` DATETIME(3),
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_skills_code_key` UNIQUE (`skill_id`),
+  CONSTRAINT `managed_skills_workspace_code_key` UNIQUE (`workspace_id`, `skill_id`),
+  CONSTRAINT `managed_skills_code_check` CHECK (`skill_id` REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$')
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_skill_versions` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `skill_id` VARCHAR(64) NOT NULL,
+  `version_number` INT NOT NULL,
+  `draft_commit` VARCHAR(64) NOT NULL,
+  `name` VARCHAR(80) NOT NULL,
+  `summary` VARCHAR(500) NOT NULL,
+  `icon` VARCHAR(64),
+  `scenario` VARCHAR(1000) NOT NULL,
+  `trial_result` VARCHAR(2000) NOT NULL,
+  `confirmed_by` VARCHAR(128) NOT NULL,
+  `confirmed_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_skill_versions_number_key` UNIQUE (`skill_id`, `version_number`),
+  CONSTRAINT `managed_skill_versions_number_check` CHECK (`version_number` > 0),
+  CONSTRAINT `managed_skill_versions_commit_check` CHECK ((char_length(`draft_commit`) = 40 OR char_length(`draft_commit`) = 64))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_skill_releases` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `skill_id` VARCHAR(64) NOT NULL,
+  `request_id` VARCHAR(128) NOT NULL,
+  `version_number` INT NOT NULL,
+  `market_commit` VARCHAR(64) NOT NULL,
+  `category` VARCHAR(64) NOT NULL,
+  `category_key` VARBINARY(256) NOT NULL,
+  `published_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_skill_releases_request_key` UNIQUE (`skill_id`, `request_id`),
+  CONSTRAINT `managed_skill_releases_commit_check` CHECK ((char_length(`market_commit`) = 40 OR char_length(`market_commit`) = 64))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_skill_listings` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `skill_id` VARCHAR(64) NOT NULL,
+  `request_id` VARCHAR(128) NOT NULL,
+  `enabled` BOOLEAN NOT NULL CHECK (`enabled` IN (0, 1)),
+  `published_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_skill_listings_skill_key` UNIQUE (`skill_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_skill_installations` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `skill_id` VARCHAR(64) NOT NULL,
+  `version_number` INT NOT NULL,
+  `source` VARCHAR(16) NOT NULL,
+  `source_commit` VARCHAR(64) NOT NULL,
+  `release_request_id` VARCHAR(128),
+  `installed_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_skill_installations_user_key` UNIQUE (`workspace_id`, `user_id`, `skill_id`),
+  CONSTRAINT `managed_skill_installations_source_check` CHECK ((`source` = 'mine' AND `release_request_id` IS NULL) OR (`source` = 'market' AND `release_request_id` IS NOT NULL)),
+  CONSTRAINT `managed_skill_installations_commit_check` CHECK ((char_length(`source_commit`) = 40 OR char_length(`source_commit`) = 64))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE INDEX `auth_oidc_flows_expiry` ON `auth_oidc_flows` (`expires_at`);
 
 CREATE INDEX `auth_sessions_active_user` ON `auth_sessions` (`user_id`);
@@ -1003,6 +1112,12 @@ CREATE INDEX `market_item_list` ON `market_items` (`workspace_id`, `kind`, `stat
 CREATE INDEX `market_item_source_list` ON `market_items` (`workspace_id`, `source_code`, `kind`, `status`, `published_at` DESC, `item_id` DESC);
 
 CREATE INDEX `market_item_category_list` ON `market_items` (`workspace_id`, `kind`, `status`, `category_key`, `published_at` DESC, `item_id` DESC);
+
+CREATE INDEX `managed_skills_owner_list` ON `managed_skills` (`workspace_id`, `owner_user_id`, `archived_at`, `updated_at` DESC, `skill_id`);
+
+CREATE INDEX `managed_skill_listings_market` ON `managed_skill_listings` (`workspace_id`, `enabled`, `published_at` DESC, `skill_id` DESC);
+
+CREATE INDEX `managed_skill_installations_skill` ON `managed_skill_installations` (`skill_id`);
 
 ALTER TABLE `auth_account_tokens` ADD CONSTRAINT `auth_account_tokens_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
 
@@ -1156,6 +1271,26 @@ ALTER TABLE `market_sources` ADD CONSTRAINT `market_sources_workspace_fkey` FORE
 
 ALTER TABLE `market_items` ADD CONSTRAINT `market_items_source_fkey` FOREIGN KEY (`workspace_id`, `source_code`) REFERENCES `market_sources` (`workspace_id`, `source_code`);
 
+ALTER TABLE `managed_skill_spaces` ADD CONSTRAINT `managed_skill_spaces_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `managed_skills` ADD CONSTRAINT `managed_skills_space_fkey` FOREIGN KEY (`workspace_id`, `owner_user_id`) REFERENCES `managed_skill_spaces` (`workspace_id`, `user_id`);
+
+ALTER TABLE `managed_skill_versions` ADD CONSTRAINT `managed_skill_versions_skill_fkey` FOREIGN KEY (`skill_id`) REFERENCES `managed_skills` (`skill_id`);
+
+ALTER TABLE `managed_skill_releases` ADD CONSTRAINT `managed_skill_releases_version_fkey` FOREIGN KEY (`skill_id`, `version_number`) REFERENCES `managed_skill_versions` (`skill_id`, `version_number`);
+
+ALTER TABLE `managed_skill_listings` ADD CONSTRAINT `managed_skill_listings_skill_fkey` FOREIGN KEY (`workspace_id`, `skill_id`) REFERENCES `managed_skills` (`workspace_id`, `skill_id`);
+
+ALTER TABLE `managed_skill_listings` ADD CONSTRAINT `managed_skill_listings_release_fkey` FOREIGN KEY (`skill_id`, `request_id`) REFERENCES `managed_skill_releases` (`skill_id`, `request_id`);
+
+ALTER TABLE `managed_skill_installations` ADD CONSTRAINT `managed_skill_installations_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `managed_skill_installations` ADD CONSTRAINT `managed_skill_installations_skill_fkey` FOREIGN KEY (`workspace_id`, `skill_id`) REFERENCES `managed_skills` (`workspace_id`, `skill_id`);
+
+ALTER TABLE `managed_skill_installations` ADD CONSTRAINT `managed_skill_installations_version_fkey` FOREIGN KEY (`skill_id`, `version_number`) REFERENCES `managed_skill_versions` (`skill_id`, `version_number`);
+
+ALTER TABLE `managed_skill_installations` ADD CONSTRAINT `managed_skill_installations_release_fkey` FOREIGN KEY (`skill_id`, `release_request_id`) REFERENCES `managed_skill_releases` (`skill_id`, `request_id`);
+
 INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT 'quality-safety', '质量安全', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'quality-safety');
@@ -1201,4 +1336,4 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, UTC_TIMESTAMP(3), UT
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (34, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
+    VALUES (35, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');

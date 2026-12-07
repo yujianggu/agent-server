@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CodexProvider, MockProvider } from './adapters/providers/index.js'
 import { ContainerCodexProvider } from './adapters/providers/codex/container.js'
-import { validateNamedWorkspaceRoot } from './adapters/providers/codex/named-root.js'
+import { validateExecutionStoragePaths, validateNamedWorkspaceRoot } from './adapters/providers/codex/named-root.js'
 import { createAttachmentService } from './adapters/attachments/text-files.js'
 import { createOidcLogin } from './adapters/auth/oidc-client.js'
 import { feishuOAuthConfig } from './adapters/library-auth/config.js'
@@ -16,6 +16,7 @@ import { authConfig, codexRuntimeConfig, defaultDataDirectory } from './auth-con
 import { createSessionAuth } from './auth-runtime.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
+import { createManagedSkills, managedSkillStorage } from './modules/managed-skills/runtime.js'
 import { createExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import { createAgentServer } from './server.js'
 import { indexExistingWorkingDirectories } from './named-directory-startup.js'
@@ -71,6 +72,8 @@ async function main() {
   const executionRoot = runtimePath('AGENT_EXECUTION_ROOT', localCodexUser ? '.agent-server/local-codex-workspace' : '.agent-server/workspace')
   const namedWorkspaceRoot = runtimePath('AGENT_NAMED_WORKSPACE_ROOT', resolve(executionRoot, 'by-name'))
   const dataDir = runtimePath('AGENT_DATA_DIR', defaultDataDirectory(config.mode, providerMode))
+  const localSkillStorage = config.mode === 'development' || (config.allowLoopbackHttp && config.publicOrigin?.startsWith('http://') === true)
+  const skillStorage = managedSkillStorage(dataDir, process.env.AGENT_SKILL_GIT_REMOTE, localSkillStorage)
   const databaseOptions = { databaseUrl: process.env.DATABASE_URL, dataDir }
   const attachmentRoot = runtimePath('AGENT_ATTACHMENT_DIR', `${dataDir}.attachments`)
   const libraryRoot = process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined
@@ -79,6 +82,10 @@ async function main() {
   const webRoot = runtimePath('AGENT_WEB_ROOT', 'apps/web/dist')
   if (providerMode === 'codex' || process.env.AGENT_NAMED_WORKSPACE_ROOT !== undefined) {
     const protectedPaths = [dataDir, attachmentRoot, webRoot, resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'))]
+    if (skillStorage) {
+      await validateExecutionStoragePaths(executionRoot, skillStorage.protectedPaths)
+      protectedPaths.push(...skillStorage.protectedPaths)
+    }
     if (libraryRoot) protectedPaths.push(libraryRoot)
     if (fileStorage) protectedPaths.push(fileStorage)
     const target = databaseTarget(databaseOptions)
@@ -131,6 +138,7 @@ async function main() {
       : { identity: () => localActor }
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
+      managedSkills: await createManagedSkills(database, skillStorage),
       executionUserId: localCodexUser,
       marketAdminUserIds: process.env.AGENT_MARKET_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean),
       expertCapabilities: createExpertCapabilityCatalog(process.env.AGENT_EXPERT_CAPABILITIES_FILE

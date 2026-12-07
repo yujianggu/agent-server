@@ -1027,6 +1027,120 @@ CREATE TABLE "market_items" (
   CONSTRAINT "market_items_status_check" CHECK ("status" IN ('draft', 'published', 'unlisted') AND ("status" = 'draft') = ("published_at" IS NULL))
 ) STRICT;
 
+CREATE TABLE "managed_skill_spaces" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "draft_branch" TEXT NOT NULL CHECK ("draft_branch" IS NULL OR (length("draft_branch") <= 24)),
+  "user_path" TEXT NOT NULL CHECK ("user_path" IS NULL OR (length("user_path") <= 384)),
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_skill_spaces_member_key" UNIQUE ("workspace_id", "user_id"),
+  CONSTRAINT "managed_skill_spaces_path_key" UNIQUE ("user_path"),
+  CONSTRAINT "managed_skill_spaces_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "managed_skills" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "skill_id" TEXT NOT NULL CHECK ("skill_id" IS NULL OR (length("skill_id") <= 64)),
+  "owner_user_id" TEXT NOT NULL CHECK ("owner_user_id" IS NULL OR (length("owner_user_id") <= 128)),
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 80)),
+  "summary" TEXT NOT NULL CHECK ("summary" IS NULL OR (length("summary") <= 500)),
+  "icon" TEXT CHECK ("icon" IS NULL OR (length("icon") <= 64)),
+  "archived_at" INTEGER,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_skills_code_key" UNIQUE ("skill_id"),
+  CONSTRAINT "managed_skills_workspace_code_key" UNIQUE ("workspace_id", "skill_id"),
+  CONSTRAINT "managed_skills_space_fkey" FOREIGN KEY ("workspace_id", "owner_user_id") REFERENCES "managed_skill_spaces" ("workspace_id", "user_id"),
+  CONSTRAINT "managed_skills_code_check" CHECK (("skill_id" GLOB '[a-z0-9]*' AND "skill_id" NOT GLOB '*[^a-z0-9-]*'
+        AND "skill_id" NOT GLOB '*--*' AND "skill_id" NOT GLOB '*-' AND instr("skill_id", char(0)) = 0))
+) STRICT;
+
+CREATE TABLE "managed_skill_versions" (
+  "id" INTEGER PRIMARY KEY,
+  "skill_id" TEXT NOT NULL CHECK ("skill_id" IS NULL OR (length("skill_id") <= 64)),
+  "version_number" INTEGER NOT NULL,
+  "draft_commit" TEXT NOT NULL CHECK ("draft_commit" IS NULL OR (length("draft_commit") <= 64)),
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 80)),
+  "summary" TEXT NOT NULL CHECK ("summary" IS NULL OR (length("summary") <= 500)),
+  "icon" TEXT CHECK ("icon" IS NULL OR (length("icon") <= 64)),
+  "scenario" TEXT NOT NULL CHECK ("scenario" IS NULL OR (length("scenario") <= 1000)),
+  "trial_result" TEXT NOT NULL CHECK ("trial_result" IS NULL OR (length("trial_result") <= 2000)),
+  "confirmed_by" TEXT NOT NULL CHECK ("confirmed_by" IS NULL OR (length("confirmed_by") <= 128)),
+  "confirmed_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_skill_versions_number_key" UNIQUE ("skill_id", "version_number"),
+  CONSTRAINT "managed_skill_versions_skill_fkey" FOREIGN KEY ("skill_id") REFERENCES "managed_skills" ("skill_id"),
+  CONSTRAINT "managed_skill_versions_number_check" CHECK ("version_number" > 0),
+  CONSTRAINT "managed_skill_versions_commit_check" CHECK ((length("draft_commit") = 40 OR length("draft_commit") = 64))
+) STRICT;
+
+CREATE TABLE "managed_skill_releases" (
+  "id" INTEGER PRIMARY KEY,
+  "skill_id" TEXT NOT NULL CHECK ("skill_id" IS NULL OR (length("skill_id") <= 64)),
+  "request_id" TEXT NOT NULL CHECK ("request_id" IS NULL OR (length("request_id") <= 128)),
+  "version_number" INTEGER NOT NULL,
+  "market_commit" TEXT NOT NULL CHECK ("market_commit" IS NULL OR (length("market_commit") <= 64)),
+  "category" TEXT NOT NULL CHECK ("category" IS NULL OR (length("category") <= 64)),
+  "category_key" TEXT NOT NULL CHECK ("category_key" IS NULL OR (length(CAST("category_key" AS BLOB)) <= 256)),
+  "published_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_skill_releases_request_key" UNIQUE ("skill_id", "request_id"),
+  CONSTRAINT "managed_skill_releases_version_fkey" FOREIGN KEY ("skill_id", "version_number") REFERENCES "managed_skill_versions" ("skill_id", "version_number"),
+  CONSTRAINT "managed_skill_releases_commit_check" CHECK ((length("market_commit") = 40 OR length("market_commit") = 64))
+) STRICT;
+
+CREATE TABLE "managed_skill_listings" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "skill_id" TEXT NOT NULL CHECK ("skill_id" IS NULL OR (length("skill_id") <= 64)),
+  "request_id" TEXT NOT NULL CHECK ("request_id" IS NULL OR (length("request_id") <= 128)),
+  "enabled" INTEGER NOT NULL CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "published_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_skill_listings_skill_key" UNIQUE ("skill_id"),
+  CONSTRAINT "managed_skill_listings_skill_fkey" FOREIGN KEY ("workspace_id", "skill_id") REFERENCES "managed_skills" ("workspace_id", "skill_id"),
+  CONSTRAINT "managed_skill_listings_release_fkey" FOREIGN KEY ("skill_id", "request_id") REFERENCES "managed_skill_releases" ("skill_id", "request_id")
+) STRICT;
+
+CREATE TABLE "managed_skill_installations" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "skill_id" TEXT NOT NULL CHECK ("skill_id" IS NULL OR (length("skill_id") <= 64)),
+  "version_number" INTEGER NOT NULL,
+  "source" TEXT NOT NULL CHECK ("source" IS NULL OR (length("source") <= 16)),
+  "source_commit" TEXT NOT NULL CHECK ("source_commit" IS NULL OR (length("source_commit") <= 64)),
+  "release_request_id" TEXT CHECK ("release_request_id" IS NULL OR (length("release_request_id") <= 128)),
+  "installed_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_skill_installations_user_key" UNIQUE ("workspace_id", "user_id", "skill_id"),
+  CONSTRAINT "managed_skill_installations_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
+  CONSTRAINT "managed_skill_installations_skill_fkey" FOREIGN KEY ("workspace_id", "skill_id") REFERENCES "managed_skills" ("workspace_id", "skill_id"),
+  CONSTRAINT "managed_skill_installations_version_fkey" FOREIGN KEY ("skill_id", "version_number") REFERENCES "managed_skill_versions" ("skill_id", "version_number"),
+  CONSTRAINT "managed_skill_installations_release_fkey" FOREIGN KEY ("skill_id", "release_request_id") REFERENCES "managed_skill_releases" ("skill_id", "request_id"),
+  CONSTRAINT "managed_skill_installations_source_check" CHECK (("source" = 'mine' AND "release_request_id" IS NULL) OR ("source" = 'market' AND "release_request_id" IS NOT NULL)),
+  CONSTRAINT "managed_skill_installations_commit_check" CHECK ((length("source_commit") = 40 OR length("source_commit") = 64))
+) STRICT;
+
 CREATE INDEX "auth_oidc_flows_expiry" ON "auth_oidc_flows" ("expires_at");
 
 CREATE INDEX "auth_sessions_active_user" ON "auth_sessions" ("user_id") WHERE "revoked_at" IS NULL;
@@ -1084,6 +1198,12 @@ CREATE INDEX "market_item_list" ON "market_items" ("workspace_id", "kind", "stat
 CREATE INDEX "market_item_source_list" ON "market_items" ("workspace_id", "source_code", "kind", "status", "published_at" DESC, "item_id" DESC);
 
 CREATE INDEX "market_item_category_list" ON "market_items" ("workspace_id", "kind", "status", "category_key", "published_at" DESC, "item_id" DESC);
+
+CREATE INDEX "managed_skills_owner_list" ON "managed_skills" ("workspace_id", "owner_user_id", "archived_at", "updated_at" DESC, "skill_id");
+
+CREATE INDEX "managed_skill_listings_market" ON "managed_skill_listings" ("workspace_id", "enabled", "published_at" DESC, "skill_id" DESC);
+
+CREATE INDEX "managed_skill_installations_skill" ON "managed_skill_installations" ("skill_id");
 
 INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT 'quality-safety', '质量安全', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
@@ -1152,7 +1272,7 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, (CAST(strftime('%s',
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (34, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    VALUES (35, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
 

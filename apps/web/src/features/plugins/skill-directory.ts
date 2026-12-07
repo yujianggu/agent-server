@@ -1,3 +1,5 @@
+import { directoryIcons, type DirectoryIcon } from '@agent-server/protocol'
+
 export const skillTabs = ['个人', 'factory-pqcp', '系统', '推荐'] as const
 export type SkillScope = typeof skillTabs[number]
 export interface Skill {
@@ -5,7 +7,9 @@ export interface Skill {
   name: string
   summary: string
   scope: SkillScope
+  icon?: DirectoryIcon
   instructions?: string
+  sourceVersion?: string
 }
 export interface SkillDirectory {
   installed: string[]
@@ -50,13 +54,16 @@ function validText(text: unknown, limit: number): text is string {
 
 export const skillInstructionLimit = 24_000
 
-export function createCustomSkill(name: string, summary: string, instructions = '', id = 'custom-' + crypto.randomUUID()): Skill {
+export function createCustomSkill(name: string, summary: string, instructions = '', {
+  id = 'custom-' + crypto.randomUUID(), icon,
+}: { id?: string; icon?: DirectoryIcon } = {}): Skill {
   if (!validText(name, 80) || !validText(summary, 500)) {
     throw new Error('请填写技能名称（最多 80 字）和说明（最多 500 字）。')
   }
   const content = instructions.trim()
   if (content.length > skillInstructionLimit) throw new Error('技能指令最多 24,000 字。')
-  return { id, name: name.trim(), summary: summary.trim(), scope: '个人', ...(content && { instructions: content }) }
+  return { id, name: name.trim(), summary: summary.trim(), scope: '个人', ...(icon && { icon }),
+    ...(content && { instructions: content }) }
 }
 
 function readCustomSkills(entries: unknown[]): Skill[] {
@@ -67,7 +74,12 @@ function readCustomSkills(entries: unknown[]): Skill[] {
       || !('summary' in entry) || !validText(entry.summary, 500)) continue
     const instructions = 'instructions' in entry && validText(entry.instructions, skillInstructionLimit)
       ? entry.instructions : ''
-    custom.set(entry.id, createCustomSkill(entry.name, entry.summary, instructions, entry.id))
+    const storedIcon = 'icon' in entry ? entry.icon : undefined
+    const icon = directoryIcons.find(option => option === storedIcon)
+    const version = 'sourceVersion' in entry && typeof entry.sourceVersion === 'string' && /^[0-9a-f-]{36}$/.test(entry.sourceVersion)
+      ? entry.sourceVersion : undefined
+    const skill = createCustomSkill(entry.name, entry.summary, instructions, { id: entry.id, icon })
+    custom.set(entry.id, version ? { ...skill, sourceVersion: version } : skill)
   }
   return [...custom.values()]
 }

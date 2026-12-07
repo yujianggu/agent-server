@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createCustomSkill, readSkillDirectory, searchSkills, skillCatalog, writeSkillDirectory,
+  createCustomSkill, readSkillDirectory, searchSkills, skillCatalog, skillStorageKey, writeSkillDirectory,
 } from '../src/features/plugins/skill-directory'
 
 let storage: Map<string, string>
@@ -24,6 +24,16 @@ describe('skill directory', () => {
     writeSkillDirectory('author', { installed: [], custom: [skill] })
     expect(readSkillDirectory('author')).toEqual({ installed: [], custom: [skill] })
     expect(readSkillDirectory('other')).toEqual({ installed: [], custom: [] })
+  })
+
+  it('restores the selected icon and ignores unsupported icon values', () => {
+    const skill = createCustomSkill('文档整理', '整理资料', '', { icon: 'book' })
+    const legacy = createCustomSkill('旧技能', '使用默认图标')
+    expect(skill.icon).toBe('book')
+    storage.set(skillStorageKey('workspace'), JSON.stringify({
+      installed: [], custom: [skill, { ...legacy, icon: 'unsupported' }],
+    }))
+    expect(readSkillDirectory('workspace').custom).toEqual([skill, legacy])
   })
 
   it('matches descriptions and names case insensitively within a supplied list', () => {

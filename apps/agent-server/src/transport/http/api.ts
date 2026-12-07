@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { AttachmentService } from '../../modules/attachments/ports/attachment-service.js'
 import type { BusinessSystemRepository } from '../../modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from '../../modules/library/service.js'
+import type { ManagedSkills } from '../../modules/managed-skills/service.js'
 import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
 import type { ExpertRepository } from '../../modules/experts/ports/expert-repository.js'
 import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
@@ -23,6 +24,7 @@ import { createExpertApi } from './experts.js'
 import { createTaskApi } from './tasks.js'
 import { createLibraryApi } from './library.js'
 import { createMarketApi } from './market.js'
+import { createManagedSkillApi } from './managed-skills.js'
 import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 
 type RouteContext = {
@@ -39,6 +41,7 @@ type RouteContext = {
   expertCapabilities: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
+  managedSkills?: ManagedSkills
   allowLibraryExecution?: boolean
   feishuOAuth?: FeishuOAuthHttp
   shutdown: AbortSignal
@@ -52,7 +55,7 @@ const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library,
+export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills,
   allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
@@ -60,6 +63,7 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
   const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
   const market = createMarketApi(store.market, marketAdminUserIds)
+  const skills = createManagedSkillApi(managedSkills)
 
   function canExecute(actor: Actor) {
     return executionUserId === undefined || actor.userId === executionUserId
@@ -100,6 +104,7 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     if (path === '/projects' || path.startsWith('/projects/')) return projects(actor, path, request, response)
     if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
     if (path === '/experts' || path.startsWith('/experts/')) return experts(actor, path, request, response)
+    if (path === '/skills' || path.startsWith('/skills/')) return skills(actor, path, params, request, response, requireActiveSession)
     if (path === '/market' || path.startsWith('/market/')) return market(actor, path, params, request, response, requireActiveSession)
     if (route === 'GET /business-systems') return success(response, await store.businessSystems.list(actor))
     if (route === 'GET /library/feishu/status') {

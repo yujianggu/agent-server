@@ -110,3 +110,71 @@ test('维护者可以配置来源、预览草稿、上架卡片和停用来源',
   await page.keyboard.press('Escape')
   await expect(card).toHaveCount(0)
 })
+
+test('AI Coding Skills 展示可安装的发布快照，并保留已安装的版本', async ({ page, request }) => {
+  const suffix = randomUUID().slice(0, 8)
+  const id = `market-review-${suffix}`
+  const title = `评审助手 ${suffix}`
+  const category = `评审工具 ${suffix}`
+  const endpoint = `/api/v1/skills/${id}`
+  const created = await request.post('/api/v1/skills', { data: { id, name: title, summary: '整理评审意见。' } })
+  await expect(created).toBeOK()
+  const first = await request.put(`${endpoint}/sources`, { data: {
+    baseCommit: null,
+    directories: ['references'],
+    files: [
+      { path: 'SKILL.md', content: Buffer.from(`---\nname: ${id}\ndescription: 整理评审意见\n---\n\n# 评审流程\n\n打开[示例](references/example.md)。`).toString('base64') },
+      { path: 'references/example.md', content: Buffer.from('# 已发布的示例\n').toString('base64') },
+    ],
+  } })
+  await expect(first).toBeOK()
+  const { data: { commit, directories, files } } = await first.json()
+  const versioned = await request.post(`${endpoint}/versions`, { data: {
+    commit, scenario: '使用带待办项的评审纪要试跑', result: '正确提取意见和待办项',
+  } })
+  await expect(versioned).toBeOK()
+  const { data: { version } } = await versioned.json()
+
+  await page.goto('/plugins')
+  const sidebar = page.getByRole('complementary', { name: '插件菜单' })
+  await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
+  const main = page.getByRole('main')
+  await main.getByRole('combobox', { name: '来源', exact: true }).selectOption({ label: 'AI Coding Skills' })
+  await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)
+  await expect(main.getByText('没有符合条件的技能')).toBeVisible()
+
+  const published = await request.put(`${endpoint}/publication`, { data: { version, category, requestId: randomUUID() } })
+  await expect(published).toBeOK()
+  const nextDraft = await request.put(`${endpoint}/sources`, { data: {
+    baseCommit: commit, directories,
+    files: files.map((file: { path: string; content: string }) => file.path === 'references/example.md'
+      ? { ...file, content: Buffer.from('# 草稿中的修改\n').toString('base64') } : file),
+  } })
+  await expect(nextDraft).toBeOK()
+
+  await main.getByRole('searchbox', { name: '搜索技能' }).fill(title)
+  await main.getByRole('combobox', { name: '分类', exact: true }).selectOption({ label: category })
+  const card = main.getByRole('article', { name: title, exact: true })
+  await card.getByRole('button', { name: '查看详情' }).click()
+  const detail = page.getByRole('dialog', { name: title })
+  await expect(detail.getByText('评审流程', { exact: true })).toBeVisible()
+  await detail.getByRole('button', { name: '示例', exact: true }).click()
+  await expect(detail.getByText('已发布的示例', { exact: true })).toBeVisible()
+  await expect(detail.getByText('草稿中的修改', { exact: true })).toHaveCount(0)
+  await expect(detail.getByRole('button', { name: '保存文件' })).toHaveCount(0)
+  await detail.getByRole('button', { name: '安装', exact: true }).click()
+  await expect(detail.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(card.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
+
+  const unlisted = await request.delete(`${endpoint}/publication`)
+  await expect(unlisted).toBeOK()
+  await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)
+  await expect(card).toHaveCount(0)
+  const installed = await request.get(`${endpoint}/sources?view=installed`)
+  await expect(installed).toBeOK()
+  const { data: current } = await installed.json()
+  const installedExample = current.files.find((file: { path: string }) => file.path === 'references/example.md')
+  expect(installedExample).toBeDefined()
+  expect(Buffer.from(installedExample.content, 'base64').toString()).toContain('已发布的示例')
+})

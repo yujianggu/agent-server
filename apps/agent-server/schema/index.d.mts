@@ -4,4 +4,5 @@ export const schemaTables: readonly {
   columns: readonly { name: string; type: string; identity?: boolean; byteLimit?: number; precision?: number }[]
 }[]
 export function schemaStatements(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
+export function managedSkillSchemaStatements(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
 export function renderDatabaseSchema(engine: 'postgres' | 'mysql' | 'sqlite'): string

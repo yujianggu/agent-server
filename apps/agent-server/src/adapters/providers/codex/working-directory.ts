@@ -1,6 +1,7 @@
 import { lstat, mkdir, mkdtemp, readlink, realpath, rename, rm, symlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { directoryLabel } from '../../../directory-label.js'
 import { validateNamedWorkspaceRoot } from './named-root.js'
 import { idSchema } from '@agent-server/protocol'
 import { ProviderFailure, type ExecutionScope } from '../../../modules/turns/ports/turn-provider.js'
@@ -46,22 +47,6 @@ async function physicalDirectory(root: string, segments: string[], existingOnly 
   return directory
 }
 
-function label(name: string | null, fallback: string) {
-  // Preserve display punctuation and internal spaces. Exclude separators, controls,
-  // and names reserved by the private ownership markers and staging directories.
-  const clean = (name ?? '').normalize('NFC').replace(/[\/\\:\p{Cc}\p{Cf}]/gu, '_').trim()
-  if (!clean || clean === '.' || clean === '..') return fallback
-  const visible = /^\.(?:id-|user-|new-)/iu.test(clean) ? '_' + clean : clean
-  let bytes = 0
-  let value = ''
-  for (const char of visible) {
-    bytes += Buffer.byteLength(char)
-    if (bytes > 240) break
-    value += char
-  }
-  return value
-}
-
 async function ownsNamedDirectory(path: string, marker: string) {
   await checkDirectory(path, 0o077)
   try {
@@ -105,7 +90,7 @@ async function linkTarget(path: string) {
 }
 
 async function namedProject(parent: string, scope: ExecutionScope, canonical: string) {
-  const name = label(scope.names?.project ?? null, '项目')
+  const name = directoryLabel(scope.names?.project ?? null, '项目')
   const path = join(parent, name)
   const target = relative(parent, canonical)
   try {
@@ -147,7 +132,7 @@ async function prepareNamed(root: string, scope: ExecutionScope, existingOnly: b
   const canonical = await physicalDirectory(root, scopeSegments(scope), existingOnly)
   if (!scope.names) return { cwd: canonical, canonical }
   const base = await namesRoot(root, namedRoot)
-  const name = label(scope.names.user, '用户')
+  const name = directoryLabel(scope.names.user, '用户')
   const outer = await claimParent(base, name, scope.userId)
   const inner = outer && await claimParent(outer, name, scope.userId)
   return { cwd: inner ? await namedProject(inner, scope, canonical) : canonical, canonical }

@@ -1,0 +1,157 @@
+[
+  {
+    "name": "managed_skill_spaces",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"user_id","type":"text","nullable":false,"limit":128},
+      {"name":"draft_branch","type":"text","nullable":false,"limit":24},
+      {"name":"user_path","type":"text","nullable":false,"limit":384},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skill_spaces_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skill_spaces_member_key","kind":"unique","columns":["workspace_id","user_id"]},
+      {"name":"managed_skill_spaces_path_key","kind":"unique","columns":["user_path"]},
+      {"name":"managed_skill_spaces_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "managed_skills",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"owner_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"name","type":"text","nullable":false,"limit":80},
+      {"name":"summary","type":"text","nullable":false,"limit":500},
+      {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"archived_at","type":"instant","nullable":true,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skills_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skills_code_key","kind":"unique","columns":["skill_id"]},
+      {"name":"managed_skills_workspace_code_key","kind":"unique","columns":["workspace_id","skill_id"]},
+      {"name":"managed_skills_space_fkey","kind":"foreign","columns":["workspace_id","owner_user_id"],"references":{"table":"managed_skill_spaces","columns":["workspace_id","user_id"]}},
+      {"name":"managed_skills_code_check","kind":"check","expression":"skill_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
+    ],
+    "indexes": [
+      {"name":"managed_skills_owner_list","unique":false,"columns":["workspace_id","owner_user_id","archived_at","updated_at DESC","skill_id"]}
+    ]
+  },
+  {
+    "name": "managed_skill_versions",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"draft_commit","type":"text","nullable":false,"limit":64},
+      {"name":"name","type":"text","nullable":false,"limit":80},
+      {"name":"summary","type":"text","nullable":false,"limit":500},
+      {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"scenario","type":"text","nullable":false,"limit":1000},
+      {"name":"trial_result","type":"text","nullable":false,"limit":2000},
+      {"name":"confirmed_by","type":"text","nullable":false,"limit":128},
+      {"name":"confirmed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skill_versions_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skill_versions_number_key","kind":"unique","columns":["skill_id","version_number"]},
+      {"name":"managed_skill_versions_skill_fkey","kind":"foreign","columns":["skill_id"],"references":{"table":"managed_skills","columns":["skill_id"]}},
+      {"name":"managed_skill_versions_number_check","kind":"check","expression":"version_number > 0"},
+      {"name":"managed_skill_versions_commit_check","kind":"check","expression":"(char_length(draft_commit) = 40 OR char_length(draft_commit) = 64)"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "managed_skill_releases",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"market_commit","type":"text","nullable":false,"limit":64},
+      {"name":"category","type":"text","nullable":false,"limit":64},
+      {"name":"category_key","type":"text","nullable":false,"byteLimit":256},
+      {"name":"published_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skill_releases_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skill_releases_request_key","kind":"unique","columns":["skill_id","request_id"]},
+      {"name":"managed_skill_releases_version_fkey","kind":"foreign","columns":["skill_id","version_number"],"references":{"table":"managed_skill_versions","columns":["skill_id","version_number"]}},
+      {"name":"managed_skill_releases_commit_check","kind":"check","expression":"(char_length(market_commit) = 40 OR char_length(market_commit) = 64)"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "managed_skill_listings",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"enabled","type":"boolean","nullable":false},
+      {"name":"published_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skill_listings_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skill_listings_skill_key","kind":"unique","columns":["skill_id"]},
+      {"name":"managed_skill_listings_skill_fkey","kind":"foreign","columns":["workspace_id","skill_id"],"references":{"table":"managed_skills","columns":["workspace_id","skill_id"]}},
+      {"name":"managed_skill_listings_release_fkey","kind":"foreign","columns":["skill_id","request_id"],"references":{"table":"managed_skill_releases","columns":["skill_id","request_id"]}}
+    ],
+    "indexes": [
+      {"name":"managed_skill_listings_market","unique":false,"columns":["workspace_id","enabled","published_at DESC","skill_id DESC"]}
+    ]
+  },
+  {
+    "name": "managed_skill_installations",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"user_id","type":"text","nullable":false,"limit":128},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"source","type":"text","nullable":false,"limit":16},
+      {"name":"source_commit","type":"text","nullable":false,"limit":64},
+      {"name":"release_request_id","type":"text","nullable":true,"limit":128},
+      {"name":"installed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skill_installations_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skill_installations_user_key","kind":"unique","columns":["workspace_id","user_id","skill_id"]},
+      {"name":"managed_skill_installations_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]}},
+      {"name":"managed_skill_installations_skill_fkey","kind":"foreign","columns":["workspace_id","skill_id"],"references":{"table":"managed_skills","columns":["workspace_id","skill_id"]}},
+      {"name":"managed_skill_installations_version_fkey","kind":"foreign","columns":["skill_id","version_number"],"references":{"table":"managed_skill_versions","columns":["skill_id","version_number"]}},
+      {"name":"managed_skill_installations_release_fkey","kind":"foreign","columns":["skill_id","release_request_id"],"references":{"table":"managed_skill_releases","columns":["skill_id","request_id"]}},
+      {"name":"managed_skill_installations_source_check","kind":"check","expression":"(source = 'mine' AND release_request_id IS NULL) OR (source = 'market' AND release_request_id IS NOT NULL)"},
+      {"name":"managed_skill_installations_commit_check","kind":"check","expression":"(char_length(source_commit) = 40 OR char_length(source_commit) = 64)"}
+    ],
+    "indexes": [
+      {"name":"managed_skill_installations_skill","unique":false,"columns":["skill_id"]}
+    ]
+  }
+]

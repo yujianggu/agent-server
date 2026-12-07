@@ -15,6 +15,13 @@ function overlaps(a: string, b: string) {
   return a === b || a.startsWith(join(b, sep)) || b.startsWith(join(a, sep))
 }
 
+export async function validateExecutionStoragePaths(root: string, storagePaths: readonly string[]) {
+  const [physical, storage] = await Promise.all([resolvedPath(root), Promise.all(storagePaths.map(resolvedPath))])
+  if (storage.some(path => overlaps(path, physical))) {
+    throw new Error('AGENT_EXECUTION_ROOT overlaps service storage')
+  }
+}
+
 export async function validateNamedWorkspaceRoot(root: string, namedRoot: string, storagePaths: string[] = []) {
   if (!isAbsolute(namedRoot)) throw new Error('AGENT_NAMED_WORKSPACE_ROOT must be absolute')
   const requested = resolve(namedRoot)

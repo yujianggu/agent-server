@@ -1,19 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, Puzzle, Search, Settings, Store } from 'lucide-react'
+import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, PencilLine, Puzzle, Search, Settings, Store } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { catalog, searchPlugins, type Plugin } from './catalog'
 import { customPlugin, installedPlugins, pluginDirectoryKey, readDirectory, type CustomEntry, type CustomPlugin, type Directory } from './local-directory'
 import { MarketCatalog } from './MarketCatalog'
 import { MarketHeader } from './MarketHeader'
 import { PluginAdd, PluginEntryDialog } from './PluginAdd'
+import { mySkillsRoute, mySkillsUrl } from './skill-routes'
 import './plugins.css'
 import { SkillsWorkspace } from './SkillsWorkspace'
 
 const logos = import.meta.glob<string>('./icons/*.png', { eager: true, import: 'default' })
 const sections = [
   { id: 'development', title: '插件开发', icon: CodeXml, items: [
-    { id: 'develop-plugins', title: '开发插件', icon: AtSign },
-    { id: 'develop-skills', title: '开发技能', icon: Box },
+    { id: 'develop-plugins', title: '我的插件', icon: AtSign },
+    { id: 'develop-skills', title: '我的技能', icon: Box },
   ] },
   { id: 'installed', title: '已装插件', icon: PackageCheck, items: [
     { id: 'installed-plugins', title: '已安装插件', icon: AtSign },
@@ -47,8 +48,10 @@ function PluginGrid({ plugins, inspect }: {
   </div>
 }
 
-export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
+export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, route, navigate }: {
   workspaceKey: string; sidebarOpen: boolean; setSidebarOpen: (open: boolean) => void
+  route: string
+  navigate: (path: string, keepSidebarOpen?: boolean, historyMode?: 'push' | 'replace') => void
 }) {
   const key = pluginDirectoryKey(workspaceKey)
   const [error, setError] = useState('')
@@ -58,12 +61,16 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
       return { installed: [], custom: [] }
     }
   })
-  const [view, setView] = useState<View>('plugin-market')
+  const [workspaceView, setWorkspaceView] = useState<View>('plugin-market')
+  const skillsRoute = mySkillsRoute(route)
+  const view = skillsRoute ? 'develop-skills' : workspaceView
   const [sectionsOpen, setSectionsOpen] = useState({ development: true, installed: true, market: true })
   const sidebarId = useId()
   const [query, setQuery] = useState('')
   const [detailId, setDetailId] = useState<string>()
   const [editing, setEditing] = useState<CustomPlugin>()
+  const [creation, setCreation] = useState<{ view: View; route: string }>()
+  const creating = creation?.view === view && creation.route === route
   const [settings, setSettings] = useState(false)
   const restore = useRef<HTMLButtonElement>(null)
   const main = useRef<HTMLElement>(null)
@@ -83,6 +90,10 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
   }, [key])
+
+  useEffect(() => {
+    if (creation && !creating) setCreation(undefined)
+  }, [creation, creating])
 
   function save(update: (current: Directory) => Directory) {
     try {
@@ -112,18 +123,45 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
       : current.installed.filter(installedId => installedId !== id) }))) setDetailId(undefined)
   }
 
-  function openView(next: View, focus: 'search' | 'heading' = 'heading') {
-    setView(next)
+  function openView(next: View, focus: 'search' | 'heading' | 'dialog' = 'heading') {
+    const narrow = window.matchMedia('(max-width: 760px)').matches
+    if (next === 'develop-skills' && skillsRoute?.skillId !== undefined && focus !== 'dialog') {
+      if (narrow) setSidebarOpen(false)
+      backToMySkills(skillsRoute.skillId)
+      return
+    }
+    const nextRoute = next === 'develop-skills' ? mySkillsUrl() : skillsRoute ? '/plugins' : route
+    if (next === 'develop-skills') navigate(nextRoute, true, skillsRoute?.skillId !== undefined ? 'replace' : 'push')
+    else {
+      setWorkspaceView(next)
+      if (skillsRoute) navigate(nextRoute, true)
+    }
     setQuery('')
     setDetailId(undefined)
     setEditing(undefined)
-    const narrow = window.matchMedia('(max-width: 760px)').matches
+    setCreation(focus === 'dialog' ? { view: next, route: nextRoute } : undefined)
     if (narrow) setSidebarOpen(false)
     requestAnimationFrame(() => {
       if (main.current) main.current.scrollTop = 0
       if (focus === 'search') searchInput.current?.focus({ preventScroll: true })
-      else if (narrow) main.current?.querySelector('h1')?.focus({ preventScroll: true })
+      else if (focus === 'heading' && narrow) main.current?.querySelector('h1')?.focus({ preventScroll: true })
     })
+  }
+
+  function openMySkill(id: string) {
+    navigate(mySkillsUrl(id), true)
+    window.history.replaceState({ ...window.history.state, mySkillsDetail: true }, '')
+  }
+
+  function backToMySkills(id: string) {
+    if (mySkillsRoute(window.location.pathname + window.location.search)?.skillId !== id) return
+    if (window.history.state?.mySkillsDetail === true) window.history.back()
+    else navigate(mySkillsUrl(), true, 'replace')
+  }
+
+  function closeCreation() {
+    setCreation(undefined)
+    if (!sidebarOpen) requestAnimationFrame(() => main.current?.querySelector('h1')?.focus({ preventScroll: true }))
   }
 
   function searchInstalled() {
@@ -150,6 +188,10 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
         </div>
       </header>
       <div className="sidebar-scroll">
+        <button className="sidebar-item new-link" type="button" aria-haspopup="dialog"
+          onClick={() => openView('develop-plugins', 'dialog')}><PencilLine size={17} aria-hidden="true" />新增插件</button>
+        <button className="sidebar-item new-link" type="button" aria-haspopup="dialog"
+          onClick={() => openView('develop-skills', 'dialog')}><PencilLine size={17} aria-hidden="true" />新增技能</button>
         {sections.map(({ id, title, icon: Icon, items }) => {
           const controls = `${sidebarId}-${id}`
           const expanded = sectionsOpen[id]
@@ -175,11 +217,13 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
           aria-expanded="false" onClick={() => setSidebarOpen(true)}><PanelLeftOpen size={19} /></button>
       </div>}
       {(view === 'develop-skills' || view === 'installed-skills') && <SkillsWorkspace key={view}
-        workspaceKey={workspaceKey} plugins={installed} developing={view === 'develop-skills'} />}
+        workspaceKey={workspaceKey} plugins={installed} developing={view === 'develop-skills'}
+        closeSidebarEditor={creating ? closeCreation : undefined} mySkillId={skillsRoute?.skillId}
+        openMySkill={openMySkill} backToMySkills={backToMySkills} />}
       {view === 'plugin-market' && <MarketCatalog kind="plugin" key={view} />}
-      {view === 'skill-market' && <MarketCatalog kind="skill" key={view} />}
+      {view === 'skill-market' && <MarketCatalog kind="skill" workspaceKey={workspaceKey} key={view} />}
       {(developing || view === 'installed-plugins') && <div className="plugin-page">
-        <MarketHeader title={developing ? '开发插件' : '已安装插件'} icon={Puzzle}
+        <MarketHeader title={developing ? '我的插件' : '已安装插件'} icon={Puzzle}
           searchLabel={developing ? '搜索开发中的插件' : '搜索已安装插件'} searchRef={searchInput} query={query} onSearch={setQuery}>
           {developing ? <PluginAdd onAdd={savePlugin} />
             : <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
@@ -195,8 +239,9 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
       <p>已安装的插件保存在此浏览器的当前工作区。选择插件即可管理。</p>
       {installed.map(plugin => <button className="sidebar-item" key={plugin.id} onClick={() => { setSettings(false); setDetailId(plugin.id) }}><Logo plugin={plugin} />{plugin.name}</button>)}
       {!installed.length && <p>还没有已安装的插件</p>}</div></Modal>}
-    {editing && <PluginEntryDialog title="编辑插件" initial={editing} close={() => setEditing(undefined)}
-      onSave={entry => savePlugin(entry, editing.id)} />}
+    {(editing || (developing && creating)) && <PluginEntryDialog title={editing ? '编辑插件' : '创建插件'}
+      initial={editing} close={editing ? () => setEditing(undefined) : closeCreation}
+      onSave={entry => savePlugin(entry, editing?.id)} />}
     {detail && !editing && <Modal title={detail.name} close={() => setDetailId(undefined)}><div className="plugin-detail"><Logo plugin={detail} /><p>{detail.summary}</p>
       {detail.endpoint && <p>{detail.endpoint}</p>}
       {!!detail.capabilities.length && <ul>{detail.capabilities.map(capability => <li key={capability}>{capability}</li>)}</ul>}

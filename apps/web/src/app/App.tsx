@@ -485,7 +485,8 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       onProjects={() => navigate(recentProjectRoute.current)} onTasks={() => navigate(recentTaskRoute.current)} accountButton={accountButton} />
     {inBusinessSystems ? <BusinessSystemsWorkspace route={route} directory={businessSystemDirectory} navigate={navigate} focusRevision={businessSystemsFocus}
       replaceRoute={(path) => navigate(path, false, 'replace')} />
-      : inPlugins ? <PluginWorkspace workspaceKey={workspaceKey} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} />
+      : inPlugins ? <PluginWorkspace workspaceKey={workspaceKey} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}
+        route={route} navigate={navigate} />
       : inExperts ? <ExpertWorkspace route={route} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)}
         closeSidebar={closeSidebar} navigate={navigate} startChat={startExpertChat} optionsChanged={reloadOptions} /> : <>
     {inProjects
