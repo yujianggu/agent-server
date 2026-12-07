@@ -4,6 +4,7 @@ import type { Conversation } from '@agent-server/protocol'
 import { api, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
+import { projectLabel } from '../projects/model'
 
 export function SearchDialog({ close, navigate, recent }: {
   close: () => void
@@ -81,8 +82,14 @@ export function SearchDialog({ close, navigate, recent }: {
       }} aria-label="搜索会话标题" placeholder="输入会话标题" maxLength={200} />
     </label>
     <div className="dialog-results">
-      {shown.map((item) => <InternalLink key={item.id} href={conversationUrl(item.id)}
-        className="dialog-option" navigate={open}><MessageSquare size={17} /><span>{item.title}</span></InternalLink>)}
+      {shown.map((item) => {
+        const projectName = projectLabel(item.projectName, item.projectKind)
+        return <InternalLink key={item.id} href={conversationUrl(item.id)}
+          className="dialog-option" title={`${item.title} · ${projectName}`} navigate={open}>
+          <MessageSquare size={17} aria-hidden="true" />
+          <span className="conversation-list-label"><span>{item.title}</span><small>{projectName}</small></span>
+        </InternalLink>
+      })}
       {term && !error && (loading || resolvedQuery !== term) && <p className="dialog-status" role="status">正在搜索…</p>}
       {term && resolvedQuery === term && !loading && !error && !shown.length && <p className="dialog-status">没有匹配的会话</p>}
       {!term && !shown.length && <p className="dialog-status">还没有会话</p>}

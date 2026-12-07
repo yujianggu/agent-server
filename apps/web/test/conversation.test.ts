@@ -7,7 +7,8 @@ const turn: Turn = { id: 'turn', userMessageId: 'user', status: 'running', error
 const user = { id: 'user', turnId: null, role: 'user', text: '早上好', createdAt, sequence: 1 } as const
 const details: ConversationDetail = {
   conversation: {
-    id: 'chat', title: '早上好', projectId: null, defaultExpertId: null, providerId: 'codex',
+    id: 'chat', title: '早上好', projectId: 'personal-project', projectName: '个人聊天', projectKind: 'personal',
+    defaultExpertId: null, providerId: 'codex',
     pinned: false, archived: false, updatedAt: createdAt,
   },
   messages: [user], turns: [turn], activeTurn: turn, cursor: 1, nextCursor: null,

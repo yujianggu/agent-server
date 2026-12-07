@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, File, Folder, GraduationCap, Puzzle, Search } from 'lucide-react'
+import { Check, File, Folder, GraduationCap, MessageSquare, Puzzle, Search } from 'lucide-react'
 import { api, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
-import { projectGlyph } from '../projects/model'
+import { projectGlyph, projectLabel } from '../projects/model'
 
 export type PickerKind = 'project' | 'expert' | 'plugin' | 'library'
 export type Choice = { id: string; name: string; icon?: string }
@@ -10,12 +10,13 @@ export type Choice = { id: string; name: string; icon?: string }
 const pickerTitle = { project: '选择项目', expert: '选择专家', plugin: '选择插件', library: '从资料库添加' }
 const pickerIcon = { project: Folder, expert: GraduationCap, plugin: Puzzle, library: File }
 
-export function ContextPicker({ kind, close, items = [], selected, choose, librarySpaceId, expertOverride, withoutExpert }: {
+export function ContextPicker({ kind, close, items = [], selected, choose, personalProject, librarySpaceId, expertOverride, withoutExpert }: {
   kind: PickerKind
   close: () => void
   items?: Choice[]
   selected: string[]
   choose: (value?: Choice) => void
+  personalProject?: Choice
   librarySpaceId?: string
   expertOverride?: string | null
   withoutExpert?: () => void
@@ -25,7 +26,9 @@ export function ContextPicker({ kind, close, items = [], selected, choose, libra
   useEffect(() => { input.current?.focus() }, [])
 
   const Icon = pickerIcon[kind]
-  const options = items.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const term = query.trim().toLowerCase()
+  const options = items.filter((item) => item.name.toLowerCase().includes(term))
+  const personalOption = kind === 'project' && personalProject?.name.toLowerCase().includes(term) ? personalProject : undefined
   const chooseOne = (value?: Choice) => {
     choose(value)
     if (kind === 'project' || kind === 'expert') close()
@@ -39,14 +42,15 @@ export function ContextPicker({ kind, close, items = [], selected, choose, libra
     </label>
     <div className="dialog-results">
       {kind === 'library' ? <LibraryChoices query={query} selected={selected} choose={chooseOne} spaceId={librarySpaceId} /> : <>
-        {(kind === 'project' || kind === 'expert') && !query && <ChoiceButton icon={Icon}
-          active={kind === 'expert' ? expertOverride === undefined : !selected.length}
-          label={kind === 'project' ? '个人聊天' : '使用默认专家设置'} onClick={() => chooseOne()} />}
+        {personalOption && <ChoiceButton icon={MessageSquare} active={!selected.length || selected.includes(personalOption.id)}
+          label={personalOption.name} onClick={() => chooseOne()} />}
+        {kind === 'expert' && !query && <ChoiceButton icon={Icon}
+          active={expertOverride === undefined} label="使用默认专家设置" onClick={() => chooseOne()} />}
         {kind === 'expert' && !query && withoutExpert && <ChoiceButton icon={Icon} active={expertOverride === null}
           label="本轮不使用专家" onClick={() => { withoutExpert(); close() }} />}
         {options.map((item) => <ChoiceButton key={item.id} icon={kind === 'project' ? projectGlyph(item.icon) : Icon} active={selected.includes(item.id)}
-          label={item.name} onClick={() => chooseOne(item)} />)}
-        {!options.length && <p className="dialog-status">{query ? '没有匹配的选项' : '暂无可用选项'}</p>}
+          label={kind === 'project' ? projectLabel(item.name, 'project') : item.name} onClick={() => chooseOne(item)} />)}
+        {!options.length && !personalOption && <p className="dialog-status">{term ? '没有匹配的选项' : '暂无可用选项'}</p>}
       </>}
     </div>
     {(kind === 'plugin' || kind === 'library') && <div className="modal-footer">

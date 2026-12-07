@@ -90,9 +90,8 @@ CREATE TABLE "conversations" (
   "conversation_id" UUID NOT NULL,
   "workspace_id" TEXT NOT NULL CONSTRAINT "workspace_id_portable_length" CHECK (char_length("workspace_id") <= 128),
   "owner_id" TEXT NOT NULL CONSTRAINT "owner_id_portable_length" CHECK (char_length("owner_id") <= 128),
-  "project_id" TEXT CONSTRAINT "project_id_portable_length" CHECK (char_length("project_id") <= 128),
+  "project_id" TEXT NOT NULL CONSTRAINT "project_id_portable_length" CHECK (char_length("project_id") <= 128),
   "removed_project_id" TEXT CONSTRAINT "removed_project_id_portable_length" CHECK (char_length("removed_project_id") <= 128),
-  "project_scope_unverified" BOOLEAN NOT NULL DEFAULT FALSE,
   "title" TEXT NOT NULL,
   "mode" TEXT NOT NULL DEFAULT 'work',
   "provider_id" TEXT NOT NULL,
@@ -870,13 +869,16 @@ CREATE TABLE "projects" (
   "created_at" TIMESTAMPTZ(3) DEFAULT clock_timestamp(),
   "directory_owner_id" TEXT CONSTRAINT "directory_owner_id_portable_length" CHECK (char_length("directory_owner_id") <= 128),
   "directory_name_key" TEXT COLLATE "C" CONSTRAINT "directory_name_key_portable_length" CHECK (char_length("directory_name_key") <= 256),
+  "personal_owner_id" TEXT CONSTRAINT "personal_owner_id_portable_length" CHECK (char_length("personal_owner_id") <= 128),
   "removed_at" TIMESTAMPTZ(3),
   "updated_at" TIMESTAMPTZ(3),
   "created_by_user_id" TEXT CONSTRAINT "created_by_user_id_portable_length" CHECK (char_length("created_by_user_id") <= 128),
   "updated_by_user_id" TEXT CONSTRAINT "updated_by_user_id_portable_length" CHECK (char_length("updated_by_user_id") <= 128),
   CONSTRAINT "projects_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "projects_directory_owner_id_directory_name_key_key" UNIQUE ("directory_owner_id", "directory_name_key"),
-  CONSTRAINT "projects_business_key" UNIQUE ("workspace_id", "project_id")
+  CONSTRAINT "projects_business_key" UNIQUE ("workspace_id", "project_id"),
+  CONSTRAINT "projects_workspace_id_personal_owner_id_key" UNIQUE ("workspace_id", "personal_owner_id"),
+  CONSTRAINT "projects_personal_active_check" CHECK ("personal_owner_id" IS NULL OR "removed_at" IS NULL)
 );
 
 CREATE TABLE "market_sources" (
@@ -1141,6 +1143,8 @@ ALTER TABLE "project_pins" ADD CONSTRAINT "project_pins_workspace_id_project_id_
 
 ALTER TABLE "projects" ADD CONSTRAINT "projects_directory_owner_id_fkey" FOREIGN KEY ("directory_owner_id") REFERENCES "users" ("user_id");
 
+ALTER TABLE "projects" ADD CONSTRAINT "projects_workspace_id_personal_owner_id_fkey" FOREIGN KEY ("workspace_id", "personal_owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id");
+
 ALTER TABLE "projects" ADD CONSTRAINT "projects_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id");
 
 ALTER TABLE "market_sources" ADD CONSTRAINT "market_sources_workspace_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id");
@@ -1192,6 +1196,6 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, CURRENT_TIMESTAMP(3)
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (33, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3), 'system', 'system');
+    VALUES (34, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3), 'system', 'system');
 
 COMMIT;

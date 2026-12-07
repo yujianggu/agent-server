@@ -33,8 +33,7 @@ async function privateDirectory(path: string, existingOnly = false) {
 function scopeSegments(scope: ExecutionScope) {
   const workspace = idSchema.parse(scope.workspaceId)
   const user = idSchema.parse(scope.userId)
-  const project = scope.projectId === null ? ['personal'] : ['projects', idSchema.parse(scope.projectId)]
-  return [workspace, 'users', user, ...project]
+  return [workspace, 'users', user, 'projects', idSchema.parse(scope.projectId)]
 }
 
 async function physicalDirectory(root: string, segments: string[], existingOnly = false) {
@@ -106,7 +105,7 @@ async function linkTarget(path: string) {
 }
 
 async function namedProject(parent: string, scope: ExecutionScope, canonical: string) {
-  const name = scope.projectId === null ? '个人目录' : label(scope.names?.project ?? null, '项目')
+  const name = label(scope.names?.project ?? null, '项目')
   const path = join(parent, name)
   const target = relative(parent, canonical)
   try {
@@ -187,7 +186,7 @@ async function matchesAlias(base: string, scope: ExecutionScope, savedCwd: strin
     return await linkTarget(savedCwd) === relative(inner, canonical)
   }
   // Earlier releases indexed aliases by workspace/user and a project ID suffix.
-  if (scope.projectId === null ? leaf !== '个人目录' : ![scope.projectId.slice(0, 8), scope.projectId].some(id => leaf.endsWith('--' + id))) return false
+  if (![scope.projectId.slice(0, 8), scope.projectId].some(id => leaf.endsWith('--' + id))) return false
   if (!await ownsNamedDirectory(outer, '.id-' + scope.workspaceId) || !await ownsNamedDirectory(inner, '.id-' + scope.userId)) return false
   return await linkTarget(savedCwd) === relative(inner, canonical)
 }

@@ -88,9 +88,8 @@ CREATE TABLE `conversations` (
   `conversation_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `workspace_id` VARCHAR(128) NOT NULL,
   `owner_id` VARCHAR(128) NOT NULL,
-  `project_id` VARCHAR(128),
+  `project_id` VARCHAR(128) NOT NULL,
   `removed_project_id` VARCHAR(128),
-  `project_scope_unverified` BOOLEAN NOT NULL DEFAULT FALSE CHECK (`project_scope_unverified` IN (0, 1)),
   `title` LONGTEXT NOT NULL,
   `mode` LONGTEXT NOT NULL DEFAULT ('work'),
   `provider_id` LONGTEXT NOT NULL,
@@ -875,13 +874,16 @@ CREATE TABLE `projects` (
   `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
   `directory_owner_id` VARCHAR(128),
   `directory_name_key` VARCHAR(256),
+  `personal_owner_id` VARCHAR(128),
   `removed_at` DATETIME(3),
   `updated_at` DATETIME(3),
   `created_by_user_id` VARCHAR(128),
   `updated_by_user_id` VARCHAR(128),
   PRIMARY KEY (`id`),
   CONSTRAINT `projects_directory_owner_id_directory_name_key_key` UNIQUE (`directory_owner_id`, `directory_name_key`),
-  CONSTRAINT `projects_business_key` UNIQUE (`workspace_id`, `project_id`)
+  CONSTRAINT `projects_business_key` UNIQUE (`workspace_id`, `project_id`),
+  CONSTRAINT `projects_workspace_id_personal_owner_id_key` UNIQUE (`workspace_id`, `personal_owner_id`),
+  CONSTRAINT `projects_personal_active_check` CHECK (`personal_owner_id` IS NULL OR `removed_at` IS NULL)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE `market_sources` (
@@ -1146,6 +1148,8 @@ ALTER TABLE `project_pins` ADD CONSTRAINT `project_pins_workspace_id_project_id_
 
 ALTER TABLE `projects` ADD CONSTRAINT `projects_directory_owner_id_fkey` FOREIGN KEY (`directory_owner_id`) REFERENCES `users` (`user_id`);
 
+ALTER TABLE `projects` ADD CONSTRAINT `projects_workspace_id_personal_owner_id_fkey` FOREIGN KEY (`workspace_id`, `personal_owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
 ALTER TABLE `projects` ADD CONSTRAINT `projects_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
 
 ALTER TABLE `market_sources` ADD CONSTRAINT `market_sources_workspace_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
@@ -1197,4 +1201,4 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, UTC_TIMESTAMP(3), UT
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (33, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
+    VALUES (34, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');

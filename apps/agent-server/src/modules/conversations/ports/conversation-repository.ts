@@ -18,6 +18,7 @@ export interface ConversationRepository {
   authorize(actor: Actor, projectId?: string | null, librarySpaceId?: string | null): Promise<void>
   libraryContext(actor: Actor, id: string): Promise<{ spaceId: string | null; refs: FileRef[] }>
   authorizeConversation(actor: Actor, id: string, refs: readonly FileRef[]): Promise<void>
+  personalProject(actor: Actor): Promise<Project>
   projects(actor: Actor): Promise<Project[]>
   list(actor: Actor, query: ConversationQuery): Promise<Page<Conversation>>
   detail(actor: Actor, id: string, limit: number): Promise<ConversationDetail>

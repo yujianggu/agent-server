@@ -111,13 +111,14 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     if (libraryApi && path.startsWith('/library/') && !legacyFiles) return libraryApi(actor, path, request, response)
     if (route === 'GET /home') {
       await store.authorize(actor)
-      const [projects, pinned, personal, recent] = await Promise.all([
+      const [personalProject, projects, pinned, personal, recent] = await Promise.all([
+        store.personalProject(actor),
         store.projects(actor),
         store.list(actor, { view: 'pinned', limit: 20 }),
         store.list(actor, { view: 'personal', limit: 5 }),
         store.list(actor, { view: 'recent', limit: 20 }),
       ])
-      return success(response, { projects, pinned: pinned.items, personal, recent: recent.items })
+      return success(response, { personalProject, projects, pinned: pinned.items, personal, recent: recent.items })
     }
     if (route === 'GET /home/options') {
       parse(providerSchema, params.get('providerId') ?? 'codex')
@@ -125,15 +126,17 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
       const librarySpaceId = parse(idSchema.nullable(), params.get('librarySpaceId'))
       await store.authorize(actor, projectId, librarySpaceId)
       const executionAllowed = canExecute(actor)
-      const [projectOptions, expertOptions, models] = await Promise.all([
-        store.projects(actor), store.expertManagement.list(actor), executionAllowed ? availableModels(modelProvider) : { models: [] },
+      const [personalProject, projectOptions, expertOptions, models] = await Promise.all([
+        store.personalProject(actor), store.projects(actor), store.expertManagement.list(actor),
+        executionAllowed ? availableModels(modelProvider) : { models: [] },
       ])
       await requireActiveSession()
       return success(response, {
         ...models,
         simulatedExecution: modelProvider.simulatedExecution,
         providerId: 'codex', available: executionAllowed && (!librarySpaceId || Boolean(library && allowLibraryExecution)),
-        projects: projectOptions, experts: expertOptions.filter(expert => expert.enabled).map(({ id, name }) => ({ id, name })), plugins: [],
+        personalProject, projects: projectOptions,
+        experts: expertOptions.filter(expert => expert.enabled).map(({ id, name }) => ({ id, name })), plugins: [],
         capabilities: {
           files: !librarySpaceId && Boolean(attachments),
           library: librarySpaceId ? Boolean(library && allowLibraryExecution) : attachments?.canBrowseLibrary(actor) ?? false,

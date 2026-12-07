@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { idSchema } from '@agent-server/protocol'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { openDatabase, type Database } from './adapters/persistence/database.js'
+import { ensurePersonalProject } from './adapters/persistence/personal-project.js'
 import { authConfig, defaultDataDirectory } from './auth-config.js'
 import { createSessionAuth } from './auth-runtime.js'
 
@@ -56,6 +57,7 @@ async function allowSso(database: Database, issuer: string, sub: string, workspa
       INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
       ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
     `, [workspaceId, owner.user_id])
+    await ensurePersonalProject(tx, { workspaceId, userId: owner.user_id })
     return owner.user_id
   })
 }
@@ -132,6 +134,7 @@ async function main() {
             INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
             ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
           `, [workspaceId, userId])
+          await ensurePersonalProject(tx, { workspaceId, userId })
         })
         break
       }

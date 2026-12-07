@@ -6,6 +6,14 @@ const send = (page: Page) => page.getByRole('button', { name: '发送', exact: t
 
 test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
   await page.goto('/')
+  const context = page.getByLabel('工作上下文')
+  const projectChoice = context.getByRole('button', { name: '个人聊天', exact: true })
+  await expect(projectChoice).toBeEnabled()
+  await projectChoice.click()
+  const projectPicker = page.getByRole('dialog', { name: '选择项目' })
+  await expect(projectPicker.getByRole('button', { name: '个人聊天', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await projectPicker.getByRole('textbox', { name: '筛选列表' }).fill('个人聊天')
+  await projectPicker.getByRole('button', { name: '个人聊天', exact: true }).click()
   const text = '整理首页开发计划'
   await page.getByRole('textbox', { name: '输入工作任务' }).fill(text)
   await send(page)
@@ -16,8 +24,11 @@ test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
   const personalChat = personal.getByRole('link', { name: text, exact: true })
   await expect(personalChat).toHaveAttribute('aria-current', 'page', { timeout: 2500 })
   const personalGroup = await personal.boundingBox()
-  const projectsGroup = await sidebar.getByRole('button', { name: '项目', exact: true }).boundingBox()
+  const projectsGroup = await sidebar.getByRole('button', { name: '项目聊天', exact: true }).boundingBox()
   expect(personalGroup!.y).toBeLessThan(projectsGroup!.y)
+  await expect(sidebar.getByRole('region', { name: '项目聊天' }).getByRole('button', { name: '个人聊天', exact: true })).toHaveCount(0)
+  await expect(sidebar.getByRole('region', { name: '最近聊天' }).getByRole('link', { name: text })).toContainText('个人聊天')
+  await expect(page.locator('header.thread-header').getByText('个人聊天', { exact: true })).toBeVisible()
   await expect(page.getByRole('article', { name: 'Codex 回复' })).toContainText('这是本地模拟回复')
   await expect(page.getByRole('button', { name: '停止生成', exact: true })).toBeHidden()
   const url = page.url()
@@ -51,7 +62,9 @@ test('停止生成后返回首页，从聊天搜索重开详情', async ({ page 
   await page.getByRole('button', { name: '搜索聊天', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '搜索聊天' })
   await dialog.getByRole('textbox').fill(text)
-  await dialog.getByRole('link', { name: text }).click()
+  const result = dialog.getByRole('link', { name: text })
+  await expect(result).toContainText('个人聊天')
+  await result.click()
   await expect(page).toHaveURL(url)
   await expect(page.getByText(text, { exact: true }).last()).toBeVisible()
 })
@@ -68,7 +81,7 @@ test('选择项目和专家，上传资料后置顶或归档会话', async ({ pa
   await page.getByRole('button', { name: '收起二级菜单' }).click()
   await expect(page.getByRole('complementary', { name: '首页菜单' })).toBeHidden()
   await page.getByRole('button', { name: '展开二级菜单' }).click()
-  await page.getByRole('button', { name: '选择项目', exact: true }).click()
+  await page.getByLabel('工作上下文').getByRole('button', { name: '个人聊天', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '研发协作', exact: true }).click()
   await page.getByLabel('工作上下文').getByRole('button', { name: '专家', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: expertName, exact: true }).click()
@@ -87,7 +100,7 @@ test('选择项目和专家，上传资料后置顶或归档会话', async ({ pa
   await more.click()
   await conversation.getByRole('button', { name: '置顶', exact: true }).click()
   const pinned = page.getByRole('region', { name: '置顶聊天' }).getByRole('link', { name: title })
-  await expect(pinned).toBeVisible()
+  await expect(pinned).toContainText('研发协作')
   await more.click()
   await conversation.getByRole('button', { name: '归档', exact: true }).click()
   await expect(pinned).toBeHidden()
@@ -100,7 +113,7 @@ test('从项目目录右侧新建聊天，保留首页草稿并把会话归入�
   const input = page.getByRole('textbox', { name: '输入工作任务' })
   await input.fill('首页未发送的草稿')
   const sidebar = page.getByRole('complementary', { name: '首页菜单' })
-  const projects = sidebar.getByRole('button', { name: '项目', exact: true })
+  const projects = sidebar.getByRole('button', { name: '项目聊天', exact: true })
   const folder = sidebar.getByRole('button', { name: '研发协作', exact: true })
   await expect(projects).toHaveAttribute('aria-expanded', 'true')
   await expect(folder).toHaveAttribute('aria-expanded', 'false')
@@ -137,15 +150,16 @@ test('从项目目录右侧新建聊天，保留首页草稿并把会话归入�
 
 test('个人聊天只用个人首屏和个人游标加载更早记录', async ({ page }) => {
   const first = {
-    id: randomUUID(), title: '个人聊天首屏', projectId: null, providerId: 'codex', defaultExpertId: null,
-    pinned: false, archived: false, updatedAt: '2026-12-03T00:00:00.000Z',
+    id: randomUUID(), title: '个人聊天首屏', projectId: randomUUID(), projectName: '个人聊天', providerId: 'codex', defaultExpertId: null,
+    projectKind: 'personal', pinned: false, archived: false, updatedAt: '2026-12-03T00:00:00.000Z',
   }
   const earlier = { ...first, id: randomUUID(), title: '更早的个人聊天', updatedAt: '2026-12-02T00:00:00.000Z' }
-  const project = { ...first, id: randomUUID(), title: '跨项目最近会话示例', projectId: randomUUID() }
+  const project = { ...first, id: randomUUID(), title: '跨项目最近会话示例', projectId: randomUUID(), projectKind: 'project' }
   const cursor = 'personal-page-two'
   await page.route('**/api/v1/home', async route => {
     const response = await route.fetch()
     const payload = await response.json()
+    payload.data.personalProject = { id: first.projectId, name: first.projectName }
     payload.data.personal = { items: [first], nextCursor: cursor }
     payload.data.recent = [project, first]
     await route.fulfill({ response, json: payload })
@@ -161,6 +175,8 @@ test('个人聊天只用个人首屏和个人游标加载更早记录', async ({
   const more = personal.getByRole('button', { name: '展开显示' })
   await expect(personal.getByRole('link', { name: first.title, exact: true })).toBeVisible()
   await expect(personal.getByRole('link', { name: project.title, exact: true })).toHaveCount(0)
+  const recent = page.getByRole('region', { name: '最近聊天' })
+  await expect(recent.getByRole('link', { name: project.title })).toContainText('项目 · 个人聊天')
   await more.click()
   await expect(personal.getByRole('link', { name: earlier.title, exact: true })).toBeVisible()
   await expect(personal.getByRole('link', { name: first.title, exact: true })).toBeVisible()

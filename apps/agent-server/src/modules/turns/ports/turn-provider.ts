@@ -8,7 +8,7 @@ export interface ExecutionScopeNames {
 export interface ExecutionScope {
   workspaceId: string
   userId: string
-  projectId: string | null
+  projectId: string
   names?: ExecutionScopeNames
 }
 

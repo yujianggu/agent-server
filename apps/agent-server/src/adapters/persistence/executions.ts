@@ -20,8 +20,8 @@ type JobState = 'queued' | 'claimed' | 'dispatched' | 'closed'
 type JobRow = TurnRow & { state: JobState }
 
 async function activeJob(tx: Transaction, job: Execution) {
-  const [scope] = await tx.rows<Pick<ConversationRow, 'project_id' | 'removed_project_id' | 'project_scope_unverified' | 'library_space_id'>>(`
-    SELECT project_id, removed_project_id, project_scope_unverified, library_space_id FROM conversations
+  const [scope] = await tx.rows<Pick<ConversationRow, 'project_id' | 'removed_project_id' | 'library_space_id'>>(`
+    SELECT project_id, removed_project_id, library_space_id FROM conversations
     WHERE workspace_id = $1 AND conversation_id = $2 AND owner_id = $3 FOR UPDATE
   `, [job.workspaceId, job.conversationId, job.userId])
   if (!scope) return
@@ -40,7 +40,7 @@ async function authorizeJob(tx: Transaction, job: Execution, state: 'claimed' | 
   if (!row || row.state !== state || (state === 'claimed' && row.status !== 'running')) {
     throw new StoreError('LEASE_LOST', 409)
   }
-  if (row.removed_project_id !== null || row.project_scope_unverified) throw new StoreError('PROJECT_CHAT_READ_ONLY', 409)
+  if (row.removed_project_id !== null) throw new StoreError('PROJECT_CHAT_READ_ONLY', 409)
   if (row.project_id !== job.projectId) throw new StoreError('FORBIDDEN', 403)
   await checkAccess(tx, job, row.project_id, row.library_space_id)
   return row
@@ -83,7 +83,7 @@ type ClaimRow = {
   status: Turn['status']
   state: JobState
   owner_id: string
-  project_id: string | null
+  project_id: string
   user_name: string
   project_name: string | null
   library_space_id: string | null
@@ -117,7 +117,8 @@ async function previousInputs(tx: Transaction, retryOf: string | null): Promise<
 
 async function nextCandidate(tx: Transaction, executionUserId?: string) {
   const [candidate] = await tx.rows<ClaimRow>(`
-    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id, COALESCE(c.project_id, c.removed_project_id) AS project_id, c.library_space_id,
+    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id,
+      COALESCE(c.removed_project_id, c.project_id) AS project_id, c.library_space_id,
       u.display_name AS user_name, project.name AS project_name,
       t.status, t.user_message_id, t.expert_id, t.expert_resources, t.model_id, m.body, p.provider_thread_id, ref.provider_turn_id,
       j.lease_version, t.retry_of_turn_id,
@@ -130,7 +131,7 @@ async function nextCandidate(tx: Transaction, executionUserId?: string) {
     FROM execution_jobs j
     JOIN conversations c ON c.conversation_id = j.conversation_id
     JOIN users u ON u.user_id = c.owner_id
-    LEFT JOIN projects project ON project.workspace_id = c.workspace_id AND project.project_id = c.project_id
+    JOIN projects project ON project.workspace_id = c.workspace_id AND project.project_id = COALESCE(c.removed_project_id, c.project_id)
     JOIN turns t ON t.turn_id = j.turn_id
     JOIN messages m ON m.message_id = t.user_message_id
     LEFT JOIN provider_threads p ON p.conversation_id = c.conversation_id

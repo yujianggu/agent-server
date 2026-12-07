@@ -3,8 +3,9 @@ import type { Conversation, ConversationDetail, ConversationEvent, ConversationM
 import type { Database, Transaction } from './database.js'
 import { authorizedVersion } from './library-catalog.js'
 import { directoryNameKey } from './directory-names.js'
+import { ensurePersonalProject, personalProjectName } from './personal-project.js'
 import {
-  activeTurnPredicate, appendEvent, checkAccess, conversation, conversationColumns, messageFiles, message, rowColumns, stateJoin, StoreError, turn,
+  activeTurnPredicate, appendEvent, checkAccess, conversation, conversationColumns, conversationJoins, messageFiles, message, rowColumns, StoreError, turn,
   visibleConversation, visiblePredicate,
 } from './model.js'
 import type { Actor, ConversationRow, MessageRow, TurnRow } from './model.js'
@@ -80,6 +81,7 @@ export class ConversationQueries implements ConversationRepository {
       await tx.rows(`
         INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
       `, [actor.workspaceId, actor.userId])
+      await ensurePersonalProject(tx, actor)
       for (const project of projects) {
         const inserted = await tx.run(`
           INSERT INTO projects (workspace_id, project_id, name, icon, directory_owner_id, directory_name_key)
@@ -87,11 +89,13 @@ export class ConversationQueries implements ConversationRepository {
         `, [actor.workspaceId, project.id, project.name, project.icon ?? null, actor.userId, directoryNameKey(project.name)])
         if (!inserted && project.icon) {
           await tx.rows(`
-            UPDATE projects SET icon = $3 WHERE workspace_id = $1 AND project_id = $2 AND icon IS NULL AND removed_at IS NULL
+            UPDATE projects SET icon = $3
+            WHERE workspace_id = $1 AND project_id = $2 AND icon IS NULL AND removed_at IS NULL AND personal_owner_id IS NULL
           `, [actor.workspaceId, project.id, project.icon])
         }
         const active = await tx.rows(`
-          SELECT 1 FROM projects WHERE workspace_id = $1 AND project_id = $2 AND removed_at IS NULL FOR SHARE
+          SELECT 1 FROM projects
+          WHERE workspace_id = $1 AND project_id = $2 AND removed_at IS NULL AND personal_owner_id IS NULL FOR SHARE
         `, [actor.workspaceId, project.id])
         if (!active.length) continue
         await tx.rows(`
@@ -102,6 +106,13 @@ export class ConversationQueries implements ConversationRepository {
     })
   }
 
+  personalProject(actor: Actor): Promise<Project> {
+    return this.database.transaction(async (tx) => {
+      await checkAccess(tx, actor, null)
+      return { id: await ensurePersonalProject(tx, actor), name: personalProjectName }
+    })
+  }
+
   projects(actor: Actor): Promise<Project[]> {
     return this.database.transaction(async (tx) => {
       const rows = await tx.rows<{ id: string; name: string; icon: string | null }>(`
@@ -109,7 +120,7 @@ export class ConversationQueries implements ConversationRepository {
         FROM projects p
         JOIN project_memberships m ON m.workspace_id = p.workspace_id AND m.project_id = p.project_id AND m.active
         JOIN workspace_memberships w ON w.workspace_id = m.workspace_id AND w.user_id = m.user_id AND w.active
-        WHERE p.workspace_id = $1 AND m.user_id = $2 AND p.removed_at IS NULL
+        WHERE p.workspace_id = $1 AND m.user_id = $2 AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
         ORDER BY p.name, p.project_id
       `, [actor.workspaceId, actor.userId])
       return rows.map(({ id, name, icon }) => ({ id, name, ...(icon === null ? {} : { icon }) }))
@@ -120,11 +131,12 @@ export class ConversationQueries implements ConversationRepository {
     const [sortTime, id] = cursorKey(query.cursor)
     const orderBy = query.view === 'pinned' ? 's.pinned_at' : 'c.last_activity_at'
     const group = query.view === 'pinned' ? 's.pinned_at IS NOT NULL'
-      : query.view === 'personal' ? 'c.project_id IS NULL' : 'TRUE'
+      : query.view === 'personal' ? 'project.personal_owner_id = $2'
+      : query.view === 'project' ? 'project.personal_owner_id IS NULL' : 'TRUE'
     return this.database.transaction(async (tx) => {
       const rows = await tx.rows<ConversationRow & { sort_time: Date }>(`
         SELECT ${conversationColumns}, ${orderBy} AS sort_time
-        FROM conversations c ${stateJoin}
+        FROM conversations c ${conversationJoins}
         WHERE ${visiblePredicate} AND s.archived_at IS NULL AND ${group}
           AND ($3::text IS NULL OR c.project_id = $3)
           AND ($4::text IS NULL OR strpos(lower(c.title), lower($4)) > 0)

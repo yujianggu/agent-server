@@ -6,19 +6,8 @@ import { epochMilliseconds, sqliteStatements } from './sqlite.mjs'
 export const schemaTables = ['core', 'catalog', 'market'].flatMap((name) =>
   JSON.parse(readFileSync(new URL(`./model/${name}.json`, import.meta.url), 'utf8')))
 
-export const schemaVersion = 33
-export const expertAccessVersion = 26
-export const expertAvailabilityVersion = 27
-export const expertMarketTaxonomyVersion = 29
-export const marketCatalogVersion = 31
-export const expertAccessTables = [
-  'expert_shares', 'expert_market_listings', 'expert_market_installs', 'expert_availability_events',
-]
-export const expertMarketTaxonomyTables = ['expert_market_domains', 'expert_market_categories']
-export const marketCatalogTables = ['market_sources', 'market_items']
+export const schemaVersion = 34
 
-const listingTable = 'expert_market_listings'
-const listingCategoryForeignKey = 'expert_market_listings_category_fkey'
 const auditNow = { postgres: 'CURRENT_TIMESTAMP(3)', mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
 const initialMarketDomains = [
@@ -34,54 +23,6 @@ const qualitySafetyCategories = [
   ['quality-safety-data-analysis', '质量数据分析', 4],
 ]
 
-export function expertCatalogStatements(engine, version, existingTables, existingForeignKeys, hasListingCategory) {
-  const tables = schemaTables.filter(({ name }) => expertMarketTaxonomyTables.includes(name) ||
-    (version < expertAccessVersion && expertAccessTables.includes(name)))
-  const missing = tables.filter(({ name }) => !existingTables.includes(name))
-  const addListingCategory = existingTables.includes(listingTable) && !hasListingCategory
-  const categoryLimit = schemaTables.find(({ name }) => name === listingTable).columns
-    .find(({ name }) => name === 'category_id').limit
-  if (engine !== 'mysql') {
-    const statements = engine === 'sqlite' ? sqliteStatements(missing) : postgresStatements(missing)
-    const length = engine === 'sqlite' ? 'length' : 'char_length'
-    if (addListingCategory) statements.push(
-      `ALTER TABLE ${listingTable} ADD COLUMN category_id TEXT CHECK (${length}(category_id) <= ${categoryLimit})`
-      + ` CONSTRAINT ${listingCategoryForeignKey} REFERENCES expert_market_categories (category_id);`,
-    )
-    return statements
-  }
-
-  const statements = mysqlStatements(missing)
-  if (addListingCategory) statements.push(
-    `ALTER TABLE ${listingTable} ADD COLUMN category_id VARCHAR(${categoryLimit});`,
-  )
-  // A stopped MySQL upgrade may retain created tables or columns but lack a foreign key.
-  for (const table of schemaTables.filter(({ name }) => existingTables.includes(name) &&
-    (name === listingTable || tables.some(candidate => candidate.name === name)))) {
-    const constraints = table.constraints.filter(key => key.kind === 'foreign' &&
-      !existingForeignKeys.includes(key.name) &&
-      (table.name !== listingTable || version < expertAccessVersion || key.name === listingCategoryForeignKey))
-    if (constraints.length) statements.push(...mysqlStatements([{ ...table, constraints, indexes: [] }]).slice(1))
-  }
-  return statements
-}
-
-export function marketCatalogStatements(engine, existingTables, existingIndexes, existingForeignKeys) {
-  const tables = schemaTables.filter(table => marketCatalogTables.includes(table.name))
-  const missing = tables.filter(table => !existingTables.includes(table.name))
-  if (engine === 'postgres') return postgresStatements(missing)
-  if (engine === 'sqlite') return sqliteStatements(missing)
-
-  // MySQL can retain a table while its indexes or references are still pending.
-  const statements = mysqlStatements(missing)
-  for (const table of tables.filter(table => existingTables.includes(table.name))) {
-    const indexes = table.indexes.filter(index => !existingIndexes.includes(index.name))
-    const constraints = table.constraints.filter(key => key.kind === 'foreign' && !existingForeignKeys.includes(key.name))
-    statements.push(...mysqlStatements([{ ...table, indexes, constraints }]).slice(1))
-  }
-  return statements
-}
-
 function insertMissingSeed(engine, table, columns, values) {
   const literal = value => typeof value === 'string' ? `'${value.replaceAll("'", "''")}'` : String(value)
   const now = auditNow[engine]
@@ -91,7 +32,7 @@ SELECT ${values.map(literal).join(', ')}, ${now}, ${now}, 'system', 'system'${so
 WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE ${columns[0]} = ${literal(values[0])});`
 }
 
-export function expertMarketTaxonomySeedStatements(engine) {
+function expertMarketTaxonomySeedStatements(engine) {
   return [
     ...initialMarketDomains.map(domain => insertMissingSeed(engine, 'expert_market_domains',
       ['domain_id', 'name', 'sort_order'], domain)),
@@ -102,7 +43,7 @@ export function expertMarketTaxonomySeedStatements(engine) {
   ]
 }
 
-export function qualitySafetyCategorySeedStatements(engine) {
+function qualitySafetyCategorySeedStatements(engine) {
   return qualitySafetyCategories.map(([categoryId, name, order]) => insertMissingSeed(engine, 'expert_market_categories',
     ['category_id', 'domain_id', 'name', 'sort_order'], [categoryId, 'quality-safety', name, order]))
 }

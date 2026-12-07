@@ -215,6 +215,9 @@ button.sidebar-row-link { padding: 0; text-align: start; }
 .sidebar-row .sidebar-create-action { flex: none; width: 30px; height: 30px; color: var(--muted); }
 .sidebar-row .sidebar-create-action:is(:hover, :focus-visible) { color: var(--accent-dark); background: transparent; }
 .conversation-row > .sidebar-row-link { padding-inline-start: 24px; }
+.conversation-list-label { display: grid; min-width: 0; }
+.conversation-list-label > :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-list-label > small { font-size: 11px; color: var(--muted); line-height: 1.35; }
 .sidebar-chat-group :is(.conversation-row, .sidebar-empty) { padding-inline-start: var(--sidebar-group-indent); }
 .project-conversations :is(.conversation-row, .sidebar-empty) { padding-inline-start: var(--sidebar-child-indent); }
 .row-actions { display: flex; gap: 1px; visibility: hidden; width: 0; }
@@ -436,7 +439,7 @@ button.sidebar-row-link { padding: 0; text-align: start; }
 .thread-identity { min-width: 0; }
 .thread-identity > div { min-width: 0; }
 .thread-identity h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
-.thread-identity p { font-size: 11px; color: var(--subtle); margin-top: 2px; }
+.thread-identity p { font-size: 11px; color: var(--subtle); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-mark { width: 8px; height: 8px; border-radius: 3px; background: #7ca090; flex: none; }
 .thread-actions { gap: 1px; }
 .thread-more { position: relative; }

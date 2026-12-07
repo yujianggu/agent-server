@@ -90,6 +90,16 @@ describe('database accounts', () => {
     expect(await accounts.activeUser(userId)).toEqual({ id: userId, displayName: 'Existing Member', authVersion: 1 })
   })
 
+  it('provisions a private personal project when an invitation creates the workspace membership', async () => {
+    const { userId } = await onboard(address('personal-project'))
+    const rows = await database.transaction(tx => tx.rows(`
+      SELECT p.name, m.role, m.active FROM projects p
+      JOIN project_memberships m ON (m.workspace_id, m.project_id) = (p.workspace_id, p.project_id)
+      WHERE p.workspace_id = $1 AND p.personal_owner_id = $2 AND m.user_id = $2
+    `, [workspaceId, userId]))
+    expect(rows).toEqual([{ name: '个人聊天', role: 'owner', active: true }])
+  })
+
   it('rotates a password once, invalidating old password proof and other outstanding reset links', async () => {
     const user = await onboard(address('reset'))
     const first = await accounts.createReset(address('RESET'))

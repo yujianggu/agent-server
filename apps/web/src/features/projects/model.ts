@@ -1,5 +1,9 @@
 export { directoryGlyph as projectGlyph } from '../../app/directory-icons'
 
+export function projectLabel(name: string, kind: 'personal' | 'project') {
+  return kind === 'project' && name === '个人聊天' ? '项目 · ' + name : name
+}
+
 export const projectIndexUrl = '/projects'
 export const pinnedProjectsUrl = '/projects/pinned'
 

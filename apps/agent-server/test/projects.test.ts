@@ -145,8 +145,8 @@ test('manages project membership, personal pins, discussions and source access t
   assert.equal(await data(write(project, {}, owner, 'DELETE')), created.id)
   assert.equal((await read(project + '/files', member)).status, 403)
   assert.deepEqual((await data<{ items: FileInfo[] }>(read('/library/files?q=notes'))).items, [replacement])
-  const { conversation } = await data<{ conversation: { archived: boolean; projectId: string | null } }>(read('/conversations/' + conversationId))
-  assert.equal(conversation.projectId, null)
+  const { conversation } = await data<{ conversation: { archived: boolean; projectId: string } }>(read('/conversations/' + conversationId))
+  assert.equal(conversation.projectId, (await store.personalProject(owner)).id)
   assert.equal(conversation.archived, true)
   assert.equal((await write('/projects', input, owner, 'POST', key)).status, 403)
   assert.deepEqual(await data(read('/projects')), [])
@@ -255,7 +255,7 @@ test('only an owner can remove a project, preserving authorized personal chats a
   await assert.rejects(projects.remove(stranger, seed.id), forbidden)
   for (const [actor, chat] of [[owner, ownerChat], [member, memberChat]] as const) {
     const detail = await store.detail(actor, chat.conversationId, 10)
-    assert.equal(detail.conversation.projectId, null)
+    assert.equal(detail.conversation.projectId, (await store.personalProject(actor)).id)
     assert.equal(detail.messages.length, 1)
   }
   await assert.rejects(store.detail(member, ownerChat.conversationId, 10), { code: 'NOT_FOUND' })

@@ -241,14 +241,14 @@ describe('Codex App Server provider over stdio', () => {
   it('uses a private directory per workspace, user and project across independent chats', async () => {
     const { provider, root } = setup('scopes')
     const project = (w: string, u: string, p: string) => join(root, w, 'users', u, 'projects', p)
-    const personal = join(root, scope.workspaceId, 'users', scope.userId, 'personal')
+    const personalId = '55555555-5555-4555-8555-555555555555'
     const cases = [
       [scope, project(scope.workspaceId, scope.userId, scope.projectId)],
       [scope, project(scope.workspaceId, scope.userId, scope.projectId)],
       [{ ...scope, userId: anotherId }, project(scope.workspaceId, anotherId, scope.projectId)],
       [{ ...scope, projectId: anotherId }, project(scope.workspaceId, scope.userId, anotherId)],
       [{ ...scope, workspaceId: anotherId }, project(anotherId, scope.userId, scope.projectId)],
-      [{ ...scope, projectId: null }, personal],
+      [{ ...scope, projectId: personalId }, project(scope.workspaceId, scope.userId, personalId)],
     ] as const
     try {
       const ids = await Promise.all(cases.map(async ([selected, cwd]) => {

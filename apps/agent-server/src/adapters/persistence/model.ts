@@ -14,9 +14,10 @@ export type ConversationRow = {
   conversation_id: string
   workspace_id: string
   owner_id: string
-  project_id: string | null
+  project_id: string
+  project_name: string
+  project_kind: Conversation['projectKind']
   removed_project_id: string | null
-  project_scope_unverified: boolean
   library_space_id: string | null
   title: string
   provider_id: 'codex'
@@ -59,7 +60,9 @@ export function conversation(row: ConversationRow): Conversation {
     id: row.conversation_id,
     title: row.title,
     projectId: row.project_id,
-    ...(row.removed_project_id !== null || row.project_scope_unverified ? { executionReadOnly: true } : {}),
+    projectName: row.project_name,
+    projectKind: row.project_kind,
+    ...(row.removed_project_id !== null ? { executionReadOnly: true } : {}),
     ...(row.library_space_id ? { librarySpaceId: row.library_space_id } : {}),
     providerId: row.provider_id,
     ...(row.model_id === null ? {} : { modelId: row.model_id }),
@@ -156,10 +159,12 @@ export const visiblePredicate = `
     SELECT 1 FROM workspace_memberships w JOIN users u ON u.user_id = w.user_id AND u.active
       WHERE w.workspace_id = c.workspace_id AND w.user_id = c.owner_id AND w.active
   )
-  AND (c.project_id IS NULL OR EXISTS (
+  AND project.removed_at IS NULL
+  AND (project.personal_owner_id IS NULL OR project.personal_owner_id = c.owner_id)
+  AND EXISTS (
     SELECT 1 FROM project_memberships p
       WHERE p.workspace_id = c.workspace_id AND p.project_id = c.project_id AND p.user_id = c.owner_id AND p.active
-  ))
+  )
   AND (c.library_space_id IS NULL OR EXISTS (
     SELECT 1 FROM library_space_memberships membership
     JOIN library_spaces space ON (space.workspace_id, space.space_id) = (membership.workspace_id, membership.space_id)
@@ -168,10 +173,12 @@ export const visiblePredicate = `
   ))
 `
 
-export const conversationColumns = `c.conversation_id, c.workspace_id, c.owner_id, c.project_id, c.removed_project_id, c.project_scope_unverified,
+export const conversationColumns = `c.conversation_id, c.workspace_id, c.owner_id, c.project_id, project.name AS project_name, c.removed_project_id,
+  CASE WHEN project.personal_owner_id IS NULL THEN 'project' ELSE 'personal' END AS project_kind,
   c.library_space_id, c.title, c.provider_id, c.model_id, c.default_expert_id, c.last_activity_at,
   c.last_event_seq, c.events_pruned_through_seq, s.pinned_at, s.archived_at`
-export const stateJoin = `
+export const conversationJoins = `
+  JOIN projects project ON (project.workspace_id, project.project_id) = (c.workspace_id, c.project_id)
   LEFT JOIN conversation_user_states s
     ON (s.workspace_id, s.conversation_id, s.user_id) = (c.workspace_id, c.conversation_id, c.owner_id)
 `
@@ -185,7 +192,7 @@ export async function visibleConversation(
   const rowLock = lock === 'write' ? 'FOR UPDATE OF c' : 'FOR SHARE OF c'
   const [row] = await tx.rows<ConversationRow>(`
     SELECT ${conversationColumns}
-    FROM conversations c ${stateJoin}
+    FROM conversations c ${conversationJoins}
     WHERE ${visiblePredicate} AND c.conversation_id = $3
     ${rowLock}
   `, [actor.workspaceId, actor.userId, id])
@@ -209,9 +216,11 @@ export async function checkAccess(tx: Transaction, actor: Actor, projectId: stri
   if (member.length === 0) throw new StoreError('FORBIDDEN', 403)
   if (projectId !== null) {
     const project = await tx.rows(`
-      SELECT 1 FROM project_memberships
-      WHERE workspace_id = $1 AND user_id = $2 AND project_id = $3 AND active
-      FOR SHARE
+      SELECT 1 FROM project_memberships m
+      JOIN projects p ON (p.workspace_id, p.project_id) = (m.workspace_id, m.project_id)
+      WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.project_id = $3 AND m.active AND p.removed_at IS NULL
+        AND (p.personal_owner_id IS NULL OR p.personal_owner_id = m.user_id)
+      FOR SHARE OF m
     `, [actor.workspaceId, actor.userId, projectId])
     if (project.length === 0) throw new StoreError('FORBIDDEN', 403)
   }

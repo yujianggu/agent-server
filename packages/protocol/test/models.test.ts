@@ -14,9 +14,11 @@ describe('chat model protocol', () => {
     }
   })
 
-  it('allows model catalogs while continuing to read old home options', () => {
+  it('reads home options with or without a model catalog', () => {
     const options = {
-      providerId: 'codex', available: true, projects: [], experts: [], plugins: [],
+      providerId: 'codex', available: true,
+      personalProject: { id: '5a2f08ae-23da-406e-b924-e01779829b6b', name: '个人聊天' },
+      projects: [], experts: [], plugins: [],
       capabilities: { plugins: false, library: false, files: false },
     }
     const catalog = { models: [{ id: modelId, name: 'GPT-5.2 Codex', description: '编程' }], defaultModelId: modelId }

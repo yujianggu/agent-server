@@ -657,6 +657,7 @@
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
       {"name": "directory_owner_id","type": "text","nullable": true,"limit": 128},
       {"name": "directory_name_key","type": "text","nullable": true,"limit": 256},
+      {"name": "personal_owner_id","type": "text","nullable": true,"limit": 128},
       {"name": "removed_at","type": "instant","nullable": true,"precision": 3},
       {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
       {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
@@ -667,6 +668,9 @@
       {"name": "projects_directory_owner_id_directory_name_key_key","kind": "unique","columns": ["directory_owner_id","directory_name_key"]},
       {"name": "projects_directory_owner_id_fkey","kind": "foreign","columns": ["directory_owner_id"],"references": {"table": "users","columns": ["user_id"]}},
       {"name": "projects_business_key","kind": "unique","columns": ["workspace_id","project_id"]},
+      {"name": "projects_workspace_id_personal_owner_id_key","kind": "unique","columns": ["workspace_id","personal_owner_id"]},
+      {"name": "projects_workspace_id_personal_owner_id_fkey","kind": "foreign","columns": ["workspace_id","personal_owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}},
+      {"name": "projects_personal_active_check","kind": "check","expression": "personal_owner_id IS NULL OR removed_at IS NULL"},
       {"name": "projects_workspace_id_fkey","kind": "foreign","columns": ["workspace_id"],"references": {"table": "workspaces","columns": ["workspace_id"]}}
     ],
     "indexes": []

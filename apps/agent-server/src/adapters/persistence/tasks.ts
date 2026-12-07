@@ -5,6 +5,7 @@ import type { TaskRepository } from '../../modules/tasks/ports/task-repository.j
 import type { Database, Transaction } from './database.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { activeTurnPredicate, checkAccess, rowColumns, writeByBusinessId, StoreError, type Actor } from './model.js'
+import { ensurePersonalProject } from './personal-project.js'
 import { submitInTransaction } from './submissions.js'
 
 type TaskRow = {
@@ -143,9 +144,11 @@ export class TaskQueries implements TaskRepository {
       if (replay) return replay
       const next = scheduleInput(input)
       const conversationId = randomUUID()
+      const projectId = await ensurePersonalProject(tx, actor)
       await tx.rows(`
-        INSERT INTO conversations (conversation_id, workspace_id, owner_id, title, provider_id) VALUES ($1, $2, $3, $4, 'codex')
-      `, [conversationId, actor.workspaceId, actor.userId, input.name])
+        INSERT INTO conversations (conversation_id, workspace_id, owner_id, project_id, title, provider_id)
+        VALUES ($1, $2, $3, $4, $5, 'codex')
+      `, [conversationId, actor.workspaceId, actor.userId, projectId, input.name])
       const created = toTask(await writeByBusinessId<TaskRow>(tx, 'scheduled_tasks', `
         INSERT INTO scheduled_tasks (task_id, workspace_id, owner_id, conversation_id, name, prompt, frequency,
           start_at, time_zone, status, next_run_at)

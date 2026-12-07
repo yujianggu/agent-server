@@ -160,7 +160,7 @@ test('移除项目后保留首页草稿并要求明确选择新的归属', async
   const draft = '项目原始草稿，归属由我确认'
 
   await home.click()
-  await context.getByRole('button', { name: '选择项目', exact: true }).click()
+  await context.getByRole('button', { name: '个人聊天', exact: true }).click()
   await picker.getByRole('button', { name, exact: true }).click()
   await input.fill(draft)
   await expect(send).toBeEnabled()
@@ -347,7 +347,7 @@ test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详�
   await rail.getByRole('button', { name: '首页', exact: true }).click()
   const homeProject = page.getByRole('complementary', { name: '首页菜单' }).getByRole('button', { name, exact: true })
   await expect(homeProject.locator('.lucide-rocket')).toBeVisible()
-  await page.getByLabel('工作上下文').getByRole('button', { name: '选择项目' }).click()
+  await page.getByLabel('工作上下文').getByRole('button', { name: '个人聊天', exact: true }).click()
   const projectOption = page.getByRole('dialog', { name: '选择项目' }).getByRole('button', { name, exact: true })
   await expect(projectOption.locator('.lucide-rocket')).toBeVisible()
   await projectOption.click()

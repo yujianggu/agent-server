@@ -100,6 +100,7 @@ export const homeOptionsSchema = z.object({
   simulatedExecution: z.boolean().optional(),
   providerId,
   available: z.boolean(),
+  personalProject: projectSchema,
   projects: z.array(projectSchema),
   experts: z.array(namedOption),
   plugins: z.array(namedOption),
@@ -108,7 +109,9 @@ export const homeOptionsSchema = z.object({
 export const conversationSchema = z.object({
   id: idSchema,
   title: z.string(),
-  projectId: idSchema.nullable(),
+  projectId: idSchema,
+  projectName: z.string(),
+  projectKind: z.enum(['personal', 'project']),
   executionReadOnly: z.literal(true).optional(),
   librarySpaceId: idSchema.optional(),
   providerId,
@@ -119,6 +122,7 @@ export const conversationSchema = z.object({
   updatedAt: timestamp,
 })
 export const homeSchema = z.object({
+  personalProject: projectSchema,
   projects: z.array(projectSchema),
   pinned: z.array(conversationSchema),
   personal: pageSchema(conversationSchema),

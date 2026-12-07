@@ -6,7 +6,8 @@ import type { ProjectRepository } from '../../modules/projects/ports/project-rep
 import type { Database, Transaction } from './database.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { directoryNameKey } from './directory-names.js'
-import { checkAccess, lockActiveProject, stateJoin, StoreError, visiblePredicate } from './model.js'
+import { checkAccess, conversationJoins, lockActiveProject, StoreError, visiblePredicate } from './model.js'
+import { ensurePersonalProject } from './personal-project.js'
 
 type ProjectRow = {
   id: string
@@ -24,7 +25,7 @@ const visibleProjects = `
   JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (m.workspace_id, m.user_id) AND w.active
   LEFT JOIN project_pins pin
     ON (pin.workspace_id, pin.project_id, pin.user_id) = (m.workspace_id, m.project_id, m.user_id)
-  WHERE p.workspace_id = $1 AND m.user_id = $2 AND p.removed_at IS NULL
+  WHERE p.workspace_id = $1 AND m.user_id = $2 AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
 `
 
 function summary({ icon, ...project }: ProjectRow): ProjectSummary {
@@ -78,7 +79,7 @@ export class ProjectQueries implements ProjectRepository {
           WHERE conversation_id = c.conversation_id AND role = 'user'
           ORDER BY message_seq DESC LIMIT 1
         ) AS question
-        FROM conversations c ${stateJoin}
+        FROM conversations c ${conversationJoins}
         WHERE ${visiblePredicate} AND c.project_id = $3 AND s.archived_at IS NULL
         ORDER BY c.last_activity_at DESC, c.conversation_id DESC LIMIT 1
       `, [actor.workspaceId, actor.userId, id])
@@ -114,22 +115,31 @@ export class ProjectQueries implements ProjectRepository {
       const [project] = await tx.rows<{ removed_at: Date | null }>(`
         SELECT p.removed_at FROM projects p
         JOIN project_memberships m ON (m.workspace_id, m.project_id) = (p.workspace_id, p.project_id)
-        WHERE p.workspace_id = $1 AND p.project_id = $2 AND m.user_id = $3 AND m.role = 'owner'
+        WHERE p.workspace_id = $1 AND p.project_id = $2 AND p.personal_owner_id IS NULL
+          AND m.user_id = $3 AND m.role = 'owner'
           AND (m.active OR p.removed_at IS NOT NULL)
         FOR NO KEY UPDATE OF p
       `, [...scope, actor.userId])
       if (!project) throw new StoreError('FORBIDDEN', 403)
       if (project.removed_at) return
-      // Keep the original directory binding for chat history moved to the personal list.
-      await tx.rows(`
-        UPDATE conversations SET removed_project_id = $2, project_id = NULL
-        WHERE workspace_id = $1 AND project_id = $2 AND owner_id IN (
-          SELECT m.user_id FROM project_memberships m
-          JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (m.workspace_id, m.user_id) AND w.active
-          JOIN users u ON u.user_id = m.user_id AND u.active
-          WHERE m.workspace_id = $1 AND m.project_id = $2 AND m.active
+      const owners = await tx.rows<{ user_id: string }>(`
+        SELECT m.user_id FROM project_memberships m
+        JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (m.workspace_id, m.user_id) AND w.active
+        JOIN users u ON u.user_id = m.user_id AND u.active
+        WHERE m.workspace_id = $1 AND m.project_id = $2 AND m.active AND EXISTS (
+          SELECT 1 FROM conversations c
+          WHERE (c.workspace_id, c.project_id, c.owner_id) = (m.workspace_id, m.project_id, m.user_id)
         )
+        ORDER BY m.user_id
       `, scope)
+      // Keep the original directory binding for chat history moved to the personal list.
+      for (const { user_id: userId } of owners) {
+        const personalProjectId = await ensurePersonalProject(tx, { workspaceId: actor.workspaceId, userId })
+        await tx.run(`
+          UPDATE conversations SET removed_project_id = $2, project_id = $4
+          WHERE workspace_id = $1 AND project_id = $2 AND owner_id = $3
+        `, [...scope, userId, personalProjectId])
+      }
       await tx.rows('UPDATE project_memberships SET active = false WHERE workspace_id = $1 AND project_id = $2 AND active', scope)
       await tx.rows(`
         UPDATE projects SET removed_at = clock_timestamp(), directory_name_key = NULL WHERE workspace_id = $1 AND project_id = $2

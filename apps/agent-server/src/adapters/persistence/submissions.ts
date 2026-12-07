@@ -7,6 +7,7 @@ import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { authorizedVersion } from './library-catalog.js'
 import { activeTurnPredicate, appendEvent, checkAccess, lockActiveProject, message, nextMessageSequence, rowColumns, writeByBusinessId, StoreError, turn, visibleConversation } from './model.js'
 import type { Actor, MessageRow, TurnRow } from './model.js'
+import { ensurePersonalProject } from './personal-project.js'
 
 type SubmissionInput = NewConversationInput | ContinueInput
 
@@ -80,7 +81,7 @@ export async function submitInTransaction(
 
   if (first?.projectId) await lockActiveProject(tx, actor.workspaceId, first.projectId)
   const existing = requestedId ? await visibleConversation(tx, actor, requestedId, 'write') : null
-  if (existing && (existing.removed_project_id !== null || existing.project_scope_unverified)) {
+  if (existing && existing.removed_project_id !== null) {
     throw new StoreError('PROJECT_CHAT_READ_ONLY', 409)
   }
   const librarySpaceId = existing?.library_space_id ?? first?.librarySpaceId ?? null
@@ -96,12 +97,13 @@ export async function submitInTransaction(
 
   const conversationId = requestedId ?? randomUUID()
   if (first) {
+    const projectId = first.projectId ?? await ensurePersonalProject(tx, actor)
     const title = [...first.text.trim().replace(/\s+/gu, ' ')].slice(0, 80).join('')
     await tx.rows(`
       INSERT INTO conversations (conversation_id, workspace_id, owner_id, project_id, title, provider_id, default_expert_id, library_space_id)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     `, [
-      conversationId, actor.workspaceId, actor.userId, first.projectId ?? null, title,
+      conversationId, actor.workspaceId, actor.userId, projectId, title,
       first.providerId, first.defaultExpertId ?? null, librarySpaceId,
     ])
   } else {

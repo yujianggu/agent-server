@@ -18,6 +18,47 @@ function matchesCode(code: string) {
   return (error: unknown) => error instanceof StoreError && error.code === code
 }
 
+test('creates one private default project per user and workspace and reuses it for first sends', async (t) => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  const anotherWorkspace = { ...actor, workspaceId: 'another-workspace' }
+  await store.ensureLocalActor(actor, [project])
+  await store.ensureLocalActor(other)
+  await store.ensureLocalActor(anotherWorkspace)
+  const personal = await store.personalProject(actor)
+  assert.equal(personal.name, '个人聊天')
+  assert.notEqual((await store.personalProject(other)).id, personal.id)
+  assert.notEqual((await store.personalProject(anotherWorkspace)).id, personal.id)
+  assert.deepEqual(await store.projects(actor), [project])
+  assert.deepEqual(await store.projectManagement.list(other), [])
+
+  const input = { text: '个人会话', providerId: 'codex' as const }
+  await assert.rejects(store.submit(other, 'foreign', { ...input, projectId: personal.id }), matchesCode('FORBIDDEN'))
+  await assert.rejects(store.submit(anotherWorkspace, 'foreign', { ...input, projectId: personal.id }), matchesCode('FORBIDDEN'))
+  await assert.rejects(store.projectManagement.addMember(actor, personal.id, other.userId), matchesCode('FORBIDDEN'))
+  await assert.rejects(store.projectManagement.remove(actor, personal.id), matchesCode('FORBIDDEN'))
+
+  const sameName = await store.projectManagement.create(actor, 'same-name', {
+    name: personal.name, description: '业务项目', icon: 'folder',
+  })
+  const explicit = await store.submit(actor, 'explicit', { ...input, projectId: sameName.id })
+  const submitted = await Promise.all(['first', 'second'].map(key => store.submit(actor, key, input)))
+  const page = (await store.list(actor, { view: 'personal', limit: 10 })).items
+  assert.deepEqual(new Set(page.map(({ id }) => id)), new Set(submitted.map(({ conversationId }) => conversationId)))
+  assert.ok(page.every(({ projectId, projectName }) => projectId === personal.id && projectName === '个人聊天'))
+  assert.deepEqual((await store.list(actor, { view: 'project', projectId: personal.id, limit: 10 })).items, [])
+  assert.deepEqual((await store.list(actor, { view: 'project', projectId: sameName.id, limit: 10 })).items.map(({ id }) => id),
+    [explicit.conversationId])
+  const jobs = await Promise.all(submitted.concat(explicit).map(() => store.claim('worker', 10_000)))
+  assert.equal(jobs.filter(job => job?.projectId === personal.id).length, 2)
+  const defaults = await database.transaction(tx => tx.rows(
+    'SELECT project_id FROM projects WHERE workspace_id = $1 AND personal_owner_id = $2',
+    [actor.workspaceId, actor.userId],
+  ))
+  assert.deepEqual(defaults, [{ project_id: personal.id }])
+})
+
 test('claimed jobs carry the conversation owner and project across submission, continuation and removal', async t => {
   const store = await openStore()
   t.onTestFinished(() => store.close())
@@ -29,7 +70,8 @@ test('claimed jobs carry the conversation owner and project across submission, c
   assert.equal(first.projectId, project.id)
   assert.equal(first.workspaceId, other.workspaceId)
   assert.equal(first.userId, other.userId)
-  await assert.rejects(store.authorizeExecution({ ...first, projectId: null }), matchesCode('FORBIDDEN'))
+  const personal = await store.personalProject(other)
+  await assert.rejects(store.authorizeExecution({ ...first, projectId: personal.id }), matchesCode('FORBIDDEN'))
   await store.finish(first, 'completed')
   await store.submit(other, 'member-next', { text: '继续' }, chat.conversationId)
   await store.projectManagement.remove(actor, project.id)
@@ -37,7 +79,7 @@ test('claimed jobs carry the conversation owner and project across submission, c
   assert.equal(queued.projectId, project.id)
   await assert.rejects(store.authorizeExecution(queued), matchesCode('PROJECT_CHAT_READ_ONLY'))
   await store.submit(other, 'personal', { text: '个人聊天', providerId: 'codex' })
-  assert.equal((await store.claim('worker', 10_000))!.projectId, null)
+  assert.equal((await store.claim('worker', 10_000))!.projectId, personal.id)
 })
 
 test('submissions are atomic and idempotent, even across concurrent requests', async (t) => {
@@ -126,7 +168,8 @@ test('personal pages filter in storage and include conversations detached from a
   const afterRemoval = await store.list(actor, { view: 'personal', limit: 10 })
   assert.deepEqual(afterRemoval.items.map(({ id }) => id),
     [...projectChats].reverse().concat(latest, earlier).map(({ conversationId }) => conversationId))
-  assert.ok(afterRemoval.items.every(({ projectId }) => projectId === null))
+  const personal = await store.personalProject(actor)
+  assert.ok(afterRemoval.items.every(({ projectId }) => projectId === personal.id))
 })
 
 test('retry preserves the input message and failed reply, and details use the persisted stream cursor', async (t) => {
@@ -309,7 +352,7 @@ test('removed project chats remain readable and cannot dispatch or continue in a
   runner.start()
   await expect.poll(async () => (await store.detail(actor, submitted.conversationId, 20)).activeTurn).toBeNull()
   const detail = await store.detail(actor, submitted.conversationId, 20)
-  assert.equal(detail.conversation.projectId, null)
+  assert.equal(detail.conversation.projectId, (await store.personalProject(actor)).id)
   assert.equal(detail.turns[0]?.status, 'failed')
   await assert.rejects(store.submit(actor, 'continue', { text: 'continue' }, submitted.conversationId), matchesCode('PROJECT_CHAT_READ_ONLY'))
   await assert.rejects(store.submit(actor, 'retry', { retryOfTurnId: submitted.turnId }, submitted.conversationId), matchesCode('PROJECT_CHAT_READ_ONLY'))

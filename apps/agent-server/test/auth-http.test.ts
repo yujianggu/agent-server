@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { Readable } from 'node:stream'
+import { homeSchema, submissionSchema } from '@agent-server/protocol'
 import { test, expect, type TestContext } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
@@ -90,6 +91,52 @@ test('requires a managed login, establishes a cookie, and refuses cross-origin w
   expect((await request('/auth/logout', { method: 'POST', headers: { Cookie: cookie } })).status).toBe(403)
   expect((await post('/auth/logout', {}, cookie)).status).toBe(200)
   expect((await request('/home', { headers: { Cookie: cookie } })).status).toBe(401)
+})
+
+test('publishes the personal project separately and assigns it on the first message', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } = await fixture(t)
+  expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const headers = await sessionHeaders(cookie)
+  const home = homeSchema.parse((await (await request('/home', { headers })).json() as { data: unknown }).data)
+  expect(home).toMatchObject({
+    personalProject: { id: expect.any(String), name: '个人聊天' },
+    projects: [], personal: { items: [] },
+  })
+  const personal = home.personalProject
+  expect(await (await request('/home/options', { headers })).json()).toMatchObject({
+    data: { personalProject: personal, projects: [] },
+  })
+  expect(await (await request('/projects', { headers })).json()).toMatchObject({ data: [] })
+
+  const submission = await request('/conversations', {
+    method: 'POST',
+    headers: { ...headers, Origin: publicOrigin, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ text: 'Start a personal conversation', providerId: 'codex' }),
+  })
+  expect(submission.status).toBe(201)
+  const { conversationId } = submissionSchema.parse((await submission.json() as { data: unknown }).data)
+  expect(await (await request('/conversations/' + conversationId, { headers })).json()).toMatchObject({
+    data: { conversation: { projectId: personal.id, projectName: '个人聊天', projectKind: 'personal' } },
+  })
+  expect(await (await request('/conversations?view=personal', { headers })).json()).toMatchObject({
+    data: { items: [{ id: conversationId, projectId: personal.id }] },
+  })
+
+  const otherEmail = `private+${actor.userId}@example.test`
+  const otherInvite = await accounts.createInvite({ workspaceId: actor.workspaceId, email: otherEmail })
+  expect((await post('/auth/invitations/accept', { token: otherInvite!.token, password })).status).toBe(200)
+  const otherCookie = credential(await post('/auth/login', { email: otherEmail, password }))
+  const otherHeaders = await sessionHeaders(otherCookie)
+  expect((await request('/conversations/' + conversationId, { headers: otherHeaders })).status).toBe(404)
+  expect((await request('/conversations', {
+    method: 'POST',
+    headers: { ...otherHeaders, Origin: publicOrigin, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ text: 'Try another user’s project', providerId: 'codex', projectId: personal.id }),
+  })).status).toBe(403)
+  const otherHome = homeSchema.parse((await (await request('/home', { headers: otherHeaders })).json() as { data: unknown }).data)
+  expect(otherHome.personalProject.id).not.toBe(personal.id)
+  expect(otherHome.personal.items).toEqual([])
 })
 
 test('audits account activation, session changes and password reset as the verified user', async t => {

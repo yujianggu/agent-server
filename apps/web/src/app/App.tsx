@@ -444,11 +444,11 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       onClick={() => void stop()}>停止生成</button></>}
   </div> : <Composer inputRef={composerInput} projectBound={scope.startsWith('new:')} key={scope} draft={draft} change={(update) => updateDraft(scope, update)}
     options={options} optionsLoading={optionsLoading} optionsError={optionsError} reloadOptions={reloadOptions}
-    detail={!!id} conversationProject={current?.conversation.projectId} defaultExpert={current?.conversation.defaultExpertId}
+    detail={!!id} defaultExpert={current?.conversation.defaultExpertId}
     modelSelectionEnabled={!inTasks} conversationModel={current?.conversation.modelId} librarySpaceId={spaceId}
     active={active} submitting={!!sending[scope]} pending={!!pending[scope]} error={submitErrors[scope]}
     send={() => void submit()} stop={() => void stop()} />
-  const project = home?.projects.find((item) => item.id === projectId)
+  const project = (home?.projects ?? options?.projects)?.find((item) => item.id === projectId)
   const defaultExpertId = current?.conversation.defaultExpertId
   const availableExpertName = options?.experts.find((item) => item.id === defaultExpertId)?.name
   const historicalExpertName = defaultExpertId && !availableExpertName

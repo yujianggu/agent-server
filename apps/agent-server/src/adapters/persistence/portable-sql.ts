@@ -54,7 +54,7 @@ export function prepareSql(engine: Dialect, source: string, values: unknown[] = 
   return { sql, params, ignoreDuplicate, guardedUpsert: engine === 'mysql' && upsert.test(common) }
 }
 
-const booleans = new Set(['active', 'enabled', 'can_read', 'pinned', 'saved', 'has_library_history', 'has_expert_history', 'reviewable', 'project_scope_unverified'])
+const booleans = new Set(['active', 'enabled', 'can_read', 'pinned', 'saved', 'has_library_history', 'has_expert_history', 'reviewable'])
 const json = new Set(['payload', 'result', 'expert_resources', 'skill_ids', 'plugin_ids', 'skillIds', 'pluginIds',
   'space_ids', 'previous_library_inputs', 'file_refs', 'tags'])
 

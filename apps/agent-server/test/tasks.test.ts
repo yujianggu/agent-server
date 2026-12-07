@@ -108,6 +108,8 @@ test('manages personal tasks, runs them in their own conversation and retains a 
   const empty = await data<ConversationDetail>(request(conversation))
   assert.deepEqual(empty.messages, [])
   assert.equal(empty.conversation.title, '项目日报')
+  assert.equal(empty.conversation.projectId, (await store.personalProject(owner)).id)
+  assert.equal(empty.conversation.projectName, '个人聊天')
 
   const paused = await data<ScheduledTask>(request(path, { method: 'PATCH', body: { status: 'paused' } }))
   assert.equal(paused.status, 'paused')

@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type Ref, type KeyboardEvent } from 'react'
 import {
-  ArrowUp, Braces, ChevronDown, File, Globe, GraduationCap, Image, Library, Paperclip, PenLine, Plus, Puzzle,
+  ArrowUp, Braces, ChevronDown, File, Globe, GraduationCap, Image, Library, MessageSquare, Paperclip, PenLine, Plus, Puzzle,
   Square, Terminal, X,
 } from 'lucide-react'
 import { attachmentExtensions, attachmentSizeLimit, type HomeOptions, type Turn } from '@agent-server/protocol'
 import { api, currentSessionRevision, errorText } from '../../api/client'
 import { ContextPicker, type Choice, type PickerKind } from './ContextPicker'
-import { projectGlyph } from '../projects/model'
+import { projectGlyph, projectLabel } from '../projects/model'
 import type { Draft } from './draft'
 
 interface ComposerProps {
@@ -19,7 +19,6 @@ interface ComposerProps {
   optionsError: string
   reloadOptions: () => void
   detail: boolean
-  conversationProject?: string | null
   librarySpaceId?: string
   defaultExpert?: string | null
   conversationModel?: string
@@ -48,10 +47,13 @@ export function Composer(props: ComposerProps) {
   const experts = options?.experts ?? []
   const projects = options?.projects ?? []
   const plugins = options?.plugins ?? []
-  const selectedProject = draft.projectId ?? props.conversationProject ?? undefined
-  const project = projects.find((item) => item.id === selectedProject)
-  const projectUnavailable = !!options && !!draft.projectId && !project
-  const ProjectIcon = projectGlyph(project?.icon)
+  const selectedProject = draft.projectId
+  const isPersonalProject = !selectedProject || selectedProject === options?.personalProject.id
+  const project = isPersonalProject ? options?.personalProject : projects.find((item) => item.id === selectedProject)
+  const projectUnavailable = !!options && !!selectedProject && !project
+  const ProjectIcon = isPersonalProject ? MessageSquare : projectGlyph(project?.icon)
+  const projectName = project ? projectLabel(project.name, isPersonalProject ? 'personal' : 'project') : (isPersonalProject ? '个人聊天'
+    : props.optionsLoading ? '正在加载项目…' : '项目不可用')
   const selectedExpert = draft.expertId === undefined ? props.defaultExpert ?? undefined : draft.expertId
   const expertUnavailable = !!options && !!selectedExpert && !experts.some((choice) => choice.id === selectedExpert)
   const models = props.modelSelectionEnabled ? options?.models : undefined
@@ -292,8 +294,8 @@ export function Composer(props: ComposerProps) {
     </form>
     {!detail && !props.librarySpaceId && <div className="context-bar" aria-label="工作上下文">
       <button type="button" className="context-button" onClick={() => pick('project')} disabled={!options || props.projectBound}
-        title={props.projectBound ? '会话将创建在此项目中' : undefined}>
-        <ProjectIcon size={17} /><span>{project?.name ?? (selectedProject ? '项目不可用' : '选择项目')}</span>
+        title={props.projectBound ? '会话将创建在此项目中' : '选择项目'}>
+        <ProjectIcon size={17} aria-hidden="true" /><span>{projectName}</span>
       </button>
       <button type="button" className="context-button" onClick={() => pick('expert')} disabled={!options}>
         <GraduationCap size={18} /><span>{contextHint(experts, selectedExpert ?? undefined) || '专家'}</span>
@@ -335,7 +337,7 @@ export function Composer(props: ComposerProps) {
     </div>}
     {picker && <ContextPicker kind={picker} close={() => setPicker(undefined)} choose={choose} librarySpaceId={props.librarySpaceId}
       expertOverride={draft.expertId} withoutExpert={detail ? continueWithoutExpert : undefined}
-      items={picker === 'project' ? projects : picker === 'expert' ? experts : plugins}
+      items={picker === 'project' ? projects : picker === 'expert' ? experts : plugins} personalProject={options?.personalProject}
       selected={picker === 'project' ? (selectedProject ? [selectedProject] : []) : picker === 'expert'
         ? (draft.expertId ? [draft.expertId] : []) : picker === 'plugin' ? draft.pluginIds
           : draft.fileRefs.filter(({ kind }) => kind === libraryKind).map(({ id }) => id)} />}

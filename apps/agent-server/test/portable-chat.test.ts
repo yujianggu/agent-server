@@ -17,7 +17,9 @@ async function claimProjectTurn(store: Store, actor: Actor, db: Database) {
   await store.ensureLocalActor(actor, [project])
   assert.deepEqual(await store.projects(actor), [project])
   await db.transaction(tx => tx.run('UPDATE users SET display_name = $2 WHERE user_id = $1', [actor.userId, '张宁']))
-  const projectKeys = await db.transaction(tx => tx.rows('SELECT id, project_id FROM projects WHERE workspace_id = $1', [actor.workspaceId]))
+  const projectKeys = await db.transaction(tx => tx.rows(
+    'SELECT id, project_id FROM projects WHERE (workspace_id, project_id) = ($1, $2)', [actor.workspaceId, project.id],
+  ))
   assert.equal(projectKeys[0]?.project_id, project.id)
   assert.match(String(projectKeys[0]?.id), /^[1-9]\d*$/)
 
@@ -105,6 +107,7 @@ async function runScheduledTask(store: Store, actor: Actor) {
     name: '定时任务', prompt: '日报', frequency: 'daily', timeZone: 'America/New_York',
     startAt: '2040-03-10T14:00:00.000Z',
   })
+  assert.equal((await store.detail(actor, task.conversationId, 1)).conversation.projectId, (await store.personalProject(actor)).id)
   const due = new Date(task.startAt)
   const dispatches = await Promise.all([store.schedules.dispatchNext(due), store.schedules.dispatchNext(due)])
   assert.equal(dispatches.filter(Boolean).length, 1)

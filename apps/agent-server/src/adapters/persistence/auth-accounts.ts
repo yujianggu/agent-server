@@ -7,6 +7,7 @@ import {
   type AuthAccounts, type ExternalIdentity, type PasswordIdentity,
 } from '../../modules/auth/accounts.js'
 import type { Database, Transaction } from './database.js'
+import { ensurePersonalProject } from './personal-project.js'
 
 // The library defaults to Argon2id. Keep the work factors explicit.
 const passwordHashOptions = { memoryCost: 19 * 1024, timeCost: 2, parallelism: 1 }
@@ -129,6 +130,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
           SELECT 1 FROM workspace_memberships WHERE workspace_id = $1 AND user_id = $2 AND active
         `, [grant.workspace_id, userId])
         if (!membership) throw new InviteConflict()
+        await ensurePersonalProject(tx, { workspaceId: grant.workspace_id, userId })
         return { userId }
       }))
     } catch (error) {

@@ -99,9 +99,8 @@ CREATE TABLE "conversations" (
   "conversation_id" TEXT NOT NULL,
   "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
   "owner_id" TEXT NOT NULL CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
-  "project_id" TEXT CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "project_id" TEXT NOT NULL CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
   "removed_project_id" TEXT CHECK ("removed_project_id" IS NULL OR (length("removed_project_id") <= 128)),
-  "project_scope_unverified" INTEGER NOT NULL DEFAULT 0 CHECK ("project_scope_unverified" IS NULL OR ("project_scope_unverified" IN (0, 1))),
   "title" TEXT NOT NULL,
   "mode" TEXT NOT NULL DEFAULT 'work',
   "provider_id" TEXT NOT NULL,
@@ -953,6 +952,7 @@ CREATE TABLE "projects" (
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
   "directory_owner_id" TEXT CHECK ("directory_owner_id" IS NULL OR (length("directory_owner_id") <= 128)),
   "directory_name_key" TEXT CHECK ("directory_name_key" IS NULL OR (length("directory_name_key") <= 256)),
+  "personal_owner_id" TEXT CHECK ("personal_owner_id" IS NULL OR (length("personal_owner_id") <= 128)),
   "removed_at" INTEGER,
   "updated_at" INTEGER,
   "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
@@ -960,6 +960,9 @@ CREATE TABLE "projects" (
   CONSTRAINT "projects_directory_owner_id_directory_name_key_key" UNIQUE ("directory_owner_id", "directory_name_key"),
   CONSTRAINT "projects_directory_owner_id_fkey" FOREIGN KEY ("directory_owner_id") REFERENCES "users" ("user_id"),
   CONSTRAINT "projects_business_key" UNIQUE ("workspace_id", "project_id"),
+  CONSTRAINT "projects_workspace_id_personal_owner_id_key" UNIQUE ("workspace_id", "personal_owner_id"),
+  CONSTRAINT "projects_workspace_id_personal_owner_id_fkey" FOREIGN KEY ("workspace_id", "personal_owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
+  CONSTRAINT "projects_personal_active_check" CHECK ("personal_owner_id" IS NULL OR "removed_at" IS NULL),
   CONSTRAINT "projects_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
 ) STRICT;
 
@@ -1149,7 +1152,7 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, (CAST(strftime('%s',
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (33, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    VALUES (34, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
 

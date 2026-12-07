@@ -7,7 +7,7 @@ import type { ExecutionScopeNames } from './turn-provider.js'
 export type LibraryInput = { versionId: string; characters: number; digest: string }
 
 export interface Execution extends Actor {
-  projectId: string | null
+  projectId: string
   scopeNames: ExecutionScopeNames
   conversationId: string
   turnId: string

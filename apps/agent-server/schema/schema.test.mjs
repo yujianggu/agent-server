@@ -60,6 +60,50 @@ test('SQLite creates the same 52 primary keys and enforces natural keys and fore
   throws(() => execute("INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('missing', 'member');"), /FOREIGN KEY constraint failed/)
 })
 
+const projectFixtures = `
+INSERT INTO users (user_id) VALUES ('first-only');
+INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('first', 'first-only'), ('second', 'member');
+INSERT INTO projects (workspace_id, project_id, name, personal_owner_id) VALUES
+  ('first', 'personal-first', '个人聊天', 'member'), ('second', 'personal-second', '个人聊天', 'member'),
+  ('first', 'team-first', '项目一', NULL), ('first', 'team-second', '项目二', NULL);
+INSERT INTO conversations (conversation_id, workspace_id, owner_id, project_id, title, provider_id)
+VALUES ('67ed9277-2742-473f-b0c8-c4f8b324019c', 'first', 'member', 'personal-first', '聊天', 'codex');
+`
+
+const projectConstraints = [
+  ['UPDATE conversations SET project_id = NULL', '23502', /NOT NULL constraint failed/],
+  ["UPDATE conversations SET project_id = 'personal-second'", '23503', /FOREIGN KEY constraint failed/],
+  ["INSERT INTO projects (workspace_id, project_id, name, personal_owner_id) VALUES ('first', 'duplicate', '个人聊天', 'member')",
+    '23505', /UNIQUE constraint failed/],
+  ["INSERT INTO projects (workspace_id, project_id, name, personal_owner_id) VALUES ('second', 'wrong-owner', '个人聊天', 'first-only')",
+    '23503', /FOREIGN KEY constraint failed/],
+  ["UPDATE projects SET removed_at = created_at WHERE project_id = 'personal-first'", '23514', /CHECK constraint failed/],
+]
+
+test('PostgreSQL enforces conversation project ownership and one personal project per workspace member', async () => {
+  const db = new PGlite()
+  try {
+    await db.exec(renderDatabaseSchema('postgres'))
+    await db.exec(seed + projectFixtures)
+    for (const [sql, code] of projectConstraints) await rejects(db.exec(sql), { code }, sql)
+  } finally {
+    await db.close()
+  }
+})
+
+test('SQLite enforces the same project constraints and MySQL emits the corresponding keys', () => {
+  const schema = renderDatabaseSchema('sqlite')
+  const execute = query => execFileSync('sqlite3', [':memory:'], {
+    input: '.bail on\n' + schema + seed + projectFixtures + query + ';', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  for (const [sql, , pattern] of projectConstraints) throws(() => execute(sql), pattern, sql)
+  const mysql = renderDatabaseSchema('mysql')
+  const [conversations] = mysql.split('CREATE TABLE `conversations` (')[1].split('ENGINE=InnoDB')
+  match(conversations, /`project_id` VARCHAR\(128\) NOT NULL/)
+  match(mysql, /UNIQUE \(`workspace_id`, `personal_owner_id`\)/)
+  match(mysql, /FOREIGN KEY \(`workspace_id`, `personal_owner_id`\) REFERENCES `workspace_memberships` \(`workspace_id`, `user_id`\)/)
+})
+
 const firstMarketItem = '1a529d00-0000-4000-8000-000000000001'
 const secondMarketItem = '1a529d00-0000-4000-8000-000000000002'
 

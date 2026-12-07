@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pin, PinOff, Save, Share, ThumbsDown, ThumbsUp } from 'lucide-react'
 import type { Conversation, ConversationDetail, Message, Project, Turn, TurnFeedback } from '@agent-server/protocol'
-import { projectGlyph } from '../projects/model'
+import { projectGlyph, projectLabel } from '../projects/model'
 import { Modal } from '../../app/Modal'
 import { errorText, projectChatReadOnlyMessage } from '../../api/client'
 
@@ -21,6 +21,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
   const more = useRef<HTMLButtonElement>(null)
   const menuId = useId()
   const ProjectIcon = projectGlyph(project?.icon)
+  const projectName = projectLabel(conversation.projectName, conversation.projectKind)
 
   useEffect(() => {
     if (!menuOpen) return
@@ -52,7 +53,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
       {project ? <ProjectIcon size={19} /> : <span className="thread-mark" aria-hidden />}
       <div>
         <h1 title={conversation.title}>{conversation.title}</h1>
-        {project && <p>{project.name}</p>}
+        <p title={projectName}>{projectName}</p>
       </div>
     </div>
     <div className="thread-actions">
@@ -85,7 +86,7 @@ export function ConversationHeader({ conversation, project, expert, view, change
         <div><dt>会话</dt><dd>{conversation.title}</dd></div>
         <div><dt>模式</dt><dd>工作</dd></div>
         <div><dt>后端</dt><dd>Codex</dd></div>
-        <div><dt>项目</dt><dd>{project?.name || '个人聊天'}</dd></div>
+        <div><dt>项目</dt><dd>{projectName}</dd></div>
         <div><dt>默认专家</dt><dd>{expert || '未指定'}</dd></div>
         <div><dt>状态</dt><dd>{conversation.archived ? '已归档' : '可见'}</dd></div>
       </dl>

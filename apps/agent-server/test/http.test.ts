@@ -281,14 +281,15 @@ test('dispatches independent chats and continuations with their authenticated ow
   await turn('scope-continue', undefined, first.conversationId)
   await turn('scope-second-project', second.id)
   await turn('scope-other-member', project.id, undefined, true)
+  const { personalProject } = await decode<Home>(await get(api + '/home'))
   await turn('scope-personal')
   const scopes = runs.map(input => input.scope)
   assert.deepEqual(scopes.map(({ workspaceId, userId, projectId }) => ({ workspaceId, userId, projectId })), [
     ...Array.from({ length: 3 }, () => ({ ...actor, projectId: project.id })),
-    { ...actor, projectId: second.id }, { ...member, projectId: project.id }, { ...actor, projectId: null },
+    { ...actor, projectId: second.id }, { ...member, projectId: project.id }, { ...actor, projectId: personalProject.id },
   ])
   assert.deepEqual(scopes.map(scope => scope.names?.project), [
-    project.name, project.name, project.name, second.name, project.name, null,
+    project.name, project.name, project.name, second.name, project.name, personalProject.name,
   ])
   assert.deepEqual(runs.map(input => input.threadId), [null, null, 'mock-thread-' + first.turnId, null, null, null])
 })

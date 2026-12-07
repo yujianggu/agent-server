@@ -119,7 +119,7 @@ test('rejects overlapping data and state roots and symlink roots', async () => {
   await expect(prepareNamedWorkingDirectory(base, scope, alias)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
 })
 
-test('sanitizes unsafe and oversized names and keeps personal chats distinct', async () => {
+test('sanitizes unsafe and oversized project names', async () => {
   const base = await root()
   const dir = await prepareNamedWorkingDirectory(base, { ...scope, names: { user: '\u0000\\\u202e', project: '文'.repeat(200) } })
   expect(relative(base, dir.cwd).split('/')).toHaveLength(4)
@@ -128,8 +128,18 @@ test('sanitizes unsafe and oversized names and keeps personal chats distinct', a
   const reserved = '.USER-' + scope.userId
   const safe = await prepareNamedWorkingDirectory(base, { ...scope, names: { ...scope.names, project: reserved } })
   expect(basename(safe.cwd)).toBe('_' + reserved)
-  const personal = await prepareNamedWorkingDirectory(base, { ...scope, projectId: null, names: { ...scope.names, project: null } })
-  expect(basename(personal.cwd)).toBe('个人目录')
+})
+
+test('requires a project ID and uses the same private project path for the personal project', async () => {
+  const base = await root()
+  await expect(prepareNamedWorkingDirectory(base, { ...scope, projectId: null as unknown as string }))
+    .rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+  await expect(lstat(join(base, scope.workspaceId, 'users', scope.userId, 'personal'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+  const projectId = 'dddddddd-dddd-4ddd-addd-dddddddddddd'
+  const personal = await prepareNamedWorkingDirectory(base, { ...scope, projectId, names: { ...scope.names, project: '个人聊天' } })
+  expect(basename(personal.cwd)).toBe('个人聊天')
+  expect(personal.canonical).toBe(join(base, scope.workspaceId, 'users', scope.userId, 'projects', projectId))
   expect(await realpath(personal.cwd)).toBe(personal.canonical)
 })
 
