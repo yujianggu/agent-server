@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Box, Check, ChevronDown, Plus, RefreshCw } from 'lucide-react'
+import { useEffect, useId, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Box, Check, Plus, RefreshCw } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { MarketHeader } from './MarketHeader'
-import { createCustomSkill, readSkillDirectory, searchSkills, skillCatalog, skillStorageKey, writeSkillDirectory, type Skill } from './skill-directory'
+import { createCustomSkill, readSkillDirectory, searchSkills, skillCatalog, skillInstructionLimit, skillStorageKey, writeSkillDirectory, type Skill, type SkillDirectory } from './skill-directory'
 import type { Plugin } from './catalog'
 import skillIcon from './skill-icon.png'
 import browserIcon from './browser-skill-icon.png'
@@ -10,17 +10,19 @@ import './skills.css'
 
 const mySkillTabs = ['个人', '系统'] as const
 
-function SkillRow({ skill, inspect }: { skill: Skill; inspect: () => void }) {
+function SkillRow({ skill, inspect, installed }: { skill: Skill; inspect: () => void; installed: boolean }) {
   return <div className="skill-row">
     <button type="button" className="skill-description" onClick={inspect}>
       <img alt="" src={skill.id === 'playwright' ? browserIcon : skillIcon} />
       <span><strong>{skill.name}</strong><small>{skill.summary}</small></span>
     </button>
-    <Check size={18} aria-label="已安装" className="skill-check" />
+    {installed && <Check size={18} aria-label="已安装" className="skill-check" />}
   </div>
 }
 
-export function SkillsWorkspace({ workspaceKey, plugins }: { workspaceKey: string; plugins: Plugin[] }) {
+export function SkillsWorkspace({ workspaceKey, plugins, developing }: {
+  workspaceKey: string; plugins: Plugin[]; developing: boolean
+}) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [directory, setDirectory] = useState(() => {
@@ -32,64 +34,60 @@ export function SkillsWorkspace({ workspaceKey, plugins }: { workspaceKey: strin
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<typeof mySkillTabs[number]>('个人')
   const myTabsId = useId()
-  const [creating, setCreating] = useState(false)
-  const [detail, setDetail] = useState<Skill>()
-  const [formError, setFormError] = useState('')
-  const add = useRef<HTMLDetailsElement>(null)
-  const provided = plugins.flatMap(plugin => plugin.skills.map(name => ({
+  const [editor, setEditor] = useState<{ initial?: Skill }>()
+  const [detailId, setDetailId] = useState<string>()
+  const provided: Skill[] = plugins.flatMap(plugin => plugin.skills.map(name => ({
     id: plugin.id + '/' + name, name, summary: plugin.summary, scope: '系统' as const,
   })))
   const all = [...skillCatalog, ...directory.custom, ...provided]
   const installed = new Set([...directory.installed, ...provided.map(skill => skill.id)])
-  const visible = searchSkills(all, query)
-    .filter(skill => installed.has(skill.id) && (skill.scope === '系统' ? '系统' : '个人') === tab)
+  const detail = all.find(skill => skill.id === detailId)
+  const detailInstalled = !!detailId && installed.has(detailId)
+  const visible = searchSkills(developing ? directory.custom : all.filter(skill =>
+    installed.has(skill.id) && (skill.scope === '系统' ? '系统' : '个人') === tab), query)
 
   function reload() {
     try { setDirectory(readSkillDirectory(workspaceKey)); setError(''); setMessage('已刷新技能列表') }
     catch { setError('无法读取本地技能记录，请重试。') }
   }
   useEffect(() => {
-    const closeMenu = (event: PointerEvent) => {
-      if (add.current && !add.current.contains(event.target as Node)) add.current.open = false
-    }
     function synchronize(event: StorageEvent) {
       if (event.storageArea !== localStorage || (event.key !== null && event.key !== skillStorageKey(workspaceKey))) return
       try { setDirectory(readSkillDirectory(workspaceKey)); setError('') }
       catch { setError('无法读取本地技能记录，请重试。') }
     }
-    document.addEventListener('pointerdown', closeMenu)
     window.addEventListener('storage', synchronize)
-    return () => {
-      document.removeEventListener('pointerdown', closeMenu)
-      window.removeEventListener('storage', synchronize)
-    }
+    return () => window.removeEventListener('storage', synchronize)
   }, [workspaceKey])
 
-  function update(skill: Skill, action: 'create' | 'install' | 'remove') {
-    const current = readSkillDirectory(workspaceKey)
-    const next = {
-      custom: action === 'create' ? [...current.custom, skill] : current.custom,
-      installed: action === 'remove' ? current.installed.filter(id => id !== skill.id) : [...new Set([...current.installed, skill.id])],
-    }
-    writeSkillDirectory(workspaceKey, next)
-    setDirectory(next)
-    setError('')
-    setMessage(skill.name + (action === 'remove' ? ' 已移除' : ' 已安装'))
-  }
-  function toggle(skill: Skill) {
-    try { update(skill, installed.has(skill.id) ? 'remove' : 'install'); setDetail(undefined) }
-    catch { setError('技能记录保存失败，请检查浏览器存储权限。') }
-  }
-  function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
+  function save(update: (current: SkillDirectory) => SkillDirectory, notice: string) {
     try {
-      const skill = createCustomSkill(String(data.get('name') ?? ''), String(data.get('summary') ?? ''))
-      update(skill, 'create')
-      setCreating(false)
-      setQuery('')
-      setTab('个人')
-    } catch (failure) { setFormError(failure instanceof Error ? failure.message : '保存失败，请重试。') }
+      const next = update(readSkillDirectory(workspaceKey))
+      writeSkillDirectory(workspaceKey, next)
+      setDirectory(next)
+      setError('')
+      setMessage(notice)
+    } catch {
+      throw new Error('技能记录保存失败，请检查浏览器存储权限。')
+    }
+  }
+
+  function setInstalled(skill: Skill, install: boolean) {
+    try {
+      save(current => ({ ...current, installed: install ? [...new Set([...current.installed, skill.id])]
+        : current.installed.filter(id => id !== skill.id) }), skill.name + (install ? ' 已安装' : ' 已移除'))
+      setDetailId(undefined)
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '技能记录保存失败，请重试。') }
+  }
+
+  function saveSkill(skill: Skill) {
+    save(current => {
+      const exists = current.custom.some(existing => existing.id === skill.id)
+      return { ...current, custom: exists ? current.custom.map(existing => existing.id === skill.id ? skill : existing)
+        : [...current.custom, skill] }
+    }, skill.name + ' 已保存')
+    setEditor(undefined)
+    setQuery('')
   }
   function moveMySkillTab(event: KeyboardEvent<HTMLDivElement>) {
     let next: typeof mySkillTabs[number]
@@ -105,28 +103,25 @@ export function SkillsWorkspace({ workspaceKey, plugins }: { workspaceKey: strin
     document.getElementById(`${myTabsId}-tab-${next}`)?.focus()
   }
 
-  const installedGrid = <>
-    <div className="skills-grid">{visible.map(skill => <SkillRow key={skill.id} skill={skill} inspect={() => setDetail(skill)} />)}</div>
-    {!visible.length && <p className="skill-empty">{query.trim() ? '没有匹配的已安装技能' : '暂无已安装技能'}</p>}
+  const grid = <>
+    <div className="skills-grid">{visible.map(skill => <SkillRow key={skill.id} skill={skill}
+      inspect={() => setDetailId(skill.id)} installed={installed.has(skill.id)} />)}</div>
+    {!visible.length && <p className="skill-empty">{developing
+      ? (query.trim() ? '没有匹配的技能' : '还没有开发中的技能')
+      : (query.trim() ? '没有匹配的已安装技能' : '暂无已安装技能')}</p>}
   </>
 
   return <div className="plugin-page">
-    <MarketHeader title="我的技能" icon={Box} searchLabel="搜索已安装技能" query={query} onSearch={setQuery}>
-      <button type="button" className="icon-button market-action" aria-label="刷新技能" title="刷新技能"
-        onClick={reload}><RefreshCw size={17} /></button>
-      <details ref={add} className="plugin-add" onKeyDown={e => {
-        if (e.key === 'Escape' && add.current) { add.current.open = false; add.current.querySelector('summary')?.focus() }
-      }}>
-        <summary className="plugin-add-trigger"><Plus size={17} aria-hidden="true" />添加<ChevronDown size={14} aria-hidden="true" /></summary>
-        <div className="plugin-add-menu"><button type="button" onClick={() => {
-          if (add.current) add.current.open = false
-          setFormError(''); setCreating(true)
-        }}>创建个人技能</button></div>
-      </details>
+    <MarketHeader title={developing ? '开发技能' : '已安装技能'} icon={Box}
+      searchLabel={developing ? '搜索开发中的技能' : '搜索已安装技能'} query={query} onSearch={setQuery}>
+      {developing ? <button type="button" className="plugin-add-trigger" onClick={() => setEditor({})}>
+        <Plus size={17} aria-hidden="true" />创建技能
+      </button> : <button type="button" className="icon-button market-action" aria-label="刷新技能" title="刷新技能"
+        onClick={reload}><RefreshCw size={17} /></button>}
     </MarketHeader>
     {error && <p role="alert" className="skill-error">{error}</p>}
     <span className="skill-live" role="status">{message}</span>
-    <section className="my-skills" aria-label="已安装">
+    {developing ? grid : <section className="my-skills" aria-label="已安装">
       <div className="skill-tabs" role="tablist" aria-label="技能分类" onKeyDown={moveMySkillTab}>
         {mySkillTabs.map(item => <button key={item} id={`${myTabsId}-tab-${item}`} type="button" role="tab"
           aria-controls={`${myTabsId}-panel-${item}`} aria-selected={tab === item} tabIndex={tab === item ? 0 : -1}
@@ -134,19 +129,55 @@ export function SkillsWorkspace({ workspaceKey, plugins }: { workspaceKey: strin
       </div>
       {mySkillTabs.map(item => <div key={item} id={`${myTabsId}-panel-${item}`} role="tabpanel"
         aria-labelledby={`${myTabsId}-tab-${item}`} hidden={tab !== item} tabIndex={visible.length ? undefined : 0}>
-        {tab === item && installedGrid}
+        {tab === item && grid}
       </div>)}
-    </section>
-    {creating && <Modal title="创建个人技能" close={() => setCreating(false)}>
-      <form className="plugin-add-form" onSubmit={create}><label>技能名称<input name="name" required maxLength={80} /></label>
-        <label>技能说明<textarea name="summary" required maxLength={500} rows={3} /></label>
-        {formError && <p role="alert">{formError}</p>}<footer className="modal-footer"><button type="button" onClick={() => setCreating(false)}>取消</button>
-          <button type="submit" className="solid-button">保存技能</button></footer></form>
-    </Modal>}
-    {detail && <Modal title={detail.name} close={() => setDetail(undefined)}><div className="plugin-detail">
-      <p>{detail.summary}</p><small>{detail.scope} · {installed.has(detail.id) ? '已安装' : '可安装'}</small>
+    </section>}
+    {editor && <SkillEditor initial={editor.initial} close={() => setEditor(undefined)} onSave={saveSkill} />}
+    {detail && <Modal title={detail.name} close={() => setDetailId(undefined)}><div className="plugin-detail">
+      <p>{detail.summary}</p>
+      {detail.instructions && <section aria-label="技能指令">
+        <h3>技能指令</h3><p className="skill-instructions">{detail.instructions}</p>
+      </section>}
+      <small>{detailInstalled ? '已安装' : '未安装'} · 个人目录记录保存在此浏览器。</small>
       {error && <p role="alert">{error}</p>}
-      {!provided.some(skill => skill.id === detail.id) && <button type="button" className="solid-button" onClick={() => toggle(detail)}>{installed.has(detail.id) ? '移除技能' : '安装技能'}</button>}
+      <div className="plugin-detail-actions">
+        {developing && <button type="button" className="line-button" onClick={() => {
+          setDetailId(undefined)
+          setEditor({ initial: detail })
+        }}>编辑技能</button>}
+        {!provided.some(skill => skill.id === detail.id) && <button type="button" className="solid-button"
+          onClick={() => setInstalled(detail, !detailInstalled)}>{detailInstalled ? '移除技能' : '安装技能'}</button>}
+      </div>
     </div></Modal>}
   </div>
+}
+
+function SkillEditor({ initial, close, onSave }: {
+  initial?: Skill; close: () => void; onSave: (skill: Skill) => void
+}) {
+  const [error, setError] = useState('')
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    try {
+      onSave(createCustomSkill(String(data.get('name') ?? ''), String(data.get('summary') ?? ''),
+        String(data.get('instructions') ?? ''), initial?.id))
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '保存失败，请重试。')
+    }
+  }
+
+  return <Modal title={initial ? '编辑技能' : '创建技能'} close={close}>
+    <form className="plugin-add-form" onSubmit={submit}>
+      <label>技能名称<input name="name" defaultValue={initial?.name} required maxLength={80} /></label>
+      <label>技能说明<textarea name="summary" defaultValue={initial?.summary} required maxLength={500} rows={3} /></label>
+      <label>技能指令<textarea name="instructions" defaultValue={initial?.instructions} maxLength={skillInstructionLimit} rows={8} /></label>
+      {error && <p role="alert">{error}</p>}
+      <footer className="modal-footer">
+        <button type="button" onClick={close}>取消</button>
+        <button type="submit" className="solid-button">保存技能</button>
+      </footer>
+    </form>
+  </Modal>
 }

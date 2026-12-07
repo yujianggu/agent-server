@@ -59,15 +59,17 @@ export function PluginAdd({ onAdd }: { onAdd: (entry: PluginEntry) => void }) {
       {choices.map(({ label, icon: Icon }) => <button type="button" key={label} role="menuitem"
         onClick={() => { setOpen(false); setChoice(label) }}><Icon size={16} />{label}</button>)}
     </div>}
-    {choice && <EntryDialog choice={choice} close={close} onAdd={onAdd} />}
+    {choice && <PluginEntryDialog title={choice} close={close} onSave={onAdd} />}
   </div>
 }
 
-function EntryDialog({ choice, close, onAdd }: { choice: Choice; close: () => void; onAdd: (entry: PluginEntry) => void }) {
+export function PluginEntryDialog({ title, initial, close, onSave }: {
+  title: Choice | '编辑插件'; initial?: PluginEntry; close: () => void; onSave: (entry: PluginEntry) => void
+}) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const upload = choice === '上传插件清单'
-  const server = choice === '添加自定义 MCP 服务器'
+  const upload = title === '上传插件清单'
+  const server = title === '添加自定义 MCP 服务器' || !!initial?.endpoint
   const active = useRef(true)
   useEffect(() => {
     active.current = true
@@ -92,29 +94,29 @@ function EntryDialog({ choice, close, onAdd }: { choice: Choice; close: () => vo
       } else {
         entry = server ? mcpPlugin(name, String(data.get('endpoint'))) : localPlugin(name, data.get('summary'))
       }
-      if (active.current) { onAdd(entry); close() }
+      if (active.current) { onSave(entry); close() }
     } catch (failure) {
-      if (active.current) setError(failure instanceof Error ? failure.message : '添加失败，请重试。')
+      if (active.current) setError(failure instanceof Error ? failure.message : '保存失败，请重试。')
     } finally {
       if (active.current) setBusy(false)
     }
   }
 
-  return <Modal title={choice} close={close}>
+  return <Modal title={title} close={close}>
     <form className="plugin-add-form" onSubmit={submit}>
       {upload ? <>
         <p>选择包含 name 和 description 文本字段的 JSON 清单，大小上限为 64 KB。</p>
         <label>清单文件<input name="file" type="file" accept=".json,application/json" required /></label>
       </> : <>
-        <label>{server ? '服务器名称' : '插件名称'}<input name="name" maxLength={80} required /></label>
+        <label>{server ? '服务器名称' : '插件名称'}<input name="name" defaultValue={initial?.name} maxLength={80} required /></label>
         {server ? <>
-          <label>服务器地址<input name="endpoint" type="url" placeholder="https://example.com/mcp" maxLength={2048} required /></label>
+          <label>服务器地址<input name="endpoint" type="url" placeholder="https://example.com/mcp" defaultValue={initial?.endpoint} maxLength={2048} required /></label>
           <p>名称和地址仅保存在此浏览器。连接服务器需要单独配置。</p>
-        </> : <label>插件说明<textarea name="summary" rows={3} maxLength={500} required /></label>}
+        </> : <label>插件说明<textarea name="summary" rows={3} defaultValue={initial?.summary} maxLength={500} required /></label>}
       </>}
       {error && <p role="alert">{error}</p>}
       <footer className="modal-footer"><button type="button" onClick={close}>取消</button>
-        <button type="submit" className="solid-button" disabled={busy}>{busy ? '正在添加…' : '添加插件'}</button></footer>
+        <button type="submit" className="solid-button" disabled={busy}>{busy ? '正在保存…' : '保存插件'}</button></footer>
     </form>
   </Modal>
 }

@@ -46,6 +46,10 @@
 .plugin-detail { display: grid; justify-items: start; gap: 14px; overflow-wrap: anywhere; }
 .plugin-detail small, .plugin-empty { color: var(--muted); }
 .plugin-detail ul { margin: 0; padding-inline-start: 20px; }
+.plugin-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plugin-detail-actions .line-button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.plugin-detail-actions .line-button:hover { background: var(--wash); }
+.skill-instructions { margin-top: 5px; white-space: pre-wrap; }
 .plugin-empty { margin-top: 22px; }
 @container (max-width: 780px) {
   .market-actions { width: 100%; }

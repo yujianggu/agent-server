@@ -85,7 +85,7 @@ export function searchPlugins(plugins: readonly Plugin[], query: string): Plugin
 }
 
 export function parseSavedPlugins(raw: string | null): string[] {
-  if (raw === null) return ['github', 'gmail']
+  if (raw === null) return []
   try {
     const saved: unknown = JSON.parse(raw)
     if (!Array.isArray(saved)) return []

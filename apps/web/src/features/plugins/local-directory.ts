@@ -4,6 +4,15 @@ export type CustomEntry = { name: string; summary: string; endpoint?: string }
 export type CustomPlugin = Plugin & { endpoint?: string }
 export type Directory = { installed: string[]; custom: CustomPlugin[] }
 
+export function pluginDirectoryKey(workspaceKey: string) {
+  return 'plugin-directory.v1.' + workspaceKey
+}
+
+export function installedPlugins(directory: Directory) {
+  const entries: CustomPlugin[] = [...catalog, ...directory.custom]
+  return directory.installed.flatMap(id => entries.find(entry => entry.id === id) ?? [])
+}
+
 export function customPlugin(entry: CustomEntry, id: string): CustomPlugin {
   return { ...entry, id, group: '小型企业', color: '#575b68', skills: [], capabilities: [] }
 }

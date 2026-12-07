@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { catalog, parseSavedPlugins, searchPlugins } from '../src/features/plugins/catalog'
+import { readDirectory } from '../src/features/plugins/local-directory'
 
 describe('plugin directory search', () => {
   it('keeps catalog order and searches within the supplied selection', () => {
@@ -22,8 +23,8 @@ describe('plugin directory search', () => {
 })
 
 describe('saved plugin selection', () => {
-  it('starts a fresh profile with GitHub and Gmail', () => {
-    expect(parseSavedPlugins(null)).toEqual(['github', 'gmail'])
+  it('starts a fresh profile without installed plugins', () => {
+    expect(parseSavedPlugins(null)).toEqual([])
     expect(parseSavedPlugins('[]')).toEqual([])
   })
 
@@ -33,5 +34,20 @@ describe('saved plugin selection', () => {
 
   it('keeps known IDs once in their saved order', () => {
     expect(parseSavedPlugins('["slack",1,"old-plugin","gmail","slack",null]')).toEqual(['slack', 'gmail'])
+  })
+
+  it('reads installations only from the current account and workspace key', () => {
+    const key = (user: string, workspace: string) => 'plugin-directory.v1.' + JSON.stringify([user, workspace])
+    const current = key('alice', 'workspace-one')
+    vi.stubGlobal('localStorage', {
+      getItem: (name: string) => name === current ? '{"installed":["github"],"custom":[]}' : null,
+    })
+    try {
+      expect(readDirectory(current)).toEqual({ installed: ['github'], custom: [] })
+      expect(readDirectory(key('bob', 'workspace-one')).installed).toEqual([])
+      expect(readDirectory(key('alice', 'workspace-two')).installed).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

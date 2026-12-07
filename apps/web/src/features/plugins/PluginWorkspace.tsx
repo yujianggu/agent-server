@@ -1,21 +1,25 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { AtSign, Box, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, Puzzle, Search, Settings, Store } from 'lucide-react'
+import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, Puzzle, Search, Settings, Store } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { catalog, searchPlugins, type Plugin } from './catalog'
-import { customPlugin, readDirectory, type CustomPlugin, type Directory } from './local-directory'
+import { customPlugin, installedPlugins, pluginDirectoryKey, readDirectory, type CustomEntry, type CustomPlugin, type Directory } from './local-directory'
 import { MarketCatalog } from './MarketCatalog'
 import { MarketHeader } from './MarketHeader'
-import { PluginAdd } from './PluginAdd'
+import { PluginAdd, PluginEntryDialog } from './PluginAdd'
 import './plugins.css'
 import { SkillsWorkspace } from './SkillsWorkspace'
 
 const logos = import.meta.glob<string>('./icons/*.png', { eager: true, import: 'default' })
 const sections = [
-  { id: 'mine', title: '我的插件', toggleLabel: '我的插件分组', icon: PackageCheck, items: [
-    { id: 'my-plugins', title: '我的插件', icon: AtSign },
-    { id: 'my-skills', title: '我的技能', icon: Box },
+  { id: 'development', title: '插件开发', icon: CodeXml, items: [
+    { id: 'develop-plugins', title: '开发插件', icon: AtSign },
+    { id: 'develop-skills', title: '开发技能', icon: Box },
   ] },
-  { id: 'market', title: '市场', toggleLabel: '市场', icon: Store, items: [
+  { id: 'installed', title: '已装插件', icon: PackageCheck, items: [
+    { id: 'installed-plugins', title: '已安装插件', icon: AtSign },
+    { id: 'installed-skills', title: '已安装技能', icon: Box },
+  ] },
+  { id: 'market', title: '市场', icon: Store, items: [
     { id: 'plugin-market', title: '插件市场', icon: AtSign },
     { id: 'skill-market', title: '技能市场', icon: Box },
   ] },
@@ -29,7 +33,7 @@ function Logo({ plugin }: { plugin: Plugin }) {
   </span>
 }
 
-function InstalledPluginGrid({ plugins, inspect }: {
+function PluginGrid({ plugins, inspect }: {
   plugins: Plugin[]; inspect: (plugin: Plugin) => void
 }) {
   return <div className="plugin-grid">
@@ -46,7 +50,7 @@ function InstalledPluginGrid({ plugins, inspect }: {
 export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
   workspaceKey: string; sidebarOpen: boolean; setSidebarOpen: (open: boolean) => void
 }) {
-  const key = 'plugin-directory.v1.' + workspaceKey
+  const key = pluginDirectoryKey(workspaceKey)
   const [error, setError] = useState('')
   const [directory, setDirectory] = useState<Directory>(() => {
     try { return readDirectory(key) } catch {
@@ -55,17 +59,21 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
     }
   })
   const [view, setView] = useState<View>('plugin-market')
-  const [sectionsOpen, setSectionsOpen] = useState({ market: true, mine: true })
+  const [sectionsOpen, setSectionsOpen] = useState({ development: true, installed: true, market: true })
   const sidebarId = useId()
   const [query, setQuery] = useState('')
-  const [detail, setDetail] = useState<CustomPlugin>()
+  const [detailId, setDetailId] = useState<string>()
+  const [editing, setEditing] = useState<CustomPlugin>()
   const [settings, setSettings] = useState(false)
   const restore = useRef<HTMLButtonElement>(null)
   const main = useRef<HTMLElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
-  const entries = [...catalog, ...directory.custom]
-  const installed = directory.installed.flatMap(id => entries.filter(entry => entry.id === id))
-  const results = searchPlugins(installed, query)
+  const entries: CustomPlugin[] = [...catalog, ...directory.custom]
+  const installed = installedPlugins(directory)
+  const detail = entries.find(plugin => plugin.id === detailId)
+  const detailInstalled = !!detailId && directory.installed.includes(detailId)
+  const developing = view === 'develop-plugins'
+  const results = searchPlugins(developing ? directory.custom : installed, query)
 
   useEffect(() => {
     function sync(event: StorageEvent) {
@@ -89,15 +97,26 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
     }
   }
 
-  function toggle(plugin: Plugin) {
-    const remove = directory.installed.includes(plugin.id)
-    if (save(current => ({ ...current, installed: remove ? current.installed.filter(id => id !== plugin.id)
-      : [...new Set([...current.installed, plugin.id])] }))) setDetail(undefined)
+  function savePlugin(entry: CustomEntry, id?: string) {
+    const plugin = customPlugin(entry, id ?? 'custom-' + crypto.randomUUID())
+    if (!save(current => {
+      const exists = current.custom.some(existing => existing.id === plugin.id)
+      return { ...current, custom: exists ? current.custom.map(existing => existing.id === plugin.id ? plugin : existing)
+        : [...current.custom, plugin] }
+    })) throw new Error('插件保存失败，请检查浏览器存储权限后重试。')
+    setQuery('')
+  }
+
+  function setInstalled(id: string, install: boolean) {
+    if (save(current => ({ ...current, installed: install ? [...new Set([...current.installed, id])]
+      : current.installed.filter(installedId => installedId !== id) }))) setDetailId(undefined)
   }
 
   function openView(next: View, focus: 'search' | 'heading' = 'heading') {
     setView(next)
     setQuery('')
+    setDetailId(undefined)
+    setEditing(undefined)
     const narrow = window.matchMedia('(max-width: 760px)').matches
     if (narrow) setSidebarOpen(false)
     requestAnimationFrame(() => {
@@ -108,8 +127,8 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
   }
 
   function searchInstalled() {
-    setSectionsOpen(previous => ({ ...previous, mine: true }))
-    openView('my-plugins', 'search')
+    setSectionsOpen(previous => ({ ...previous, installed: true }))
+    openView('installed-plugins', 'search')
   }
 
   function closeSide() {
@@ -131,11 +150,11 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
         </div>
       </header>
       <div className="sidebar-scroll">
-        {sections.map(({ id, title, toggleLabel, icon: Icon, items }) => {
+        {sections.map(({ id, title, icon: Icon, items }) => {
           const controls = `${sidebarId}-${id}`
           const expanded = sectionsOpen[id]
           return <section className="plugin-side-section" key={id} aria-label={title}>
-            <button className="sidebar-item" type="button" aria-label={toggleLabel} aria-expanded={expanded}
+            <button className="sidebar-item" type="button" aria-expanded={expanded}
               aria-controls={controls} onClick={() => setSectionsOpen(previous => ({ ...previous, [id]: !previous[id] }))}>
               <Icon size={17} aria-hidden="true" />{title}
             </button>
@@ -155,36 +174,43 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen }: {
         <button className="icon-button" type="button" ref={restore} aria-label="展开二级菜单" title="展开二级菜单"
           aria-expanded="false" onClick={() => setSidebarOpen(true)}><PanelLeftOpen size={19} /></button>
       </div>}
-      {view === 'my-skills' && <SkillsWorkspace workspaceKey={workspaceKey} plugins={installed} />}
+      {(view === 'develop-skills' || view === 'installed-skills') && <SkillsWorkspace key={view}
+        workspaceKey={workspaceKey} plugins={installed} developing={view === 'develop-skills'} />}
       {view === 'plugin-market' && <MarketCatalog kind="plugin" key={view} />}
       {view === 'skill-market' && <MarketCatalog kind="skill" key={view} />}
-      {view === 'my-plugins' && <div className="plugin-page">
-        <MarketHeader title="我的插件" icon={Puzzle}
-          searchLabel="搜索已安装插件" searchRef={searchInput} query={query} onSearch={setQuery}>
-          <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
-            onClick={() => setSettings(true)}><Settings size={17} /></button>
-          <PluginAdd onAdd={entry => {
-            const plugin = customPlugin(entry, 'custom-' + crypto.randomUUID())
-            if (!save(current => ({ custom: [...current.custom, plugin], installed: [...current.installed, plugin.id] }))) {
-              throw new Error('插件保存失败，请检查浏览器存储权限后重试。')
-            }
-            setDetail(plugin)
-          }} />
+      {(developing || view === 'installed-plugins') && <div className="plugin-page">
+        <MarketHeader title={developing ? '开发插件' : '已安装插件'} icon={Puzzle}
+          searchLabel={developing ? '搜索开发中的插件' : '搜索已安装插件'} searchRef={searchInput} query={query} onSearch={setQuery}>
+          {developing ? <PluginAdd onAdd={savePlugin} />
+            : <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
+              onClick={() => setSettings(true)}><Settings size={17} /></button>}
         </MarketHeader>
         {error && <p role="alert">{error}</p>}
-        <InstalledPluginGrid plugins={results} inspect={setDetail} />
-        {!results.length && <p className="plugin-empty">{query.trim() ? '没有匹配的已安装插件' : '还没有已安装的插件'}</p>}
+        <PluginGrid plugins={results} inspect={plugin => setDetailId(plugin.id)} />
+        {!results.length && <p className="plugin-empty">{query.trim() ? '没有匹配的插件'
+          : developing ? '还没有开发中的插件' : '还没有已安装的插件'}</p>}
       </div>}
     </main>
     {settings && <Modal title="插件设置" close={() => setSettings(false)}><div className="plugin-detail">
       <p>已安装的插件保存在此浏览器的当前工作区。选择插件即可管理。</p>
-      {installed.map(plugin => <button className="sidebar-item" key={plugin.id} onClick={() => { setSettings(false); setDetail(plugin) }}><Logo plugin={plugin} />{plugin.name}</button>)}
+      {installed.map(plugin => <button className="sidebar-item" key={plugin.id} onClick={() => { setSettings(false); setDetailId(plugin.id) }}><Logo plugin={plugin} />{plugin.name}</button>)}
       {!installed.length && <p>还没有已安装的插件</p>}</div></Modal>}
-    {detail && <Modal title={detail.name} close={() => setDetail(undefined)}><div className="plugin-detail"><Logo plugin={detail} /><p>{detail.summary}</p>
+    {editing && <PluginEntryDialog title="编辑插件" initial={editing} close={() => setEditing(undefined)}
+      onSave={entry => savePlugin(entry, editing.id)} />}
+    {detail && !editing && <Modal title={detail.name} close={() => setDetailId(undefined)}><div className="plugin-detail"><Logo plugin={detail} /><p>{detail.summary}</p>
       {detail.endpoint && <p>{detail.endpoint}</p>}
       {!!detail.capabilities.length && <ul>{detail.capabilities.map(capability => <li key={capability}>{capability}</li>)}</ul>}
-      <small>添加状态仅保存在本浏览器中。使用第三方服务需要单独连接账户。</small>
+      <small>{detailInstalled ? '已安装' : '未安装'} · 个人目录记录保存在此浏览器。</small>
       {error && <p role="alert">{error}</p>}
-      <button className="solid-button" onClick={() => toggle(detail)}>{directory.installed.includes(detail.id) ? '移除插件' : '添加到我的插件'}</button></div></Modal>}
+      <div className="plugin-detail-actions">
+        {developing && <button type="button" className="line-button" onClick={() => {
+          setDetailId(undefined)
+          setEditing(detail)
+        }}>编辑插件</button>}
+        <button type="button" className="solid-button" onClick={() => setInstalled(detail.id, !detailInstalled)}>
+          {detailInstalled ? '移除插件' : '安装插件'}
+        </button>
+      </div>
+    </div></Modal>}
   </>
 }

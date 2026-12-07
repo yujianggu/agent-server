@@ -5,6 +5,7 @@ export interface Skill {
   name: string
   summary: string
   scope: SkillScope
+  instructions?: string
 }
 export interface SkillDirectory {
   installed: string[]
@@ -47,11 +48,15 @@ function validText(text: unknown, limit: number): text is string {
   return typeof text === 'string' && text.trim().length > 0 && text.trim().length <= limit
 }
 
-export function createCustomSkill(name: string, summary: string): Skill {
+export const skillInstructionLimit = 24_000
+
+export function createCustomSkill(name: string, summary: string, instructions = '', id = 'custom-' + crypto.randomUUID()): Skill {
   if (!validText(name, 80) || !validText(summary, 500)) {
     throw new Error('请填写技能名称（最多 80 字）和说明（最多 500 字）。')
   }
-  return { id: 'custom-' + crypto.randomUUID(), name: name.trim(), summary: summary.trim(), scope: '个人' }
+  const content = instructions.trim()
+  if (content.length > skillInstructionLimit) throw new Error('技能指令最多 24,000 字。')
+  return { id, name: name.trim(), summary: summary.trim(), scope: '个人', ...(content && { instructions: content }) }
 }
 
 function readCustomSkills(entries: unknown[]): Skill[] {
@@ -60,7 +65,9 @@ function readCustomSkills(entries: unknown[]): Skill[] {
     if (!entry || typeof entry !== 'object' || !('id' in entry) || typeof entry.id !== 'string'
       || !/^custom-[a-f0-9-]{36}$/.test(entry.id) || !('name' in entry) || !validText(entry.name, 80)
       || !('summary' in entry) || !validText(entry.summary, 500)) continue
-    custom.set(entry.id, { id: entry.id, name: entry.name.trim(), summary: entry.summary.trim(), scope: '个人' })
+    const instructions = 'instructions' in entry && validText(entry.instructions, skillInstructionLimit)
+      ? entry.instructions : ''
+    custom.set(entry.id, createCustomSkill(entry.name, entry.summary, instructions, entry.id))
   }
   return [...custom.values()]
 }
@@ -71,7 +78,7 @@ export function skillStorageKey(workspaceKey: string): string {
 
 export function readSkillDirectory(workspaceKey: string): SkillDirectory {
   const raw = localStorage.getItem(skillStorageKey(workspaceKey))
-  if (raw === null) return { installed: skillCatalog.filter(skill => skill.scope !== '推荐').map(skill => skill.id), custom: [] }
+  if (raw === null) return { installed: [], custom: [] }
   const value: unknown = JSON.parse(raw)
   if (!value || typeof value !== 'object' || !('installed' in value) || !Array.isArray(value.installed)
     || !('custom' in value) || !Array.isArray(value.custom)) throw new Error('无法读取已保存的技能记录。')
