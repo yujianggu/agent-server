@@ -1,0 +1,111 @@
+import { z } from 'zod'
+import { idSchema, timestamp } from './primitives.js'
+
+const invalidText = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\p{Cs}]/u
+const controls = /[\p{Cc}\p{Cs}]/u
+const text = (limit: number) => z.string().trim().min(1).max(limit).refine(value => !invalidText.test(value))
+const singleLine = (limit: number) => text(limit).refine(value => !controls.test(value))
+
+function httpsUrl(limit: number) {
+  return z.string().trim().max(limit).pipe(z.url({ protocol: /^https$/ })).refine(value => {
+    if (controls.test(value) || value.includes('\\') || !/^https:\/\//i.test(value)) return false
+    const url = new URL(value)
+    return !url.username && !url.password
+  })
+}
+
+const repositoryUrl = httpsUrl(1024).refine(value => !/[?#]/.test(value))
+const gitRef = singleLine(255).refine(value => !/[\s~^:?*[\\]/u.test(value)
+  && !value.includes('..') && !value.includes('@{') && value !== '@' && !value.endsWith('.')
+  && value.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock')))
+const repoPath = z.string().max(1024).refine(value => {
+  if (value === '') return true
+  return !controls.test(value) && !value.includes('\\') && new TextEncoder().encode(value).length <= 1024
+    && value.split('/').every(part => part && part !== '.' && part !== '..')
+})
+
+export const marketKindSchema = z.enum(['plugin', 'skill'])
+export const marketSourceCodeSchema = z.string().min(1).max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
+export const marketItemStatusSchema = z.enum(['draft', 'published', 'unlisted'])
+export const marketCategorySchema = singleLine(64)
+
+const sourceFields = {
+  kind: marketKindSchema,
+  name: singleLine(80),
+  gitProvider: z.enum(['github', 'gitlab']),
+  repoUrl: repositoryUrl,
+  defaultBranch: gitRef,
+  enabled: z.boolean(),
+  sortOrder: z.int().min(0).max(2_147_483_647),
+}
+
+export const createMarketSourceSchema = z.strictObject({
+  sourceCode: marketSourceCodeSchema,
+  ...sourceFields,
+  enabled: sourceFields.enabled.default(true),
+  sortOrder: sourceFields.sortOrder.default(0),
+})
+export const updateMarketSourceSchema = z.strictObject(sourceFields).partial()
+  .refine(value => Object.keys(value).length > 0)
+export const marketSourceSchema = z.object({ sourceCode: marketSourceCodeSchema, ...sourceFields })
+export const marketSourcesSchema = z.object({ sources: z.array(marketSourceSchema), canManage: z.boolean() })
+
+const itemFields = {
+  sourceCode: marketSourceCodeSchema,
+  kind: marketKindSchema,
+  title: singleLine(80),
+  summary: text(500),
+  iconUrl: httpsUrl(2048).nullable(),
+  authorName: singleLine(128).nullable(),
+  authorAvatarUrl: httpsUrl(2048).nullable(),
+  category: marketCategorySchema.nullable(),
+  tags: z.array(singleLine(40)).max(20),
+  repoPath,
+  repoPathType: z.enum(['directory', 'file']),
+  repoRefType: z.enum(['branch', 'tag', 'commit']).nullable(),
+  repoRef: gitRef.nullable(),
+  status: marketItemStatusSchema,
+}
+
+export const createMarketItemSchema = z.strictObject({
+  ...itemFields,
+  iconUrl: itemFields.iconUrl.default(null),
+  authorName: itemFields.authorName.default(null),
+  authorAvatarUrl: itemFields.authorAvatarUrl.default(null),
+  category: itemFields.category.default(null),
+  tags: itemFields.tags.default(() => []),
+  repoPath: itemFields.repoPath.default(''),
+  repoPathType: itemFields.repoPathType.default('directory'),
+  repoRefType: itemFields.repoRefType.default(null),
+  repoRef: itemFields.repoRef.default(null),
+  status: itemFields.status.default('draft'),
+}).refine(value => {
+  if (!value.repoPath && value.repoPathType === 'file') return false
+  if ((value.repoRefType === null) !== (value.repoRef === null)) return false
+  return value.repoRefType !== 'commit' || /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(value.repoRef ?? '')
+})
+export const updateMarketItemSchema = z.strictObject(itemFields).omit({ kind: true }).partial()
+  .refine(value => Object.keys(value).length > 0)
+export const marketItemSchema = z.object({
+  id: idSchema,
+  ...itemFields,
+  sourceName: sourceFields.name,
+  publishedAt: timestamp.nullable(),
+  browseUrl: httpsUrl(8192),
+})
+export const marketItemsSchema = z.object({
+  items: z.array(marketItemSchema),
+  nextCursor: z.string().nullable(),
+  categories: z.array(z.string()),
+})
+
+export type MarketKind = z.infer<typeof marketKindSchema>
+export type MarketItemStatus = z.infer<typeof marketItemStatusSchema>
+export type MarketSource = z.infer<typeof marketSourceSchema>
+export type MarketSources = z.infer<typeof marketSourcesSchema>
+export type MarketItem = z.infer<typeof marketItemSchema>
+export type MarketItems = z.infer<typeof marketItemsSchema>
+export type CreateMarketSourceInput = z.infer<typeof createMarketSourceSchema>
+export type UpdateMarketSourceInput = z.infer<typeof updateMarketSourceSchema>
+export type CreateMarketItemInput = z.infer<typeof createMarketItemSchema>
+export type UpdateMarketItemInput = z.infer<typeof updateMarketItemSchema>

@@ -8,6 +8,6 @@ npm run build
 npm start
 ```
 
-打开 `http://127.0.0.1:8787`。真实执行需要本机安装并登录 Codex CLI。使用 `AGENT_PROVIDER=mock npm start` 可体验本地模拟会话。
+打开 `http://127.0.0.1:8787`。本机个人模式需要安装并登录 Codex CLI。多人托管部署通过 Docker 和团队模型网关执行聊天，按用户和项目选择工作目录。使用 `AGENT_PROVIDER=mock npm start` 可体验本地模拟会话。
 
 [本地开发与验收](docs/development/本地开发.md) · [首页前后端设计](docs/design/web/首页前后端设计.md) · [数据模型](docs/design/data/数据模型与归属.md) · [Codex App Server 接入](docs/design/integrations/codex-app-server.md)

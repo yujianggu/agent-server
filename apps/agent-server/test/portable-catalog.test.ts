@@ -31,6 +31,7 @@ test('creates expert directories concurrently and preserves public IDs across re
   const expert = await experts.create(owner, input, randomUUID())
   await assert.rejects(experts.create(owner, input), { code: 'EXPERT_CODE_TAKEN' })
   assert.equal((await experts.update(owner, expert.id, { instruction: '版本二' })).version, 2)
+  await experts.setShare(owner, expert.id, { userId: member.userId, shared: true })
   assert.deepEqual((await experts.resolve(member, expert.id))?.skillIds, ['audit'])
   await experts.pin(member, expert.id, true)
   await experts.renameFolder(owner, folder.id, { name: '新目录' })

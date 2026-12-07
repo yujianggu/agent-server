@@ -9,6 +9,7 @@ import type { BusinessSystemRepository } from '../../modules/business-systems/po
 import type { LibraryService } from '../../modules/library/service.js'
 import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
 import type { ExpertRepository } from '../../modules/experts/ports/expert-repository.js'
+import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
 import type { Actor, ConversationRepository } from '../../modules/conversations/ports/conversation-repository.js'
 import type { ProjectRepository } from '../../modules/projects/ports/project-repository.js'
 import type { TaskRepository } from '../../modules/tasks/ports/task-repository.js'
@@ -21,6 +22,7 @@ import { createProjectApi } from './projects.js'
 import { createExpertApi } from './experts.js'
 import { createTaskApi } from './tasks.js'
 import { createLibraryApi } from './library.js'
+import { createMarketApi } from './market.js'
 import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 
 type RouteContext = {
@@ -28,9 +30,12 @@ type RouteContext = {
     projectManagement: ProjectRepository
     schedules: TaskRepository
     expertManagement: ExpertRepository
+    market: MarketplaceRepository
     businessSystems: BusinessSystemRepository
   }
   modelProvider: Pick<TurnProvider, 'listModels' | 'simulatedExecution'>
+  executionUserId?: string
+  marketAdminUserIds?: readonly string[]
   expertCapabilities: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
@@ -47,12 +52,22 @@ const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-export function createApi({ store, modelProvider, expertCapabilities, attachments, library, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
+export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library,
+  allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
-  const tasks = createTaskApi(store.schedules)
+  const tasks = createTaskApi(store.schedules, requireExecution)
   const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
+  const market = createMarketApi(store.market, marketAdminUserIds)
+
+  function canExecute(actor: Actor) {
+    return executionUserId === undefined || actor.userId === executionUserId
+  }
+
+  function requireExecution(actor: Actor) {
+    if (!canExecute(actor)) throw new HttpError('FORBIDDEN', 403)
+  }
 
   async function verifyLocalFiles(actor: Actor, refs: FileRef[] = []) {
     const local = refs.filter(({ kind }) => kind !== 'library-version')
@@ -85,6 +100,7 @@ export function createApi({ store, modelProvider, expertCapabilities, attachment
     if (path === '/projects' || path.startsWith('/projects/')) return projects(actor, path, request, response)
     if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
     if (path === '/experts' || path.startsWith('/experts/')) return experts(actor, path, request, response)
+    if (path === '/market' || path.startsWith('/market/')) return market(actor, path, params, request, response, requireActiveSession)
     if (route === 'GET /business-systems') return success(response, await store.businessSystems.list(actor))
     if (route === 'GET /library/feishu/status') {
       return feishuOAuth ? feishuOAuth.status(actor, response) : success(response, { connected: false })
@@ -108,14 +124,15 @@ export function createApi({ store, modelProvider, expertCapabilities, attachment
       const projectId = parse(idSchema.nullable(), params.get('projectId'))
       const librarySpaceId = parse(idSchema.nullable(), params.get('librarySpaceId'))
       await store.authorize(actor, projectId, librarySpaceId)
+      const executionAllowed = canExecute(actor)
       const [projectOptions, expertOptions, models] = await Promise.all([
-        store.projects(actor), store.expertManagement.list(actor), availableModels(modelProvider),
+        store.projects(actor), store.expertManagement.list(actor), executionAllowed ? availableModels(modelProvider) : { models: [] },
       ])
       await requireActiveSession()
       return success(response, {
         ...models,
         simulatedExecution: modelProvider.simulatedExecution,
-        providerId: 'codex', available: !librarySpaceId || Boolean(library && allowLibraryExecution),
+        providerId: 'codex', available: executionAllowed && (!librarySpaceId || Boolean(library && allowLibraryExecution)),
         projects: projectOptions, experts: expertOptions.filter(expert => expert.enabled).map(({ id, name }) => ({ id, name })), plugins: [],
         capabilities: {
           files: !librarySpaceId && Boolean(attachments),
@@ -137,6 +154,7 @@ export function createApi({ store, modelProvider, expertCapabilities, attachment
       return success(response, await store.list(actor, { view, projectId, librarySpaceId, q, cursor, limit }))
     }
     if (route === 'POST /conversations') {
+      requireExecution(actor)
       const key = idempotencyKey(request)
       const body = parse(newConversationSchema, await readJson(request))
       const hasLibrary = body.librarySpaceId || body.fileRefs?.some(({ kind }) => kind === 'library-version')
@@ -195,6 +213,7 @@ export function createApi({ store, modelProvider, expertCapabilities, attachment
       return success(response, await store.viewState(actor, conversationId, input))
     }
     if (action === 'POST /turns') {
+      requireExecution(actor)
       const key = idempotencyKey(request)
       const input = parse(continueSchema, await readJson(request))
       const context = await store.libraryContext(actor, conversationId)

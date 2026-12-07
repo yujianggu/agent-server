@@ -21,7 +21,7 @@ function matchesCode(code: string) {
   return (error: unknown) => error instanceof StoreError && error.code === code
 }
 
-test('manages workspace experts while preserving permissions and builtin IDs', async (t) => {
+test('manages workspace experts while enforcing member permissions', async (t) => {
   const database = await openDatabase({})
   const store = new Store(database)
   t.onTestFinished(() => store.close())
@@ -30,12 +30,7 @@ test('manages workspace experts while preserving permissions and builtin IDs', a
   await store.ensureLocalActor(outsider)
   const experts = store.expertManagement
 
-  const preset = await experts.detail(member, presetId)
-  assert.equal(preset.name, '架构设计')
-  assert.equal(preset.builtin, true)
-  assert.equal(preset.canManage, false)
-  await assert.rejects(experts.update(owner, presetId, { enabled: false }), matchesCode('FORBIDDEN'))
-  await assert.rejects(experts.create(owner, { ...input, code: preset.code }), matchesCode('EXPERT_CODE_TAKEN'))
+  await assert.rejects(experts.detail(member, presetId), matchesCode('NOT_FOUND'))
 
   const revoked = async () => { throw new StoreError('EXPERT_CAPABILITY_UNAVAILABLE', 422) }
   await assert.rejects(experts.create(owner, input, 'create', revoked), matchesCode('EXPERT_CAPABILITY_UNAVAILABLE'))
@@ -47,6 +42,8 @@ test('manages workspace experts while preserving permissions and builtin IDs', a
   assert.equal(created.canManage, true)
   assert.equal(created.description, '')
   assert.equal(created.instruction, input.instruction)
+  assert.equal((await experts.list(member)).some(({ id }) => id === created.id), false)
+  await experts.setShare(owner, created.id, { userId: member.userId, shared: true })
   const shared = (await experts.list(member)).find(({ id }) => id === created.id)
   assert.equal(shared?.canManage, false)
   assert.equal(shared?.instruction, undefined)
@@ -62,7 +59,7 @@ test('manages workspace experts while preserving permissions and builtin IDs', a
     await tx.rows('UPDATE workspace_memberships SET active = false WHERE workspace_id = $1 AND user_id = $2', [member.workspaceId, member.userId])
   })
   await assert.rejects(experts.list(member), matchesCode('FORBIDDEN'))
-  await assert.rejects(experts.resolve(member, presetId), matchesCode('FORBIDDEN'))
+  await assert.rejects(experts.resolve(member, created.id), matchesCode('FORBIDDEN'))
 })
 
 test('keeps immutable revisions, handles repeated updates, and checks current enabled state', async (t) => {
@@ -117,7 +114,6 @@ test('keeps concurrent expert updates and their revisions across database reopen
   assert.equal(reopened.version, 3)
   assert.equal(reopened.name, '新版工单专家')
   assert.equal(reopened.description, '记录异常及处理动作')
-  assert.equal((await store.expertManagement.detail(owner, presetId)).id, presetId)
 })
 
 test('stores expert pins per workspace and member without creating an expert revision', async (t) => {
@@ -136,14 +132,12 @@ test('stores expert pins per workspace and member without creating an expert rev
   const experts = store.expertManagement
   const custom = await experts.create(owner, input)
   assert.equal(custom.pinned, false)
+  await experts.setShare(owner, custom.id, { userId: member.userId, shared: true })
   assert.equal((await experts.pin(member, custom.id, true)).version, custom.version)
   assert.equal((await experts.pin(member, custom.id, true)).pinned, true)
   assert.equal((await experts.detail(owner, custom.id)).pinned, false)
   await assert.rejects(experts.pin(outsider, custom.id, true), matchesCode('NOT_FOUND'))
 
-  await experts.pin(owner, presetId, true)
-  assert.equal((await experts.detail(outsider, presetId)).pinned, false)
-  assert.equal((await experts.detail(member, presetId)).pinned, false)
   await experts.update(owner, custom.id, { category: '归档', enabled: false })
   assert.equal((await experts.detail(member, custom.id)).pinned, true)
   await experts.pin(owner, custom.id, true)
@@ -154,7 +148,6 @@ test('stores expert pins per workspace and member without creating an expert rev
   store = undefined
   store = await openStore({ dataDir })
   assert.deepEqual((await store.expertManagement.list(member)).filter((expert) => expert.pinned).map(({ id }) => id), [custom.id])
-  assert.equal((await store.expertManagement.detail(owner, presetId)).pinned, true)
   assert.equal((await store.expertManagement.pin(member, custom.id, false)).pinned, false)
   assert.equal((await store.expertManagement.pin(member, custom.id, false)).pinned, false)
   assert.equal((await store.expertManagement.detail(owner, custom.id)).pinned, true)
@@ -187,9 +180,9 @@ test('organizes experts in persistent workspace business categories', async (t) 
   await assert.rejects(experts.create(owner, { ...input, folderId: external.id }), matchesCode('NOT_FOUND'))
 
   const created = await experts.create(owner, { ...input, folderId: folder.id })
+  await experts.setShare(owner, created.id, { userId: member.userId, shared: true })
   assert.equal((await experts.detail(member, created.id)).folderId, folder.id)
   assert.equal((await experts.detail(member, created.id)).category, folder.name)
-  assert.equal((await experts.detail(owner, presetId)).category, '研发协作')
   await assert.rejects(experts.update(member, created.id, { folderId: null }), matchesCode('FORBIDDEN'))
   await assert.rejects(experts.update(owner, created.id, { folderId: external.id }), matchesCode('NOT_FOUND'))
   assert.equal((await experts.renameFolder(owner, folder.id, { name: '常用专家' })).name, '常用专家')
@@ -218,7 +211,7 @@ test('seeds defaults once and deletes categories and experts without dropping hi
   assert.deepEqual(defaults.map(({ name }) => name).sort(), ['研发协作', '质量安全'].sort())
   const [engineering] = defaults.filter(({ name }) => name === '研发协作')
   assert.ok(engineering)
-  assert.equal((await experts.detail(owner, presetId)).folderId, engineering.id)
+  const engineeringExpert = await experts.create(owner, { ...input, code: 'delivery-planning', folderId: engineering.id })
   const quality = defaults.find(({ name }) => name === '质量安全')
   assert.ok(quality)
   const created = await experts.create(owner, input)
@@ -229,8 +222,8 @@ test('seeds defaults once and deletes categories and experts without dropping hi
   await assert.rejects(experts.removeFolder(member, custom.id), matchesCode('FORBIDDEN'))
   await assert.rejects(experts.removeFolder(outsider, custom.id), matchesCode('NOT_FOUND'))
   await experts.removeFolder(member, engineering.id)
-  assert.equal((await experts.detail(owner, presetId)).folderId, null)
-  assert.equal((await experts.detail(owner, presetId)).category, '')
+  assert.equal((await experts.detail(owner, engineeringExpert.id)).folderId, null)
+  assert.equal((await experts.detail(owner, engineeringExpert.id)).category, '')
   await experts.removeFolder(member, quality.id)
   const unfiled = await experts.detail(owner, created.id)
   assert.equal(unfiled.folderId, null)
@@ -238,11 +231,11 @@ test('seeds defaults once and deletes categories and experts without dropping hi
   assert.equal(unfiled.version, created.version)
   assert.deepEqual((await experts.listFolders(owner)).map(({ id }) => id), [custom.id])
 
+  await experts.setShare(owner, created.id, { userId: member.userId, shared: true })
   await experts.pin(member, created.id, true)
   const turn = await store.submit(owner, 'delete-expert', { providerId: 'codex', defaultExpertId: created.id, text: '创建历史聊天' })
   await assert.rejects(experts.remove(member, created.id), matchesCode('FORBIDDEN'))
   await assert.rejects(experts.remove(outsider, created.id), matchesCode('NOT_FOUND'))
-  await assert.rejects(experts.remove(owner, presetId), matchesCode('FORBIDDEN'))
   assert.deepEqual(await experts.remove(owner, created.id), { id: created.id })
   assert.deepEqual(await experts.remove(owner, created.id), { id: created.id })
   await assert.rejects(experts.remove(member, created.id), matchesCode('NOT_FOUND'))

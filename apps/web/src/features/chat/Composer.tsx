@@ -50,8 +50,9 @@ export function Composer(props: ComposerProps) {
   const plugins = options?.plugins ?? []
   const selectedProject = draft.projectId ?? props.conversationProject ?? undefined
   const project = projects.find((item) => item.id === selectedProject)
+  const projectUnavailable = !!options && !!draft.projectId && !project
   const ProjectIcon = projectGlyph(project?.icon)
-  const selectedExpert = draft.expertId ?? props.defaultExpert ?? undefined
+  const selectedExpert = draft.expertId === undefined ? props.defaultExpert ?? undefined : draft.expertId
   const expertUnavailable = !!options && !!selectedExpert && !experts.some((choice) => choice.id === selectedExpert)
   const models = props.modelSelectionEnabled ? options?.models : undefined
   const providerDefault = models?.find(({ id }) => id === options?.defaultModelId)
@@ -68,14 +69,13 @@ export function Composer(props: ComposerProps) {
   const libraryVersions = options?.capabilities.libraryVersions ?? false
   const pluginCapability = options?.capabilities.plugins ?? false
   const staleContext = !!options && (
-    !!draft.projectId && !projects.some((choice) => choice.id === draft.projectId) ||
     draft.pluginIds.some((id) => !plugins.some((choice) => choice.id === id)) ||
     draft.fileRefs.some(({ kind }) => {
       if (kind === 'attachment') return !fileCapability
       return kind === 'library-version' ? !libraryVersions : !libraryCapability
     })
   )
-  const canSend = !props.optionsLoading && !uploading && (pending || (!expertUnavailable && !modelUnavailable && !staleContext &&
+  const canSend = !props.optionsLoading && !uploading && !projectUnavailable && (pending || (!expertUnavailable && !modelUnavailable && !staleContext &&
     options?.available && !!draft.text.trim()))
 
   useLayoutEffect(() => {
@@ -150,6 +150,11 @@ export function Composer(props: ComposerProps) {
         : [...current.fileRefs, { ...value, kind: libraryKind }],
       }))
     }
+  }
+
+  function continueWithoutExpert() {
+    setContextError('')
+    change(current => ({ ...current, expertId: detail ? null : undefined }))
   }
 
   function upload() {
@@ -254,8 +259,8 @@ export function Composer(props: ComposerProps) {
           aria-label={props.librarySpaceId ? '添加聊天资料' : '添加工具与附件'}
           title={props.librarySpaceId ? '添加聊天资料' : '添加工具与附件'}
           aria-expanded={open} aria-controls={open ? menuId : undefined}><Plus size={23} /></button>
-        {detail && selectedExpert && <button type="button" className="context-button selected-expert"
-          onClick={() => pick('expert')}><GraduationCap size={17} />{contextHint(experts, selectedExpert)}</button>}
+        {detail && (selectedExpert || draft.expertId === null) && <button type="button" className="context-button selected-expert"
+          onClick={() => pick('expert')}><GraduationCap size={17} />{selectedExpert ? contextHint(experts, selectedExpert) : '本轮不使用专家'}</button>}
         <span className="composer-spacer" />
         {uploading && <small role="status">正在上传</small>}
         {props.modelSelectionEnabled && options?.simulatedExecution && <small className="execution-mode">模拟执行</small>}
@@ -288,10 +293,10 @@ export function Composer(props: ComposerProps) {
     {!detail && !props.librarySpaceId && <div className="context-bar" aria-label="工作上下文">
       <button type="button" className="context-button" onClick={() => pick('project')} disabled={!options || props.projectBound}
         title={props.projectBound ? '会话将创建在此项目中' : undefined}>
-        <ProjectIcon size={17} /><span>{project?.name ?? (selectedProject ? '已选项不可用' : '选择项目')}</span>
+        <ProjectIcon size={17} /><span>{project?.name ?? (selectedProject ? '项目不可用' : '选择项目')}</span>
       </button>
       <button type="button" className="context-button" onClick={() => pick('expert')} disabled={!options}>
-        <GraduationCap size={18} /><span>{contextHint(experts, selectedExpert) || '专家'}</span>
+        <GraduationCap size={18} /><span>{contextHint(experts, selectedExpert ?? undefined) || '专家'}</span>
       </button>
       <button type="button" className="context-button" onClick={fileCapability ? upload : () => pick('library')}
         disabled={uploading || !fileCapability && !libraryCapability}><File size={17} />文件</button>
@@ -299,7 +304,11 @@ export function Composer(props: ComposerProps) {
         <Puzzle size={17} /><span>{draft.pluginIds.length ? '插件 · ' + draft.pluginIds.length : '插件'}</span>
       </button>
     </div>}
-    {expertUnavailable && <p className="composer-note" role="alert">所选专家已不可用，请重新选择。</p>}
+    {expertUnavailable && <div className="composer-note" role="alert">
+      所选专家已停用或当前不可用。{' '}
+      <button className="text-button" type="button" onClick={() => pick('expert')}>换用其他专家</button>{' '}
+      <button className="text-button" type="button" onClick={continueWithoutExpert}>本轮不使用专家</button>
+    </div>}
     {modelUnavailable && <p className="composer-note" role="alert">
       {models?.length ? '所选模型已不可用，请重新选择。' : '所选模型已不可用，列表暂无可选模型。'}
       {!models?.length && <>{' '}<button className="text-button" type="button" onClick={props.reloadOptions}>刷新模型列表</button></>}
@@ -312,6 +321,9 @@ export function Composer(props: ComposerProps) {
         使用当前默认模型
       </button>}
     </p>}
+    {projectUnavailable && <p className="composer-note" role="alert">
+      所选项目已不可用，草稿已保留。{props.projectBound ? '请新建聊天。' : '请重新选择聊天归属。'}
+    </p>}
     {staleContext && <p className="composer-note" role="alert">所选上下文已不可用，请调整后再发送。</p>}
     {(contextError || error) && <p className="composer-note" role="alert">{contextError || error}</p>}
     {props.optionsError && <p className="composer-note" role="alert">{props.optionsError}{' '}
@@ -322,6 +334,7 @@ export function Composer(props: ComposerProps) {
       <small>你可以继续编辑草稿。</small>
     </div>}
     {picker && <ContextPicker kind={picker} close={() => setPicker(undefined)} choose={choose} librarySpaceId={props.librarySpaceId}
+      expertOverride={draft.expertId} withoutExpert={detail ? continueWithoutExpert : undefined}
       items={picker === 'project' ? projects : picker === 'expert' ? experts : plugins}
       selected={picker === 'project' ? (selectedProject ? [selectedProject] : []) : picker === 'expert'
         ? (draft.expertId ? [draft.expertId] : []) : picker === 'plugin' ? draft.pluginIds

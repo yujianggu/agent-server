@@ -1,0 +1,31 @@
+import type { ReactNode, Ref } from 'react'
+import { Search, type LucideIcon } from 'lucide-react'
+
+export function MarketHeader({ title, description, icon: Icon, searchLabel, searchRef, query, onSearch, children }: {
+  title: string
+  description?: string
+  icon: LucideIcon
+  searchLabel: string
+  searchRef?: Ref<HTMLInputElement>
+  query: string
+  onSearch: (query: string) => void
+  children: ReactNode
+}) {
+  return <header className="market-header">
+    <div className="market-heading">
+      <span className="market-glyph"><Icon size={22} aria-hidden="true" /></span>
+      <div>
+        <h1 tabIndex={-1}>{title}</h1>
+        {description && <p>{description}</p>}
+      </div>
+    </div>
+    <div className="market-actions">
+      <label className="search-field">
+        <Search size={17} aria-hidden="true" />
+        <input ref={searchRef} type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
+          onChange={event => onSearch(event.target.value)} />
+      </label>
+      {children}
+    </div>
+  </header>
+}

@@ -15,6 +15,9 @@ export const epochMilliseconds = `(CAST(strftime('%s', 'now') AS INTEGER) * 1000
 const codePattern = `code REGEXP '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$'`
 const codeCheck = `(code GLOB '[a-z]*' AND code NOT GLOB '*[^a-z0-9_-]*'
         AND code NOT GLOB '*[-_][-_]*' AND code NOT GLOB '*[-_]' AND instr(code, char(0)) = 0)`
+const sourceCodePattern = `source_code REGEXP '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'`
+const sourceCodeCheck = `(source_code GLOB '[a-z]*' AND source_code NOT GLOB '*[^a-z0-9-]*'
+        AND source_code NOT GLOB '*--*' AND source_code NOT GLOB '*-' AND instr(source_code, char(0)) = 0)`
 
 function identifier(value) {
   return `"${value.replaceAll('"', '""')}"`
@@ -27,7 +30,7 @@ function literal(value) {
 }
 
 function condition(expression, names) {
-  const sql = expression.replace(codePattern, codeCheck)
+  const sql = expression.replace(codePattern, codeCheck).replace(sourceCodePattern, sourceCodeCheck)
   // Keep string literals and already quoted identifiers separate from names and functions.
   return sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][a-z_0-9]*/gi, (token) => {
     if (token.toLowerCase() === 'char_length') return 'length'

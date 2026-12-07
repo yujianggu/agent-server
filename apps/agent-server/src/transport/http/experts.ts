@@ -1,9 +1,19 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { expertFolderInputSchema, expertInputSchema, expertPinSchema, expertUpdateSchema, idSchema, type ExpertInput } from '@agent-server/protocol'
+import {
+  expertAvailabilityInputSchema, expertFolderInputSchema, expertFolderUpdateSchema, expertInputSchema,
+  expertInstallationInputSchema, expertMarketClassificationInputSchema, expertPinSchema, expertPublicationInputSchema, expertShareInputSchema,
+  expertUpdateSchema, idSchema, type ExpertInput, type ExpertMarketEntry,
+} from '@agent-server/protocol'
 import type { Actor, ConversationRepository } from '../../modules/conversations/ports/conversation-repository.js'
 import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
-import type { ExpertRepository } from '../../modules/experts/ports/expert-repository.js'
+import type { ExpertRepository, ValidateExpertBindings } from '../../modules/experts/ports/expert-repository.js'
+import { ServiceError } from '../../service-error.js'
 import { HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
+
+function visibleBindingNames(ids: readonly string[], names: ReadonlyMap<string, string>) {
+  const visible = ids.map(id => names.get(id)).filter(name => name !== undefined)
+  return [...new Set(visible)]
+}
 
 export function createExpertApi(
   experts: ExpertRepository,
@@ -16,9 +26,35 @@ export function createExpertApi(
     if (skillIds.length || pluginIds.length) await capabilities.resolve(actor, { skillIds, pluginIds })
   }
 
+  async function marketEntries(actor: Actor, expertId?: string): Promise<ExpertMarketEntry[]> {
+    const listings = await experts.listMarket(actor, expertId)
+    const boundSkills = listings.flatMap(entry => entry.skillIds)
+    const boundPlugins = listings.flatMap(entry => entry.pluginIds)
+    const catalog = boundSkills.length || boundPlugins.length
+      ? await capabilities.list(actor, { skillIds: boundSkills, pluginIds: boundPlugins }).catch(error => {
+        if (error instanceof ServiceError && error.code === 'EXPERT_CAPABILITY_UNAVAILABLE') return null
+        throw error
+      })
+      : { skills: [], plugins: [] }
+    const skills = new Map(catalog?.skills.map(({ id, name }) => [id, name]))
+    const plugins = new Map(catalog?.plugins.map(({ id, name }) => [id, name]))
+    return listings.map(({ skillIds, pluginIds, ...entry }) => ({
+      ...entry,
+      capabilities: catalog && { skills: visibleBindingNames(skillIds, skills), plugins: visibleBindingNames(pluginIds, plugins) },
+    }))
+  }
+
   return async (actor: Actor, path: string, request: IncomingMessage, response: ServerResponse) => {
     const method = request.method
     if (path === '/experts' && method === 'GET') return success(response, await experts.list(actor))
+    if (path === '/experts/market' && method === 'GET') return success(response, await marketEntries(actor))
+    if (path === '/experts/market/taxonomy' && method === 'GET') return success(response, await experts.marketTaxonomy(actor))
+    const marketId = /^\/experts\/market\/([^/]+)$/.exec(path)?.[1]
+    if (marketId && method === 'GET') {
+      const [entry] = await marketEntries(actor, parse(idSchema, marketId))
+      if (!entry) throw new HttpError('NOT_FOUND', 404)
+      return success(response, entry)
+    }
     if (path === '/experts' && method === 'POST') {
       const input = parse(expertInputSchema, await readJson(request))
       const key = request.headers['idempotency-key'] === undefined ? undefined : idempotencyKey(request)
@@ -37,23 +73,47 @@ export function createExpertApi(
     if (folderId && method === 'DELETE') return success(response, await experts.removeFolder(actor, parse(idSchema, folderId)))
     if (folderId && method === 'PATCH') {
       const id = parse(idSchema, folderId)
-      const input = parse(expertFolderInputSchema, await readJson(request))
+      const input = parse(expertFolderUpdateSchema, await readJson(request))
       return success(response, await experts.renameFolder(actor, id, input))
     }
-    const match = /^\/experts\/([^/]+)(\/pin)?$/.exec(path)
+    const match = /^\/experts\/([^/]+)(?:\/(pin|shares|publication(?:\/classification)?|installation|disable-impact|availability))?$/.exec(path)
     if (!match) throw new HttpError('NOT_FOUND', 404)
     const id = parse(idSchema, match[1])
-    if (match[2]) {
-      if (method !== 'PATCH') throw new HttpError('NOT_FOUND', 404)
-      const { pinned } = parse(expertPinSchema, await readJson(request))
-      return success(response, await experts.pin(actor, id, pinned))
+    const action = match[2]
+    const verify: ValidateExpertBindings = bindings => validateBindings(actor, bindings)
+    switch (`${method} ${action ?? ''}`) {
+      case 'PATCH pin': {
+        const { pinned } = parse(expertPinSchema, await readJson(request))
+        return success(response, await experts.pin(actor, id, pinned))
+      }
+      case 'GET shares':
+        return success(response, await experts.shares(actor, id))
+      case 'PATCH shares':
+        return success(response, await experts.setShare(actor, id, parse(expertShareInputSchema, await readJson(request))))
+      case 'GET publication':
+        return success(response, await experts.publication(actor, id))
+      case 'PATCH publication':
+        return success(response, await experts.setPublication(actor, id, parse(expertPublicationInputSchema, await readJson(request)), verify))
+      case 'PATCH publication/classification': {
+        const { categoryId } = parse(expertMarketClassificationInputSchema, await readJson(request))
+        return success(response, await experts.classifyPublication(actor, id, categoryId))
+      }
+      case 'PATCH installation':
+        return success(response, await experts.setInstallation(actor, id, parse(expertInstallationInputSchema, await readJson(request)), verify))
+      case 'GET disable-impact':
+        return success(response, await experts.disableImpact(actor, id))
+      case 'PATCH availability': {
+        const { enabled, reason } = parse(expertAvailabilityInputSchema, await readJson(request))
+        return success(response, await experts.update(actor, id, { enabled }, verify, reason))
+      }
+      case 'GET ':
+        return success(response, await experts.detail(actor, id))
+      case 'DELETE ':
+        return success(response, await experts.remove(actor, id))
+      case 'PATCH ':
+        return success(response, await experts.update(actor, id, parse(expertUpdateSchema, await readJson(request)), verify))
+      default:
+        throw new HttpError('NOT_FOUND', 404)
     }
-    if (method === 'GET') return success(response, await experts.detail(actor, id))
-    if (method === 'DELETE') return success(response, await experts.remove(actor, id))
-    if (method === 'PATCH') {
-      const input = parse(expertUpdateSchema, await readJson(request))
-      return success(response, await experts.update(actor, id, input, (bindings) => validateBindings(actor, bindings)))
-    }
-    throw new HttpError('NOT_FOUND', 404)
   }
 }

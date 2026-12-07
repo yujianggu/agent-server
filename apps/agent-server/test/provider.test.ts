@@ -1,7 +1,20 @@
 import { spawn } from 'node:child_process'
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodexProvider, MockProvider } from '../src/adapters/providers/index.js'
-import type { ProviderInput } from '../src/modules/turns/ports/turn-provider.js'
+import { prepareConversationState } from '../src/adapters/providers/codex/working-directory.js'
+import type { ExecutionScope, ProviderInput } from '../src/modules/turns/ports/turn-provider.js'
+
+const scope = {
+  workspaceId: '11111111-1111-4111-8111-111111111111',
+  userId: '22222222-2222-4222-8222-222222222222',
+  projectId: '33333333-3333-4333-8333-333333333333',
+}
+const anotherId = '44444444-4444-4444-8444-444444444444'
+const roots: string[] = []
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 const server = String.raw`
   const { createInterface } = require('node:readline');
@@ -13,6 +26,8 @@ const server = String.raw`
   let nextTurn = 0;
   let initialModelPages = 0;
   let pending;
+  const scopes = new Map();
+  const defaultCwd = require('node:path').join(process.cwd(), process.env.DEFAULT_SUBDIRECTORY);
   const complete = (threadId, turnId, status, items = []) => event('turn/completed', {
     threadId, turn: { id: turnId, status, items },
   });
@@ -34,7 +49,9 @@ const server = String.raw`
     }
     if (!initialized) process.exit(11);
     if (method === 'config/read') {
-      if (scenario === 'mcp-inherited') {
+      if (scenario === 'project-mcp' && params.cwd !== process.cwd()) {
+        send({ config: { mcp_servers: { projectTool: { enabled: true } } } });
+      } else if (scenario === 'mcp-inherited') {
         send({ config: { mcp_servers: { inherited: {}, 'read-only_child': { enabled: true }, old: { enabled: false } } } });
       } else if (scenario === 'mcp-disabled') {
         if (!startupArgs.includes('mcp_servers.inherited.enabled=false') ||
@@ -79,19 +96,23 @@ const server = String.raw`
       return;
     }
     if (['thread/start', 'thread/resume', 'thread/read'].includes(method)) {
-      if (scenario === 'read-only-recovery') process.exit(20);
+      if (scenario === 'read-only-recovery' && method !== 'thread/read') process.exit(20);
       if (scenario === 'mcp-inherited') process.exit(21);
       if (method !== 'thread/read' && (params.sandbox !== 'read-only' || params.approvalPolicy !== 'never')) process.exit(12);
       if (method === 'thread/start' && params.ephemeral !== false) process.exit(13);
-      if (scenario === 'resume' && method !== 'thread/resume') process.exit(14);
+      if (scenario === 'resume' && method === 'thread/start') process.exit(14);
       if (scenario === 'model-overrides' && method === 'thread/start' && params.model !== 'fresh-model') process.exit(25);
       if (scenario === 'legacy-mock' && (method !== 'thread/start' || params.threadId !== undefined)) process.exit(27);
       const threadId = params.threadId || 'thread-' + ++nextThread;
-      send({ thread: { id: threadId, status: { type: scenario === 'busy' ? 'active' : 'idle' } } });
+      if (method === 'thread/start') scopes.set(threadId, params.cwd);
+      if (scenario === 'wrong-cwd' && method !== 'thread/read') process.exit(30);
+      const cwd = scenario === 'wrong-cwd' ? process.cwd() : (scopes.get(threadId) || defaultCwd);
+      if (method === 'thread/resume' && params.cwd !== cwd && scenario !== 'named-scopes') process.exit(31);
+      send({ thread: { id: threadId, cwd, status: { type: scenario === 'busy' ? 'active' : 'idle' } } });
       return;
     }
     if (method === 'thread/turns/list') {
-      send({ data: ['recovered', 'read-only-recovery'].includes(scenario) ? [{
+      send({ data: ['recovered', 'read-only-recovery', 'wrong-cwd'].includes(scenario) ? [{
         id: 'recovered-turn', status: 'completed', items: [
           { id: 'user', type: 'userMessage', clientId: 'attempt-recovery' },
           { id: 'result', type: 'agentMessage', text: 'Recovered response' },
@@ -103,6 +124,12 @@ const server = String.raw`
       const { threadId } = params;
       const turnId = 'turn-' + ++nextTurn;
       if (params.sandboxPolicy?.type !== 'readOnly' || params.sandboxPolicy.networkAccess !== false || params.approvalPolicy !== 'never') process.exit(15);
+      if (scenario === 'named-scopes') scopes.set(threadId, params.cwd);
+      if (params.cwd !== (scopes.get(threadId) || defaultCwd)) process.exit(32);
+      if (scenario === 'scopes' || scenario === 'named-scopes') {
+        send({ turn: { id: turnId, status: 'completed', items: [{ id: 'cwd', type: 'agentMessage', text: params.cwd }] } });
+        return;
+      }
       if (scenario === 'disconnect') process.exit(16);
       if (scenario === 'recovered') process.exit(17);
       if (scenario === 'reject') { reject(); return; }
@@ -142,27 +169,34 @@ const server = String.raw`
   });
 `
 
-function setup(first = 'complete', restarted = first, model?: string) {
+function setup(first = 'complete', restarted = first, model?: string, isolatedWorkspace?: { scope: ExecutionScope; cwd: string },
+  namedWorkspaceRoot?: string) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'codex-provider-')))
+  roots.push(root)
   let launches = 0
   const spawner = vi.fn<NonNullable<ConstructorParameters<typeof CodexProvider>[0]['spawn']>>(
     (_command, args, options) => spawn(
       process.execPath,
       ['-e', server, ++launches === 1 ? first : restarted, ...args],
-      options,
+      { ...options, env: { ...options.env, DEFAULT_SUBDIRECTORY: join(scope.workspaceId, 'users', scope.userId, 'projects', scope.projectId) } },
     ),
   )
   const provider = new CodexProvider({
-    cwd: process.cwd(),
+    cwd: root,
+    namedWorkspaceRoot,
+    isolatedWorkspace,
     spawn: spawner,
     requestTimeoutMs: first === 'timeout' ? 60 : 2_000,
     interruptTimeoutMs: 35,
     model,
   })
-  return { provider, spawner }
+  return { provider, spawner, root }
 }
 
 function attempt(overrides: Partial<ProviderInput> = {}) {
   return {
+    scope: overrides.scope ?? scope,
+    conversationId: overrides.conversationId ?? anotherId,
     threadId: overrides.threadId ?? null,
     text: overrides.text ?? 'Prompt',
     instruction: overrides.instruction ?? null,
@@ -179,6 +213,118 @@ function attempt(overrides: Partial<ProviderInput> = {}) {
 }
 
 describe('Codex App Server provider over stdio', () => {
+  it('uses readable paths for turns and accepts the original UUID directory and previous project names', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'named-projects-')))
+    roots.push(base)
+    const { provider } = setup('named-scopes', 'named-scopes', undefined, undefined, base)
+    const names = { user: '李明', project: '设备管理' }
+    try {
+      const legacy = attempt()
+      await provider.run(legacy)
+      const threadId = legacy.bindThread.mock.calls[0]![0]
+      const original = legacy.delta.mock.calls[0]![0]
+      const current = attempt({ scope: { ...scope, names }, threadId })
+      await provider.run(current)
+      const cwd = current.delta.mock.calls[0]![0]
+      expect(cwd).toBe(join(base, names.user, names.user, names.project))
+      expect(realpathSync(cwd)).toBe(original)
+      const renamed = attempt({ scope: { ...scope, names: { ...names, project: '资产管理' } }, threadId })
+      await provider.run(renamed)
+      const renamedCwd = renamed.delta.mock.calls[0]![0]
+      expect(renamedCwd).toBe(join(base, names.user, names.user, '资产管理'))
+      expect(realpathSync(renamedCwd)).toBe(original)
+      await expect(provider.run(attempt({ scope: { ...scope, userId: anotherId, names }, threadId })))
+        .rejects.toMatchObject({ code: 'PROVIDER_THREAD_SCOPE_MISMATCH' })
+    } finally { await provider.close() }
+  })
+
+  it('uses a private directory per workspace, user and project across independent chats', async () => {
+    const { provider, root } = setup('scopes')
+    const project = (w: string, u: string, p: string) => join(root, w, 'users', u, 'projects', p)
+    const personal = join(root, scope.workspaceId, 'users', scope.userId, 'personal')
+    const cases = [
+      [scope, project(scope.workspaceId, scope.userId, scope.projectId)],
+      [scope, project(scope.workspaceId, scope.userId, scope.projectId)],
+      [{ ...scope, userId: anotherId }, project(scope.workspaceId, anotherId, scope.projectId)],
+      [{ ...scope, projectId: anotherId }, project(scope.workspaceId, scope.userId, anotherId)],
+      [{ ...scope, workspaceId: anotherId }, project(anotherId, scope.userId, scope.projectId)],
+      [{ ...scope, projectId: null }, personal],
+    ] as const
+    try {
+      const ids = await Promise.all(cases.map(async ([selected, cwd]) => {
+        const input = attempt({ scope: selected })
+        await provider.run(input)
+        expect(input.delta).toHaveBeenCalledExactlyOnceWith(cwd)
+        expect(statSync(cwd).mode & 0o777).toBe(0o700)
+        return input.bindThread.mock.calls[0]![0]
+      }))
+      expect(new Set(ids).size).toBe(cases.length)
+      await expect(provider.run(attempt({ scope: { ...scope, userId: anotherId }, threadId: ids[0] })))
+        .rejects.toMatchObject({ code: 'PROVIDER_THREAD_SCOPE_MISMATCH' })
+    } finally { await provider.close() }
+  })
+
+  it('rejects a saved thread from another directory before resuming or reading its turns', async () => {
+    const { provider } = setup('wrong-cwd')
+    const input = attempt({ threadId: 'persisted-thread' })
+    try {
+      await expect(provider.run(input)).rejects.toMatchObject({ code: 'PROVIDER_THREAD_SCOPE_MISMATCH' })
+      expect(input.beforeDispatch).not.toHaveBeenCalled()
+      await expect(provider.reconcile({ ...input, threadId: 'persisted-thread', providerTurnId: 'recovered-turn' }))
+        .rejects.toMatchObject({ code: 'PROVIDER_OUTCOME_UNKNOWN' })
+      expect(input.replace).not.toHaveBeenCalled()
+    } finally { await provider.close() }
+  })
+
+  it('uses the container working directory only for the mounted user and project', async () => {
+    const { provider } = setup('scopes', 'scopes', undefined, { scope, cwd: '/workspace' })
+    const valid = attempt()
+    const other = attempt({ scope: { ...scope, userId: anotherId } })
+    try {
+      await provider.run(valid)
+      expect(valid.delta).toHaveBeenCalledExactlyOnceWith('/workspace')
+      await expect(provider.run(other)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+      expect(other.beforeDispatch).not.toHaveBeenCalled()
+    } finally { await provider.close() }
+  })
+
+  it('checks the effective MCP configuration for the project before starting a thread', async () => {
+    const { provider } = setup('project-mcp')
+    const input = attempt()
+    try {
+      await expect(provider.run(input)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+      expect(input.bindThread).not.toHaveBeenCalled()
+    } finally { await provider.close() }
+  })
+
+  it('keeps private Codex state apart for different chats in the same project', async () => {
+    const { root } = setup()
+    const first = await prepareConversationState(root, scope, anotherId)
+    const second = await prepareConversationState(root, scope, scope.userId)
+    expect(first).not.toBe(second)
+    expect(first).toBe(join(root, scope.workspaceId, 'users', scope.userId, 'projects', scope.projectId, 'conversations', anotherId))
+    expect(statSync(first).mode & 0o777).toBe(0o700)
+    await expect(prepareConversationState(root, scope, '../bad')).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+  })
+
+  it('rejects non-ID paths and symlinks beneath the execution root', async () => {
+    const { provider, root } = setup()
+    const external = mkdtempSync(join(tmpdir(), 'codex-external-'))
+    roots.push(external)
+    try {
+      for (const field of ['workspaceId', 'userId', 'projectId']) {
+        await expect(provider.run(attempt({ scope: { ...scope, [field]: '../outside' } })))
+          .rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+      }
+      mkdirSync(join(root, scope.workspaceId), { mode: 0o700 })
+      symlinkSync(external, join(root, scope.workspaceId, 'users'), 'dir')
+      const input = attempt()
+      await expect(provider.run(input)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
+      expect(input.beforeDispatch).not.toHaveBeenCalled()
+      expect(() => statSync(join(external, scope.userId))).toThrow()
+    } finally { await provider.close() }
+  })
+
   it('pages the visible model catalog once across concurrent and cached requests', async () => {
     const { provider } = setup('model-catalog')
     const expected = {
@@ -384,6 +530,8 @@ describe('Codex App Server provider over stdio', () => {
   it('reconciles a persisted upstream turn after process restart with a read-only request', async () => {
     const { provider } = setup('read-only-recovery')
     const input = {
+      scope,
+      conversationId: anotherId,
       threadId: 'persisted-thread',
       providerTurnId: 'recovered-turn',
       clientUserMessageId: 'original-attempt',

@@ -1,22 +1,22 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, ChevronDown, RefreshCw, Search, Settings } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Box, Check, ChevronDown, Plus, RefreshCw } from 'lucide-react'
 import { Modal } from '../../app/Modal'
-import { createCustomSkill, readSkillDirectory, searchSkills, skillCatalog, skillStorageKey, skillTabs, writeSkillDirectory, type Skill } from './skill-directory'
+import { MarketHeader } from './MarketHeader'
+import { createCustomSkill, readSkillDirectory, searchSkills, skillCatalog, skillStorageKey, writeSkillDirectory, type Skill } from './skill-directory'
 import type { Plugin } from './catalog'
 import skillIcon from './skill-icon.png'
 import browserIcon from './browser-skill-icon.png'
 import './skills.css'
 
-function SkillRow({ skill, installed, inspect, install }: {
-  skill: Skill; installed: boolean; inspect: () => void; install: () => void
-}) {
+const mySkillTabs = ['个人', '系统'] as const
+
+function SkillRow({ skill, inspect }: { skill: Skill; inspect: () => void }) {
   return <div className="skill-row">
     <button type="button" className="skill-description" onClick={inspect}>
       <img alt="" src={skill.id === 'playwright' ? browserIcon : skillIcon} />
       <span><strong>{skill.name}</strong><small>{skill.summary}</small></span>
     </button>
-    {installed ? <Check size={18} aria-label="已安装" className="skill-check" />
-      : <button type="button" className="skill-install" onClick={install}>安装技能</button>}
+    <Check size={18} aria-label="已安装" className="skill-check" />
   </div>
 }
 
@@ -30,23 +30,19 @@ export function SkillsWorkspace({ workspaceKey, plugins }: { workspaceKey: strin
     }
   })
   const [query, setQuery] = useState('')
-  const [tab, setTab] = useState<Skill['scope']>('推荐')
-  const [expanded, setExpanded] = useState(false)
-  const [panel, setPanel] = useState<'settings' | 'create'>()
+  const [tab, setTab] = useState<typeof mySkillTabs[number]>('个人')
+  const myTabsId = useId()
+  const [creating, setCreating] = useState(false)
   const [detail, setDetail] = useState<Skill>()
   const [formError, setFormError] = useState('')
   const add = useRef<HTMLDetailsElement>(null)
-  const recommendedButton = useRef<HTMLButtonElement>(null)
   const provided = plugins.flatMap(plugin => plugin.skills.map(name => ({
     id: plugin.id + '/' + name, name, summary: plugin.summary, scope: '系统' as const,
   })))
   const all = [...skillCatalog, ...directory.custom, ...provided]
   const installed = new Set([...directory.installed, ...provided.map(skill => skill.id)])
-  const matches = searchSkills(all, query)
-  const installedMatches = matches.filter(skill => installed.has(skill.id))
-  const visible = expanded || query.trim() ? installedMatches : installedMatches.slice(0, 6)
-  const more = installedMatches.slice(6)
-  const collection = matches.filter(skill => skill.scope === tab)
+  const visible = searchSkills(all, query)
+    .filter(skill => installed.has(skill.id) && (skill.scope === '系统' ? '系统' : '个人') === tab)
 
   function reload() {
     try { setDirectory(readSkillDirectory(workspaceKey)); setError(''); setMessage('已刷新技能列表') }
@@ -90,57 +86,61 @@ export function SkillsWorkspace({ workspaceKey, plugins }: { workspaceKey: strin
     try {
       const skill = createCustomSkill(String(data.get('name') ?? ''), String(data.get('summary') ?? ''))
       update(skill, 'create')
-      setPanel(undefined)
+      setCreating(false)
       setQuery('')
       setTab('个人')
     } catch (failure) { setFormError(failure instanceof Error ? failure.message : '保存失败，请重试。') }
   }
-  function row(skill: Skill) {
-    return <SkillRow key={skill.id} skill={skill} installed={installed.has(skill.id)} inspect={() => setDetail(skill)} install={() => toggle(skill)} />
+  function moveMySkillTab(event: KeyboardEvent<HTMLDivElement>) {
+    let next: typeof mySkillTabs[number]
+    switch (event.key) {
+      case 'Home': next = '个人'; break
+      case 'End': next = '系统'; break
+      case 'ArrowLeft':
+      case 'ArrowRight': next = tab === '个人' ? '系统' : '个人'; break
+      default: return
+    }
+    event.preventDefault()
+    setTab(next)
+    document.getElementById(`${myTabsId}-tab-${next}`)?.focus()
   }
-  return <div className="plugin-page skills-page">
-    <header className="plugin-head skills-head"><div><h1>技能</h1><p>通过任务专用技能扩展 Codex</p></div>
-      <div className="plugin-tools skills-tools">
-        <label><Search size={16} /><input type="search" aria-label="搜索技能" placeholder="搜索技能" value={query} onChange={e => setQuery(e.target.value)} /></label>
-        <button type="button" className="icon-button" aria-label="刷新技能" title="刷新技能" onClick={reload}><RefreshCw size={16} /></button>
-        <button type="button" className="icon-button" aria-label="技能设置" title="技能设置" onClick={() => setPanel('settings')}><Settings size={16} /></button>
-        <details ref={add} className="plugin-add" onKeyDown={e => {
-          if (e.key === 'Escape' && add.current) { add.current.open = false; add.current.querySelector('summary')?.focus() }
-        }}><summary className="plugin-add-trigger">添加<ChevronDown size={14} /></summary>
-          <div className="plugin-add-menu"><button type="button" onClick={() => {
-            if (add.current) add.current.open = false
-            setFormError(''); setPanel('create')
-          }}>创建个人技能</button><button type="button" onClick={() => {
-            if (add.current) add.current.open = false
-            setQuery(''); setTab('推荐'); recommendedButton.current?.focus()
-          }}>浏览推荐技能</button></div>
-        </details>
-      </div>
-    </header>
+
+  const installedGrid = <>
+    <div className="skills-grid">{visible.map(skill => <SkillRow key={skill.id} skill={skill} inspect={() => setDetail(skill)} />)}</div>
+    {!visible.length && <p className="skill-empty">{query.trim() ? '没有匹配的已安装技能' : '暂无已安装技能'}</p>}
+  </>
+
+  return <div className="plugin-page">
+    <MarketHeader title="我的技能" icon={Box} searchLabel="搜索已安装技能" query={query} onSearch={setQuery}>
+      <button type="button" className="icon-button market-action" aria-label="刷新技能" title="刷新技能"
+        onClick={reload}><RefreshCw size={17} /></button>
+      <details ref={add} className="plugin-add" onKeyDown={e => {
+        if (e.key === 'Escape' && add.current) { add.current.open = false; add.current.querySelector('summary')?.focus() }
+      }}>
+        <summary className="plugin-add-trigger"><Plus size={17} aria-hidden="true" />添加<ChevronDown size={14} aria-hidden="true" /></summary>
+        <div className="plugin-add-menu"><button type="button" onClick={() => {
+          if (add.current) add.current.open = false
+          setFormError(''); setCreating(true)
+        }}>创建个人技能</button></div>
+      </details>
+    </MarketHeader>
     {error && <p role="alert" className="skill-error">{error}</p>}
     <span className="skill-live" role="status">{message}</span>
-    <section className="skill-installed" aria-labelledby="installed-skills-heading">
-      <h2 id="installed-skills-heading">已安装</h2>
-      <div className="skills-grid">{visible.map(row)}</div>
-      {!visible.length && <p className="skill-empty">{query ? '没有匹配的已安装技能' : '暂无已安装技能'}</p>}
-      {more.length > 0 && !query.trim() && <button type="button" className="skill-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? '收起已安装技能' : '查看 ' + more.slice(0, 2).map(skill => skill.name).join(', ') + (more.length > 2 ? '，另有 ' + (more.length - 2) + ' 项' : '')}
-      </button>}
+    <section className="my-skills" aria-label="已安装">
+      <div className="skill-tabs" role="tablist" aria-label="技能分类" onKeyDown={moveMySkillTab}>
+        {mySkillTabs.map(item => <button key={item} id={`${myTabsId}-tab-${item}`} type="button" role="tab"
+          aria-controls={`${myTabsId}-panel-${item}`} aria-selected={tab === item} tabIndex={tab === item ? 0 : -1}
+          onClick={() => setTab(item)}>{item}</button>)}
+      </div>
+      {mySkillTabs.map(item => <div key={item} id={`${myTabsId}-panel-${item}`} role="tabpanel"
+        aria-labelledby={`${myTabsId}-tab-${item}`} hidden={tab !== item} tabIndex={visible.length ? undefined : 0}>
+        {tab === item && installedGrid}
+      </div>)}
     </section>
-    <section aria-label="浏览技能" className="skills-browse">
-      <div className="skill-tabs" role="group" aria-label="技能来源">{skillTabs.map(item =>
-        <button key={item} ref={item === '推荐' ? recommendedButton : undefined} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}</div>
-      <div className="skills-grid">{collection.map(row)}</div>
-      {!collection.length && <p className="skill-empty">{query ? '没有匹配的技能' : '此分类暂无技能'}</p>}
-    </section>
-    {panel === 'settings' && <Modal title="技能设置" close={() => setPanel(undefined)}>
-      <label className="skill-setting"><input type="checkbox" checked={expanded} onChange={e => setExpanded(e.target.checked)} />展开全部已安装技能</label>
-      <p className="skill-note">技能安装记录保存在当前浏览器的工作区中。</p>
-    </Modal>}
-    {panel === 'create' && <Modal title="创建个人技能" close={() => setPanel(undefined)}>
+    {creating && <Modal title="创建个人技能" close={() => setCreating(false)}>
       <form className="plugin-add-form" onSubmit={create}><label>技能名称<input name="name" required maxLength={80} /></label>
         <label>技能说明<textarea name="summary" required maxLength={500} rows={3} /></label>
-        {formError && <p role="alert">{formError}</p>}<footer className="modal-footer"><button type="button" onClick={() => setPanel(undefined)}>取消</button>
+        {formError && <p role="alert">{formError}</p>}<footer className="modal-footer"><button type="button" onClick={() => setCreating(false)}>取消</button>
           <button type="submit" className="solid-button">保存技能</button></footer></form>
     </Modal>}
     {detail && <Modal title={detail.name} close={() => setDetail(undefined)}><div className="plugin-detail">

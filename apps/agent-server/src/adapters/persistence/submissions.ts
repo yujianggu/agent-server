@@ -80,6 +80,9 @@ export async function submitInTransaction(
 
   if (first?.projectId) await lockActiveProject(tx, actor.workspaceId, first.projectId)
   const existing = requestedId ? await visibleConversation(tx, actor, requestedId, 'write') : null
+  if (existing && (existing.removed_project_id !== null || existing.project_scope_unverified)) {
+    throw new StoreError('PROJECT_CHAT_READ_ONLY', 409)
+  }
   const librarySpaceId = existing?.library_space_id ?? first?.librarySpaceId ?? null
   await checkAccess(tx, actor, existing?.project_id ?? first?.projectId ?? null, librarySpaceId)
 
@@ -112,8 +115,9 @@ export async function submitInTransaction(
   const userMessage = 'text' in input ? await addUserMessage(tx, actor, conversationId, input) : null
   const messageId = userMessage?.id ?? previous?.user_message_id
   if (messageId === undefined) throw new StoreError('INVALID_INPUT', 400)
-  const expertId = previous ? previous.expert_id : ('expertOverrideId' in input ? input.expertOverrideId : undefined)
-    ?? first?.defaultExpertId ?? existing?.default_expert_id
+  const override = 'expertOverrideId' in input ? input.expertOverrideId : undefined
+  const expertId = previous ? previous.expert_id
+    : override === undefined ? first?.defaultExpertId ?? existing?.default_expert_id : override
   const expert = expertId ? await resolveExpert(tx, actor, expertId, previous?.expert_version ?? undefined) : null
   if (expertId && !expert) throw new StoreError('EXPERT_UNAVAILABLE', 422)
 
@@ -122,12 +126,13 @@ export async function submitInTransaction(
   const queued = await writeByBusinessId<TurnRow>(tx, 'turns', `
     INSERT INTO turns (
       turn_id, workspace_id, conversation_id, user_message_id, retry_of_turn_id,
-      expert_id, expert_name, expert_version, expert_resources, status, attempt, model_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'queued', $10, $11)
+      expert_id, expert_name, expert_version, expert_access_source, expert_availability_generation,
+      expert_resources, status, attempt, model_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, 'queued', $12, $13)
   `, [
     turnId, actor.workspaceId, conversationId, messageId, retryId, expert?.id ?? null, expert?.name ?? null,
-    expert?.version ?? null, previous?.expert_resources ? JSON.stringify(previous.expert_resources) : null,
-    (previous?.attempt ?? 0) + 1, modelId,
+    expert?.version ?? null, expert?.source ?? null, expert?.availabilityGeneration ?? 0,
+    previous?.expert_resources ? JSON.stringify(previous.expert_resources) : null, (previous?.attempt ?? 0) + 1, modelId,
   ])
   await tx.rows(`
     INSERT INTO execution_jobs (workspace_id, conversation_id, turn_id) VALUES ($1, $2, $3)

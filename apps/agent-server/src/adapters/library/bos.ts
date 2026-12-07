@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { posix } from 'node:path'
+import { libraryFileSizeLimit } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
@@ -228,13 +229,13 @@ export function createBosLibraryBlobStore(options: BosConnectionOptions) {
     if (response.status === 404) { discardBody(response); return undefined }
     assertVendorSuccess(response)
     requirePlainObject(response)
-    return boundedBytes(response, maxLibraryTextBytes)
+    return boundedBytes(response, libraryFileSizeLimit)
   }
 
   return {
     async put(versionId: string, bytes: Uint8Array): Promise<void> {
       const key = keyFor(versionId)
-      if (bytes.length > maxLibraryTextBytes) throw tooLarge()
+      if (bytes.length > libraryFileSizeLimit) throw tooLarge()
       const response = await request('PUT', key, {}, {
         'content-type': 'application/octet-stream', 'content-length': String(bytes.length),
         'x-bce-acl': 'private', 'x-bce-forbid-overwrite': 'true',

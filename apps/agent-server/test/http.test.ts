@@ -21,10 +21,20 @@ const actor = {
 const project = { id: 'a7c31f7b-73ab-4ae6-94e6-0b23c70fd024', name: '开发项目' }
 const api = '/api/v1'
 
-async function start(t: TestContext, options: { provider?: TurnProvider, attachments?: boolean, dataDir?: string, expertCapabilities?: ExpertCapabilityCatalog, otherActor?: Actor } = {}) {
+interface ServerFixture {
+  provider?: TurnProvider
+  attachments?: boolean
+  dataDir?: string
+  expertCapabilities?: ExpertCapabilityCatalog
+  otherActor?: Actor
+  projects?: (typeof project)[]
+  otherProjects?: (typeof project)[]
+}
+
+async function start(t: TestContext, options: ServerFixture = {}) {
   const store = await openStore({ dataDir: options.dataDir })
-  await store.ensureLocalActor(actor, [project])
-  if (options.otherActor) await store.ensureLocalActor(options.otherActor)
+  await store.ensureLocalActor(actor, options.projects ?? [project])
+  if (options.otherActor) await store.ensureLocalActor(options.otherActor, options.otherProjects)
   const webRoot = await mkdtemp(join(tmpdir(), 'agent-web-'))
   await writeFile(join(webRoot, 'index.html'), '<main>Agent Server</main>')
   const attachments = options.attachments ? createAttachmentService({ root: join(webRoot, 'attachments') }) : undefined
@@ -51,9 +61,9 @@ async function decode<T>(response: Response, status = 200): Promise<T> {
   return body.data
 }
 
-async function waitForFinished(get: Awaited<ReturnType<typeof start>>, path: string) {
+async function waitForFinished(get: Awaited<ReturnType<typeof start>>, path: string, headers?: Record<string, string>) {
   for (let i = 0; i < 80; i++) {
-    const detail = await decode<ConversationDetail>(await get(path))
+    const detail = await decode<ConversationDetail>(await get(path, { headers }))
     if (!detail.activeTurn) return detail
     await delay(25)
   }
@@ -221,9 +231,13 @@ test('applies authorized attachments and experts and replays an acceptance after
     }
   }
   const get = await start(t, { provider: new RecordingProvider(), attachments: true })
+  const expertName = '项目依赖专家'
+  await decode(await get(api + '/experts', submit({
+    name: expertName, code: 'project-dependencies', instruction: 'Respond as a software architect.',
+  }, 'create-dependency-expert')), 201)
   const options = await decode<HomeOptions>(await get(`${api}/home/options`))
   assert.equal(options.capabilities.files, true)
-  const expert = options.experts.find(({ name }) => name === '架构设计')
+  const expert = options.experts.find(({ name }) => name === expertName)
   assert.ok(expert)
   const content = '项目采用 PostgreSQL。'
   const uploaded = await decode<Attachment>(await get(`${api}/attachments`, submit({ name: '方案.md', contentBase64: Buffer.from(content).toString('base64') }, 'upload')), 201)
@@ -243,13 +257,49 @@ test('applies authorized attachments and experts and replays an acceptance after
   assert.equal(error.error.code, 'ATTACHMENT_NOT_READY')
 })
 
+test('dispatches independent chats and continuations with their authenticated owner and saved project', async t => {
+  const member = { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' }
+  const second = { id: '200a18a4-ccd7-41f3-af8e-d193e1c18121', name: '第二个项目' }
+  const runs: ProviderInput[] = []
+  const mock = new MockProvider({ delayMs: 0 })
+  const get = await start(t, {
+    projects: [project, second], otherActor: member, otherProjects: [project],
+    provider: { async run(input) { runs.push(input); await mock.run(input) } },
+  })
+  async function turn(key: string, projectId?: string, conversationId?: string, other = false) {
+    const base = api + '/conversations'
+    const init = submit(conversationId ? { text: key } : { text: key, providerId: 'codex', projectId }, key)
+    const headers: Record<string, string> = other ? { 'x-fixture-user': 'member' } : {}
+    const result = await decode<Submission>(await get(conversationId ? base + '/' + conversationId + '/turns' : base,
+      { ...init, headers: { ...init.headers, ...headers } }), conversationId ? 202 : 201)
+    const detail = await waitForFinished(get, base + '/' + result.conversationId, headers)
+    assert.equal(detail.turns.at(-1)?.status, 'completed')
+    return result
+  }
+  const first = await turn('scope-first', project.id)
+  await turn('scope-new-chat', project.id)
+  await turn('scope-continue', undefined, first.conversationId)
+  await turn('scope-second-project', second.id)
+  await turn('scope-other-member', project.id, undefined, true)
+  await turn('scope-personal')
+  const scopes = runs.map(input => input.scope)
+  assert.deepEqual(scopes.map(({ workspaceId, userId, projectId }) => ({ workspaceId, userId, projectId })), [
+    ...Array.from({ length: 3 }, () => ({ ...actor, projectId: project.id })),
+    { ...actor, projectId: second.id }, { ...member, projectId: project.id }, { ...actor, projectId: null },
+  ])
+  assert.deepEqual(scopes.map(scope => scope.names?.project), [
+    project.name, project.name, project.name, second.name, project.name, null,
+  ])
+  assert.deepEqual(runs.map(input => input.threadId), [null, null, 'mock-thread-' + first.turnId, null, null, null])
+})
+
 test('recovers an already dispatched turn by reading the stored provider mapping without sending again', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'agent-worker-'))
   const previous = await openStore({ dataDir })
   const submission = await (async () => {
     try {
-      await previous.ensureLocalActor(actor)
-      const submitted = await previous.submit(actor, 'recover-previous', { text: '需要恢复的历史回合', providerId: 'codex' })
+      await previous.ensureLocalActor(actor, [project])
+      const submitted = await previous.submit(actor, 'recover-previous', { text: '需要恢复的历史回合', providerId: 'codex', projectId: project.id })
       const oldJob = await previous.claim('previous-worker', 300)
       assert.ok(oldJob)
       await previous.bindThread(oldJob, 'stored-thread-id')
@@ -263,19 +313,20 @@ test('recovers an already dispatched turn by reading the stored provider mapping
   await delay(320)
 
   let sent = 0
-  const observed: Pick<ProviderReconcileInput, 'threadId' | 'providerTurnId' | 'clientUserMessageId'>[] = []
+  const observed: Pick<ProviderReconcileInput, 'scope' | 'threadId' | 'providerTurnId' | 'clientUserMessageId'>[] = []
   const get = await start(t, {
     dataDir,
     provider: {
       async run() { sent++ },
       async reconcile(input) {
-        observed.push({ threadId: input.threadId, providerTurnId: input.providerTurnId, clientUserMessageId: input.clientUserMessageId })
+        observed.push({ scope: input.scope, threadId: input.threadId, providerTurnId: input.providerTurnId, clientUserMessageId: input.clientUserMessageId })
         await input.replace('恢复到的回复')
       },
     },
   })
   const detail = await waitForFinished(get, `${api}/conversations/${submission.conversationId}`)
-  assert.deepEqual(observed, [{ threadId: 'stored-thread-id', providerTurnId: 'stored-turn-id', clientUserMessageId: submission.turnId }])
+  const scope = { ...actor, projectId: project.id, names: { user: '', project: project.name } }
+  assert.deepEqual(observed, [{ scope, threadId: 'stored-thread-id', providerTurnId: 'stored-turn-id', clientUserMessageId: submission.turnId }])
   assert.equal(sent, 0)
   assert.equal(detail.messages.at(-1)?.text, '恢复到的回复')
   assert.equal(detail.turns.at(-1)?.status, 'completed')
@@ -293,8 +344,7 @@ test('manages workspace experts and sends the selected revision for each turn', 
   }
   const get = await start(t, { provider: new RecordingProvider({ delayMs: 0 }) })
   const catalog = await decode<{ id: string; builtin: boolean }[]>(await get(api + '/experts'))
-  assert.equal(catalog.length, 3)
-  assert.ok(catalog.every(expert => expert.builtin))
+  assert.deepEqual(catalog, [])
   assert.deepEqual(await decode(await get(api + '/experts/capabilities')), { skills: [], plugins: [] })
   const fields = { name: '质量工单专家', code: 'quality-ticket', category: '质量安全', instruction: '先收集批次。' }
   const request = submit(fields, 'create-expert')
@@ -313,12 +363,14 @@ test('manages workspace experts and sends the selected revision for each turn', 
     text: '整理工单', providerId: 'codex', defaultExpertId: id,
   }, 'expert-conversation')), 201)
   const path = api + '/conversations/' + started.conversationId
-  assert.deepEqual((await waitForFinished(get, path)).turns.at(-1)?.expert, { id, name: fields.name, version: 1 })
+  assert.deepEqual((await waitForFinished(get, path)).turns.at(-1)?.expert, { id, name: fields.name, version: 1, source: 'owner' })
   await decode(await patch({ instruction: '同时核对异常时间。' }))
-  const builtinId = catalog[0]!.id
+  const { id: replacementId } = await decode<{ id: string }>(await get(api + '/experts', submit({
+    name: '交付检查专家', code: 'delivery-check', instruction: '检查交付记录是否完整。',
+  }, 'create-replacement-expert')), 201)
   const next = (body: unknown, key: string) => get(path + '/turns', submit(body, key))
-  await decode(await next({ text: '临时请另一位专家', expertOverrideId: builtinId }, 'override-expert'), 202)
-  assert.equal((await waitForFinished(get, path)).turns.at(-1)?.expert?.id, builtinId)
+  await decode(await next({ text: '临时请另一位专家', expertOverrideId: replacementId }, 'override-expert'), 202)
+  assert.equal((await waitForFinished(get, path)).turns.at(-1)?.expert?.id, replacementId)
   await decode(await next({ text: '继续整理工单' }, 'continue-expert'), 202)
   const details = await waitForFinished(get, path)
   assert.equal(details.turns.at(-1)?.expert?.version, 2)
@@ -330,15 +382,15 @@ test('manages workspace experts and sends the selected revision for each turn', 
   const after = await decode<HomeOptions>(await get(api + '/home/options'))
   assert.ok(!after.experts.some(expert => expert.id === id))
   assert.equal((await next({ text: '默认专家已停用' }, 'disabled-expert')).status, 422)
-  await decode(await next({ text: '请使用有效专家', expertOverrideId: builtinId }, 'replacement-expert'), 202)
-  assert.equal((await waitForFinished(get, path)).turns.at(-1)?.expert?.id, builtinId)
+  await decode(await next({ text: '请使用有效专家', expertOverrideId: replacementId }, 'replacement-expert'), 202)
+  assert.equal((await waitForFinished(get, path)).turns.at(-1)?.expert?.id, replacementId)
 
   const unassigned = await decode<Submission>(await get(api + '/conversations', submit({
     text: '从无专家开始', providerId: 'codex',
   }, 'unassigned-expert')), 201)
   const unassignedPath = api + '/conversations/' + unassigned.conversationId
   await waitForFinished(get, unassignedPath)
-  await decode(await get(unassignedPath + '/turns', submit({ text: '临时专家', expertOverrideId: builtinId }, 'temporary-expert')), 202)
+  await decode(await get(unassignedPath + '/turns', submit({ text: '临时专家', expertOverrideId: replacementId }, 'temporary-expert')), 202)
   await waitForFinished(get, unassignedPath)
   await decode(await get(unassignedPath + '/turns', submit({ text: '回到常规对话' }, 'clear-expert')), 202)
   assert.equal((await waitForFinished(get, unassignedPath)).turns.at(-1)?.expert, undefined)
@@ -463,8 +515,9 @@ test('updates personal expert pins through the expert API', async t => {
   const get = await start(t)
   const path = api + '/experts'
   type ExpertPinState = { id: string; pinned: boolean; version: number }
-  const [expert] = await decode<ExpertPinState[]>(await get(path))
-  assert.ok(expert)
+  const expert = await decode<ExpertPinState>(await get(path, submit({
+    name: '置顶专家', code: 'pin-example', instruction: '整理本轮问题。',
+  }, 'create-pin-expert')), 201)
   const pinPath = path + '/' + expert.id + '/pin'
   const patch = (body: unknown) => ({ ...submit(body, 'pin'), method: 'PATCH' })
   assert.equal((await get(pinPath, patch({ pinned: 'true' }))).status, 400)
@@ -480,12 +533,17 @@ test('updates personal expert pins through the expert API', async t => {
 test('manages shared business categories through the expert API', async t => {
   const get = await start(t)
   const path = api + '/experts'
-  type Folder = { id: string; name: string; canManage: boolean }
+  type Folder = { id: string; name: string; canManage: boolean; icon: string; description: string }
   type ExpertLocation = { id: string; category: string; folderId: string | null }
   const defaults = await decode<Folder[]>(await get(path + '/folders'))
   assert.deepEqual(defaults.map(({ name }) => name).sort(), ['研发协作', '质量安全'].sort())
+  assert.equal(defaults.find(({ name }) => name === '研发协作')?.icon, 'code')
+  assert.equal(defaults.find(({ name }) => name === '质量安全')?.icon, 'shield')
+  assert.ok(defaults.every(({ description }) => description))
   assert.equal((await get(path + '/folders', submit({ name: '  ' }, 'invalid-folder'))).status, 400)
-  const folder = await decode<Folder>(await get(path + '/folders', submit({ name: '质检专家' }, 'create-folder')), 201)
+  const metadata = { icon: 'shield', description: '汇总质检记录。' }
+  const folder = await decode<Folder>(await get(path + '/folders', submit({ name: '质检专家', ...metadata }, 'create-folder')), 201)
+  assert.deepEqual({ icon: folder.icon, description: folder.description }, metadata)
   assert.equal(folder.canManage, true)
   const expert = await decode<ExpertLocation>(await get(path, submit({
     name: '质量工单专家', code: 'folder-ticket', category: '质量安全', instruction: '先收集批次。', folderId: folder.id,
@@ -496,6 +554,11 @@ test('manages shared business categories through the expert API', async t => {
   const patch = (body: unknown) => ({ ...submit(body, 'update'), method: 'PATCH' })
   const renamed = await decode<Folder>(await get(path + '/folders/' + folder.id, patch({ name: '每日使用' })))
   assert.equal(renamed.name, '每日使用')
+  assert.equal(renamed.icon, metadata.icon)
+  assert.equal(renamed.description, metadata.description)
+  const edited = await decode<Folder>(await get(path + '/folders/' + folder.id, patch({ icon: 'book', description: '' })))
+  assert.deepEqual(edited, { ...renamed, icon: 'book', description: '' })
+  assert.deepEqual((await decode<Folder[]>(await get(path + '/folders'))).find(({ id }) => id === folder.id), edited)
   const detail = path + '/' + expert.id
   assert.equal((await decode<ExpertLocation>(await get(detail))).category, renamed.name)
   assert.deepEqual(await decode(await get(path + '/folders/' + folder.id, { method: 'DELETE' })), { id: folder.id })

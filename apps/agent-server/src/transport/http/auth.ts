@@ -18,7 +18,6 @@ type ManagedOptions = {
   allowLoopbackHttp?: boolean
   oidc?: OidcLogin
   trustProxyIp?: boolean
-  allowedUserId?: string
 }
 
 const password = z.string().min(1).max(1024)
@@ -39,14 +38,14 @@ function requireContext(request: IncomingMessage, session: AuthenticatedSession,
   if (request.headers[contextHeader] !== sessionContext(session, workspaceId)) throw new HttpError('AUTH_CONTEXT_CHANGED', 409)
 }
 
-export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trustProxyIp = false, allowLoopbackHttp = false, allowedUserId }: ManagedOptions) {
+export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trustProxyIp = false, allowLoopbackHttp = false }: ManagedOptions) {
   validateManagedOrigin(publicOrigin, allowLoopbackHttp && !oidc)
   const limit = createAuthLimits(trustProxyIp)
 
   async function current(request: IncomingMessage) {
     const credential = readCookie(request, sessionCookie)
     const session = credential ? await sessions.authenticate(credential) : null
-    if (!session || (allowedUserId && session.userId !== allowedUserId)) return null
+    if (!session) return null
     const user = await accounts.activeUser(session.userId)
     return user?.authVersion === session.accountVersion ? { session, user } : null
   }
@@ -113,7 +112,6 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, oidc, trus
   }
 
   async function issue(request: IncomingMessage, response: ServerResponse, proof: { userId: string; authVersion: number; version?: number }) {
-    if (allowedUserId && proof.userId !== allowedUserId) throw new HttpError('AUTH_INVALID_CREDENTIALS', 401)
     const grant = await withAuditUser(proof.userId, () => sessions.issue(proof.userId, proof.authVersion))
     const user = await accounts.activeUser(proof.userId)
     if (user?.authVersion !== proof.authVersion || (proof.version !== undefined && !await accounts.passwordVersionMatches(proof.userId, proof.version))) {

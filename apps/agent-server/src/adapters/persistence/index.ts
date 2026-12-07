@@ -6,6 +6,7 @@ import { openDatabase } from './database.js'
 import type { Database, DatabaseOptions } from './database.js'
 import { ExecutionJobs } from './executions.js'
 import { ExpertQueries } from './experts.js'
+import { MarketQueries } from './market.js'
 import type { Actor } from './model.js'
 import { ProjectQueries } from './projects.js'
 import { submit } from './submissions.js'
@@ -18,6 +19,7 @@ export class Store extends ConversationQueries implements TurnRepository {
   private readonly jobs: ExecutionJobs
   readonly projectManagement: ProjectQueries
   readonly expertManagement: ExpertQueries
+  readonly market: MarketQueries
   readonly businessSystems: BusinessSystemQueries
   readonly schedules: TaskQueries
 
@@ -26,6 +28,7 @@ export class Store extends ConversationQueries implements TurnRepository {
     this.jobs = new ExecutionJobs(adapter, executionUserId)
     this.projectManagement = new ProjectQueries(adapter)
     this.expertManagement = new ExpertQueries(adapter)
+    this.market = new MarketQueries(adapter)
     this.businessSystems = new BusinessSystemQueries(adapter)
     this.schedules = new TaskQueries(adapter, executionUserId)
   }

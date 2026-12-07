@@ -1,6 +1,20 @@
 import type { ModelCatalog } from '@agent-server/protocol'
 
+export interface ExecutionScopeNames {
+  user: string
+  project: string | null
+}
+
+export interface ExecutionScope {
+  workspaceId: string
+  userId: string
+  projectId: string | null
+  names?: ExecutionScopeNames
+}
+
 export interface ProviderInput {
+  scope: ExecutionScope
+  conversationId: string
   threadId: string | null
   text: string
   instruction: string | null
@@ -24,6 +38,8 @@ export interface TurnProvider {
 }
 
 export interface ProviderReconcileInput {
+  scope: ExecutionScope
+  conversationId: string
   threadId: string
   providerTurnId: string | null
   clientUserMessageId: string

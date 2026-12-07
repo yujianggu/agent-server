@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ApiError, currentSessionRevision, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { expertApi } from './api'
+import { defaultExpertFolder } from './model'
 
 export type ExpertDeleteTarget = {
   kind: 'expert' | 'category'
@@ -38,10 +39,10 @@ export function ExpertDeleteDialog({ target, close, removed }: {
     }
   }
 
-  return <Modal title={category ? '删除分类' : '删除专家'} close={close} dismissible={!busy}>
+  return <Modal title={category ? '删除分类' : '删除'} close={close} dismissible={!busy}>
     <p className="expert-delete-description">
       {category
-        ? `删除「${target.name}」后，分类下的专家会移到「全部专家」。`
+        ? `删除「${target.name}」后，分类下的专家会移到「${defaultExpertFolder.name}」。`
         : `删除「${target.name}」后，工作区成员将无法再选择该专家。历史会话仍可查看。`}
     </p>
     {error && <p className="expert-error" role="alert">{error}</p>}

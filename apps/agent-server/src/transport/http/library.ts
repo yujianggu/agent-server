@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  addLibraryItemSchema, createLibrarySpaceSchema, idSchema, libraryItemTypeSchema,
+  addLibraryItemSchema, createLibrarySpaceSchema, idSchema, libraryItemTypeSchema, libraryUploadBase64Limit,
   libraryViewSchema, updateLibraryOverviewSchema,
 } from '@agent-server/protocol'
 import { z } from 'zod'
@@ -14,19 +14,21 @@ const memberSchema = z.strictObject({ userId: idSchema })
 const moveSchema = z.strictObject({ spaceId: idSchema.nullable(), fromSpaceId: idSchema.optional() })
 const cursorSchema = z.string().min(1).max(2_048)
 const querySchema = z.string().trim().max(120)
+const typesSchema = z.array(libraryItemTypeSchema).max(libraryItemTypeSchema.options.length)
 const prefixSchema = z.string().max(1_024).refine((value) => !value.includes('\u0000'))
+const maxAddItemBodyBytes = libraryUploadBase64Limit + 4_096
 
 function catalogQuery(params: URLSearchParams): CatalogQuery {
   const sourceId = params.get('sourceId')
   const spaceId = params.get('spaceId')
-  const type = params.get('type')
+  const types = [...new Set(parse(typesSchema, params.getAll('type')))].sort()
   const q = params.get('q')
   const cursor = params.get('cursor')
   return {
     view: parse(libraryViewSchema, params.get('view') ?? 'all'),
     ...(sourceId === null ? {} : { sourceId: parse(idSchema, sourceId) }),
     ...(spaceId === null ? {} : { spaceId: parse(idSchema, spaceId) }),
-    ...(type === null ? {} : { type: parse(libraryItemTypeSchema, type) }),
+    ...(types.length === 0 ? {} : { type: types.length === 1 ? types[0]! : types }),
     ...(q === null ? {} : { q: parse(querySchema, q) }),
     ...(cursor === null ? {} : { cursor: parse(cursorSchema, cursor) }),
     limit: boundedInteger(params.get('limit'), 25, 1, 100),
@@ -57,8 +59,9 @@ export function createLibraryApi(library: LibraryService) {
     }
     if (route === 'GET /library/files') return success(response, await library.files(actor, catalogQuery(params)))
     if (route === 'POST /library/files') {
-      const input = parse(addLibraryItemSchema, await readJson(request))
-      return success(response, await library.addItem(actor, idempotencyKey(request), input), 201)
+      const key = idempotencyKey(request)
+      const input = parse(addLibraryItemSchema, await readJson(request, maxAddItemBodyBytes))
+      return success(response, await library.addItem(actor, key, input), 201)
     }
     const browse = /^GET \/library\/sources\/([^/]+)\/objects$/.exec(route)
     if (browse) {

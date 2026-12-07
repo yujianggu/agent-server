@@ -56,7 +56,14 @@ test('停止生成后返回首页，从聊天搜索重开详情', async ({ page 
   await expect(page.getByText(text, { exact: true }).last()).toBeVisible()
 })
 
-test('选择项目和专家，上传资料后置顶或归档会话', async ({ page }) => {
+test('选择项目和专家，上传资料后置顶或归档会话', async ({ page, request }) => {
+  const suffix = randomUUID().slice(0, 8)
+  const expertName = `记录摘要 ${suffix}`
+  const created = await request.post('/api/v1/experts', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { name: expertName, code: `record-summary-${suffix}`, instruction: '归纳上传的工作记录。' },
+  })
+  expect(created.ok()).toBe(true)
   await page.goto('/')
   await page.getByRole('button', { name: '收起二级菜单' }).click()
   await expect(page.getByRole('complementary', { name: '首页菜单' })).toBeHidden()
@@ -64,7 +71,7 @@ test('选择项目和专家，上传资料后置顶或归档会话', async ({ pa
   await page.getByRole('button', { name: '选择项目', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '研发协作', exact: true }).click()
   await page.getByLabel('工作上下文').getByRole('button', { name: '专家', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: '文档整理', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: expertName, exact: true }).click()
   await page.locator('input[type=file]').setInputFiles({
     name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# 工作记录'),
   })

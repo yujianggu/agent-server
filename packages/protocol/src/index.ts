@@ -1,14 +1,19 @@
 import { z } from 'zod'
 import { idSchema, timestamp, turnStatusSchema } from './primitives.js'
 import { modelCatalogSchema, modelIdSchema } from './models.js'
+import { directoryIcons as projectIcons } from './directory-icons.js'
+import { expertSourceSchema } from './experts.js'
 
 export { idSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
 
 export * from './library.js'
+export * from './market.js'
 export * from './experts.js'
 export * from './business-systems.js'
 export * from './models.js'
+export * from './directory-icons.js'
+export { projectIcons }
 
 export const minimumPasswordLength = 8
 
@@ -40,7 +45,7 @@ export const newConversationSchema = z.strictObject({
   fileRefs,
 })
 export const continueSchema = z.union([
-  z.strictObject({ text: messageText, expertOverrideId: idSchema.optional(), modelId: modelIdSchema.optional(), fileRefs }),
+  z.strictObject({ text: messageText, expertOverrideId: idSchema.nullable().optional(), modelId: modelIdSchema.optional(), fileRefs }),
   z.strictObject({ retryOfTurnId: idSchema }),
 ])
 export const viewStateSchema = z.strictObject({ pinned: z.boolean().optional(), archived: z.boolean().optional() }).refine(
@@ -48,12 +53,6 @@ export const viewStateSchema = z.strictObject({ pinned: z.boolean().optional(), 
 )
 
 export const projectSchema = z.object({ id: idSchema, name: z.string(), icon: z.string().optional() })
-export const projectIcons = [
-  'folder', 'briefcase', 'code', 'book', 'chart', 'sparkles',
-  'rocket', 'target', 'compass', 'globe', 'users', 'megaphone',
-  'palette', 'camera', 'pen-tool', 'music', 'lightbulb', 'flask',
-  'layers', 'database', 'cpu', 'terminal', 'shield', 'workflow',
-] as const
 const reservedDirectoryName = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/iu
 export const projectNameSchema = z.string()
   .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), '项目名称不能包含控制字符或无效的 Unicode 字符')
@@ -110,6 +109,7 @@ export const conversationSchema = z.object({
   id: idSchema,
   title: z.string(),
   projectId: idSchema.nullable(),
+  executionReadOnly: z.literal(true).optional(),
   librarySpaceId: idSchema.optional(),
   providerId,
   defaultExpertId: idSchema.nullable(),
@@ -139,7 +139,11 @@ export const turnSchema = z.object({
   id: idSchema,
   userMessageId: idSchema,
   modelId: modelIdSchema.optional(),
-  expert: z.object({ id: idSchema, name: z.string(), version: z.number().int().positive() }).optional(),
+  expert: z.object({
+    id: idSchema, name: z.string(), version: z.number().int().positive(),
+    // Preserve the original source on historical turns made before workspace-wide access was removed.
+    source: expertSourceSchema.or(z.literal('workspace')).optional(),
+  }).optional(),
   status: turnStatusSchema,
   errorCode: z.string().nullable(),
   outcome: z.enum(['known', 'unknown']).nullable(),

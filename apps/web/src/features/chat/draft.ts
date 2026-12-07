@@ -5,7 +5,7 @@ export interface Draft {
   text: string
   projectId?: string
   librarySpaceId?: string
-  expertId?: string
+  expertId?: string | null
   modelId?: string
   pluginIds: string[]
   fileRefs: (FileRef & { name: string })[]
@@ -65,7 +65,7 @@ export function createSubmission(scope: string, draft: Draft, key: string, model
   }
   return {
     scope, key, draft, newConversation: false,
-    body: { ...payload, ...(draft.expertId ? { expertOverrideId: draft.expertId } : {}) },
+    body: { ...payload, ...(draft.expertId !== undefined ? { expertOverrideId: draft.expertId } : {}) },
   }
 }
 

@@ -30,11 +30,11 @@ export function validateRequestOrigin(request: IncomingMessage, publicOrigin?: s
   if ((origin || requiresOrigin) && origin !== allowedOrigin) throw new HttpError('FORBIDDEN', 403)
 }
 
-export async function readJson(request: IncomingMessage): Promise<unknown> {
+export async function readJson(request: IncomingMessage, maxBytes = maxJsonBytes): Promise<unknown> {
   if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     throw new HttpError('INVALID_CONTENT_TYPE', 415)
   }
-  if (Number(request.headers['content-length']) > maxJsonBytes) {
+  if (Number(request.headers['content-length']) > maxBytes) {
     request.resume()
     throw new HttpError('REQUEST_TOO_LARGE', 413)
   }
@@ -42,7 +42,7 @@ export async function readJson(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = []
   for await (const chunk of request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     bytes += chunk.length
-    if (bytes > maxJsonBytes) {
+    if (bytes > maxBytes) {
       request.resume()
       throw new HttpError('REQUEST_TOO_LARGE', 413)
     }
@@ -111,11 +111,18 @@ const messages: Record<string, string> = {
   PROVIDER_UNAVAILABLE: '当前执行后端不可用。',
   MODEL_UNAVAILABLE: '所选模型不可用，请重新选择。',
   MODEL_LIST_UNAVAILABLE: '暂时无法验证模型，请稍后重试。',
-  EXPERT_UNAVAILABLE: '该专家不可用，请选择其他专家。',
+  EXPERT_UNAVAILABLE: '该专家已停用或当前不可用，请换用其他专家或本轮不使用专家。',
+  EXPERT_VERSION_CONFLICT: '专家版本已更新，请刷新后重试。',
+  EXPERT_MARKET_CATEGORY_UNAVAILABLE: '请选择可用的市场业务分类。',
   EXPERT_CODE_TAKEN: '该工作区已使用此专家代号。',
   EXPERT_FOLDER_NAME_TAKEN: '该工作区已有同名专家目录。',
   EXPERT_CAPABILITY_UNAVAILABLE: '专家绑定的技能或插件已失效或不可用，请更新绑定。',
   PLUGIN_UNAVAILABLE: '当前执行环境未启用该插件。',
+  MARKET_SOURCE_CONFLICT: '来源编码或名称已存在，请更换后重试。',
+  MARKET_SOURCE_REPOSITORY_LOCKED: '已有卡片使用此来源。请创建新来源并迁移卡片。',
+  MARKET_SOURCE_KIND_LOCKED: '已有卡片使用此来源，无法更改来源类型。',
+  MARKET_SOURCE_KIND_MISMATCH: '请选择与卡片类型一致的市场来源。',
+  MARKET_ITEM_CONFLICT: '该来源下已有相同类型和路径的卡片。',
   ATTACHMENT_NOT_READY: '当前执行环境无法读取选中的文件。',
   LIBRARY_EXECUTION_DISABLED: '当前执行环境尚未启用资料空间聊天。',
   LIBRARY_VERSION_CHANGED: '资料原版本已变化或不可用，请重新选择。',

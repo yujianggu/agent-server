@@ -58,3 +58,12 @@ export const libraryFileTypes = {
 } as const
 
 export const libraryViewsTitle = { all: '全部资料', mine: '我的条目', recent: '最近使用' } as const
+
+export function encodeLibraryBytes(bytes: Uint8Array) {
+  const chunks: string[] = []
+  const chunkSize = 32_768
+  for (let start = 0; start < bytes.length; start += chunkSize) {
+    chunks.push(String.fromCharCode(...bytes.subarray(start, start + chunkSize)))
+  }
+  return btoa(chunks.join(''))
+}

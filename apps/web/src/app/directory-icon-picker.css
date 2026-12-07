@@ -1,0 +1,46 @@
+.directory-name-field {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 43px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.directory-name-field:focus-within { border-color: var(--accent); }
+.directory-icon-picker { display: flex; }
+.directory-icon-trigger {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 8px;
+  border-radius: 7px 0 0 7px;
+  border-right: 1px solid var(--line);
+  color: var(--accent-dark);
+}
+.directory-icon-trigger:not(:disabled):hover { background: var(--wash); }
+.directory-name-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+}
+.directory-name-field input:focus-visible { outline: none; }
+.directory-icon-options {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-start: 0;
+  width: min(272px, 100%);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  justify-items: stretch;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 20px #162b2226;
+}
+.directory-icon-options .icon-button { width: 100%; min-height: 36px; }
+.directory-icon-options [aria-pressed="true"] { background: var(--selection); color: var(--accent-dark); }

@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, 
 import type { Conversation, ConversationDetail, Message, Project, Turn, TurnFeedback } from '@agent-server/protocol'
 import { projectGlyph } from '../projects/model'
 import { Modal } from '../../app/Modal'
-import { errorText } from '../../api/client'
+import { errorText, projectChatReadOnlyMessage } from '../../api/client'
 
 const Markdown = lazy(() => import('react-markdown'))
 
@@ -119,8 +119,10 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   const modelUnavailable = latest?.errorCode === 'MODEL_UNAVAILABLE'
   const failureLabels: Record<string, string> = {
     PROVIDER_UNAVAILABLE: 'Codex 暂时无法执行任务',
+    PROVIDER_THREAD_SCOPE_MISMATCH: '此会话的工作目录与原线程不一致。请新建聊天继续。',
+    PROJECT_CHAT_READ_ONLY: projectChatReadOnlyMessage,
     MODEL_UNAVAILABLE: modelSelectionEnabled ? '本轮模型已不可用，请更换模型后重新发送消息。' : '本轮模型已不可用。',
-    EXPERT_UNAVAILABLE: '该专家不可用，请选择其他专家后发送新消息。',
+    EXPERT_UNAVAILABLE: '该专家已停用或当前不可用，请换用其他专家或本轮不使用专家。',
     EXPERT_CAPABILITY_UNAVAILABLE: '专家绑定的技能或插件不可用，请更新绑定后发送新消息。',
   }
   const failureText = latest?.outcome === 'unknown' ? '未能确认上游执行结果'
@@ -187,7 +189,7 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
         </p>}
         {!active && latest?.status === 'failed' && <div className="turn-error" role="status">
           <span>{failureText}</span>
-          {!modelUnavailable && <button className="text-button" type="button" disabled={!canRetry}
+          {!modelUnavailable && !view.conversation.executionReadOnly && <button className="text-button" type="button" disabled={!canRetry}
             onClick={() => retry(latest.id)}>重试本轮</button>}
         </div>}
         {!active && latest?.status === 'stopped' && <p className="turn-status" role="status">已停止生成</p>}

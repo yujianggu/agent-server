@@ -28,6 +28,7 @@ import {
 
 export const apiRoot = '/api/v1'
 export const authenticationRequiredEvent = 'agent-authentication-required'
+export const projectChatReadOnlyMessage = '此会话仅供查阅。请新建聊天继续。'
 
 const sessionContextHeader = 'X-Agent-Session-Context'
 const authenticatedActions = new Set(['/auth/logout', '/auth/workspace', '/auth/sso/link'])
@@ -193,6 +194,7 @@ export function errorText(error: unknown, fallback = '操作失败，请重试')
     const labels: Record<string, string> = {
       FORBIDDEN: '你无权访问这项内容',
       NOT_FOUND: '没有找到这项内容',
+      PROJECT_CHAT_READ_ONLY: projectChatReadOnlyMessage,
       PROVIDER_UNAVAILABLE: 'Codex 暂时无法执行任务',
       ATTACHMENT_NOT_READY: '附件还未就绪',
       TURN_ACTIVE: '此会话还有一轮任务正在执行',

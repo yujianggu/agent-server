@@ -10,7 +10,7 @@ export type LibraryQuery = {
   sourceId?: string
   spaceId?: string
   q?: string
-  type?: LibraryItem['type']
+  type?: LibraryItem['type'] | readonly LibraryItem['type'][]
   cursor?: string
   limit?: number
 }
@@ -19,10 +19,12 @@ const sourcePath = (id: string) => `/library/sources/${encodeURIComponent(id)}`
 const spacePath = (id: string) => `/library/spaces/${encodeURIComponent(id)}`
 const filePath = (id: string) => `/library/files/${encodeURIComponent(id)}`
 
-function queryString(values: Record<string, string | number | undefined>) {
+function queryString(values: Record<string, string | number | readonly string[] | undefined>) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(values)) {
-    if (value !== undefined) params.set(key, String(value))
+    if (value === undefined) continue
+    if (typeof value === 'string' || typeof value === 'number') params.set(key, String(value))
+    else for (const entry of value) params.append(key, entry)
   }
   return `?${params}`
 }

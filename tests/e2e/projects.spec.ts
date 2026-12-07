@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { ConversationDetail } from '@agent-server/protocol'
 import { expect, test, type Page } from './fixture'
 
 const projectPath = /\/projects\/[\w-]+$/
@@ -6,6 +7,23 @@ const conversationPath = /\/c\/[\w-]+$/
 const menu = (page: Page) => page.getByRole('complementary', { name: '项目菜单' })
 const main = (page: Page) => page.getByRole('main')
 const openTab = (page: Page, name: string) => main(page).getByText(name, { exact: true }).click()
+const projectCard = (page: Page, name: string) => main(page).getByRole('link', { name, exact: true })
+
+test('全部项目的选中和悬停背景覆盖右侧新建图标', async ({ page }) => {
+  await page.goto('/projects')
+  const sidebar = menu(page)
+  const all = sidebar.getByRole('link', { name: '全部项目', exact: true })
+  const row = all.locator('..')
+  const create = row.getByRole('button', { name: '新建项目', exact: true })
+  await expect(all).toHaveAttribute('aria-current', 'page')
+  await expect(row).toHaveCSS('background-color', 'rgb(224, 232, 228)')
+  await sidebar.getByRole('link', { name: '置顶项目', exact: true }).click()
+  await create.hover()
+  await expect(row).toHaveCSS('background-color', 'rgb(238, 239, 238)')
+  await expect(create).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await create.click()
+  await expect(page.getByRole('dialog', { name: '创建项目' })).toBeVisible()
+})
 
 async function openCreateProject(page: Page) {
   await page.goto('/')
@@ -44,6 +62,50 @@ async function createProject(page: Page, name: string, description: string, opti
   return page.url()
 }
 
+test('全部项目显示可打开的项目卡片，并按名称和描述实时搜索', async ({ page }) => {
+  const name = `Apollo ${randomUUID().slice(0, 8)}`
+  const description = '跟踪季度发布进度'
+  const url = await createProject(page, name, description, { icon: '火箭' })
+  await menu(page).getByRole('link', { name: '全部项目', exact: true }).click()
+
+  const search = main(page).getByRole('searchbox', { name: '搜索项目' })
+  const card = projectCard(page, name)
+  const other = projectCard(page, '研发协作')
+  await expect(card).toContainText(description)
+  await expect(card.locator('.lucide-rocket')).toBeVisible()
+  await expect(other).toBeVisible()
+
+  await search.fill('  APOLLO  ')
+  await expect(card).toBeVisible()
+  await expect(other).toHaveCount(0)
+  await expect(menu(page).getByRole('link', { name: '研发协作', exact: true })).toBeVisible()
+
+  await search.fill('季度发布')
+  await expect(card).toBeVisible()
+  await expect(other).toHaveCount(0)
+  await search.fill('没有匹配的关键字')
+  await expect(main(page).getByRole('status')).toHaveText('未找到匹配的项目')
+  await expect(card).toHaveCount(0)
+
+  await search.clear()
+  await expect(other).toBeVisible()
+  await card.click()
+  await expect(page).toHaveURL(url)
+  await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible()
+})
+
+test('项目卡片列表加载失败后可以重试，并显示空列表状态', async ({ page }) => {
+  const endpoint = '**/api/v1/projects'
+  await page.route(endpoint, route => route.fulfill({ status: 503 }))
+  await page.goto('/projects')
+  const error = main(page).getByRole('alert')
+  await expect(error).toContainText('请求失败')
+  await page.unroute(endpoint)
+  await page.route(endpoint, route => route.fulfill({ json: { success: true, data: [] } }))
+  await error.getByRole('button', { name: '重试' }).click()
+  await expect(main(page).getByRole('status')).toHaveText('还没有项目')
+})
+
 test('创建者取消移除可保留项目，确认移除后可重建同名项目', async ({ page }) => {
   const name = `移除验证 ${randomUUID().slice(0, 8)}`
   const originalUrl = await createProject(page, name, '首次创建的项目')
@@ -73,6 +135,7 @@ test('创建者取消移除可保留项目，确认移除后可重建同名项�
   await expect(page).toHaveURL(/\/projects$/)
   await expect(main(page).getByRole('heading', { name: '全部项目', exact: true })).toBeVisible()
   await expect(projectLink).toHaveCount(0)
+  await expect(projectCard(page, name)).toHaveCount(0)
   await page.reload()
   await expect(directory.getByRole('link', { name: '研发协作', exact: true })).toBeVisible()
   await expect(projectLink).toHaveCount(0)
@@ -82,6 +145,90 @@ test('创建者取消移除可保留项目，确认移除后可重建同名项�
   const replacementUrl = await createProject(page, name, '重建后的项目')
   expect(replacementUrl).not.toBe(originalUrl)
   await expect(main(page).getByText('重建后的项目', { exact: true })).toBeVisible()
+})
+
+test('移除项目后保留首页草稿并要求明确选择新的归属', async ({ page }) => {
+  const name = `草稿项目 ${randomUUID().slice(0, 8)}`
+  const url = await createProject(page, name, '验证项目移除时保留草稿归属')
+  const rail = page.getByRole('navigation', { name: '一级菜单' })
+  const home = rail.getByRole('button', { name: '首页', exact: true })
+  const projects = rail.getByRole('button', { name: '项目', exact: true })
+  const context = page.getByLabel('工作上下文')
+  const picker = page.getByRole('dialog', { name: '选择项目', exact: true })
+  const input = page.getByRole('textbox', { name: '输入工作任务' })
+  const send = page.getByRole('button', { name: '发送', exact: true })
+  const draft = '项目原始草稿，归属由我确认'
+
+  await home.click()
+  await context.getByRole('button', { name: '选择项目', exact: true }).click()
+  await picker.getByRole('button', { name, exact: true }).click()
+  await input.fill(draft)
+  await expect(send).toBeEnabled()
+
+  await projects.click()
+  await expect(page).toHaveURL(url)
+  await main(page).getByRole('button', { name: '移除项目', exact: true }).click()
+  await page.getByRole('dialog', { name: '移除项目', exact: true }).getByRole('button', { name: '确认移除' }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+
+  await home.click()
+  await expect(input).toHaveValue(draft)
+  await expect(main(page).getByRole('alert')).toHaveText('所选项目已不可用，草稿已保留。请重新选择聊天归属。')
+  await expect(send).toBeDisabled()
+  await input.press('Enter')
+  await expect(page).toHaveURL('/')
+
+  await context.getByRole('button', { name: '项目不可用', exact: true }).click()
+  await picker.getByRole('button', { name: '个人聊天', exact: true }).click()
+  await expect(input).toHaveValue(draft)
+  await expect(send).toBeEnabled()
+})
+
+test('移除项目后可查阅历史并停止仍在运行的回合', async ({ page }) => {
+  const name = `历史项目 ${randomUUID().slice(0, 8)}`
+  const projectUrl = await createProject(page, name, '验证只读聊天历史')
+  const originalMessage = '这条历史仍应可以查看'
+  await main(page).getByText('在项目中开始对话', { exact: true }).click()
+  await page.getByRole('textbox', { name: '输入工作任务' }).fill(originalMessage)
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(page).toHaveURL(conversationPath)
+  await expect(page.getByRole('article', { name: 'Codex 回复' })).toContainText('这是本地模拟回复')
+  const conversationUrl = page.url()
+
+  await page.goto(projectUrl)
+  await main(page).getByRole('button', { name: '移除项目', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '移除项目', exact: true })
+  await expect(dialog).toContainText('历史聊天将转为只读')
+  await dialog.getByRole('button', { name: '确认移除' }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+
+  const conversationId = new URL(conversationUrl).pathname.split('/').at(-1)
+  let stillActive = true
+  await page.route(`**/api/v1/conversations/${conversationId}`, async (route) => {
+    const response = await route.fetch()
+    const body = await response.json() as { data: ConversationDetail }
+    const turns: ConversationDetail['turns'] = body.data.turns.map((turn) => stillActive
+      ? { ...turn, status: 'running', errorCode: null, outcome: null }
+      : { ...turn, status: 'failed', errorCode: 'PROVIDER_THREAD_SCOPE_MISMATCH' })
+    const activeTurn = stillActive ? turns.at(-1) ?? null : null
+    await route.fulfill({ response, json: { ...body, data: { ...body.data, turns, activeTurn } } })
+  })
+  await page.goto(conversationUrl)
+  await expect(page.getByRole('article', { name: '你的消息' })).toContainText(originalMessage)
+  await expect(page.getByRole('article', { name: 'Codex 回复' })).toContainText('这是本地模拟回复')
+  await expect(main(page).getByText('此会话仅供查阅。请新建聊天继续。', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toHaveCount(0)
+
+  const stop = page.getByRole('button', { name: '停止生成', exact: true })
+  await expect(stop).toBeEnabled()
+  const stopped = page.waitForResponse((response) => response.request().method() === 'POST' &&
+    response.url().includes(`/conversations/${conversationId}/turns/`) && response.url().endsWith('/stop'))
+  stillActive = false
+  await stop.click()
+  expect((await stopped).ok()).toBe(true)
+  await expect(stop).toHaveCount(0)
+  await expect(main(page).getByText('此会话的工作目录与原线程不一致。请新建聊天继续。', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '重试本轮', exact: true })).toHaveCount(0)
 })
 
 test('从全部和置顶侧栏移除其他项目时保留当前项目详情', async ({ page }) => {
@@ -256,7 +403,7 @@ test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详�
   await expect(page).toHaveURL(url)
   await menu(page).getByRole('link', { name: '全部项目', exact: true }).click()
   await expect(main(page).getByRole('heading', { name: '全部项目', exact: true })).toBeVisible()
-  await expect(main(page).getByRole('link', { name: new RegExp(name) })).toHaveCount(0)
+  await expect(projectCard(page, name)).toBeVisible()
   await directoryLink.click()
   await expect(page).toHaveURL(url)
 })
@@ -267,7 +414,11 @@ test.describe('触屏项目菜单', () => {
   test('可在侧栏直接置顶、取消置顶并进入详情', async ({ page }) => {
     await page.goto('/projects')
     await expect(menu(page)).toBeHidden()
-    await main(page).getByRole('button', { name: '打开项目列表', exact: true }).click()
+    const header = main(page).locator('.project-page-header')
+    const headerTop = () => header.evaluate(element => element.getBoundingClientRect().top)
+    const listHeaderTop = await headerTop()
+    await expect(projectCard(page, '研发协作')).toBeVisible()
+    await main(page).getByRole('button', { name: '展开二级菜单', exact: true }).tap()
     await menu(page).getByRole('link', { name: '置顶项目', exact: true }).click()
     await expect(page).toHaveURL(/\/projects\/pinned$/)
     await menu(page).getByRole('link', { name: '全部项目', exact: true }).click()
@@ -290,9 +441,16 @@ test.describe('触屏项目菜单', () => {
     await expect(main(page).getByRole('heading', { name: '研发协作', exact: true })).toBeVisible()
     await expect(menu(page)).toBeHidden()
     await expect(main(page)).toBeFocused()
-    await main(page).getByText('返回列表', { exact: true }).tap()
+    await expect(main(page).getByRole('link', { name: '返回列表', exact: true })).toHaveCount(0)
+    expect(await headerTop()).toBe(listHeaderTop)
+    await main(page).getByRole('button', { name: '展开二级菜单', exact: true }).tap()
+    await menu(page).getByRole('link', { name: '全部项目', exact: true }).tap()
     await expect(page).toHaveURL(/\/projects$/)
     await expect(project).toBeVisible()
+    await menu(page).getByRole('button', { name: '收起二级菜单', exact: true }).tap()
+    await projectCard(page, '研发协作').tap()
+    await expect(page).toHaveURL(projectPath)
+    await expect(main(page)).toBeFocused()
   })
 })
 

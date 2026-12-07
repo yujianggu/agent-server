@@ -16,6 +16,7 @@ async function claimProjectTurn(store: Store, actor: Actor, db: Database) {
   await store.ensureLocalActor(actor, [project])
   await store.ensureLocalActor(actor, [project])
   assert.deepEqual(await store.projects(actor), [project])
+  await db.transaction(tx => tx.run('UPDATE users SET display_name = $2 WHERE user_id = $1', [actor.userId, '张宁']))
   const projectKeys = await db.transaction(tx => tx.rows('SELECT id, project_id FROM projects WHERE workspace_id = $1', [actor.workspaceId]))
   assert.equal(projectKeys[0]?.project_id, project.id)
   assert.match(String(projectKeys[0]?.id), /^[1-9]\d*$/)
@@ -47,6 +48,7 @@ async function claimProjectTurn(store: Store, actor: Actor, db: Database) {
   const job = (await store.claim('worker', 30_000))!
   assert.ok(job.leaseVersion > stale.leaseVersion)
   assert.deepEqual(job.fileRefs, fileRefs)
+  assert.deepEqual(job.scopeNames, { user: '张宁', project: project.name })
   assert.equal(job.modelId, input.modelId)
   assert.equal(await store.renew(job, 30_000), 'running')
   return { id, turnId, job, stale }
@@ -69,6 +71,7 @@ async function runProjectChat(store: Store, actor: Actor, db: Database) {
   await db.transaction(tx => tx.rows('UPDATE execution_jobs SET lease_until = $2 WHERE turn_id = $1', [turnId, new Date(0)]))
   const recovered = (await store.claim('worker', 30_000))!
   assert.deepEqual(recovered.recovery, { providerTurnId: providerTurn })
+  assert.deepEqual(recovered.scopeNames, job.scopeNames)
   assert.equal(recovered.threadId, thread)
   await store.replace(recovered, '完整回答')
   await store.delta(job, '过期写入')

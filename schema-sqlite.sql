@@ -100,6 +100,8 @@ CREATE TABLE "conversations" (
   "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
   "owner_id" TEXT NOT NULL CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
   "project_id" TEXT CHECK ("project_id" IS NULL OR (length("project_id") <= 128)),
+  "removed_project_id" TEXT CHECK ("removed_project_id" IS NULL OR (length("removed_project_id") <= 128)),
+  "project_scope_unverified" INTEGER NOT NULL DEFAULT 0 CHECK ("project_scope_unverified" IS NULL OR ("project_scope_unverified" IN (0, 1))),
   "title" TEXT NOT NULL,
   "mode" TEXT NOT NULL DEFAULT 'work',
   "provider_id" TEXT NOT NULL,
@@ -382,6 +384,8 @@ CREATE TABLE "turns" (
   "attempt" INTEGER NOT NULL DEFAULT 1,
   "expert_version" INTEGER,
   "expert_name" TEXT,
+  "expert_access_source" TEXT CHECK ("expert_access_source" IS NULL OR (length("expert_access_source") <= 16)),
+  "expert_availability_generation" INTEGER NOT NULL DEFAULT 0,
   "expert_resources" TEXT CHECK ("expert_resources" IS NULL OR (json_valid("expert_resources"))),
   "model_id" TEXT,
   "feedback" TEXT,
@@ -506,6 +510,8 @@ CREATE TABLE "expert_folders" (
   "name" TEXT NOT NULL,
   "name_key" TEXT NOT NULL CHECK ("name_key" IS NULL OR (length("name_key") <= 256)),
   "default_kind" TEXT CHECK ("default_kind" IS NULL OR (length("default_kind") <= 32)),
+  "icon" TEXT NOT NULL DEFAULT 'folder' CHECK ("icon" IS NULL OR (length("icon") <= 32)),
+  "description" TEXT NOT NULL DEFAULT '' CHECK ("description" IS NULL OR (length("description") <= 1000)),
   "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
   "updated_at" INTEGER,
@@ -538,6 +544,7 @@ CREATE TABLE "expert_revisions" (
   "expert_id" TEXT NOT NULL,
   "version" INTEGER NOT NULL,
   "name" TEXT NOT NULL,
+  "icon" TEXT NOT NULL DEFAULT 'graduation-cap' CHECK ("icon" IS NULL OR (length("icon") <= 32)),
   "description" TEXT NOT NULL,
   "category" TEXT NOT NULL,
   "instruction" TEXT NOT NULL,
@@ -560,6 +567,7 @@ CREATE TABLE "experts" (
   "owner_id" TEXT NOT NULL CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
   "code" TEXT NOT NULL CHECK ("code" IS NULL OR (length("code") <= 48)),
   "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "availability_generation" INTEGER NOT NULL DEFAULT 0,
   "version" INTEGER NOT NULL,
   "folder_id" TEXT,
   "removed_at" INTEGER,
@@ -575,6 +583,104 @@ CREATE TABLE "experts" (
   CONSTRAINT "experts_workspace_id_folder_id_fkey" FOREIGN KEY ("workspace_id", "folder_id") REFERENCES "expert_folders" ("workspace_id", "folder_id"),
   CONSTRAINT "experts_workspace_id_id_version_fkey" FOREIGN KEY ("workspace_id", "expert_id", "version") REFERENCES "expert_revisions" ("workspace_id", "expert_id", "version") DEFERRABLE INITIALLY DEFERRED,
   CONSTRAINT "experts_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "expert_shares" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_shares_business_key" UNIQUE ("workspace_id", "expert_id", "user_id"),
+  CONSTRAINT "expert_shares_expert_fkey" FOREIGN KEY ("workspace_id", "expert_id") REFERENCES "experts" ("workspace_id", "expert_id"),
+  CONSTRAINT "expert_shares_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id") ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE "expert_market_domains" (
+  "id" INTEGER PRIMARY KEY,
+  "domain_id" TEXT NOT NULL CHECK ("domain_id" IS NULL OR (length("domain_id") <= 64)),
+  "name" TEXT NOT NULL,
+  "sort_order" INTEGER NOT NULL,
+  "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_market_domains_business_key" UNIQUE ("domain_id"),
+  CONSTRAINT "expert_market_domains_id_check" CHECK (length(trim("domain_id")) > 0),
+  CONSTRAINT "expert_market_domains_name_check" CHECK (length(trim("name")) > 0)
+) STRICT;
+
+CREATE TABLE "expert_market_categories" (
+  "id" INTEGER PRIMARY KEY,
+  "category_id" TEXT NOT NULL CHECK ("category_id" IS NULL OR (length("category_id") <= 64)),
+  "domain_id" TEXT NOT NULL CHECK ("domain_id" IS NULL OR (length("domain_id") <= 64)),
+  "name" TEXT NOT NULL,
+  "sort_order" INTEGER NOT NULL,
+  "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_market_categories_business_key" UNIQUE ("category_id"),
+  CONSTRAINT "expert_market_categories_id_check" CHECK (length(trim("category_id")) > 0),
+  CONSTRAINT "expert_market_categories_name_check" CHECK (length(trim("name")) > 0),
+  CONSTRAINT "expert_market_categories_domain_fkey" FOREIGN KEY ("domain_id") REFERENCES "expert_market_domains" ("domain_id")
+) STRICT;
+
+CREATE TABLE "expert_market_listings" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "version" INTEGER NOT NULL,
+  "listed" INTEGER NOT NULL DEFAULT 1 CHECK ("listed" IS NULL OR ("listed" IN (0, 1))),
+  "category_id" TEXT CHECK ("category_id" IS NULL OR (length("category_id") <= 64)),
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_market_listings_business_key" UNIQUE ("workspace_id", "expert_id"),
+  CONSTRAINT "expert_market_listings_revision_fkey" FOREIGN KEY ("workspace_id", "expert_id", "version") REFERENCES "expert_revisions" ("workspace_id", "expert_id", "version"),
+  CONSTRAINT "expert_market_listings_category_fkey" FOREIGN KEY ("category_id") REFERENCES "expert_market_categories" ("category_id")
+) STRICT;
+
+CREATE TABLE "expert_market_installs" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "version" INTEGER NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_market_installs_business_key" UNIQUE ("workspace_id", "expert_id", "user_id", "version"),
+  CONSTRAINT "expert_market_installs_revision_fkey" FOREIGN KEY ("workspace_id", "expert_id", "version") REFERENCES "expert_revisions" ("workspace_id", "expert_id", "version"),
+  CONSTRAINT "expert_market_installs_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id") ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE "expert_availability_events" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "expert_id" TEXT NOT NULL,
+  "actor_id" TEXT NOT NULL CHECK ("actor_id" IS NULL OR (length("actor_id") <= 128)),
+  "enabled" INTEGER NOT NULL CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "reason" TEXT,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_availability_events_expert_fkey" FOREIGN KEY ("workspace_id", "expert_id") REFERENCES "experts" ("workspace_id", "expert_id"),
+  CONSTRAINT "expert_availability_events_actor_fkey" FOREIGN KEY ("workspace_id", "actor_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
 ) STRICT;
 
 CREATE TABLE "library_feishu_flows" (
@@ -857,6 +963,67 @@ CREATE TABLE "projects" (
   CONSTRAINT "projects_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
 ) STRICT;
 
+CREATE TABLE "market_sources" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "source_code" TEXT NOT NULL CHECK ("source_code" IS NULL OR (length("source_code") <= 64)),
+  "kind" TEXT NOT NULL DEFAULT 'plugin' CHECK ("kind" IS NULL OR (length("kind") <= 16)),
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 80)),
+  "name_key" TEXT NOT NULL CHECK ("name_key" IS NULL OR (length(CAST("name_key" AS BLOB)) <= 256)),
+  "git_provider" TEXT NOT NULL CHECK ("git_provider" IS NULL OR (length("git_provider") <= 16)),
+  "repo_url" TEXT NOT NULL CHECK ("repo_url" IS NULL OR (length("repo_url") <= 1024)),
+  "default_branch" TEXT NOT NULL CHECK ("default_branch" IS NULL OR (length("default_branch") <= 255)),
+  "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "sort_order" INTEGER NOT NULL DEFAULT 0,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "market_sources_code_key" UNIQUE ("source_code"),
+  CONSTRAINT "market_sources_business_key" UNIQUE ("workspace_id", "source_code"),
+  CONSTRAINT "market_sources_name_key" UNIQUE ("workspace_id", "name_key"),
+  CONSTRAINT "market_sources_workspace_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id"),
+  CONSTRAINT "market_sources_code_check" CHECK (("source_code" GLOB '[a-z]*' AND "source_code" NOT GLOB '*[^a-z0-9-]*'
+        AND "source_code" NOT GLOB '*--*' AND "source_code" NOT GLOB '*-' AND instr("source_code", char(0)) = 0)),
+  CONSTRAINT "market_sources_kind_check" CHECK ("kind" IN ('plugin', 'skill')),
+  CONSTRAINT "market_sources_provider_check" CHECK ("git_provider" IN ('github', 'gitlab')),
+  CONSTRAINT "market_sources_sort_order_check" CHECK ("sort_order" >= 0)
+) STRICT;
+
+CREATE TABLE "market_items" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "item_id" TEXT NOT NULL,
+  "source_code" TEXT NOT NULL CHECK ("source_code" IS NULL OR (length("source_code") <= 64)),
+  "kind" TEXT NOT NULL CHECK ("kind" IS NULL OR (length("kind") <= 16)),
+  "title" TEXT NOT NULL CHECK ("title" IS NULL OR (length("title") <= 80)),
+  "summary" TEXT NOT NULL CHECK ("summary" IS NULL OR (length("summary") <= 500)),
+  "icon_url" TEXT CHECK ("icon_url" IS NULL OR (length("icon_url") <= 2048)),
+  "author_name" TEXT CHECK ("author_name" IS NULL OR (length("author_name") <= 128)),
+  "author_avatar_url" TEXT CHECK ("author_avatar_url" IS NULL OR (length("author_avatar_url") <= 2048)),
+  "category" TEXT CHECK ("category" IS NULL OR (length("category") <= 64)),
+  "category_key" TEXT CHECK ("category_key" IS NULL OR (length(CAST("category_key" AS BLOB)) <= 256)),
+  "tags" TEXT NOT NULL CHECK ("tags" IS NULL OR (CASE WHEN json_valid("tags") THEN json_type("tags") = 'array' ELSE 0 END)),
+  "repo_path" TEXT NOT NULL DEFAULT '' CHECK ("repo_path" IS NULL OR (length(CAST("repo_path" AS BLOB)) <= 1024)),
+  "repo_path_type" TEXT NOT NULL DEFAULT 'directory' CHECK ("repo_path_type" IS NULL OR (length("repo_path_type") <= 16)),
+  "repo_ref_type" TEXT CHECK ("repo_ref_type" IS NULL OR (length("repo_ref_type") <= 16)),
+  "repo_ref" TEXT CHECK ("repo_ref" IS NULL OR (length("repo_ref") <= 255)),
+  "status" TEXT NOT NULL DEFAULT 'draft' CHECK ("status" IS NULL OR (length("status") <= 16)),
+  "published_at" INTEGER,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "market_items_business_key" UNIQUE ("workspace_id", "item_id"),
+  CONSTRAINT "market_items_repo_path_key" UNIQUE ("workspace_id", "source_code", "kind", "repo_path"),
+  CONSTRAINT "market_items_source_fkey" FOREIGN KEY ("workspace_id", "source_code") REFERENCES "market_sources" ("workspace_id", "source_code"),
+  CONSTRAINT "market_items_kind_check" CHECK ("kind" IN ('plugin', 'skill')),
+  CONSTRAINT "market_items_category_pair_check" CHECK (("category" IS NULL) = ("category_key" IS NULL)),
+  CONSTRAINT "market_items_repo_path_check" CHECK ("repo_path_type" IN ('directory', 'file') AND ("repo_path" <> '' OR "repo_path_type" = 'directory')),
+  CONSTRAINT "market_items_repo_ref_check" CHECK (("repo_ref_type" IS NULL) = ("repo_ref" IS NULL) AND ("repo_ref_type" IS NULL OR "repo_ref_type" IN ('branch', 'tag', 'commit'))),
+  CONSTRAINT "market_items_status_check" CHECK ("status" IN ('draft', 'published', 'unlisted') AND ("status" = 'draft') = ("published_at" IS NULL))
+) STRICT;
+
 CREATE INDEX "auth_oidc_flows_expiry" ON "auth_oidc_flows" ("expires_at");
 
 CREATE INDEX "auth_sessions_active_user" ON "auth_sessions" ("user_id") WHERE "revoked_at" IS NULL;
@@ -907,8 +1074,82 @@ CREATE UNIQUE INDEX "library_space_name" ON "library_spaces" ("workspace_id", "s
 
 CREATE UNIQUE INDEX "project_owner" ON "project_memberships" ("workspace_id", "project_id") WHERE "role" = 'owner';
 
+CREATE INDEX "market_source_list" ON "market_sources" ("workspace_id", "enabled", "sort_order", "source_code");
+
+CREATE INDEX "market_item_list" ON "market_items" ("workspace_id", "kind", "status", "published_at" DESC, "item_id" DESC);
+
+CREATE INDEX "market_item_source_list" ON "market_items" ("workspace_id", "source_code", "kind", "status", "published_at" DESC, "item_id" DESC);
+
+CREATE INDEX "market_item_category_list" ON "market_items" ("workspace_id", "kind", "status", "category_key", "published_at" DESC, "item_id" DESC);
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety', '质量安全', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'quality-safety');
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-manufacturing', '供应制造', 2, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'supply-manufacturing');
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-logistics', '供应物流', 3, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'supply-logistics');
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-chain', '供应链', 4, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'supply-chain');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-planning', 'quality-safety', '质量策划', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-planning');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-control', 'quality-safety', '质量控制', 2, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-control');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-improvement', 'quality-safety', '质量改进', 3, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-improvement');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-data-analysis', 'quality-safety', '质量数据分析', 4, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-data-analysis');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-manufacturing-general', 'supply-manufacturing', '通用', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-manufacturing-general');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-logistics-general', 'supply-logistics', '通用', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-logistics-general');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-chain-general', 'supply-chain', '通用', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system'
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
+
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (23, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    VALUES (33, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
 

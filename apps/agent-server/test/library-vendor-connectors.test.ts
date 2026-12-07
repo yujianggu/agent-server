@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { libraryFileSizeLimit, libraryUploadSizeLimit } from '@agent-server/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { createBosConnector, createBosLibraryBlobStore } from '../src/adapters/library/bos.js'
 import { createFeishuConnector } from '../src/adapters/library/feishu.js'
@@ -198,7 +199,7 @@ describe('BOS connector', () => {
 
 describe('private BOS blob storage', () => {
   const id = '5bb51e16-6085-42d5-8e81-f9c6bb62713c'
-  const bytes = new Uint8Array([1, 2, 3])
+  const bytes = new Uint8Array(libraryUploadSizeLimit + 1).fill(7)
   const privateOptions = { ...bosOptions, bucket: 'tenant-private', prefix: 'uploads/' }
 
   it('writes a private immutable object and reads or removes only its generated UUID key', async () => {
@@ -218,7 +219,7 @@ describe('private BOS blob storage', () => {
     const headers = new Headers(fetch.mock.calls[0]?.[1]?.headers)
     expect(headers.get('x-bce-forbid-overwrite')).toBe('true')
     expect(headers.get('x-bce-acl')).toBe('private')
-    expect(headers.get('content-length')).toBe('3')
+    expect(headers.get('content-length')).toBe(String(bytes.length))
     expect(headers.get('authorization')).toContain('x-bce-forbid-overwrite')
   })
 
@@ -228,7 +229,7 @@ describe('private BOS blob storage', () => {
     const store = createBosLibraryBlobStore({ ...privateOptions, fetch })
     await expect(store.get(`../${id}`)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
     await expect(store.remove(`https://example.invalid/${id}`)).rejects.toMatchObject({ code: 'INVALID_INPUT' })
-    await expect(store.put(id, new Uint8Array(32_769))).rejects.toMatchObject({ code: 'LIBRARY_CONTENT_TOO_LARGE' })
+    await expect(store.put(id, new Uint8Array(libraryFileSizeLimit + 1))).rejects.toMatchObject({ code: 'LIBRARY_CONTENT_TOO_LARGE' })
     expect(fetch).not.toHaveBeenCalled()
   })
 

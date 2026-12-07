@@ -16,18 +16,19 @@ import { createAgentServer } from '../src/server.js'
 const publicOrigin = 'https://agent.example'
 const password = 'example synthetic passphrase'
 
-async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: SessionAuth, provider: TurnProvider = new MockProvider({ delayMs: 5_000 }), restrictToInvitedUser = false) {
+async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: SessionAuth, provider: TurnProvider = new MockProvider({ delayMs: 5_000 }), restrictExecution = false) {
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
-  const store = new Store(database)
   const accounts = createDatabaseAccounts(database)
   const sessions = sessionOverride ?? createDatabaseSessionAuth(database)
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const executionUserId = restrictExecution ? actor.userId : undefined
+  const store = new Store(database, executionUserId)
   const email = `member+${actor.userId}@example.test`
   await store.ensureLocalActor(actor)
   const invite = await accounts.createInvite({ email, workspaceId: actor.workspaceId, userId: actor.userId })
   if (!invite) throw new Error('Could not create fixture invitation')
-  const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin, oidc, allowedUserId: restrictToInvitedUser ? actor.userId : undefined })
-  const app = createAgentServer({ store, provider, managedAuth, publicOrigin, pollMs: 20 })
+  const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin, oidc })
+  const app = createAgentServer({ store, provider, executionUserId, managedAuth, publicOrigin, pollMs: 20 })
   t.onTestFinished(() => app.close())
   const origin = await app.start(0)
   function request(path: string, options: RequestInit = {}) {
@@ -159,21 +160,42 @@ test('rejects model requests when the session is revoked during catalog discover
   expect((await submit).status).toBe(401)
 })
 
-test('restricts local Codex sign-ins and existing sessions to the configured account', async t => {
-  const { email, token, actor, accounts, database, request, post, sessionHeaders } = await fixture(t, undefined, undefined, undefined, true)
+test('allows workspace members to sign in while reserving local Codex execution for the configured account', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } = await fixture(t, undefined, undefined, undefined, true)
   const otherEmail = `another+${actor.userId}@example.test`
   const invite = await accounts.createInvite({ workspaceId: actor.workspaceId, email: otherEmail })
   expect((await post('/auth/invitations/accept', { token: invite!.token, password })).status).toBe(200)
-  expect((await post('/auth/login', { email: otherEmail, password })).status).toBe(401)
-  const proof = await accounts.authenticatePassword(otherEmail, password)
-  const sessions = createDatabaseSessionAuth(database)
-  const grant = await sessions.issue(proof!.userId, proof!.authVersion)
-  const oldCookie = '__Host-agent_session=' + grant.credential
-  expect((await request('/home/options', { headers: await sessionHeaders(oldCookie) })).status).toBe(401)
+  const login = await post('/auth/login', { email: otherEmail, password })
+  expect(login.status).toBe(200)
+  const otherCookie = credential(login)
+  const headers = await sessionHeaders(otherCookie)
+  expect(await (await request('/auth/session', { headers })).json()).toMatchObject({ data: { workspaceId: actor.workspaceId } })
+  expect((await request('/projects', { headers })).status).toBe(200)
+  expect(await (await request('/home/options', { headers })).json()).toMatchObject({ data: { available: false, models: [] } })
+  expect((await request('/tasks', { headers })).status).toBe(200)
+
+  const id = randomUUID()
+  for (const [path, body] of [
+    ['/conversations', { text: 'Start a chat', providerId: 'codex' }],
+    [`/conversations/${id}/turns`, { text: 'Continue a chat' }],
+    ['/tasks', { name: 'Test task', prompt: 'Run a task', startAt: '2030-01-01T00:00:00Z', timeZone: 'UTC', frequency: 'once' }],
+    [`/tasks/${id}/run`, {}],
+  ] as const) {
+    const response = await request(path, {
+      method: 'POST', headers: { ...headers, Origin: publicOrigin, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+      body: JSON.stringify(body),
+    })
+    expect(response.status, path).toBe(403)
+  }
+  const update = await request(`/tasks/${id}`, {
+    method: 'PATCH', headers: { ...headers, Origin: publicOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'enabled' }),
+  })
+  expect(update.status).toBe(403)
 
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
   const cookie = credential(await post('/auth/login', { email, password }))
-  expect((await request('/home/options', { headers: await sessionHeaders(cookie) })).status).toBe(200)
+  expect(await (await request('/home/options', { headers: await sessionHeaders(cookie) })).json()).toMatchObject({ data: { available: true } })
 })
 
 test('ends an open managed SSE connection on account disable', async t => {

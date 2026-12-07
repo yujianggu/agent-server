@@ -7,6 +7,7 @@ import type { BusinessSystemRepository } from './modules/business-systems/ports/
 import type { LibraryService } from './modules/library/service.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import type { ExpertRepository } from './modules/experts/ports/expert-repository.js'
+import type { MarketplaceRepository } from './modules/marketplace/marketplace-repository.js'
 import { createRunner, type ReportEvent } from './modules/turns/application/runner.js'
 import type { TurnProvider } from './modules/turns/ports/turn-provider.js'
 import { ServiceError } from './service-error.js'
@@ -25,11 +26,14 @@ type ServerOptions = {
   store: ConversationRepository & TurnRepository & {
     projectManagement: ProjectRepository
     expertManagement: ExpertRepository
+    market: MarketplaceRepository
     businessSystems: BusinessSystemRepository
     schedules: TaskRepository
     close(): Promise<void>
   }
   provider: TurnProvider
+  executionUserId?: string
+  marketAdminUserIds?: readonly string[]
   expertCapabilities?: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
@@ -45,14 +49,15 @@ type ServerOptions = {
 )
 
 export function createAgentServer(options: ServerOptions) {
-  const { store, provider, webRoot, attachments, library, allowLibraryExecution, feishuOAuth, managedAuth } = options
+  const { store, provider, executionUserId, webRoot, attachments, library, allowLibraryExecution, feishuOAuth, managedAuth } = options
   const publicOrigin = managedAuth?.publicOrigin ?? options.publicOrigin
   const report = options.report ?? (() => {})
   const pollMs = options.pollMs ?? 250
   const shutdown = new AbortController()
   const expertCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
-  const api = createApi({ store, modelProvider: provider, expertCapabilities, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
+  const api = createApi({ store, modelProvider: provider, executionUserId, marketAdminUserIds: options.marketAdminUserIds,
+    expertCapabilities, attachments, library, allowLibraryExecution, feishuOAuth, shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
 

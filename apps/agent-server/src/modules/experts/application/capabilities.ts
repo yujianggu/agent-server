@@ -57,7 +57,7 @@ export type ExpertCapabilityRef = {
 }
 
 export interface ExpertCapabilityCatalog {
-  list(actor: Actor): Promise<ExpertCapabilities>
+  list(actor: Actor, binding?: Binding): Promise<ExpertCapabilities>
   resolve(actor: Actor, binding: Binding, expected?: readonly ExpertCapabilityRef[]): Promise<{
     refs: ExpertCapabilityRef[]
     instruction: string | null
@@ -203,12 +203,16 @@ function skillGuidance(skills: readonly LoadedSkill[]) {
 export function createExpertCapabilityCatalog(file?: string): ExpertCapabilityCatalog {
   const path = file === undefined ? undefined : resolve(file)
   return {
-    async list(actor) {
+    async list(actor, binding) {
       if (path === undefined) return { skills: [], plugins: [] }
       const { root, catalog } = await readCatalog(path)
+      const skillIds = binding && new Set(binding.skillIds)
+      const pluginIds = binding && new Set(binding.pluginIds)
+      const catalogSkills = skillIds ? catalog.skills.filter(({ id }) => skillIds.has(id)) : catalog.skills
+      const catalogPlugins = pluginIds ? catalog.plugins.filter(({ id }) => pluginIds.has(id)) : catalog.plugins
       const [skills, plugins] = await Promise.all([
-        availableOptions(actor, catalog.skills, (skill: CatalogSkill) => loadSkill(root, skill)),
-        availableOptions(actor, catalog.plugins, (plugin: CatalogPlugin) => loadPlugin(root, plugin)),
+        availableOptions(actor, catalogSkills, (skill: CatalogSkill) => loadSkill(root, skill)),
+        availableOptions(actor, catalogPlugins, (plugin: CatalogPlugin) => loadPlugin(root, plugin)),
       ])
       return { skills, plugins }
     },

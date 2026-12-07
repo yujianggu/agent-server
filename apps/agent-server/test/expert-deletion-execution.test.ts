@@ -90,13 +90,18 @@ test('deleting a used expert preserves chat history, revokes a staged turn, and 
   assert.equal((await fetch(root + '/experts/' + expert.id)).status, 404)
   assert.equal((await submit(path + '/turns', { text: '沿用已删除的默认专家' }, 'missing-default')).status, 422)
 
+  const createdReplacement = await submit('/experts', {
+    name: '接任专家', code: 'replacement-expert', instruction: '继续核对交付记录。',
+  }, 'create-replacement-expert')
+  assert.equal(createdReplacement.status, 201)
+  const { data: replacement } = await createdReplacement.json() as { data: Expert }
   const options = await fetch(root + '/home/options')
   assert.equal(options.status, 200)
   const { data } = await options.json() as { data: { experts: { id: string }[] } }
   assert.ok(!data.experts.some(({ id }) => id === expert.id))
-  const replacement = data.experts[0]!.id
-  assert.equal((await submit(path + '/turns', { text: '请新专家继续', expertOverrideId: replacement }, 'use-replacement')).status, 202)
+  assert.ok(data.experts.some(({ id }) => id === replacement.id))
+  assert.equal((await submit(path + '/turns', { text: '请新专家继续', expertOverrideId: replacement.id }, 'use-replacement')).status, 202)
   const finished = await waitForTurn(read)
   assert.equal(finished.turns.at(-1)?.status, 'completed')
-  assert.equal(finished.turns.at(-1)?.expert?.id, replacement)
+  assert.equal(finished.turns.at(-1)?.expert?.id, replacement.id)
 })

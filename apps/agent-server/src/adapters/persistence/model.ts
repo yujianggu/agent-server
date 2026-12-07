@@ -15,6 +15,8 @@ export type ConversationRow = {
   workspace_id: string
   owner_id: string
   project_id: string | null
+  removed_project_id: string | null
+  project_scope_unverified: boolean
   library_space_id: string | null
   title: string
   provider_id: 'codex'
@@ -44,6 +46,8 @@ export type TurnRow = {
   expert_id?: string | null
   expert_name?: string | null
   expert_version?: number | null
+  expert_access_source?: NonNullable<Turn['expert']>['source'] | null
+  expert_availability_generation?: number
   status: Turn['status']
   feedback: Turn['feedback']
   error_code: string | null
@@ -55,6 +59,7 @@ export function conversation(row: ConversationRow): Conversation {
     id: row.conversation_id,
     title: row.title,
     projectId: row.project_id,
+    ...(row.removed_project_id !== null || row.project_scope_unverified ? { executionReadOnly: true } : {}),
     ...(row.library_space_id ? { librarySpaceId: row.library_space_id } : {}),
     providerId: row.provider_id,
     ...(row.model_id === null ? {} : { modelId: row.model_id }),
@@ -83,7 +88,10 @@ export function turn(row: TurnRow): Turn {
     userMessageId: row.user_message_id,
     ...(row.model_id === null ? {} : { modelId: row.model_id }),
     ...(row.expert_id && row.expert_name && row.expert_version
-      ? { expert: { id: row.expert_id, name: row.expert_name, version: row.expert_version } } : {}),
+      ? { expert: {
+        id: row.expert_id, name: row.expert_name, version: row.expert_version,
+        ...(row.expert_access_source ? { source: row.expert_access_source } : {}),
+      } } : {}),
     status: row.status,
     ...(row.feedback ? { feedback: row.feedback } : {}),
     errorCode: row.error_code,
@@ -105,8 +113,8 @@ const businessRows = {
     key: 'message_id', fields: ['role', 'body', 'reply_to_turn_id', 'message_seq', 'created_at'],
   },
   turns: {
-    key: 'turn_id', fields: ['user_message_id', 'model_id', 'expert_id', 'expert_name', 'expert_version',
-      'status', 'feedback', 'error_code', 'execution_outcome'],
+    key: 'turn_id', fields: ['user_message_id', 'model_id', 'expert_id', 'expert_name', 'expert_version', 'expert_access_source',
+      'expert_availability_generation', 'status', 'feedback', 'error_code', 'execution_outcome'],
   },
   scheduled_tasks: {
     key: 'task_id', fields: ['workspace_id', 'owner_id', 'conversation_id', 'name', 'prompt', 'frequency',
@@ -160,7 +168,7 @@ export const visiblePredicate = `
   ))
 `
 
-export const conversationColumns = `c.conversation_id, c.workspace_id, c.owner_id, c.project_id,
+export const conversationColumns = `c.conversation_id, c.workspace_id, c.owner_id, c.project_id, c.removed_project_id, c.project_scope_unverified,
   c.library_space_id, c.title, c.provider_id, c.model_id, c.default_expert_id, c.last_activity_at,
   c.last_event_seq, c.events_pruned_through_seq, s.pinned_at, s.archived_at`
 export const stateJoin = `

@@ -10,13 +10,15 @@ export type Choice = { id: string; name: string; icon?: string }
 const pickerTitle = { project: '选择项目', expert: '选择专家', plugin: '选择插件', library: '从资料库添加' }
 const pickerIcon = { project: Folder, expert: GraduationCap, plugin: Puzzle, library: File }
 
-export function ContextPicker({ kind, close, items = [], selected, choose, librarySpaceId }: {
+export function ContextPicker({ kind, close, items = [], selected, choose, librarySpaceId, expertOverride, withoutExpert }: {
   kind: PickerKind
   close: () => void
   items?: Choice[]
   selected: string[]
   choose: (value?: Choice) => void
   librarySpaceId?: string
+  expertOverride?: string | null
+  withoutExpert?: () => void
 }) {
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -37,8 +39,11 @@ export function ContextPicker({ kind, close, items = [], selected, choose, libra
     </label>
     <div className="dialog-results">
       {kind === 'library' ? <LibraryChoices query={query} selected={selected} choose={chooseOne} spaceId={librarySpaceId} /> : <>
-        {(kind === 'project' || kind === 'expert') && !query && <ChoiceButton icon={Icon} active={!selected.length}
+        {(kind === 'project' || kind === 'expert') && !query && <ChoiceButton icon={Icon}
+          active={kind === 'expert' ? expertOverride === undefined : !selected.length}
           label={kind === 'project' ? '个人聊天' : '使用默认专家设置'} onClick={() => chooseOne()} />}
+        {kind === 'expert' && !query && withoutExpert && <ChoiceButton icon={Icon} active={expertOverride === null}
+          label="本轮不使用专家" onClick={() => { withoutExpert(); close() }} />}
         {options.map((item) => <ChoiceButton key={item.id} icon={kind === 'project' ? projectGlyph(item.icon) : Icon} active={selected.includes(item.id)}
           label={item.name} onClick={() => chooseOne(item)} />)}
         {!options.length && <p className="dialog-status">{query ? '没有匹配的选项' : '暂无可用选项'}</p>}

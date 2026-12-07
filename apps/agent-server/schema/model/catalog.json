@@ -79,6 +79,8 @@
       {"name": "name","type": "text","nullable": false},
       {"name": "name_key","type": "text","nullable": false,"limit": 256},
       {"name": "default_kind","type": "text","nullable": true,"limit": 32},
+      {"name": "icon","type": "text","nullable": false,"limit": 32,"default": "folder"},
+      {"name": "description","type": "text","nullable": false,"limit": 1000,"default": ""},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
       {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
       {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
@@ -123,6 +125,7 @@
       {"name": "expert_id","type": "uuid","nullable": false},
       {"name": "version","type": "integer","nullable": false},
       {"name": "name","type": "text","nullable": false},
+      {"name": "icon","type": "text","nullable": false,"limit": 32,"default": "graduation-cap"},
       {"name": "description","type": "text","nullable": false},
       {"name": "category","type": "text","nullable": false},
       {"name": "instruction","type": "text","nullable": false},
@@ -150,6 +153,7 @@
       {"name": "owner_id","type": "text","nullable": false,"limit": 128},
       {"name": "code","type": "text","nullable": false,"limit": 48},
       {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "availability_generation","type": "integer","nullable": false,"default": 0},
       {"name": "version","type": "integer","nullable": false},
       {"name": "folder_id","type": "uuid","nullable": true},
       {"name": "removed_at","type": "instant","nullable": true,"precision": 3},
@@ -170,6 +174,134 @@
     "indexes": [
       {"name": "active_expert_code","unique": true,"columns": ["workspace_id","code"],"where": "removed_at IS NULL"}
     ]
+  },
+  {
+    "name": "expert_shares",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_shares_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_shares_business_key","kind": "unique","columns": ["workspace_id","expert_id","user_id"]},
+      {"name": "expert_shares_expert_fkey","kind": "foreign","columns": ["workspace_id","expert_id"],"references": {"table": "experts","columns": ["workspace_id","expert_id"]}},
+      {"name": "expert_shares_member_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_market_domains",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "domain_id","type": "text","nullable": false,"limit": 64},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "sort_order","type": "integer","nullable": false},
+      {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_market_domains_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_market_domains_business_key","kind": "unique","columns": ["domain_id"]},
+      {"name": "expert_market_domains_id_check","kind": "check","expression": "char_length(trim(domain_id)) > 0"},
+      {"name": "expert_market_domains_name_check","kind": "check","expression": "char_length(trim(name)) > 0"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_market_categories",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "category_id","type": "text","nullable": false,"limit": 64},
+      {"name": "domain_id","type": "text","nullable": false,"limit": 64},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "sort_order","type": "integer","nullable": false},
+      {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_market_categories_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_market_categories_business_key","kind": "unique","columns": ["category_id"]},
+      {"name": "expert_market_categories_id_check","kind": "check","expression": "char_length(trim(category_id)) > 0"},
+      {"name": "expert_market_categories_name_check","kind": "check","expression": "char_length(trim(name)) > 0"},
+      {"name": "expert_market_categories_domain_fkey","kind": "foreign","columns": ["domain_id"],"references": {"table": "expert_market_domains","columns": ["domain_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_market_listings",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "version","type": "integer","nullable": false},
+      {"name": "listed","type": "boolean","nullable": false,"default": true},
+      {"name": "category_id","type": "text","nullable": true,"limit": 64},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_market_listings_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_market_listings_business_key","kind": "unique","columns": ["workspace_id","expert_id"]},
+      {"name": "expert_market_listings_revision_fkey","kind": "foreign","columns": ["workspace_id","expert_id","version"],"references": {"table": "expert_revisions","columns": ["workspace_id","expert_id","version"]}},
+      {"name": "expert_market_listings_category_fkey","kind": "foreign","columns": ["category_id"],"references": {"table": "expert_market_categories","columns": ["category_id"]}}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_market_installs",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "version","type": "integer","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_market_installs_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_market_installs_business_key","kind": "unique","columns": ["workspace_id","expert_id","user_id","version"]},
+      {"name": "expert_market_installs_revision_fkey","kind": "foreign","columns": ["workspace_id","expert_id","version"],"references": {"table": "expert_revisions","columns": ["workspace_id","expert_id","version"]}},
+      {"name": "expert_market_installs_member_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "expert_availability_events",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "expert_id","type": "uuid","nullable": false},
+      {"name": "actor_id","type": "text","nullable": false,"limit": 128},
+      {"name": "enabled","type": "boolean","nullable": false},
+      {"name": "reason","type": "text","nullable": true},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_availability_events_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_availability_events_expert_fkey","kind": "foreign","columns": ["workspace_id","expert_id"],"references": {"table": "experts","columns": ["workspace_id","expert_id"]}},
+      {"name": "expert_availability_events_actor_fkey","kind": "foreign","columns": ["workspace_id","actor_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": []
   },
   {
     "name": "library_feishu_flows",

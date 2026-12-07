@@ -1,0 +1,80 @@
+[
+  {
+    "name": "market_sources",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "source_code","type": "text","nullable": false,"limit": 64},
+      {"name": "kind","type": "text","nullable": false,"limit": 16,"default": "plugin"},
+      {"name": "name","type": "text","nullable": false,"limit": 80},
+      {"name": "name_key","type": "text","nullable": false,"byteLimit": 256},
+      {"name": "git_provider","type": "text","nullable": false,"limit": 16},
+      {"name": "repo_url","type": "text","nullable": false,"limit": 1024},
+      {"name": "default_branch","type": "text","nullable": false,"limit": 255},
+      {"name": "enabled","type": "boolean","nullable": false,"default": true},
+      {"name": "sort_order","type": "integer","nullable": false,"default": 0},
+      {"name": "created_at","type": "instant","nullable": false,"precision": 3},
+      {"name": "updated_at","type": "instant","nullable": false,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": false,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "market_sources_pkey","kind": "primary","columns": ["id"]},
+      {"name": "market_sources_code_key","kind": "unique","columns": ["source_code"]},
+      {"name": "market_sources_business_key","kind": "unique","columns": ["workspace_id","source_code"]},
+      {"name": "market_sources_name_key","kind": "unique","columns": ["workspace_id","name_key"]},
+      {"name": "market_sources_workspace_fkey","kind": "foreign","columns": ["workspace_id"],"references": {"table": "workspaces","columns": ["workspace_id"]}},
+      {"name": "market_sources_code_check","kind": "check","expression": "source_code REGEXP '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'"},
+      {"name": "market_sources_kind_check","kind": "check","expression": "kind IN ('plugin', 'skill')"},
+      {"name": "market_sources_provider_check","kind": "check","expression": "git_provider IN ('github', 'gitlab')"},
+      {"name": "market_sources_sort_order_check","kind": "check","expression": "sort_order >= 0"}
+    ],
+    "indexes": [
+      {"name": "market_source_list","unique": false,"columns": ["workspace_id","enabled","sort_order","source_code"]}
+    ]
+  },
+  {
+    "name": "market_items",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "item_id","type": "uuid","nullable": false},
+      {"name": "source_code","type": "text","nullable": false,"limit": 64},
+      {"name": "kind","type": "text","nullable": false,"limit": 16},
+      {"name": "title","type": "text","nullable": false,"limit": 80},
+      {"name": "summary","type": "text","nullable": false,"limit": 500},
+      {"name": "icon_url","type": "text","nullable": true,"limit": 2048},
+      {"name": "author_name","type": "text","nullable": true,"limit": 128},
+      {"name": "author_avatar_url","type": "text","nullable": true,"limit": 2048},
+      {"name": "category","type": "text","nullable": true,"limit": 64},
+      {"name": "category_key","type": "text","nullable": true,"byteLimit": 256},
+      {"name": "tags","type": "text-list","nullable": false},
+      {"name": "repo_path","type": "text","nullable": false,"byteLimit": 1024,"default": ""},
+      {"name": "repo_path_type","type": "text","nullable": false,"limit": 16,"default": "directory"},
+      {"name": "repo_ref_type","type": "text","nullable": true,"limit": 16},
+      {"name": "repo_ref","type": "text","nullable": true,"limit": 255},
+      {"name": "status","type": "text","nullable": false,"limit": 16,"default": "draft"},
+      {"name": "published_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_at","type": "instant","nullable": false,"precision": 3},
+      {"name": "updated_at","type": "instant","nullable": false,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": false,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": false,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "market_items_pkey","kind": "primary","columns": ["id"]},
+      {"name": "market_items_business_key","kind": "unique","columns": ["workspace_id","item_id"]},
+      {"name": "market_items_repo_path_key","kind": "unique","columns": ["workspace_id","source_code","kind","repo_path"]},
+      {"name": "market_items_source_fkey","kind": "foreign","columns": ["workspace_id","source_code"],"references": {"table": "market_sources","columns": ["workspace_id","source_code"]}},
+      {"name": "market_items_kind_check","kind": "check","expression": "kind IN ('plugin', 'skill')"},
+      {"name": "market_items_category_pair_check","kind": "check","expression": "(category IS NULL) = (category_key IS NULL)"},
+      {"name": "market_items_repo_path_check","kind": "check","expression": "repo_path_type IN ('directory', 'file') AND (repo_path <> '' OR repo_path_type = 'directory')"},
+      {"name": "market_items_repo_ref_check","kind": "check","expression": "(repo_ref_type IS NULL) = (repo_ref IS NULL) AND (repo_ref_type IS NULL OR repo_ref_type IN ('branch', 'tag', 'commit'))"},
+      {"name": "market_items_status_check","kind": "check","expression": "status IN ('draft', 'published', 'unlisted') AND (status = 'draft') = (published_at IS NULL)"}
+    ],
+    "indexes": [
+      {"name": "market_item_list","unique": false,"columns": ["workspace_id","kind","status","published_at DESC","item_id DESC"]},
+      {"name": "market_item_source_list","unique": false,"columns": ["workspace_id","source_code","kind","status","published_at DESC","item_id DESC"]},
+      {"name": "market_item_category_list","unique": false,"columns": ["workspace_id","kind","status","category_key","published_at DESC","item_id DESC"]}
+    ]
+  }
+]

@@ -1,4 +1,4 @@
-import { idSchema } from '@agent-server/protocol'
+import { idSchema, modelIdSchema } from '@agent-server/protocol'
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 
@@ -61,4 +61,59 @@ export function managedCodexUser(config: ReturnType<typeof authConfig>, provider
     throw new Error('Managed Codex requires an explicit local user, loopback HTTP, and a local database')
   }
   return user.data
+}
+
+export interface CodexContainerConfig {
+  image: string
+  network: string
+  gatewayUrl: string
+  gatewayToken: string
+  model: string
+}
+
+interface CodexRuntimeConfig {
+  mode: 'codex' | 'mock'
+  localUser?: string
+  container?: CodexContainerConfig
+}
+
+function containerConfig(env: NodeJS.ProcessEnv): CodexContainerConfig {
+  const image = env.AGENT_CODEX_CONTAINER_IMAGE
+  const network = env.AGENT_CODEX_CONTAINER_NETWORK
+  const gateway = env.AGENT_CODEX_GATEWAY_URL
+  const gatewayToken = env.AGENT_CODEX_GATEWAY_TOKEN
+  const model = modelIdSchema.safeParse(env.AGENT_CODEX_MODEL)
+  if (!image || !/^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$/.test(image)) {
+    throw new Error('AGENT_CODEX_CONTAINER_IMAGE must be pinned by digest')
+  }
+  if (!network || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(network) || ['host', 'bridge', 'default', 'none'].includes(network)) {
+    throw new Error('AGENT_CODEX_CONTAINER_NETWORK must be a dedicated Docker network')
+  }
+  const url = gateway ? new URL(gateway) : null
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('AGENT_CODEX_GATEWAY_URL must be an HTTPS gateway URL')
+  }
+  if (!gatewayToken || /[\s\x00-\x1f\x7f]/.test(gatewayToken) || !model.success) {
+    throw new Error('Managed Codex requires AGENT_CODEX_GATEWAY_TOKEN and AGENT_CODEX_MODEL')
+  }
+  return { image, network, gatewayUrl: url.href, gatewayToken, model: model.data }
+}
+
+export function codexRuntimeConfig(config: ReturnType<typeof authConfig>, env: NodeJS.ProcessEnv): CodexRuntimeConfig {
+  const mode = env.AGENT_PROVIDER ?? 'codex'
+  if (mode !== 'mock' && mode !== 'codex') throw new Error('AGENT_PROVIDER must be codex or mock')
+  if (config.mode === 'managed' && env.AGENT_LIBRARY_ROOT) throw new Error('Managed authentication does not support AGENT_LIBRARY_ROOT')
+  const containerRequested = [env.AGENT_CODEX_CONTAINER_IMAGE, env.AGENT_CODEX_CONTAINER_NETWORK,
+    env.AGENT_CODEX_GATEWAY_URL, env.AGENT_CODEX_GATEWAY_TOKEN].some(value => value !== undefined)
+  if (containerRequested) {
+    if (mode !== 'codex' || config.mode !== 'managed' || env.AGENT_LOCAL_CODEX_USER_ID !== undefined) {
+      throw new Error('The managed Codex container requires managed authentication without a local account override')
+    }
+    return { mode, container: containerConfig(env) }
+  }
+  if (mode === 'mock' && config.mode === 'managed' && !(config.allowLoopbackHttp && config.publicOrigin?.startsWith('http://'))) {
+    throw new Error('Managed simulated execution requires explicitly enabled loopback HTTP')
+  }
+  const localUser = managedCodexUser(config, mode, env)
+  return localUser ? { mode, localUser } : { mode }
 }

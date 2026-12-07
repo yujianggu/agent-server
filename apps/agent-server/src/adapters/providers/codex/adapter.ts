@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { modelIdSchema, type ModelCatalog } from '@agent-server/protocol'
 import { isMockProviderId } from '../../../modules/turns/mock-provider-id.js'
-import { ProviderFailure, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../../../modules/turns/ports/turn-provider.js'
+import { ProviderFailure, type ExecutionScope, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../../../modules/turns/ports/turn-provider.js'
 import { CodexConnection, object, RpcFailure, type NotificationInbox, type RpcObject, type SpawnCodex } from './connection.js'
 import { CodexMessages, itemsIn } from './messages.js'
+import { matchesWorkingDirectory, prepareNamedWorkingDirectory } from './working-directory.js'
 import { readModelCatalog } from './models.js'
 
 const args = [
@@ -25,6 +26,8 @@ const args = [
 
 export interface CodexProviderOptions {
   cwd: string
+  namedWorkspaceRoot?: string
+  isolatedWorkspace?: { scope: ExecutionScope; cwd: string }
   command?: string
   model?: string
   env?: NodeJS.ProcessEnv
@@ -65,9 +68,15 @@ function textInput(text: string) {
 interface Dispatch {
   input: ProviderInput
   connection: CodexConnection
+  cwd: string
   threadId: string
   providerTurnId?: string
   messages: CodexMessages
+}
+
+interface ThreadDirectory {
+  cwd: string
+  matches(savedCwd: string): boolean | Promise<boolean>
 }
 
 export class CodexProvider implements TurnProvider {
@@ -80,7 +89,7 @@ export class CodexProvider implements TurnProvider {
   private closing = false
 
   constructor(private readonly options: CodexProviderOptions) {
-    if (!isAbsolute(options.cwd)) throw new Error('Codex workspace path must be absolute')
+    if (!isAbsolute(options.cwd) || (options.isolatedWorkspace && !isAbsolute(options.isolatedWorkspace.cwd))) throw new Error('Codex workspace path must be absolute')
   }
 
   async listModels(): Promise<ModelCatalog> {
@@ -134,12 +143,17 @@ export class CodexProvider implements TurnProvider {
     if (this.closing) throw unavailable()
     const { cwd, env, command = 'codex', spawn: start = spawn, requestTimeoutMs = 15_000 } = this.options
     const child = start(command, [...args, ...overrides], { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
-    const connection = new CodexConnection(child, requestTimeoutMs)
+    const connection = new CodexConnection(child, requestTimeoutMs, Boolean(this.options.isolatedWorkspace))
     this.connecting = connection
     await connection.request('initialize', {
       clientInfo: { name: 'agent_server', title: 'Agent Server', version: '0.1.0' },
     })
     connection.notify({ method: 'initialized' })
+    const config = await this.readConfig(connection, this.options.isolatedWorkspace?.cwd ?? cwd)
+    return { connection, ...config }
+  }
+
+  private async readConfig(connection: CodexConnection, cwd: string) {
     const { config } = await connection.request('config/read', { cwd, includeLayers: false })
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw unavailable()
     const rawServers = object(config).mcp_servers
@@ -147,22 +161,52 @@ export class CodexProvider implements TurnProvider {
     const servers = object(rawServers)
     const enabledMcp = Object.keys(servers).filter((name) => object(servers[name]).enabled !== false)
     const configuredModel = modelIdSchema.safeParse(object(config).model).data
-    return { connection, enabledMcp, configuredModel }
+    return { enabledMcp, configuredModel }
   }
 
-  private async thread(connection: CodexConnection, input: ProviderInput) {
-    const { cwd } = this.options
+  private async workingDirectory(scope: ExecutionScope): Promise<ThreadDirectory> {
+    const isolated = this.options.isolatedWorkspace
+    if (!isolated) {
+      const directory = await prepareNamedWorkingDirectory(this.options.cwd, scope, this.options.namedWorkspaceRoot)
+      return {
+        cwd: directory.cwd,
+        matches: savedCwd => matchesWorkingDirectory(this.options.cwd, scope, savedCwd, directory, this.options.namedWorkspaceRoot),
+      }
+    }
+    if (scope.workspaceId !== isolated.scope.workspaceId || scope.userId !== isolated.scope.userId ||
+        scope.projectId !== isolated.scope.projectId) throw unavailable()
+    return { cwd: isolated.cwd, matches: savedCwd => savedCwd === isolated.cwd }
+  }
+
+  private async checkedThread(result: RpcObject, directory: ThreadDirectory, expectedId?: string) {
+    const thread = object(result.thread)
+    if (typeof thread.id !== 'string' || (expectedId && thread.id !== expectedId)) throw unavailable()
+    if (typeof thread.cwd !== 'string' || !await directory.matches(thread.cwd)) throw new ProviderFailure('PROVIDER_THREAD_SCOPE_MISMATCH')
+    return { id: thread.id, active: object(thread.status).type === 'active' }
+  }
+
+  private async readThread(connection: CodexConnection, threadId: string, directory: ThreadDirectory) {
+    const result = await connection.request('thread/read', { threadId, includeTurns: false })
+    return this.checkedThread(result, directory, threadId)
+  }
+
+  private async thread(connection: CodexConnection, input: ProviderInput, directory: ThreadDirectory) {
+    const { cwd } = directory
+    if ((await this.readConfig(connection, cwd)).enabledMcp.length > 0) throw unavailable()
     const model = input.modelId ?? this.options.model
     const policy = { cwd, model, approvalPolicy: 'never', sandbox: 'read-only' }
     const existing = isMockProviderId(input.threadId, 'thread') ? null : input.threadId
-    const result = await (existing
-      ? connection.loadedThreads.has(existing)
-        ? connection.request('thread/read', { threadId: existing, includeTurns: false })
-        : connection.request('thread/resume', { ...policy, threadId: existing, excludeTurns: true })
-      : connection.request('thread/start', { ...policy, ephemeral: false }))
-    const thread = object(result.thread)
-    if (typeof thread.id !== 'string' || (existing && existing !== thread.id)) throw unavailable()
-    if (object(thread.status).type === 'active') throw new ProviderFailure('PROVIDER_THREAD_BUSY')
+    if (existing) {
+      // Resume can override the saved cwd. Check the original before applying any overrides.
+      const saved = await this.readThread(connection, existing, directory)
+      if (saved.active) throw new ProviderFailure('PROVIDER_THREAD_BUSY')
+      if (connection.loadedThreads.has(existing)) return existing
+    }
+    const result = existing
+      ? await connection.request('thread/resume', { ...policy, threadId: existing, excludeTurns: true })
+      : await connection.request('thread/start', { ...policy, ephemeral: false })
+    const thread = await this.checkedThread(result, directory, existing ?? undefined)
+    if (thread.active) throw new ProviderFailure('PROVIDER_THREAD_BUSY')
     connection.loadedThreads.add(thread.id)
     return thread.id
   }
@@ -171,10 +215,13 @@ export class CodexProvider implements TurnProvider {
     checkStopped(input.signal)
     let connection: CodexConnection
     let threadId: string
+    let cwd: string
     try {
       connection = await this.connect()
       checkStopped(input.signal)
-      threadId = await this.thread(connection, input)
+      const directory = await this.workingDirectory(input.scope)
+      cwd = directory.cwd
+      threadId = await this.thread(connection, input, directory)
     } catch (error) {
       checkStopped(input.signal)
       if (error instanceof ProviderFailure) throw error
@@ -184,7 +231,7 @@ export class CodexProvider implements TurnProvider {
     await input.bindThread(threadId)
     checkStopped(input.signal)
     const { inbox, unsubscribe } = connection.listen(threadId)
-    const dispatch = { input, connection, threadId, messages: new CodexMessages(input) }
+    const dispatch = { input, connection, threadId, cwd, messages: new CodexMessages(input) }
     try {
       await input.beforeDispatch()
       checkStopped(input.signal)
@@ -194,7 +241,7 @@ export class CodexProvider implements TurnProvider {
     }
   }
 
-  private async startTurn({ connection, input, threadId }: Dispatch) {
+  private async startTurn({ connection, input, threadId, cwd }: Dispatch) {
     let result: RpcObject
     try {
       const guidance = input.instruction
@@ -202,6 +249,7 @@ export class CodexProvider implements TurnProvider {
         : input.clearExpertInstruction ? '本轮未指定专家。请按本轮用户消息处理，先前回合的专家指引不适用于本轮。' : null
       result = await connection.request('turn/start', {
         threadId,
+        cwd,
         model: input.modelId ?? this.options.model,
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
@@ -250,6 +298,8 @@ export class CodexProvider implements TurnProvider {
       finished = true
       await connection.close()
       await this.reconcile({
+        scope: input.scope,
+        conversationId: input.conversationId,
         threadId,
         providerTurnId: dispatch.providerTurnId ?? null,
         clientUserMessageId: input.clientUserMessageId,
@@ -285,6 +335,7 @@ export class CodexProvider implements TurnProvider {
     let matched: RpcObject | undefined
     try {
       const connection = await this.connect()
+      await this.readThread(connection, threadId, await this.workingDirectory(input.scope))
       const { data } = await connection.request('thread/turns/list', { threadId, limit: 10, itemsView: 'full' })
       const turns = Array.isArray(data) ? data.map(object) : []
       matched = turns.find((turn) => providerTurnId

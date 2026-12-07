@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errorText } from '../../api/client'
+import { expertApi } from './api'
 
 type Snapshot<T, Key> = { key: Key; data?: T; error?: string }
+const loadMarketTaxonomy = (_: null, signal: AbortSignal) => expertApi.marketTaxonomy(signal)
+
+export function useExpertMarketTaxonomy() {
+  return useExpertRequest(true, null, loadMarketTaxonomy, '市场分类加载失败。')
+}
+
+export function useExpertPublication(expertId: string | undefined) {
+  return useExpertRequest(!!expertId, expertId ?? '', expertApi.publication, '上架设置加载失败。')
+}
 
 export function useExpertRequest<T, Key>(
   enabled: boolean,
@@ -26,8 +36,7 @@ export function useExpertRequest<T, Key>(
   }, [enabled, fallback, key, load, revision])
 
   const current = snapshot?.key === key ? snapshot : undefined
-  const accept = (data: T) => setSnapshot({ key, data })
   const update = (apply: (data: T) => T) => setSnapshot(previous => previous?.key === key && previous.data !== undefined
     ? { ...previous, data: apply(previous.data) } : previous)
-  return { data: current?.data, error: current?.error, reload, accept, update }
+  return { data: current?.data, error: current?.error, reload, update }
 }

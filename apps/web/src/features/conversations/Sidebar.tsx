@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Conversation, Home, Project } from '@agent-server/protocol'
-import { Archive, Clock3, Folder, MessageSquare, PanelLeftClose, PencilLine, Pin, PinOff, Search } from 'lucide-react'
+import { Archive, Clock3, Folder, MessageSquare, PanelLeftClose, PencilLine, Pin, PinOff, Plus, Search } from 'lucide-react'
 import { projectGlyph } from '../projects/model'
 import { api, errorText } from '../../api/client'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
@@ -11,19 +11,21 @@ export interface SidebarProps {
   revision: number
   newChatActive: boolean
   navigation: Navigate
+  createProject: () => void
   newProjectChat: (project: Project) => void
   search: () => void
   collapse: () => void
   changeView: (conversation: Conversation, state: { pinned?: boolean; archived?: boolean }) => void
 }
 
-export function Sidebar({ home, active, revision, newChatActive, navigation, newProjectChat, search, collapse, changeView }: SidebarProps) {
+export function Sidebar({ home, active, revision, newChatActive, navigation, createProject, newProjectChat, search, collapse, changeView }: SidebarProps) {
   const [projectsOpen, setProjectsOpen] = useState(true)
   const [personalOpen, setPersonalOpen] = useState(true)
   const [pinnedOpen, setPinnedOpen] = useState(true)
   const [recentOpen, setRecentOpen] = useState(true)
   const personalId = useId()
   const pinnedId = useId()
+  const projectsId = useId()
   const recentId = useId()
   const row = (conversation: Conversation) => <ConversationRow conversation={conversation}
     active={active === conversation.id} navigation={navigation} changeView={changeView} key={conversation.id} />
@@ -61,16 +63,22 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, new
             render={row} emptyMessage="未选择项目的聊天会显示在这里" />}
         </div>
       </section>
-      {!!home?.projects.length && <section className="sidebar-section">
-        <button type="button" className="sidebar-item" aria-expanded={projectsOpen}
-          onClick={() => setProjectsOpen((value) => !value)}>
-          <Folder size={17} aria-hidden="true" />项目
-        </button>
-        <div hidden={!projectsOpen}>
-          {home.projects.map((project) => <ProjectFolder project={project} key={project.id}
+      <section className="sidebar-section" aria-labelledby={projectsId + '-label'}>
+        <div className="sidebar-row home-projects-row">
+          <button id={projectsId + '-label'} type="button" className="sidebar-row-link" aria-expanded={projectsOpen}
+            aria-controls={projectsId} onClick={() => setProjectsOpen((value) => !value)}>
+            <Folder size={17} aria-hidden="true" />项目
+          </button>
+          <button type="button" className="icon-button sidebar-create-action" aria-label="新建项目" title="新建项目"
+            aria-haspopup="dialog" onClick={createProject}>
+            <Plus size={17} aria-hidden="true" />
+          </button>
+        </div>
+        <div id={projectsId} hidden={!projectsOpen}>
+          {home?.projects.map((project) => <ProjectFolder project={project} key={project.id}
             revision={revision} render={row} newChat={() => newProjectChat(project)} />)}
         </div>
-      </section>}
+      </section>
       <section className="sidebar-section sidebar-chat-group" aria-labelledby={recentId + '-label'}>
         <button id={recentId + '-label'} type="button" className="sidebar-item" aria-expanded={recentOpen}
           aria-controls={recentId} onClick={() => setRecentOpen((value) => !value)}>

@@ -1,0 +1,112 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test } from './fixture'
+
+test('插件与技能市场分别显示对应来源并打开仓库位置', async ({ page, request }) => {
+  const suffix = randomUUID().slice(0, 8)
+  const pluginSource = { sourceCode: 'plugins-' + suffix, name: '公开插件 ' + suffix, kind: 'plugin' }
+  const skillSource = { sourceCode: 'skills-' + suffix, name: '供应质量 ' + suffix, kind: 'skill' }
+  const category = '质量协作 ' + suffix
+  const skill = '质量报告 ' + suffix
+  const plugin = '工单助手 ' + suffix
+  for (const source of [pluginSource, skillSource]) {
+    const created = await request.post('/api/v1/market/admin/sources', {
+      data: { ...source, gitProvider: 'gitlab', repoUrl: 'https://git.example.test/supply/catalog', defaultBranch: 'main' },
+    })
+    expect(created.ok()).toBe(true)
+  }
+  for (const item of [
+    { kind: 'plugin', sourceCode: pluginSource.sourceCode, title: plugin, repoPath: 'plugins/tickets' },
+    { kind: 'skill', sourceCode: skillSource.sourceCode, title: skill, repoPath: 'skills/report/SKILL.md', repoPathType: 'file', iconUrl: 'https://assets.example.test/quality.png' },
+  ]) {
+    const response = await request.post('/api/v1/market/admin/items', {
+      data: { summary: '工作区质量工具', category, tags: ['验收'], status: 'published', ...item },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await page.route('https://assets.example.test/quality.png', route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="green"/></svg>',
+  }))
+  await page.goto('/plugins')
+  const main = page.getByRole('main')
+  const source = main.getByRole('combobox', { name: '来源', exact: true })
+  await source.selectOption({ label: pluginSource.name })
+  await expect(source.locator('option').filter({ hasText: skillSource.name })).toHaveCount(0)
+  const pluginCard = main.getByRole('article', { name: plugin })
+  await expect(pluginCard.getByRole('link', { name: '查看仓库' }))
+    .toHaveAttribute('href', 'https://git.example.test/supply/catalog/-/tree/main/plugins/tickets?ref_type=heads')
+  await expect(main.getByRole('article', { name: skill })).toHaveCount(0)
+
+  const sidebar = page.getByRole('complementary', { name: '插件菜单' })
+  await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
+  await source.selectOption({ label: skillSource.name })
+  await expect(source.locator('option').filter({ hasText: pluginSource.name })).toHaveCount(0)
+  await main.getByRole('combobox', { name: '分类', exact: true }).selectOption({ label: category })
+  const skillCard = main.getByRole('article', { name: skill })
+  await expect(skillCard.getByRole('link', { name: '查看仓库' }))
+    .toHaveAttribute('href', 'https://git.example.test/supply/catalog/-/blob/main/skills/report/SKILL.md?ref_type=heads')
+  await expect.poll(() => skillCard.locator('img').first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(24)
+  await expect(skillCard.getByText('验收', { exact: true })).toBeVisible()
+  await expect(main.getByRole('article', { name: plugin })).toHaveCount(0)
+  await main.getByRole('searchbox', { name: '搜索技能' }).fill('无匹配技能')
+  await expect(skillCard).toHaveCount(0)
+  await expect(main.getByText('没有符合条件的技能')).toBeVisible()
+
+  await main.getByRole('button', { name: '管理市场', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '来源配置', exact: true }).click()
+  await expect(dialog.getByText(skillSource.name, { exact: true })).toBeVisible()
+  await expect(dialog.getByText(pluginSource.name, { exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: '市场卡片', exact: true }).click()
+  await dialog.getByRole('button', { name: '新建卡片', exact: true }).click()
+  const formSource = dialog.getByRole('combobox', { name: '来源', exact: true })
+  await expect(formSource.locator('option').filter({ hasText: skillSource.name })).toHaveCount(1)
+  await expect(formSource.locator('option').filter({ hasText: pluginSource.name })).toHaveCount(0)
+})
+
+test('维护者可以配置来源、预览草稿、上架卡片和停用来源', async ({ page }) => {
+  const suffix = randomUUID().slice(0, 8)
+  const sourceCode = 'catalog-' + suffix
+  const sourceName = '企业智能 ' + suffix
+  const title = '发布检查器 ' + suffix
+  await page.goto('/plugins')
+  const main = page.getByRole('main')
+  await main.getByRole('button', { name: '管理市场', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '来源配置', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加来源', exact: true }).click()
+  await expect(dialog.getByLabel('来源类型')).toHaveValue('插件')
+  await dialog.getByLabel('来源编码').fill(sourceCode)
+  await dialog.getByLabel('来源名称').fill(sourceName)
+  await dialog.getByLabel('Git 平台').selectOption('github')
+  await dialog.getByLabel('仓库地址').fill('https://github.com/example/catalog')
+  await dialog.getByLabel('默认分支').fill('main')
+  await dialog.getByRole('button', { name: '保存来源', exact: true }).click()
+  await expect(dialog.getByText(sourceName, { exact: true })).toBeVisible()
+
+  await dialog.getByRole('button', { name: '市场卡片', exact: true }).click()
+  await dialog.getByRole('button', { name: '新建卡片', exact: true }).click()
+  await dialog.getByRole('combobox', { name: '来源', exact: true }).selectOption({ label: sourceName })
+  await dialog.getByLabel('标题').fill(title)
+  await dialog.getByLabel('简介').fill('检查发布之前的文件。')
+  await dialog.getByRole('button', { name: '预览卡片', exact: true }).click()
+  await expect(dialog.getByText(title, { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '返回编辑', exact: true }).click()
+  await dialog.getByRole('button', { name: '保存卡片', exact: true }).click()
+  const item = dialog.getByRole('listitem').filter({ hasText: title })
+  await item.getByRole('button', { name: `上架 ${title}`, exact: true }).click()
+  await expect(dialog.getByRole('status').filter({ hasText: '已上架卡片。' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  const card = main.getByRole('article', { name: title })
+  await expect(card).toBeVisible()
+
+  await main.getByRole('button', { name: '管理市场', exact: true }).click()
+  await dialog.getByRole('button', { name: '来源配置', exact: true }).click()
+  const source = dialog.getByRole('listitem').filter({ hasText: sourceName })
+  await source.getByRole('button', { name: `编辑 ${sourceName}`, exact: true }).click()
+  await dialog.getByLabel('启用来源').uncheck()
+  await dialog.getByRole('button', { name: '保存来源', exact: true }).click()
+  await expect(dialog.getByRole('status').filter({ hasText: '已保存来源。' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toHaveCount(0)
+})

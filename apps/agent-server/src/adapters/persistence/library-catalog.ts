@@ -11,7 +11,7 @@ export type CatalogQuery = {
   sourceId?: string
   spaceId?: string
   q?: string
-  type?: LibraryItemType
+  type?: LibraryItemType | readonly LibraryItemType[]
   cursor?: string
   limit?: number
 }
@@ -94,19 +94,21 @@ export async function readCatalogPage(
   await checkAccess(tx, actor, null)
   if (query.spaceId) await authorizeSpace(tx, actor, query.spaceId)
   const sort = query.view === 'recent' ? 'recent.used_at' : 'i.updated_at'
+  const types = typeof query.type === 'string' ? [query.type] : query.type ?? []
+  const typeParameters = types.map((_, index) => `$${index + 10}`).join(', ')
   const rows = await tx.rows<CatalogPageRow>(`
     SELECT ${catalogFields(tx)}, ${sort} AS sort_at ${catalogTables}
     LEFT JOIN library_item_recents recent ON (recent.workspace_id, recent.item_id) = (i.workspace_id, i.item_id) AND recent.user_id = $2
     WHERE i.workspace_id = $1 AND ${visibleItem}
       AND ($3::uuid IS NULL OR i.source_id = $3)
-      AND ($5::text IS NULL OR i.item_type = $5)
-      AND ($6::text IS NULL OR strpos(lower(i.name), lower($6)) > 0)
-      AND ($7::text <> 'mine' OR saved_item.item_id IS NOT NULL)
-      AND ($7 <> 'recent' OR recent.used_at IS NOT NULL)
-      AND ($8::timestamptz IS NULL OR (${sort}, i.item_id) < ($8::timestamptz, $9::uuid))
-    ORDER BY ${sort} DESC, i.item_id DESC LIMIT $10
-  `, [actor.workspaceId, actor.userId, query.sourceId ?? null, query.spaceId ?? null, query.type ?? null,
-    query.q ?? null, query.view, cursor?.time ?? null, cursor?.id ?? null, limit])
+      AND ($5::text IS NULL OR strpos(lower(i.name), lower($5)) > 0)
+      AND ($6::text <> 'mine' OR saved_item.item_id IS NOT NULL)
+      AND ($6 <> 'recent' OR recent.used_at IS NOT NULL)
+      AND ($7::timestamptz IS NULL OR (${sort}, i.item_id) < ($7::timestamptz, $8::uuid))
+      ${types.length ? `AND i.item_type IN (${typeParameters})` : ''}
+    ORDER BY ${sort} DESC, i.item_id DESC LIMIT $9
+  `, [actor.workspaceId, actor.userId, query.sourceId ?? null, query.spaceId ?? null,
+    query.q ?? null, query.view, cursor?.time ?? null, cursor?.id ?? null, limit, ...types])
   return rows.map(sortedPlacements)
 }
 

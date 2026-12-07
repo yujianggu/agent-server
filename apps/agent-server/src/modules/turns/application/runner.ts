@@ -66,6 +66,8 @@ export function createRunner(
       }
       if (job.recovery) await authorizeLibrary()
       const mapping = {
+        scope: { workspaceId: job.workspaceId, userId: job.userId, projectId: job.projectId, names: job.scopeNames },
+        conversationId: job.conversationId,
         // Retry uses the same product message but requires a distinct upstream correlation key.
         clientUserMessageId: job.turnId,
         bindTurn: (turnId: string) => store.bindTurn(job, turnId),

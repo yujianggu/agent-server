@@ -2,6 +2,7 @@ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { libraryUploadSizeLimit } from '@agent-server/protocol'
 import { describe, expect, it } from 'vitest'
 import { createFilesystemLibraryBlobStore } from '../src/adapters/library-blobs.js'
 
@@ -16,7 +17,7 @@ describe('private library blob storage', () => {
     await withStore(async (root) => {
       const store = createFilesystemLibraryBlobStore(root)
       const id = randomUUID()
-      const initial = new Uint8Array([1, 2, 3])
+      const initial = new Uint8Array(libraryUploadSizeLimit + 1).fill(3)
       expect(await store.get(id)).toBeUndefined()
       await store.put(id, initial)
       await expect(store.put(id, new Uint8Array([4]))).rejects.toMatchObject({ code: 'EEXIST' })

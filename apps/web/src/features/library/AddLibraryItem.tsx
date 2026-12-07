@@ -1,32 +1,40 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Database, ExternalLink, File, FilePlus, Link2, Upload } from 'lucide-react'
 import {
-  libraryUploadExtensions, libraryUploadSizeLimit,
-  type AddLibraryItemInput, type LibraryObjects, type LibrarySource, type LibrarySpaceSummary,
+  libraryUploadExtensions, libraryUploadExtensionsFor, libraryUploadFormat,
+  type AddLibraryItemInput, type LibraryItemType, type LibraryObjects, type LibrarySource, type LibrarySpaceSummary,
 } from '@agent-server/protocol'
 import { errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { useProjectPages, useProjectRequest } from '../projects/queries'
 import { libraryApi } from './api'
-import { libraryFileTypes } from './model'
+import { encodeLibraryBytes, libraryFileTypes } from './model'
 
-type AddProps = { sources: LibrarySource[]; sourceId?: string; space?: LibrarySpaceSummary; close: () => void; added: () => void }
-
-async function uploadInput(file: File) {
-  if (!file.size || file.size > libraryUploadSizeLimit) throw new Error('请选择不超过 32 KB 的非空文本文件')
-  if (!libraryUploadExtensions.some((extension) => file.name.toLowerCase().endsWith(extension))) throw new Error('此文件格式暂不可上传')
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
+type AddProps = {
+  sources: LibrarySource[]; sourceId?: string; space?: LibrarySpaceSummary; uploadTypes?: readonly LibraryItemType[]
+  close: () => void; added: () => void
 }
 
-export function AddLibraryItem({ sources, sourceId, space, close, added }: AddProps) {
+async function uploadInput(file: File, acceptedExtensions: readonly string[]) {
+  const format = libraryUploadFormat(file.name)
+  if (!format) throw new Error('此文件格式暂不可上传')
+  if (!acceptedExtensions.includes(format.extension)) throw new Error('请选择当前分类支持的文件格式')
+  if (!file.size || file.size > format.maxBytes) {
+    const sizeLabel = format.canRead ? `${format.maxBytes / 1024} KB` : `${format.maxBytes / (1024 * 1024)} MB`
+    throw new Error(`请选择不超过 ${sizeLabel} 的非空文件`)
+  }
+  return encodeLibraryBytes(new Uint8Array(await file.arrayBuffer()))
+}
+
+export function AddLibraryItem({ sources, sourceId, space, uploadTypes, close, added }: AddProps) {
   const [selectedId, selectSource] = useState(sourceId)
   const source = sources.find((entry) => entry.id === selectedId)
   const targetSpace = space?.sourceId === selectedId ? space : undefined
   const [busy, setBusy] = useState(false)
   return <Modal title="添加资料" close={() => { if (!busy) close() }}>
-    {source ? <AddBySource source={source} space={targetSpace} busy={busy} setBusy={setBusy} added={added} close={close} /> : <div className="dialog-results">
+    {source ? <AddBySource source={source} space={targetSpace} uploadTypes={uploadTypes} busy={busy} setBusy={setBusy}
+      added={added} close={close} /> : <div className="dialog-results">
       {sources.map((candidate) => {
         const Icon = candidate.kind === 'model' ? Upload : candidate.kind === 'feishu' ? Link2 : Database
         const label = candidate.kind === 'model' ? '上传到模型存储空间' : candidate.kind === 'feishu' ? '添加飞书文档' : '从百度智能云 BOS 选择'
@@ -38,8 +46,9 @@ export function AddLibraryItem({ sources, sourceId, space, close, added }: AddPr
   </Modal>
 }
 
-function AddBySource({ source, space, added, close, busy, setBusy }: {
-  source: LibrarySource; space?: LibrarySpaceSummary; added: () => void; close: () => void; busy: boolean; setBusy: (busy: boolean) => void
+function AddBySource({ source, space, uploadTypes, added, close, busy, setBusy }: {
+  source: LibrarySource; space?: LibrarySpaceSummary; uploadTypes?: readonly LibraryItemType[]
+  added: () => void; close: () => void; busy: boolean; setBusy: (busy: boolean) => void
 }) {
   const [destination, setDestination] = useState(space?.id ?? '')
   const spaces = space && !source.spaces.some((entry) => entry.id === space.id) ? [...source.spaces, space] : source.spaces
@@ -48,6 +57,7 @@ function AddBySource({ source, space, added, close, busy, setBusy }: {
   const [object, setObject] = useState<LibraryObjects['items'][number]>()
   const [error, setError] = useState('')
   const attempt = useRef<{ request: string; key: string } | null>(null)
+  const acceptedExtensions = uploadTypes ? libraryUploadExtensionsFor(uploadTypes) : libraryUploadExtensions
   const valid = source.kind === 'model' ? !!file : source.kind === 'feishu' ? !!link.trim() : !!object
 
   async function add(event: FormEvent) {
@@ -60,7 +70,7 @@ function AddBySource({ source, space, added, close, busy, setBusy }: {
       let input: AddLibraryItemInput
       if (source.kind === 'model' && file) {
         let contentBase64: string
-        try { contentBase64 = await uploadInput(file) }
+        try { contentBase64 = await uploadInput(file, acceptedExtensions) }
         catch (failure) { setError(failure instanceof Error ? failure.message : '读取文件失败'); return }
         input = { ...target, kind: 'upload', name: file.name, contentBase64 }
       } else if (source.kind === 'feishu') input = { ...target, kind: 'link', url: link.trim() }
@@ -77,7 +87,13 @@ function AddBySource({ source, space, added, close, busy, setBusy }: {
 
   return <form className="library-form" onSubmit={(event) => void add(event)}>
     <p className="library-context">{source.name}</p>
-    {source.kind === 'model' && <label>选择文件<input type="file" required disabled={busy} accept={libraryUploadExtensions.join(',')} onChange={(event) => setFile(event.target.files?.[0])} /></label>}
+    {source.kind === 'model' && <>
+      <label>选择文件<input type="file" required disabled={busy} accept={acceptedExtensions.join(',')} onChange={(event) => {
+        setFile(event.target.files?.[0])
+        setError('')
+      }} /></label>
+      {uploadTypes && <p className="library-context">支持 {acceptedExtensions.join('、')}</p>}
+    </>}
     {source.kind === 'feishu' && <>
       <FeishuConnection />
       <label>飞书文档或多维表格链接<input type="url" required disabled={busy} maxLength={2048} value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://…feishu.cn/docx/…" /></label>

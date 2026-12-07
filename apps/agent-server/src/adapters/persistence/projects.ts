@@ -120,9 +120,9 @@ export class ProjectQueries implements ProjectRepository {
       `, [...scope, actor.userId])
       if (!project) throw new StoreError('FORBIDDEN', 403)
       if (project.removed_at) return
-      // Drain new bindings, detach still-authorized conversations, then revoke memberships.
+      // Keep the original directory binding for chat history moved to the personal list.
       await tx.rows(`
-        UPDATE conversations SET project_id = NULL
+        UPDATE conversations SET removed_project_id = $2, project_id = NULL
         WHERE workspace_id = $1 AND project_id = $2 AND owner_id IN (
           SELECT m.user_id FROM project_memberships m
           JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (m.workspace_id, m.user_id) AND w.active

@@ -64,8 +64,9 @@ export class CodexConnection {
   private readonly exited: Promise<void>
   private sequence = 0
   private disconnected = false
+  private closing?: Promise<void>
 
-  constructor(private readonly child: AppProcess, private readonly timeoutMs: number) {
+  constructor(private readonly child: AppProcess, private readonly timeoutMs: number, private readonly gracefulClose = false) {
     this.exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
     this.lines = createInterface({ input: child.stdout })
     this.lines.on('line', (line) => this.receive(line))
@@ -143,20 +144,37 @@ export class CodexConnection {
     })
   }
 
-  private disconnect(error = new RpcFailure('disconnected')) {
+  private disconnect(error = new RpcFailure('disconnected'), endInput = false) {
     if (this.closed) return
     this.disconnected = true
     this.lines.close()
-    this.child.stdin.destroy()
-    this.child.kill()
+    if (endInput) {
+      this.child.stdin.end()
+    } else {
+      this.child.stdin.destroy()
+      this.child.kill()
+    }
     for (const pending of this.pending.values()) pending.reject(error)
     for (const inbox of this.inboxes.values()) inbox.fail(error)
     this.inboxes.clear()
   }
 
-  async close() {
-    this.disconnect()
-    const exited = await Promise.race([this.exited.then(() => true), delay(500, false, { ref: false })])
-    if (!exited) this.child.kill('SIGKILL')
+  private waitForExit(ms: number) {
+    return Promise.race([this.exited.then(() => true), delay(ms, false, { ref: false })])
+  }
+
+  private async finish() {
+    const endInput = this.gracefulClose && !this.closed
+    this.disconnect(undefined, endInput)
+    if (endInput) {
+      // Let docker run --rm wait for removal before accepting the next turn for this chat.
+      if (await this.waitForExit(2_000)) return
+      this.child.kill()
+    }
+    if (!await this.waitForExit(500)) this.child.kill('SIGKILL')
+  }
+
+  close() {
+    return this.closing ??= this.finish()
   }
 }

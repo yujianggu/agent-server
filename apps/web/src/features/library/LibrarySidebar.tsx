@@ -71,7 +71,7 @@ export function LibrarySidebar({ route, directory, navigate, collapse }: {
   </aside>
 }
 
-function CreateLibrarySpace({ source, close, onCreate }: { source: LibrarySource; close: () => void; onCreate: (id: string) => void }) {
+export function CreateLibrarySpace({ source, close, onCreate }: { source: LibrarySource; close: () => void; onCreate: (id: string) => void }) {
   const memberLoad = useCallback((signal: AbortSignal) => libraryApi.members(source.id, signal), [source.id])
   const [invite, setInvite] = useState(false)
   const members = useProjectRequest(memberLoad, '加载工作区成员失败', 0, invite)

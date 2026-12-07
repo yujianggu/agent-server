@@ -185,6 +185,22 @@ test('routes catalog search, attachment downloads and membership changes through
   assert.match(downloaded.headers.get('content-disposition') ?? '', /^attachment; filename\*=UTF-8''%E5/)
   assert.match(downloaded.headers.get('content-disposition') ?? '', /%23A%27\.md$/)
   assert.equal(await downloaded.text(), '<script>文本</script>')
+
+  const csv = Buffer.from('序号,类别\n'.repeat(14_000))
+  const uploadedCsv = await data<{ id: string; type: string; canUseInChat: boolean }>(call('/files', owner, 'POST', {
+    kind: 'upload', sourceId, name: '批量统计.csv', contentBase64: csv.toString('base64'),
+  }), 201)
+  assert.equal(uploadedCsv.type, 'spreadsheet')
+  assert.equal(uploadedCsv.canUseInChat, false)
+  const csvDownload = await call(`/files/${uploadedCsv.id}/download`, owner)
+  assert.deepEqual(Buffer.from(await csvDownload.arrayBuffer()), csv)
+  assert.equal((await call(`/files/${uploadedCsv.id}/download`, member)).status, 404)
+  for (const [name, status] of [['伪装图像.png', 400], ['过长的文本.md', 413]] as const) {
+    assert.equal((await call('/files', owner, 'POST', {
+      kind: 'upload', sourceId, name, contentBase64: csv.toString('base64'),
+    })).status, status)
+  }
+
   assert.equal((await call(`/spaces/${space.id}`, member, 'PATCH', { name: '无权更新' })).status, 403)
   await data(call(`/spaces/${space.id}`, owner, 'PATCH', { name: '质量资料' }))
   assert.equal((await call('/spaces', owner, 'POST', { sourceId, name: '质量资料' })).status, 409)
@@ -201,6 +217,14 @@ test('routes catalog search, attachment downloads and membership changes through
   assert.deepEqual((await data<{ items: { id: string }[] }>(call('/files?view=mine&q=周报&limit=1&cursor=' + page.nextCursor))).items.map(({ id }) => id), [file.id])
   assert.equal((await call('/files?view=mine&q=周报&cursor=' + page.nextCursor, member)).status, 400)
   assert.equal((await call('/files?view=all&q=周报&cursor=' + page.nextCursor)).status, 400)
+  const filtered = '/files?view=mine&q=周报&limit=1'
+  const matching = await data<{ items: { id: string }[]; nextCursor: string }>(call(filtered + '&type=text&type=markdown'))
+  assert.deepEqual(matching.items.map(({ id }) => id), [second.id])
+  const continuation = '&cursor=' + matching.nextCursor
+  const next = await data<{ items: { id: string }[] }>(call(filtered + '&type=markdown&type=text' + continuation))
+  assert.deepEqual(next.items.map(({ id }) => id), [file.id])
+  assert.equal((await call(filtered + '&type=markdown' + continuation)).status, 400)
+  assert.equal((await call(filtered + '&type=markdown&type=invalid')).status, 400)
   await data(call(`/spaces/${space.id}/members?userId=${member.userId}`, owner, 'DELETE'))
   assert.equal((await call(`/files/${file.id}`, member)).status, 404)
   assert.equal((await call(`/files/${file.id}/open`, member, 'POST')).status, 404)

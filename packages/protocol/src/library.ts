@@ -8,11 +8,44 @@ const timestamp = z.iso.datetime({ offset: true })
 const httpsUrl = z.url({ protocol: /^https$/ }).max(2_048)
 
 export const libraryUploadSizeLimit = 32 * 1024
-export const libraryUploadExtensions = ['.md', '.txt', '.csv', '.json', '.log'] as const
+export const libraryFileSizeLimit = 5 * 1024 * 1024
+export const libraryUploadBase64Limit = Math.ceil(libraryFileSizeLimit / 3) * 4
 export const librarySourceKindSchema = z.enum(['model', 'feishu', 'bos'])
 export const libraryItemTypeSchema = z.enum([
   'markdown', 'text', 'document', 'spreadsheet', 'base', 'image', 'slides', 'site', 'file',
 ])
+const libraryUploadFormats = {
+  '.md': { type: 'markdown', canRead: true },
+  '.txt': { type: 'text', canRead: true },
+  '.json': { type: 'text', canRead: true },
+  '.log': { type: 'text', canRead: true },
+  '.docx': { type: 'document', canRead: false },
+  '.pdf': { type: 'document', canRead: false },
+  '.pptx': { type: 'slides', canRead: false },
+  '.csv': { type: 'spreadsheet', canRead: false },
+  '.xlsx': { type: 'spreadsheet', canRead: false },
+  '.png': { type: 'image', canRead: false },
+  '.jpg': { type: 'image', canRead: false },
+  '.jpeg': { type: 'image', canRead: false },
+  '.webp': { type: 'image', canRead: false },
+} as const satisfies Record<string, { type: LibraryItemType; canRead: boolean }>
+
+type LibraryUploadExtension = keyof typeof libraryUploadFormats
+export const libraryUploadExtensions = Object.keys(libraryUploadFormats) as readonly LibraryUploadExtension[]
+
+export function libraryUploadExtensionsFor(types: readonly LibraryItemType[]) {
+  return libraryUploadExtensions.filter((extension) => types.includes(libraryUploadFormats[extension].type))
+}
+
+export function libraryUploadFormat(name: string) {
+  const normalized = name.trim().toLowerCase()
+  const dot = normalized.lastIndexOf('.')
+  const extension = normalized.slice(dot) as LibraryUploadExtension
+  if (dot < 0 || !Object.hasOwn(libraryUploadFormats, extension)) return undefined
+  const format = libraryUploadFormats[extension]
+  return { extension, ...format, maxBytes: format.canRead ? libraryUploadSizeLimit : libraryFileSizeLimit }
+}
+
 export const libraryViewSchema = z.enum(['all', 'mine', 'recent'])
 export const librarySpaceSummarySchema = z.object({
   id,
@@ -63,7 +96,7 @@ const placement = { sourceId: id, spaceId: id.optional() }
 export const addLibraryItemSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('upload'), ...placement, name: cleanText(180),
-    contentBase64: z.base64().min(1).max(Math.ceil(libraryUploadSizeLimit / 3) * 4),
+    contentBase64: z.base64().min(1).max(libraryUploadBase64Limit),
   }),
   z.strictObject({ kind: z.literal('link'), ...placement, url: httpsUrl }),
   z.strictObject({ kind: z.literal('external'), ...placement, key: cleanText(2_048) }),

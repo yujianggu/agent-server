@@ -18,6 +18,28 @@ function matchesCode(code: string) {
   return (error: unknown) => error instanceof StoreError && error.code === code
 }
 
+test('claimed jobs carry the conversation owner and project across submission, continuation and removal', async t => {
+  const store = await openStore()
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor, [project])
+  await store.ensureLocalActor(other)
+  await store.projectManagement.addMember(actor, project.id, other.userId)
+  const chat = await store.submit(other, 'member-chat', newConversation)
+  const first = (await store.claim('worker', 10_000))!
+  assert.equal(first.projectId, project.id)
+  assert.equal(first.workspaceId, other.workspaceId)
+  assert.equal(first.userId, other.userId)
+  await assert.rejects(store.authorizeExecution({ ...first, projectId: null }), matchesCode('FORBIDDEN'))
+  await store.finish(first, 'completed')
+  await store.submit(other, 'member-next', { text: '继续' }, chat.conversationId)
+  await store.projectManagement.remove(actor, project.id)
+  const queued = (await store.claim('worker', 10_000))!
+  assert.equal(queued.projectId, project.id)
+  await assert.rejects(store.authorizeExecution(queued), matchesCode('PROJECT_CHAT_READ_ONLY'))
+  await store.submit(other, 'personal', { text: '个人聊天', providerId: 'codex' })
+  assert.equal((await store.claim('worker', 10_000))!.projectId, null)
+})
+
 test('submissions are atomic and idempotent, even across concurrent requests', async (t) => {
   const store = await openStore({})
   t.onTestFinished(() => store.close())
@@ -213,6 +235,7 @@ test('restart reclaims an expired undispatched job, then fences an expired dispa
     assert.equal(retry.turnId, first.turnId)
     assert.ok(retry.leaseVersion > previous.leaseVersion)
     assert.equal(retry.threadId, 'persistent-thread')
+    assert.equal(retry.projectId, project.id)
     assert.equal(retry.recovery, undefined)
     await store.beginDispatch(retry)
     await store.bindTurn(retry, 'persistent-turn')
@@ -221,6 +244,7 @@ test('restart reclaims an expired undispatched job, then fences an expired dispa
     await delay(520)
     await store.recover()
     const recovery = (await store.claim('reconcile', 10_000))!
+    assert.equal(recovery.projectId, project.id)
     assert.deepEqual(recovery.recovery, { providerTurnId: 'persistent-turn' })
     assert.ok(recovery.leaseVersion > retry.leaseVersion)
     assert.equal(await store.claim('other', 1000), null)
@@ -269,7 +293,7 @@ test('publishes the accepted user message and preserves ordered file references 
   assert.equal((await store.events(actor, first.conversationId, 0)).filter(({ type }) => type === 'turn.queued').length, 2)
 })
 
-test('a claimed turn still runs when project removal moves its conversation to personal chats', async (t) => {
+test('removed project chats remain readable and cannot dispatch or continue in a personal directory', async (t) => {
   const store = await openStore()
   const runner = createRunner(store, new MockProvider({ delayMs: 0 }), 10, () => {})
   t.onTestFinished(async () => {
@@ -286,7 +310,9 @@ test('a claimed turn still runs when project removal moves its conversation to p
   await expect.poll(async () => (await store.detail(actor, submitted.conversationId, 20)).activeTurn).toBeNull()
   const detail = await store.detail(actor, submitted.conversationId, 20)
   assert.equal(detail.conversation.projectId, null)
-  assert.equal(detail.turns[0]?.status, 'completed')
+  assert.equal(detail.turns[0]?.status, 'failed')
+  await assert.rejects(store.submit(actor, 'continue', { text: 'continue' }, submitted.conversationId), matchesCode('PROJECT_CHAT_READ_ONLY'))
+  await assert.rejects(store.submit(actor, 'retry', { retryOfTurnId: submitted.turnId }, submitted.conversationId), matchesCode('PROJECT_CHAT_READ_ONLY'))
 })
 
 test('revocation after claim blocks dispatch and closes access to replay', async (t) => {

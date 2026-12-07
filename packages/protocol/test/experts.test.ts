@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { expertFolderInputSchema, expertInputSchema, expertPinSchema, expertSchema, expertUpdateSchema } from '../src/index.js'
+import { expertFolderInputSchema, expertFolderSchema, expertInputSchema, expertPinSchema, expertSchema, expertUpdateSchema } from '../src/index.js'
 
 const base = { name: '质量工单专家', code: 'quality-tickets', instruction: '生成工单草稿' }
 
@@ -25,10 +25,19 @@ describe('expert configuration', () => {
     const id = 'a433c800-75c6-4dcd-921d-5315e562cb33'
     const earlier = { ...base, id, description: '', category: '质量安全', skillIds: [], pluginIds: [],
       enabled: true, builtin: false, canManage: true, version: 1 }
-    expect(expertSchema.parse(earlier)).toEqual({ ...earlier, pinned: false, folderId: null })
+    expect(expertSchema.parse(earlier)).toEqual({ ...earlier, icon: 'graduation-cap', pinned: false, folderId: null })
     expect(expertFolderInputSchema.parse({ name: ' Cafe\u0301 ' })).toEqual({ name: 'Café' })
     expect(expertFolderInputSchema.safeParse({ name: '部门\n目录' }).success).toBe(false)
     expect(expertUpdateSchema.parse({ folderId: null })).toEqual({ folderId: null })
     expect(expertPinSchema.safeParse({ pinned: true, folderId: id }).success).toBe(false)
+  })
+
+  it('validates category metadata and accepts earlier name-only records', () => {
+    const earlier = { id: 'a433c800-75c6-4dcd-921d-5315e562cb33', name: '巡检', canManage: true }
+    expect(expertFolderSchema.parse(earlier)).toEqual({ ...earlier, icon: 'folder', description: '' })
+    expect(expertFolderInputSchema.parse({ name: earlier.name, icon: 'shield', description: ' 汇总巡检结果。 ' }))
+      .toEqual({ name: earlier.name, icon: 'shield', description: '汇总巡检结果。' })
+    expect(expertFolderInputSchema.safeParse({ name: earlier.name, icon: 'invalid' }).success).toBe(false)
+    expect(expertFolderInputSchema.safeParse({ name: earlier.name, description: '字'.repeat(1001) }).success).toBe(false)
   })
 })

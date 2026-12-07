@@ -2,10 +2,13 @@ import type { ContinueInput, FileRef, NewConversationInput, Submission, Turn } f
 import type { Actor } from '../../conversations/ports/conversation-repository.js'
 import type { ExpertCapabilityRef } from '../../experts/application/capabilities.js'
 import type { ExpertRevision } from '../../experts/ports/expert-repository.js'
+import type { ExecutionScopeNames } from './turn-provider.js'
 
 export type LibraryInput = { versionId: string; characters: number; digest: string }
 
 export interface Execution extends Actor {
+  projectId: string | null
+  scopeNames: ExecutionScopeNames
   conversationId: string
   turnId: string
   userMessageId: string

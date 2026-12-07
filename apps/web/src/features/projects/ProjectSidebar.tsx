@@ -20,6 +20,7 @@ export function ProjectSidebar({ route, items, error, loading, reload, navigate,
   pin: ProjectPinActions
 }) {
   const { id, pinned } = projectRoute(route)
+  const allSelected = !id && !pinned
   const shortcuts = items?.filter((project) => project.pinned)
   const directory = useRef<HTMLElement>(null)
 
@@ -48,10 +49,11 @@ export function ProjectSidebar({ route, items, error, loading, reload, navigate,
         {shortcuts?.length === 0 && <p className="sidebar-empty project-sidebar-empty">暂无置顶项目</p>}
       </section>
       <section ref={directory} className="project-sidebar-group" aria-label="全部项目列表">
-        <div className="project-directory-header">
-          <InternalLink className="sidebar-item" href={projectIndexUrl} navigate={browse}
-            aria-current={!id && !pinned ? 'page' : undefined}><Folder size={17} />全部项目</InternalLink>
-          <button className="icon-button" type="button" aria-label="新建项目" title="新建项目"
+        <div className={'sidebar-row' + (allSelected ? ' selected' : '')}>
+          <InternalLink className="sidebar-row-link" href={projectIndexUrl} navigate={browse}
+            aria-current={allSelected ? 'page' : undefined}><Folder size={17} aria-hidden="true" />全部项目</InternalLink>
+          <button className="icon-button sidebar-create-action" type="button" aria-label="新建项目" title="新建项目"
+            aria-haspopup="dialog"
             onClick={create}><Plus size={17} aria-hidden="true" /></button>
         </div>
         <ProjectStatus error={error} loading={!items} reload={reload} label="正在加载项目…" />

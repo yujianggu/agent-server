@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, MessageCircle, Minus, PanelLeftOpen, Search, X } from 'lucide-react'
 import type { Conversation, Home, HomeOptions, LibraryItem, Message, Project, ProjectFilePreview, ScheduledTask } from '@agent-server/protocol'
-import { api, ApiError, currentSessionRevision, errorText } from '../api/client'
+import { api, ApiError, currentSessionRevision, errorText, projectChatReadOnlyMessage } from '../api/client'
 import { AuthBoundary } from '../features/auth/AuthBoundary'
 import { BusinessSystemQuickList, BusinessSystemsWorkspace, businessSystemsUrl, isBusinessSystemsRoute,
   useBusinessSystemDirectory } from '../features/business-systems'
@@ -113,12 +113,13 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const workspaceMain = useRef<HTMLElement>(null)
   const projectDirectory = useProjects(inProjects)
   const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback } = useConversation(id)
+  const executionReadOnly = current?.conversation.executionReadOnly === true
   const draft = drafts[scope] ?? initialDraft(scope)
   const projectId = current?.conversation.projectId ?? draft.projectId
   const spaceId = current?.conversation.librarySpaceId ?? draft.librarySpaceId
   const librarySection = inLibrary || !!spaceId
   const libraryDirectory = useLibraryDirectory(librarySection)
-  const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId, spaceId)
+  const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId, spaceId, !id)
   const active = current?.activeTurn
   const latestTurn = current?.turns.at(-1)
   const unavailableModelTurnId = !inTasks && latestTurn?.status === 'failed' && latestTurn.errorCode === 'MODEL_UNAVAILABLE'
@@ -254,8 +255,6 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   function projectRemoved(id: string) {
     setProjectToRemove((project) => project?.id === id ? undefined : project)
     setHome((previous) => previous && { ...previous, projects: previous.projects.filter((item) => item.id !== id) })
-    setDrafts((previous) => Object.fromEntries(Object.entries(previous).map(([key, draft]) =>
-      [key, draft.projectId === id && key !== `new:${id}` ? { ...draft, projectId: undefined } : draft])))
     projectsChanged()
     reloadOptions()
     if (projectRoute(recentProjectRoute.current).id === id) recentProjectRoute.current = projectUrl()
@@ -362,7 +361,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   }
 
   async function submit(retryOf?: string) {
-    if (locks.current.has(scope)) return
+    if (executionReadOnly || locks.current.has(scope)) return
     const navigationRevision = routeRevision.current
     const existing = pending[scope]
     if (!retryOf && !existing && !draft.text.trim()) return
@@ -406,8 +405,9 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       setPending((previous) => ({ ...previous, [scope]: needsConfirmation ? submission : undefined }))
       const message = unknown ? '未确认提交结果。请使用原提交继续确认。' : errorText(failure)
       setSubmitErrors((previous) => ({ ...previous, [scope]: message }))
-      if (failure instanceof ApiError && failure.code === 'TURN_ACTIVE' && id) refresh()
-      if (modelListUnavailable || (failure instanceof ApiError && failure.code === 'MODEL_UNAVAILABLE')) reloadOptions()
+      if (id && failure instanceof ApiError && (failure.code === 'TURN_ACTIVE' || failure.code === 'PROJECT_CHAT_READ_ONLY')) refresh()
+      if (modelListUnavailable || (failure instanceof ApiError &&
+          (failure.code === 'MODEL_UNAVAILABLE' || failure.code === 'EXPERT_UNAVAILABLE'))) reloadOptions()
     } finally {
       locks.current.delete(scope)
       setSending((previous) => ({ ...previous, [scope]: false }))
@@ -438,7 +438,11 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     setTaskEditor({ task, openedAt: routeRevision.current })
   }
 
-  const composer = <Composer inputRef={composerInput} projectBound={scope.startsWith('new:')} key={scope} draft={draft} change={(update) => updateDraft(scope, update)}
+  const composer = executionReadOnly ? <div className="composer-note">
+    <span role="status">{projectChatReadOnlyMessage}</span>
+    {active && <>{' '}<button type="button" className="text-button" disabled={active.status === 'stopping' || !!sending[scope]}
+      onClick={() => void stop()}>停止生成</button></>}
+  </div> : <Composer inputRef={composerInput} projectBound={scope.startsWith('new:')} key={scope} draft={draft} change={(update) => updateDraft(scope, update)}
     options={options} optionsLoading={optionsLoading} optionsError={optionsError} reloadOptions={reloadOptions}
     detail={!!id} conversationProject={current?.conversation.projectId} defaultExpert={current?.conversation.defaultExpertId}
     modelSelectionEnabled={!inTasks} conversationModel={current?.conversation.modelId} librarySpaceId={spaceId}
@@ -491,7 +495,8 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
         navigate={openWorkspacePage} collapse={closeSidebar} create={() => openTaskEditor()} retry={tasks.reload} />
       : librarySection ? <LibrarySidebar route={inLibrary || !spaceId ? route : librarySpaceUrl(spaceId)} directory={libraryDirectory}
         navigate={navigate} collapse={closeSidebar} />
-      : <Sidebar home={home} active={id} newChatActive={scope === 'new'} navigation={navigate} newProjectChat={newProjectChat}
+      : <Sidebar home={home} active={id} newChatActive={scope === 'new'} navigation={navigate}
+        createProject={openCreateProject} newProjectChat={newProjectChat}
         search={() => setSearchOpen(true)} revision={sidebarRevision} collapse={closeSidebar}
         changeView={(conversation, state) => void setView(conversation, state)} />}
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={closeSidebar} />}
@@ -505,7 +510,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       {taskDetail && <TaskHeader key={taskDetail.task.id} detail={taskDetail} turns={current?.turns} active={!!active}
         edit={() => openTaskEditor(taskDetail.task)} changed={tasksChanged} error={tasks.selected?.error} />}
       {inProjects ? <ProjectWorkspace route={route} navigate={navigate} sidebarOpen={sidebarOpen}
-        openSidebar={openProjectSidebar} browse={(path) => { navigate(path, true); openProjectSidebar() }}
+        directory={projectDirectory.directory} openProject={openWorkspacePage} openSidebar={openProjectSidebar}
         pin={projectPin} revision={sidebarRevision} startChat={newProjectChat} create={openCreateProject} remove={setProjectToRemove} />
         : inLibrary ? <LibraryWorkspace route={route} directory={libraryDirectory} navigate={navigate}
           chat={spaceChat} onChat={useLibraryItem} />
@@ -538,7 +543,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     {searchOpen && <SearchDialog close={() => setSearchOpen(false)} navigate={navigate} recent={home?.recent ?? []} />}
     {inProjects && projectToRemove && <RemoveProjectDialog key={projectToRemove.id} project={projectToRemove}
       close={() => setProjectToRemove(undefined)} removed={projectRemoved} />}
-    {inProjects && createProjectAt !== undefined && <CreateProjectDialog close={() => setCreateProjectAt(undefined)} created={(created) => {
+    {createProjectAt !== undefined && <CreateProjectDialog close={() => setCreateProjectAt(undefined)} created={(created) => {
       projectsChanged()
       reloadOptions()
       if (createProjectAt === routeRevision.current) navigate(projectUrl(created.id))
@@ -556,7 +561,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   </div>
 }
 
-function useOptions(projectId?: string | null, librarySpaceId?: string) {
+function useOptions(projectId?: string | null, librarySpaceId?: string, forDraft = false) {
   const [request, setRequest] = useState<{ options?: HomeOptions; error: string; projectId?: string | null; librarySpaceId?: string }>()
   const [revision, setRevision] = useState(0)
   const reload = useCallback(() => setRevision((value) => value + 1), [])
@@ -564,14 +569,17 @@ function useOptions(projectId?: string | null, librarySpaceId?: string) {
     const controller = new AbortController()
     const { signal } = controller
     setRequest(undefined)
-    api.options(projectId ?? undefined, signal, librarySpaceId).then(
+    api.options(projectId ?? undefined, signal, librarySpaceId).catch((failure: unknown) => {
+      if (!forDraft || !projectId || signal.aborted || !(failure instanceof ApiError) || failure.code !== 'FORBIDDEN') throw failure
+      return api.options(undefined, signal, librarySpaceId)
+    }).then(
       (options) => { if (!signal.aborted) setRequest({ options, error: '', projectId, librarySpaceId }) },
       (failure: unknown) => {
         if (!signal.aborted) setRequest({ error: errorText(failure, '执行选项加载失败'), projectId, librarySpaceId })
       },
     )
     return () => controller.abort()
-  }, [projectId, librarySpaceId, revision])
+  }, [projectId, librarySpaceId, forDraft, revision])
   const current = request?.projectId === projectId && request?.librarySpaceId === librarySpaceId ? request : undefined
   return { options: current?.options, error: current?.error ?? '', loading: !current, reload }
 }

@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback } from 'react'
 import {
-  ArrowLeft, ChevronRight, FolderPlus, MessageSquare, PencilLine, Pin, PinOff, Trash2,
+  ChevronRight, FolderPlus, MessageSquare, PencilLine, Pin, PinOff, Trash2,
 } from 'lucide-react'
 import type { Project, ProjectDetail, ProjectFilePreview } from '@agent-server/protocol'
 import { api } from '../../api/client'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
-import { pinnedProjectsUrl, projectGlyph, projectIndexUrl, projectRoute, projectTabs, projectUrl, type ProjectPinActions } from './model'
+import { projectGlyph, projectRoute, projectTabs, projectUrl, type ProjectPinActions } from './model'
+import { ProjectDirectory, type ProjectDirectoryData } from './ProjectDirectory'
 import { ProjectFiles } from './ProjectFiles'
 import { ProjectMembers } from './ProjectMembers'
 import { useProjectPages, useProjectRequest } from './queries'
@@ -14,7 +15,8 @@ import { ProjectStatus } from './ProjectStatus'
 type WorkspaceProps = {
   route: string
   navigate: Navigate
-  browse: Navigate
+  openProject: Navigate
+  directory: ProjectDirectoryData
   sidebarOpen: boolean
   openSidebar: () => void
   create: () => void
@@ -26,35 +28,32 @@ type WorkspaceProps = {
 
 export function ProjectWorkspace(props: WorkspaceProps) {
   const location = projectRoute(props.route)
-  const [returnUrl, setReturnUrl] = useState(projectIndexUrl)
-  useEffect(() => {
-    if (!location.id) setReturnUrl(location.pinned ? pinnedProjectsUrl : projectIndexUrl)
-  }, [location.id, location.pinned])
   return <div className="project-workspace" key={location.id ?? (location.pinned ? 'pinned' : 'all')}>
     <div className="project-content">
       {location.id
-        ? <ProjectDetails id={location.id} tab={location.tab} returnUrl={returnUrl} navigate={props.navigate} browse={props.browse}
+        ? <ProjectDetails id={location.id} tab={location.tab} navigate={props.navigate}
           startChat={props.startChat} pin={props.pin} revision={props.revision} remove={props.remove} />
         : <>
           <header className="project-page-header">
             <h1>{location.pinned ? '置顶项目' : '全部项目'}</h1>
             <button className="solid-button project-button" type="button" onClick={props.create}><FolderPlus size={17} />新建项目</button>
           </header>
-          {props.sidebarOpen
-            ? <p className="project-selection-hint">从二级菜单选择项目。</p>
-            : <button className="project-button" type="button" onClick={props.openSidebar}>打开项目列表</button>}
+          {location.pinned
+            ? props.sidebarOpen
+              ? <p className="project-selection-hint">从二级菜单选择项目。</p>
+              : <button className="project-button" type="button" onClick={props.openSidebar}>打开项目列表</button>
+            : <ProjectDirectory directory={props.directory} navigate={props.openProject} />}
         </>}
     </div>
   </div>
 }
 
-type DetailProps = Pick<WorkspaceProps, 'navigate' | 'browse' | 'pin' | 'startChat' | 'revision' | 'remove'> & {
+type DetailProps = Pick<WorkspaceProps, 'navigate' | 'pin' | 'startChat' | 'revision' | 'remove'> & {
   id: string
   tab: ReturnType<typeof projectRoute>['tab']
-  returnUrl: string
 }
 
-function ProjectDetails({ id, tab, returnUrl, navigate, browse, pin, startChat, revision, remove }: DetailProps) {
+function ProjectDetails({ id, tab, navigate, pin, startChat, revision, remove }: DetailProps) {
   const load = useCallback((signal: AbortSignal) => api.project(id, signal), [id])
   const request = useProjectRequest(load, '项目详情加载失败', revision)
   const project = request.data
@@ -62,9 +61,6 @@ function ProjectDetails({ id, tab, returnUrl, navigate, browse, pin, startChat, 
   const Icon = projectGlyph(project?.icon)
 
   return <>
-    <InternalLink className="project-back" href={returnUrl} navigate={browse}>
-      <ArrowLeft size={16} />返回列表
-    </InternalLink>
     <ProjectStatus error={request.error} loading={!project && request.loading} reload={request.reload} label="正在加载项目…" />
     {project && <>
       <header className="project-page-header project-heading">
@@ -79,7 +75,7 @@ function ProjectDetails({ id, tab, returnUrl, navigate, browse, pin, startChat, 
             aria-haspopup="dialog" onClick={() => remove(project)}><Trash2 size={16} />移除项目</button>}
         </div>
       </header>
-      <nav className="project-tabs" aria-label="项目详情">
+      <nav className="workspace-tabs" aria-label="项目详情">
         {projectTabs.map(([value, label]) => <InternalLink key={value} navigate={navigate}
           href={projectUrl(project.id, value)} aria-current={tab === value ? 'page' : undefined}>
           {label}

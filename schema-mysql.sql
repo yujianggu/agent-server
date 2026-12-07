@@ -89,6 +89,8 @@ CREATE TABLE `conversations` (
   `workspace_id` VARCHAR(128) NOT NULL,
   `owner_id` VARCHAR(128) NOT NULL,
   `project_id` VARCHAR(128),
+  `removed_project_id` VARCHAR(128),
+  `project_scope_unverified` BOOLEAN NOT NULL DEFAULT FALSE CHECK (`project_scope_unverified` IN (0, 1)),
   `title` LONGTEXT NOT NULL,
   `mode` LONGTEXT NOT NULL DEFAULT ('work'),
   `provider_id` LONGTEXT NOT NULL,
@@ -347,6 +349,8 @@ CREATE TABLE `turns` (
   `attempt` INT NOT NULL DEFAULT 1,
   `expert_version` INT,
   `expert_name` LONGTEXT,
+  `expert_access_source` VARCHAR(16),
+  `expert_availability_generation` INT NOT NULL DEFAULT 0,
   `expert_resources` JSON,
   `model_id` LONGTEXT,
   `feedback` LONGTEXT,
@@ -465,6 +469,8 @@ CREATE TABLE `expert_folders` (
   `name` LONGTEXT NOT NULL,
   `name_key` VARCHAR(256) NOT NULL,
   `default_kind` VARCHAR(32),
+  `icon` VARCHAR(32) NOT NULL DEFAULT 'folder',
+  `description` VARCHAR(1000) NOT NULL DEFAULT '',
   `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
   `updated_at` DATETIME(3),
   `created_by_user_id` VARCHAR(128),
@@ -496,6 +502,7 @@ CREATE TABLE `expert_revisions` (
   `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `version` INT NOT NULL,
   `name` LONGTEXT NOT NULL,
+  `icon` VARCHAR(32) NOT NULL DEFAULT 'graduation-cap',
   `description` LONGTEXT NOT NULL,
   `category` LONGTEXT NOT NULL,
   `instruction` LONGTEXT NOT NULL,
@@ -518,6 +525,7 @@ CREATE TABLE `experts` (
   `owner_id` VARCHAR(128) NOT NULL,
   `code` VARCHAR(48) NOT NULL,
   `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `availability_generation` INT NOT NULL DEFAULT 0,
   `version` INT,
   `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
   `removed_at` DATETIME(3),
@@ -530,6 +538,95 @@ CREATE TABLE `experts` (
   CONSTRAINT `experts_code_check` CHECK (char_length(`code`) >= 2 AND char_length(`code`) <= 48 AND `code` REGEXP '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$'),
   CONSTRAINT `experts_business_key` UNIQUE (`workspace_id`, `expert_id`),
   CONSTRAINT `experts_version_check` CHECK (`version` > 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_shares` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_shares_business_key` UNIQUE (`workspace_id`, `expert_id`, `user_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_market_domains` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `domain_id` VARCHAR(64) NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `sort_order` INT NOT NULL,
+  `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_market_domains_business_key` UNIQUE (`domain_id`),
+  CONSTRAINT `expert_market_domains_id_check` CHECK (char_length(trim(`domain_id`)) > 0),
+  CONSTRAINT `expert_market_domains_name_check` CHECK (char_length(trim(`name`)) > 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_market_categories` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `category_id` VARCHAR(64) NOT NULL,
+  `domain_id` VARCHAR(64) NOT NULL,
+  `name` LONGTEXT NOT NULL,
+  `sort_order` INT NOT NULL,
+  `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_market_categories_business_key` UNIQUE (`category_id`),
+  CONSTRAINT `expert_market_categories_id_check` CHECK (char_length(trim(`category_id`)) > 0),
+  CONSTRAINT `expert_market_categories_name_check` CHECK (char_length(trim(`name`)) > 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_market_listings` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `version` INT NOT NULL,
+  `listed` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`listed` IN (0, 1)),
+  `category_id` VARCHAR(64),
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_market_listings_business_key` UNIQUE (`workspace_id`, `expert_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_market_installs` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `version` INT NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_market_installs_business_key` UNIQUE (`workspace_id`, `expert_id`, `user_id`, `version`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_availability_events` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `expert_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `actor_id` VARCHAR(128) NOT NULL,
+  `enabled` BOOLEAN NOT NULL CHECK (`enabled` IN (0, 1)),
+  `reason` LONGTEXT,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE `library_feishu_flows` (
@@ -787,6 +884,66 @@ CREATE TABLE `projects` (
   CONSTRAINT `projects_business_key` UNIQUE (`workspace_id`, `project_id`)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE `market_sources` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `source_code` VARCHAR(64) NOT NULL,
+  `kind` VARCHAR(16) NOT NULL DEFAULT 'plugin',
+  `name` VARCHAR(80) NOT NULL,
+  `name_key` VARBINARY(256) NOT NULL,
+  `git_provider` VARCHAR(16) NOT NULL,
+  `repo_url` VARCHAR(1024) NOT NULL,
+  `default_branch` VARCHAR(255) NOT NULL,
+  `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `market_sources_code_key` UNIQUE (`source_code`),
+  CONSTRAINT `market_sources_business_key` UNIQUE (`workspace_id`, `source_code`),
+  CONSTRAINT `market_sources_name_key` UNIQUE (`workspace_id`, `name_key`),
+  CONSTRAINT `market_sources_code_check` CHECK (`source_code` REGEXP '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'),
+  CONSTRAINT `market_sources_kind_check` CHECK (`kind` IN ('plugin', 'skill')),
+  CONSTRAINT `market_sources_provider_check` CHECK (`git_provider` IN ('github', 'gitlab')),
+  CONSTRAINT `market_sources_sort_order_check` CHECK (`sort_order` >= 0)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `market_items` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `source_code` VARCHAR(64) NOT NULL,
+  `kind` VARCHAR(16) NOT NULL,
+  `title` VARCHAR(80) NOT NULL,
+  `summary` VARCHAR(500) NOT NULL,
+  `icon_url` VARCHAR(2048),
+  `author_name` VARCHAR(128),
+  `author_avatar_url` VARCHAR(2048),
+  `category` VARCHAR(64),
+  `category_key` VARBINARY(256),
+  `tags` JSON NOT NULL CHECK (JSON_TYPE(`tags`) = 'ARRAY'),
+  `repo_path` VARBINARY(1024) NOT NULL DEFAULT '',
+  `repo_path_type` VARCHAR(16) NOT NULL DEFAULT 'directory',
+  `repo_ref_type` VARCHAR(16),
+  `repo_ref` VARCHAR(255),
+  `status` VARCHAR(16) NOT NULL DEFAULT 'draft',
+  `published_at` DATETIME(3),
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `market_items_business_key` UNIQUE (`workspace_id`, `item_id`),
+  CONSTRAINT `market_items_repo_path_key` UNIQUE (`workspace_id`, `source_code`, `kind`, `repo_path`),
+  CONSTRAINT `market_items_kind_check` CHECK (`kind` IN ('plugin', 'skill')),
+  CONSTRAINT `market_items_category_pair_check` CHECK ((`category` IS NULL) = (`category_key` IS NULL)),
+  CONSTRAINT `market_items_repo_path_check` CHECK (`repo_path_type` IN ('directory', 'file') AND (`repo_path` <> '' OR `repo_path_type` = 'directory')),
+  CONSTRAINT `market_items_repo_ref_check` CHECK ((`repo_ref_type` IS NULL) = (`repo_ref` IS NULL) AND (`repo_ref_type` IS NULL OR `repo_ref_type` IN ('branch', 'tag', 'commit'))),
+  CONSTRAINT `market_items_status_check` CHECK (`status` IN ('draft', 'published', 'unlisted') AND (`status` = 'draft') = (`published_at` IS NULL))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE INDEX `auth_oidc_flows_expiry` ON `auth_oidc_flows` (`expires_at`);
 
 CREATE INDEX `auth_sessions_active_user` ON `auth_sessions` (`user_id`);
@@ -836,6 +993,14 @@ CREATE UNIQUE INDEX `library_space_owner` ON `library_space_memberships` (`works
 CREATE UNIQUE INDEX `library_space_name` ON `library_spaces` (`workspace_id`, `source_id`, `_library_space_name`);
 
 CREATE UNIQUE INDEX `project_owner` ON `project_memberships` (`workspace_id`, `_project_owner`);
+
+CREATE INDEX `market_source_list` ON `market_sources` (`workspace_id`, `enabled`, `sort_order`, `source_code`);
+
+CREATE INDEX `market_item_list` ON `market_items` (`workspace_id`, `kind`, `status`, `published_at` DESC, `item_id` DESC);
+
+CREATE INDEX `market_item_source_list` ON `market_items` (`workspace_id`, `source_code`, `kind`, `status`, `published_at` DESC, `item_id` DESC);
+
+CREATE INDEX `market_item_category_list` ON `market_items` (`workspace_id`, `kind`, `status`, `category_key`, `published_at` DESC, `item_id` DESC);
 
 ALTER TABLE `auth_account_tokens` ADD CONSTRAINT `auth_account_tokens_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
 
@@ -915,6 +1080,24 @@ ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_id_version_fkey` FORE
 
 ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_owner_id_fkey` FOREIGN KEY (`workspace_id`, `owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
 
+ALTER TABLE `expert_shares` ADD CONSTRAINT `expert_shares_expert_fkey` FOREIGN KEY (`workspace_id`, `expert_id`) REFERENCES `experts` (`workspace_id`, `expert_id`);
+
+ALTER TABLE `expert_shares` ADD CONSTRAINT `expert_shares_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
+
+ALTER TABLE `expert_market_categories` ADD CONSTRAINT `expert_market_categories_domain_fkey` FOREIGN KEY (`domain_id`) REFERENCES `expert_market_domains` (`domain_id`);
+
+ALTER TABLE `expert_market_listings` ADD CONSTRAINT `expert_market_listings_revision_fkey` FOREIGN KEY (`workspace_id`, `expert_id`, `version`) REFERENCES `expert_revisions` (`workspace_id`, `expert_id`, `version`);
+
+ALTER TABLE `expert_market_listings` ADD CONSTRAINT `expert_market_listings_category_fkey` FOREIGN KEY (`category_id`) REFERENCES `expert_market_categories` (`category_id`);
+
+ALTER TABLE `expert_market_installs` ADD CONSTRAINT `expert_market_installs_revision_fkey` FOREIGN KEY (`workspace_id`, `expert_id`, `version`) REFERENCES `expert_revisions` (`workspace_id`, `expert_id`, `version`);
+
+ALTER TABLE `expert_market_installs` ADD CONSTRAINT `expert_market_installs_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
+
+ALTER TABLE `expert_availability_events` ADD CONSTRAINT `expert_availability_events_expert_fkey` FOREIGN KEY (`workspace_id`, `expert_id`) REFERENCES `experts` (`workspace_id`, `expert_id`);
+
+ALTER TABLE `expert_availability_events` ADD CONSTRAINT `expert_availability_events_actor_fkey` FOREIGN KEY (`workspace_id`, `actor_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
 ALTER TABLE `library_feishu_flows` ADD CONSTRAINT `library_feishu_flows_session_id_fkey` FOREIGN KEY (`session_id`) REFERENCES `auth_sessions` (`session_id`) ON DELETE CASCADE;
 
 ALTER TABLE `library_feishu_flows` ADD CONSTRAINT `library_feishu_flows_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
@@ -965,5 +1148,53 @@ ALTER TABLE `projects` ADD CONSTRAINT `projects_directory_owner_id_fkey` FOREIGN
 
 ALTER TABLE `projects` ADD CONSTRAINT `projects_workspace_id_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
 
+ALTER TABLE `market_sources` ADD CONSTRAINT `market_sources_workspace_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+ALTER TABLE `market_items` ADD CONSTRAINT `market_items_source_fkey` FOREIGN KEY (`workspace_id`, `source_code`) REFERENCES `market_sources` (`workspace_id`, `source_code`);
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety', '质量安全', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'quality-safety');
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-manufacturing', '供应制造', 2, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'supply-manufacturing');
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-logistics', '供应物流', 3, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'supply-logistics');
+
+INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-chain', '供应链', 4, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'supply-chain');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-planning', 'quality-safety', '质量策划', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-planning');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-control', 'quality-safety', '质量控制', 2, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-control');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-improvement', 'quality-safety', '质量改进', 3, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-improvement');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'quality-safety-data-analysis', 'quality-safety', '质量数据分析', 4, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'quality-safety-data-analysis');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-manufacturing-general', 'supply-manufacturing', '通用', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-manufacturing-general');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-logistics-general', 'supply-logistics', '通用', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-logistics-general');
+
+INSERT INTO expert_market_categories (category_id, domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
+SELECT 'supply-chain-general', 'supply-chain', '通用', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
+
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (23, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
+    VALUES (33, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
