@@ -1,11 +1,13 @@
-import { useEffect, useId, useRef, type Ref } from 'react'
-import { businessSystemUrlSchema, type BusinessSystem } from '@agent-server/protocol'
-import { Check, ChevronLeft, ChevronRight, ExternalLink, PanelsTopLeft, Search } from 'lucide-react'
-import { InternalLink, type Navigate } from '../../app/navigation'
+import { useEffect, useId, useRef, useState, type Ref } from 'react'
+import { businessSystemUrlSchema, type BusinessSystem, type BusinessSystemCategory } from '@agent-server/protocol'
+import { Check, ChevronDown, ChevronRight, ExternalLink, PanelsTopLeft, Search } from 'lucide-react'
+import type { Navigate } from '../../app/navigation'
 import { DirectoryStatus } from './BusinessSystemQuickList'
 import { businessSystemsUrl, businessSystemView, readBusinessSystemsRoute } from './model'
 import type { BusinessSystemDirectoryRequest } from './queries'
 import './business-systems.css'
+
+const categoryPreviewSize = 4
 
 export function BusinessSystemsWorkspace({ route, directory, navigate, replaceRoute = navigate, focusRevision }: {
   route: string
@@ -16,6 +18,7 @@ export function BusinessSystemsWorkspace({ route, directory, navigate, replaceRo
 }) {
   const routeState = readBusinessSystemsRoute(route)
   const { categoryId: requestedCategory, query } = routeState
+  const searching = Boolean(query?.trim())
   const view = directory.data && businessSystemView(directory.data, routeState)
   const main = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -23,7 +26,8 @@ export function BusinessSystemsWorkspace({ route, directory, navigate, replaceRo
   const lastFocusRevision = useRef(0)
   const selectedSystemId = view?.selectedSystemId
   const categoryId = view?.categoryId
-  const page = view?.page
+  // Reopen groups when showing new results or revisiting a shortcut.
+  const resultsKey = JSON.stringify([categoryId, query, selectedSystemId, focusRevision])
 
   useEffect(() => {
     const focusRequested = lastFocusRevision.current !== focusRevision
@@ -35,12 +39,7 @@ export function BusinessSystemsWorkspace({ route, directory, navigate, replaceRo
       main.current?.scrollTo({ top: 0 })
       if (focusRequested && !routeState.systemId) heading.current?.focus({ preventScroll: true })
     }
-  }, [categoryId, focusRevision, page, routeState.systemId, selectedSystemId])
-
-  function browseCategory(path: string) {
-    heading.current?.focus({ preventScroll: true })
-    navigate(path)
-  }
+  }, [categoryId, focusRevision, query, routeState.systemId, selectedSystemId])
 
   return <main className="workspace-main business-systems-workspace" ref={main}>
     <div className="business-systems-content">
@@ -57,48 +56,66 @@ export function BusinessSystemsWorkspace({ route, directory, navigate, replaceRo
             <option value="">全部分类</option>
             {view?.categories.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
           </select>
-          {view && <p className="business-systems-count" role="status">{query?.trim() ? '找到' : '共'} {view.total} 个系统</p>}
+          {view && <p className="business-systems-count" role="status">{searching ? '找到' : '共'} {view.total} 个系统</p>}
         </div>
       </header>
       {!view ? <DirectoryStatus directory={directory} /> : <>
         {view.unavailableSystem && <p className="business-systems-status" role="status">所选系统当前不可用。</p>}
-        {view.groups.length ? <div className="business-systems-groups">
+        {view.groups.length ? <div className="business-systems-groups" key={resultsKey}>
           {view.groups.map((group) => <BusinessSystemGroup key={group.id} group={group} selectedSystemId={selectedSystemId}
-            selectedCard={selectedCard} showAll={view.overview && group.total > group.systems.length} navigate={browseCategory} />)}
-        </div> : <p className="business-systems-status" role="status">{query?.trim() ? '未找到匹配的业务系统' : '暂无业务系统'}</p>}
-        {view.pages > 1 && <nav className="business-systems-pagination" aria-label="系统列表分页">
-          <button type="button" className="icon-button" aria-label="上一页" disabled={view.page === 1}
-            onClick={() => navigate(businessSystemsUrl({ categoryId, query, page: view.page - 1 }))}><ChevronLeft size={16} /></button>
-          <span aria-live="polite">{view.page} / {view.pages}</span>
-          <button type="button" className="icon-button" aria-label="下一页" disabled={view.page === view.pages}
-            onClick={() => navigate(businessSystemsUrl({ categoryId, query, page: view.page + 1 }))}><ChevronRight size={16} /></button>
-        </nav>}
+            selectedCard={selectedCard} searching={searching} />)}
+        </div> : <p className="business-systems-status" role="status">{searching ? '未找到匹配的业务系统' : '暂无业务系统'}</p>}
       </>}
     </div>
   </main>
 }
 
-function BusinessSystemGroup({ group, showAll, navigate, selectedSystemId, selectedCard }: {
-  group: ReturnType<typeof businessSystemView>['groups'][number]
-  showAll: boolean
-  navigate: Navigate
+function BusinessSystemGroup({ group, selectedSystemId, selectedCard, searching }: {
+  group: BusinessSystemCategory
   selectedSystemId?: string
   selectedCard: Ref<HTMLElement>
+  searching: boolean
 }) {
   const headingId = useId()
+  const systemsId = useId()
+  const [expanded, setExpanded] = useState(true)
+  const [showMore, setShowMore] = useState(false)
+  const firstRevealedCard = useRef<HTMLElement>(null)
+  const preview = group.systems.slice(0, categoryPreviewSize)
+  const targetOutsidePreview = selectedSystemId !== undefined && !preview.some(({ id }) => id === selectedSystemId)
+  const visibleSystems = showMore || searching || targetOutsidePreview ? group.systems : preview
+
+  useEffect(() => {
+    if (showMore) firstRevealedCard.current?.focus()
+  }, [showMore])
+
   return <section className="business-systems-group" aria-labelledby={headingId}>
     <header className="business-systems-category-header">
-      <h2 id={headingId}>{group.name}</h2>
-      <span className="business-systems-count">{group.total} 个系统</span>
-      {showAll && <InternalLink className="business-systems-view-all" href={businessSystemsUrl({ categoryId: group.id })}
-        navigate={navigate} aria-label={`查看全部${group.name}系统`}>查看全部<ChevronRight size={14} aria-hidden="true" /></InternalLink>}
+      <h2 id={headingId}>
+        <button type="button" className="business-systems-category-toggle" aria-expanded={expanded} aria-controls={systemsId}
+          onClick={() => setExpanded((value) => !value)}>
+          <ChevronRight size={17} aria-hidden="true" />
+          {group.name}
+        </button>
+      </h2>
+      <span className="business-systems-count">{group.systems.length} 个系统</span>
     </header>
-    <ul className="business-systems-grid">
-      {group.systems.map((system) => <li key={system.id}>
-        <BusinessSystemCard system={system} selected={selectedSystemId === system.id}
-          cardRef={selectedSystemId === system.id ? selectedCard : undefined} />
-      </li>)}
-    </ul>
+    <div id={systemsId} hidden={!expanded}>
+      <ul className="business-systems-grid">
+        {visibleSystems.map((system, index) => {
+          const selected = selectedSystemId === system.id
+          const revealedCard = showMore && index === categoryPreviewSize ? firstRevealedCard : undefined
+          return <li key={system.id}>
+            <BusinessSystemCard system={system} selected={selected} cardRef={selected ? selectedCard : revealedCard} />
+          </li>
+        })}
+      </ul>
+      {visibleSystems.length < group.systems.length &&
+        <button type="button" className="business-systems-more" aria-describedby={headingId}
+          onClick={() => setShowMore(true)}>
+          查看更多<ChevronDown size={16} aria-hidden="true" />
+        </button>}
+    </div>
   </section>
 }
 
@@ -106,7 +123,7 @@ function BusinessSystemCard({ system, selected, cardRef }: { system: BusinessSys
   const nameId = useId()
   const link = businessSystemUrlSchema.safeParse(system.url)
   return <article className="business-system-card" aria-labelledby={nameId} aria-current={selected ? 'true' : undefined}
-    tabIndex={selected ? -1 : undefined} ref={cardRef}>
+    tabIndex={cardRef ? -1 : undefined} ref={cardRef}>
     <header className="business-system-card-header">
       <span className="business-system-glyph"><PanelsTopLeft size={18} aria-hidden="true" /></span>
       <h3 id={nameId}>{system.name}</h3>

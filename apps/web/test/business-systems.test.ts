@@ -32,23 +32,23 @@ const directory: BusinessSystemDirectory = {
 
 describe('业务系统目录', () => {
   it('使用 URL 保存目录分组、名称查询和目标系统', () => {
-    const location = { categoryId: 'quality 日常', systemId: 'inspection/8', query: '巡检 & 安全', page: 2 }
+    const location = { categoryId: 'quality 日常', systemId: 'inspection/8', query: '巡检 & 安全' }
     const route = businessSystemsUrl(location)
     expect(isBusinessSystemsRoute(route)).toBe(true)
     expect(isBusinessSystemsRoute('/business-systems/not-a-page')).toBe(false)
     expect(readBusinessSystemsRoute(route)).toEqual(location)
-    expect(readBusinessSystemsRoute('/business-systems?page=-8').page).toBeUndefined()
-    expect(businessSystemsUrl({ page: 1 })).toBe('/business-systems')
+    expect(readBusinessSystemsRoute(route + '&page=2')).toEqual(location)
+    expect(businessSystemsUrl()).toBe('/business-systems')
   })
 
-  it('默认展示各分组的两张卡片及其完整数量，隐藏空分组', () => {
+  it('默认展示各分组的全部卡片，隐藏空分组', () => {
     const view = businessSystemView(directory, {})
     expect(view.total).toBe(9)
-    expect(view.groups.map(({ name, systems, total }) => [name, systems.length, total]))
-      .toEqual([['质量管理', 2, 8], ['安全管理', 1, 1]])
+    expect(view.groups.map(({ name, systems }) => [name, systems.length]))
+      .toEqual([['质量管理', 8], ['安全管理', 1]])
   })
 
-  it('同时应用分类和人员搜索，搜索结果不会被首页预览截断', () => {
+  it('同时应用分类和人员搜索，返回全部匹配系统', () => {
     const acrossCategories = businessSystemView(directory, { query: ' 林雨桐 ' })
     expect(acrossCategories.groups.map(({ id }) => id)).toEqual(['quality 日常', 'safety'])
     expect(businessSystemView(directory, { query: '巡检' }).groups[0]?.systems).toHaveLength(8)
@@ -56,17 +56,18 @@ describe('业务系统目录', () => {
     expect(filtered.groups[0]?.systems.map(({ id }) => id)).toEqual(['inspection/1'])
   })
 
-  it('定位目标系统所在的分类和分页，并为已失效目标提供回退状态', () => {
+  it('在完整分类里定位目标系统，并为已失效目标提供回退状态', () => {
     const view = businessSystemView(directory, { categoryId: 'safety', systemId: 'inspection/8' })
-    expect([view.categoryId, view.page, view.pages, view.selectedSystemId])
-      .toEqual(['quality 日常', 2, 2, 'inspection/8'])
-    expect(view.groups[0]?.systems.map(({ id }) => id)).toEqual(['inspection/7', 'inspection/8'])
+    expect([view.categoryId, view.selectedSystemId]).toEqual(['quality 日常', 'inspection/8'])
+    expect(view.groups[0]?.systems).toHaveLength(8)
+    expect(view.groups[0]?.systems.at(-1)?.id).toBe('inspection/8')
 
     const unavailable = businessSystemView(directory, { categoryId: 'retired', systemId: 'retired-system' })
     expect(unavailable.unavailableSystem).toBe(true)
     expect(unavailable.categoryId).toBeUndefined()
     expect(unavailable.groups).toHaveLength(2)
-    expect(businessSystemView(directory, { categoryId: 'quality 日常', page: 5 }).page).toBe(2)
+    expect(businessSystemView(directory, readBusinessSystemsRoute('/business-systems?category=quality+日常&page=5'))
+      .groups[0]?.systems).toHaveLength(8)
   })
 
   it('快捷列表只按系统名称搜索，并保留分组定位信息', () => {
