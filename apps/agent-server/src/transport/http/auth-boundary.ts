@@ -33,7 +33,8 @@ export function returnPath(value: string | null) {
   if (url.origin !== origin) return '/'
   if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
   if (/^\/(?:tasks|experts)(?:\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (url.pathname === '/' || /^\/(?:plugins|business-systems)\/?$/.test(url.pathname) || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
+  if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(url.pathname)) return url.pathname + url.search
+  if (url.pathname === '/' || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
     || /^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(url.pathname)) return url.pathname + url.search
   return '/'
 }

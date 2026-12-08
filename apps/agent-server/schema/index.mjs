@@ -8,9 +8,10 @@ function model(name) {
 }
 
 const managedSkillTables = model('managed-skills')
-export const schemaTables = [...['core', 'catalog', 'market'].flatMap(model), ...managedSkillTables]
+const managedPluginTables = model('managed-plugins')
+export const schemaTables = [...['core', 'catalog', 'market'].flatMap(model), ...managedSkillTables, ...managedPluginTables]
 
-export const schemaVersion = 35
+export const schemaVersion = 37
 
 const auditNow = { postgres: 'CURRENT_TIMESTAMP(3)', mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
@@ -69,6 +70,10 @@ function statementsFor(engine, tables) {
 
 export function managedSkillSchemaStatements(engine) {
   return statementsFor(engine, managedSkillTables)
+}
+
+export function managedPluginSchemaStatements(engine) {
+  return statementsFor(engine, managedPluginTables)
 }
 
 export function schemaStatements(engine) {

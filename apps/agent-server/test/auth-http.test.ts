@@ -323,13 +323,14 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
     },
   })
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
-  async function startSso() {
-    const start = await request('/auth/sso/start?returnTo=//other.example')
+  async function startSso(returnTo: string) {
+    const start = await request('/auth/sso/start?' + new URLSearchParams({ returnTo }))
     expect(start.headers.get('location')).toBe(authorizationUrl)
     return getCookie(start, '__Host-agent_oidc')
   }
   const callback = '/auth/sso/callback?code=test&state=test'
-  const unbound = await request(callback, { headers: { Cookie: await startSso() } })
+  const unbound = await request(callback, { headers: { Cookie: await startSso('//other.example') } })
+  expect(flow!.returnTo).toBe('/')
   expect(unbound.headers.get('location')).toBe('/login?error=sso')
   const localCookie = credential(await post('/auth/login', { email, password }))
   expect((await post('/auth/sso/link', { password: 'bad' }, localCookie)).status).toBe(401)
@@ -341,10 +342,16 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
     'SELECT created_by_user_id, updated_by_user_id FROM external_identities WHERE issuer = $1 AND subject = $2', [issuer, subject],
   ))
   expect(binding).toEqual([{ created_by_user_id: actor.userId, updated_by_user_id: actor.userId }])
-  const sso = await request(callback, { headers: { Cookie: await startSso() } })
-  expect(sso.headers.get('location')).toBe('/')
+  const sso = await request(callback, { headers: { Cookie: await startSso('/auto-skill') } })
+  expect(sso.headers.get('location')).toBe('/auto-skill')
   const state = await request('/auth/session', { headers: { Cookie: credential(sso) } })
   expect(await state.json()).toMatchObject({ data: { user: { id: actor.userId } } })
+  const triggerHistory = '/intent-recognition/trigger-history'
+  const redirected = await request(callback, { headers: { Cookie: await startSso(triggerHistory) } })
+  expect(redirected.headers.get('location')).toBe(triggerHistory)
+  const chatProject = '/chat?project=' + randomUUID()
+  const chat = await request(callback, { headers: { Cookie: await startSso(chatProject) } })
+  expect(chat.headers.get('location')).toBe(chatProject)
 })
 
 test('HTTP and cookie authentication work with a different SessionAuth implementation', async t => {

@@ -18,9 +18,11 @@ const codeCheck = `(code GLOB '[a-z]*' AND code NOT GLOB '*[^a-z0-9_-]*'
 const sourceCodePattern = `source_code REGEXP '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'`
 const sourceCodeCheck = `(source_code GLOB '[a-z]*' AND source_code NOT GLOB '*[^a-z0-9-]*'
         AND source_code NOT GLOB '*--*' AND source_code NOT GLOB '*-' AND instr(source_code, char(0)) = 0)`
-const skillIdPattern = `skill_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'`
-const skillIdCheck = `(skill_id GLOB '[a-z0-9]*' AND skill_id NOT GLOB '*[^a-z0-9-]*'
-        AND skill_id NOT GLOB '*--*' AND skill_id NOT GLOB '*-' AND instr(skill_id, char(0)) = 0)`
+function packageIdCheck(sql, id) {
+  return sql.replace(`${id} REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'`,
+    `(${id} GLOB '[a-z0-9]*' AND ${id} NOT GLOB '*[^a-z0-9-]*'
+        AND ${id} NOT GLOB '*--*' AND ${id} NOT GLOB '*-' AND instr(${id}, char(0)) = 0)`)
+}
 
 function identifier(value) {
   return `"${value.replaceAll('"', '""')}"`
@@ -33,7 +35,8 @@ function literal(value) {
 }
 
 function condition(expression, names) {
-  const sql = expression.replace(codePattern, codeCheck).replace(sourceCodePattern, sourceCodeCheck).replace(skillIdPattern, skillIdCheck)
+  const sql = ['skill_id', 'plugin_id'].reduce(packageIdCheck,
+    expression.replace(codePattern, codeCheck).replace(sourceCodePattern, sourceCodeCheck))
   // Keep string literals and already quoted identifiers separate from names and functions.
   return sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][a-z_0-9]*/gi, (token) => {
     if (token.toLowerCase() === 'char_length') return 'length'

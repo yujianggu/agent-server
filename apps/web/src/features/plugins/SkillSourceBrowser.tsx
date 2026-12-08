@@ -50,7 +50,7 @@ function relativeReference(basePath: string, url: string) {
 function SkillMarkdown({ text, file, sources, onSelect }: {
   text: string; file: SkillSourceFile; sources: SkillSources; onSelect: (path: string) => void
 }) {
-  const body = file.path === skillEntryPath ? text.replace(/^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, '') : text
+  const body = file.path.split('/').at(-1) === skillEntryPath ? text.replace(/^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, '') : text
   function skillLink(url?: string) {
     const relative = url && relativeReference(file.path, url)
     return relative ? sources.files.find(entry => entry.path === relative) : undefined
@@ -227,10 +227,10 @@ export function SkillSourceBrowser({ dirtyPaths, onCreate, ...reader }: ReaderPr
 const noEdits = () => {}
 const noDrafts = new Set<string>()
 
-export function ReadonlySkillSources({ sources }: { sources: SkillSources }) {
+export function ReadonlySkillSources({ sources, entryPath = skillEntryPath }: { sources: SkillSources; entryPath?: string }) {
   const [selectedPath, setSelectedPath] = useState<string>()
   const file = sources.files.find(entry => entry.path === selectedPath)
-    ?? sources.files.find(entry => entry.path === skillEntryPath)
+    ?? sources.files.find(entry => entry.path === entryPath)
     ?? sources.files[0]
   if (!file) return <p className="skill-source-muted">暂无源文件。</p>
   return <SkillSourceBrowser sources={sources} file={file} readOnly disabled={false} autoFocus={false}

@@ -1,6 +1,10 @@
 import type { APIRequestContext } from '@playwright/test'
 import { expect, type Page } from './fixture'
 
+export function mockEmptyManagedPluginInstallations(page: Page) {
+  return page.route('**/api/v1/plugins/installations', route => route.fulfill({ json: { success: true, data: { items: [] } } }))
+}
+
 export async function seedInstalledDirectory(page: Page, request: APIRequestContext, entries: {
   plugins?: string[]
   skills?: string[]

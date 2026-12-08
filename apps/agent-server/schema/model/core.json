@@ -521,7 +521,7 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "user_id","type": "text","nullable": false,"limit": 128},
-      {"name": "display_name","type": "text","nullable": false,"default": ""},
+      {"name": "display_name","type": "text","nullable": false,"default": "", "mysqlLimit": 255},
       {"name": "active","type": "boolean","nullable": false,"default": true},
       {"name": "auth_version","type": "integer","nullable": false,"default": 1},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
@@ -533,7 +533,9 @@
       {"name": "users_pkey","kind": "primary","columns": ["id"]},
       {"name": "users_business_key","kind": "unique","columns": ["user_id"]}
     ],
-    "indexes": []
+    "indexes": [
+      {"name": "users_display_name_key","unique": true,"columns": ["display_name"]}
+    ]
   },
   {
     "name": "workspace_memberships",

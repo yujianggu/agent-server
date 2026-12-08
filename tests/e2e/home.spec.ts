@@ -4,8 +4,41 @@ import { expect, test, type Page } from './fixture'
 const conversationPath = /\/c\/[\w-]+$/
 const send = (page: Page) => page.getByRole('button', { name: '发送', exact: true }).click()
 
-test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
+test('首页保留独立入口，聊天一级菜单打开聊天工作区', async ({ page }) => {
   await page.goto('/')
+  await expect(page).toHaveTitle('业务工作台')
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon.svg')
+  const favicon = await page.request.get('/favicon.svg')
+  expect(favicon.ok()).toBe(true)
+  expect(favicon.headers()['content-type']).toBe('image/svg+xml')
+  const rail = page.getByRole('navigation', { name: '一级菜单' })
+  const home = rail.getByRole('button', { name: '首页', exact: true })
+  const chat = rail.getByRole('button', { name: '聊天', exact: true })
+  const sidebar = page.getByRole('complementary', { name: '聊天菜单' })
+  const composer = page.getByRole('textbox', { name: '输入工作任务' })
+  await expect(home).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar).toHaveCount(0)
+  await expect(composer).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '搜索聊天', exact: true })).toHaveCount(0)
+  await page.getByRole('link', { name: '打开聊天', exact: true }).click()
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page).toHaveTitle('业务工作台')
+  await expect(chat).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar).toBeVisible()
+  await expect(composer).toBeVisible()
+  await expect(composer).toBeFocused()
+  await composer.fill('切换菜单时保留聊天草稿')
+  await home.click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(composer).toHaveCount(0)
+  await chat.click()
+  await expect(page).toHaveURL(/\/chat$/)
+  await expect(sidebar).toBeVisible()
+  await expect(composer).toHaveValue('切换菜单时保留聊天草稿')
+})
+
+test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
+  await page.goto('/chat')
   const context = page.getByLabel('工作上下文')
   const projectChoice = context.getByRole('button', { name: '个人聊天', exact: true })
   await expect(projectChoice).toBeEnabled()
@@ -14,11 +47,13 @@ test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
   await expect(projectPicker.getByRole('button', { name: '个人聊天', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await projectPicker.getByRole('textbox', { name: '筛选列表' }).fill('个人聊天')
   await projectPicker.getByRole('button', { name: '个人聊天', exact: true }).click()
-  const text = '整理首页开发计划'
+  const text = '整理聊天功能开发计划'
   await page.getByRole('textbox', { name: '输入工作任务' }).fill(text)
   await send(page)
   await expect(page).toHaveURL(conversationPath)
-  const sidebar = page.getByRole('complementary', { name: '首页菜单' })
+  const sidebar = page.getByRole('complementary', { name: '聊天菜单' })
+  await expect(page.getByRole('navigation', { name: '一级菜单' }).getByRole('button', { name: '聊天', exact: true }))
+    .toHaveAttribute('aria-current', 'page')
   const personal = sidebar.getByRole('region', { name: '个人聊天' })
   await expect(personal.getByRole('button', { name: '个人聊天', exact: true }).locator('svg.lucide-message-square')).toBeVisible()
   const personalChat = personal.getByRole('link', { name: text, exact: true })
@@ -44,8 +79,8 @@ test('首发切换会话，刷新恢复并继续聊天', async ({ page }) => {
   await expect(page.getByRole('button', { name: '停止生成', exact: true })).toBeHidden()
 })
 
-test('停止生成后返回首页，从聊天搜索重开详情', async ({ page }) => {
-  await page.goto('/')
+test('停止生成后返回聊天工作区，从聊天搜索重开详情', async ({ page }) => {
+  await page.goto('/chat')
   const text = '查找停止生成的会话'
   await page.getByRole('textbox', { name: '输入工作任务' }).fill(text)
   await send(page)
@@ -59,6 +94,7 @@ test('停止生成后返回首页，从聊天搜索重开详情', async ({ page 
     return (await response.json()).data?.turns[0]?.status
   }).toBe('stopped')
   await page.getByRole('link', { name: '新聊天', exact: true }).click()
+  await expect(page).toHaveURL(/\/chat$/)
   await page.getByRole('button', { name: '搜索聊天', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '搜索聊天' })
   await dialog.getByRole('textbox').fill(text)
@@ -77,9 +113,9 @@ test('选择项目和专家，上传资料后置顶或归档会话', async ({ pa
     data: { name: expertName, code: `record-summary-${suffix}`, instruction: '归纳上传的工作记录。' },
   })
   expect(created.ok()).toBe(true)
-  await page.goto('/')
+  await page.goto('/chat')
   await page.getByRole('button', { name: '收起二级菜单' }).click()
-  await expect(page.getByRole('complementary', { name: '首页菜单' })).toBeHidden()
+  await expect(page.getByRole('complementary', { name: '聊天菜单' })).toBeHidden()
   await page.getByRole('button', { name: '展开二级菜单' }).click()
   await page.getByLabel('工作上下文').getByRole('button', { name: '个人聊天', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '研发协作', exact: true }).click()
@@ -108,11 +144,11 @@ test('选择项目和专家，上传资料后置顶或归档会话', async ({ pa
   await expect(pinned).toBeVisible()
 })
 
-test('从项目目录右侧新建聊天，保留首页草稿并把会话归入所选项目', async ({ page }) => {
-  await page.goto('/')
+test('从项目目录右侧新建聊天，保留个人草稿并把会话归入所选项目', async ({ page }) => {
+  await page.goto('/chat')
   const input = page.getByRole('textbox', { name: '输入工作任务' })
-  await input.fill('首页未发送的草稿')
-  const sidebar = page.getByRole('complementary', { name: '首页菜单' })
+  await input.fill('个人聊天未发送的草稿')
+  const sidebar = page.getByRole('complementary', { name: '聊天菜单' })
   const projects = sidebar.getByRole('button', { name: '项目聊天', exact: true })
   const folder = sidebar.getByRole('button', { name: '研发协作', exact: true })
   await expect(projects).toHaveAttribute('aria-expanded', 'true')
@@ -129,6 +165,7 @@ test('从项目目录右侧新建聊天，保留首页草稿并把会话归入�
   const shortcut = page.getByRole('button', { name: '在研发协作中新建聊天' })
   await expect(shortcut).toBeVisible({ timeout: 1500 })
   await shortcut.click()
+  await expect(page).toHaveURL(/\/chat\?project=[\w-]+$/)
   await expect(input).toBeFocused()
   await expect(input).toHaveValue('')
   await expect(folder).toHaveAttribute('aria-expanded', 'false')
@@ -145,7 +182,7 @@ test('从项目目录右侧新建聊天，保留首页草稿并把会话归入�
   await expect(personal).toBeVisible()
   await expect(personal.getByRole('link', { name: title, exact: true })).toHaveCount(0)
   await page.getByRole('link', { name: '新聊天', exact: true }).click()
-  await expect(input).toHaveValue('首页未发送的草稿')
+  await expect(input).toHaveValue('个人聊天未发送的草稿')
 })
 
 test('个人聊天只用个人首屏和个人游标加载更早记录', async ({ page }) => {
@@ -170,7 +207,7 @@ test('个人聊天只用个人首屏和个人游标加载更早记录', async ({
     return route.fulfill({ json: { success: true, data: { items: [earlier], nextCursor: null } } })
   })
 
-  await page.goto('/')
+  await page.goto('/chat')
   const personal = page.getByRole('region', { name: '个人聊天' })
   const more = personal.getByRole('button', { name: '展开显示' })
   await expect(personal.getByRole('link', { name: first.title, exact: true })).toBeVisible()

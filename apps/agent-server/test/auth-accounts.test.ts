@@ -22,7 +22,7 @@ describe('database accounts', () => {
   afterAll(async () => database?.close())
 
   async function onboard(email: string) {
-    const invite = await accounts.createInvite({ email, workspaceId, displayName: 'Test Member' })
+    const invite = await accounts.createInvite({ email, workspaceId, displayName: email.split('@')[0] })
     expect(invite).not.toBeNull()
     const user = await accounts.acceptInvite(invite!.token, verifiedPassword)
     expect(user).not.toBeNull()
@@ -80,6 +80,25 @@ describe('database accounts', () => {
     expect(claims.filter(Boolean)).toHaveLength(1)
     const rows = await database.transaction((tx) => tx.rows('SELECT user_id AS id FROM users WHERE display_name = $1', [displayName]))
     expect(rows).toHaveLength(1)
+  })
+
+  it('accepts only one concurrent invitation for the same display name across workspaces', async () => {
+    const otherWorkspace = randomUUID()
+    await database.transaction(tx => tx.run('INSERT INTO workspaces (workspace_id) VALUES ($1)', [otherWorkspace]))
+    const displayName = `Shared name ${workspaceId}`
+    const emails = [address('shared-one'), address('shared-two')]
+    const invites = await Promise.all([workspaceId, otherWorkspace].map((target, index) =>
+      accounts.createInvite({ email: emails[index]!, workspaceId: target, displayName })))
+    expect(invites.every(Boolean)).toBe(true)
+
+    const accepted = await Promise.all(invites.map(invite => accounts.acceptInvite(invite!.token, verifiedPassword)))
+    expect(accepted.filter(Boolean)).toHaveLength(1)
+    const rejectedEmail = emails[accepted.indexOf(null)]!
+    expect(await accounts.authenticatePassword(rejectedEmail, verifiedPassword)).toBeNull()
+    expect(await accounts.createInvite({ email: rejectedEmail, workspaceId: otherWorkspace, displayName })).toBeNull()
+    const [user] = await database.transaction(tx => tx.rows(
+      'SELECT user_id FROM users WHERE display_name = $1', [displayName]))
+    expect(user?.user_id).toBe(accepted.find(Boolean)?.userId)
   })
 
   it('binds a pre-existing user ID when an operator explicitly requests it', async () => {

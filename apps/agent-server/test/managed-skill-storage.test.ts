@@ -111,6 +111,11 @@ for (const engine of ['pglite', 'sqlite'] as const) {
 
     await skills.update(author, input.id, { name: '会议纪要新版', summary: input.summary })
     assert.equal((await skills.market(member, input.id)).skill.name, input.name)
+    await assert.rejects(skills.publish(author, input.id, { approval: { commit: draftTwo, ...trial },
+      category: '办公', requestId: 'failed-release' }, async () => { throw new Error('mirror failed') }, async () => {}),
+    /mirror failed/)
+    assert.deepEqual(await skills.versions(author, input.id), [v1])
+    assert.equal((await skills.market(member, input.id)).publication.version, 1)
     const v2 = await skills.createVersion(author, input.id, { commit: draftTwo, ...trial })
     assert.equal(v2.version, 2)
     const release2 = { ...release1, version: 2, requestId: 'release2', commit: marketTwo }
@@ -127,5 +132,8 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     assert.equal((await skills.installation(author, input.id))?.commit, draftOne)
     await skills.uninstall(member, input.id)
     assert.deepEqual(await skills.installations(member), [])
+    const relisted = await skills.publish(author, input.id, { ...release1, requestId: 'relist-v1' })
+    assert.equal(relisted.version, 1)
+    assert.equal(relisted.status, 'published')
   })
 }

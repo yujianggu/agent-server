@@ -9,14 +9,14 @@ const tables = schemaTables.map(({ name }) => name).sort()
 
 const seed = `
 INSERT INTO workspaces (workspace_id) VALUES ('first'), ('second');
-INSERT INTO users (user_id) VALUES ('member');
+INSERT INTO users (user_id, display_name) VALUES ('member', '市场成员');
 INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('first', 'member');
 INSERT INTO business_system_categories (workspace_id, category_id, name)
 VALUES ('first', 'delivery', '交付'), ('second', 'delivery', '交付');
 `
 
-test('PostgreSQL schema creates 58 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 58)
+test('PostgreSQL schema creates 63 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 63)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -37,6 +37,7 @@ test('PostgreSQL schema creates 58 tables with a single id primary key and audit
       WHERE table_schema = current_schema() AND column_name = ANY($1::text[])`, [auditFields])
     equal(audit.rows[0].count, 4 * tables.length)
     await db.exec(seed)
+    await rejects(db.exec("INSERT INTO users (user_id, display_name) VALUES ('other', '市场成员')"), { code: '23505' })
     await rejects(db.exec("INSERT INTO business_system_categories (workspace_id, category_id, name) VALUES ('first', 'delivery', '重复')"), { code: '23505' })
     await rejects(db.exec("INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('missing', 'member')"), { code: '23503' })
   } finally {
@@ -44,7 +45,7 @@ test('PostgreSQL schema creates 58 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 58 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 63 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,
@@ -56,12 +57,14 @@ test('SQLite creates the same 58 primary keys and enforces natural keys and fore
     input: '.bail on\n' + schema + '\n' + seed + '\n' + query, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
   })
   deepStrictEqual(JSON.parse(execute(inspect)), tables.map(table_name => ({ table_name, key_columns: 'id', key_type: 'INTEGER', audit_count: 4 })))
+  throws(() => execute("INSERT INTO users (user_id, display_name) VALUES ('other', '市场成员');"), /UNIQUE constraint failed: users\.display_name/)
+  match(renderDatabaseSchema('mysql'), /CREATE UNIQUE INDEX `users_display_name_key` ON `users` \(`display_name`\);/)
   throws(() => execute("INSERT INTO business_system_categories (workspace_id, category_id, name) VALUES ('first', 'delivery', '重复');"), /UNIQUE constraint failed/)
   throws(() => execute("INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('missing', 'member');"), /FOREIGN KEY constraint failed/)
 })
 
 const projectFixtures = `
-INSERT INTO users (user_id) VALUES ('first-only');
+INSERT INTO users (user_id, display_name) VALUES ('first-only', '项目成员');
 INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('first', 'first-only'), ('second', 'member');
 INSERT INTO projects (workspace_id, project_id, name, personal_owner_id) VALUES
   ('first', 'personal-first', '个人聊天', 'member'), ('second', 'personal-second', '个人聊天', 'member'),

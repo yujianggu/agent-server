@@ -14,7 +14,6 @@ import {
   projectFileSchema,
   projectFilePreviewSchema,
   projectFilesSchema,
-  projectMembersSchema,
   projectsSchema,
   projectSummarySchema,
   submissionSchema,
@@ -22,6 +21,7 @@ import {
   turnSchema,
   type ContinueInput,
   type CreateProjectInput,
+  type ErrorResponse,
   type NewConversationInput,
   type TurnFeedback,
 } from '@agent-server/protocol'
@@ -72,6 +72,7 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly activeTurnId?: string,
+    readonly details?: ErrorResponse['details'],
   ) {
     super(message)
     this.name = 'ApiError'
@@ -85,8 +86,8 @@ export async function readError(response: Response) {
   if (typeof body === 'object' && body !== null && 'error' in body) {
     const result = errorSchema.safeParse(body.error)
     if (result.success) {
-      const { code, message, activeTurnId } = result.data
-      return new ApiError(response.status, code, message, activeTurnId)
+      const { code, message, activeTurnId, details } = result.data
+      return new ApiError(response.status, code, message, activeTurnId, details)
     }
   }
   return new ApiError(response.status, 'REQUEST_FAILED', '请求失败，请稍后重试')
@@ -140,10 +141,6 @@ export const api = {
     request(projectPath(id) + '/files', projectFileSchema, write({ fileId })),
   projectFile: (id: string, fileId: string, signal?: AbortSignal) =>
     request(projectPath(id) + '/files/' + encodeURIComponent(fileId), projectFilePreviewSchema, { signal }),
-  projectMembers: (id: string, signal?: AbortSignal) =>
-    request(projectPath(id) + '/members', projectMembersSchema, { signal }),
-  addProjectMember: (id: string, userId: string) =>
-    request(projectPath(id) + '/members', projectMembersSchema, write({ userId })),
   options: (projectId: string | undefined, signal?: AbortSignal, librarySpaceId?: string) => request(
     '/home/options?' + new URLSearchParams({
       providerId: 'codex', ...(projectId ? { projectId } : {}), ...(librarySpaceId ? { librarySpaceId } : {}),

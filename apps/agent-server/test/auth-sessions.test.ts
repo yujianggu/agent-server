@@ -15,7 +15,7 @@ afterAll(async () => {
 
 async function createUser() {
   const userId = randomUUID()
-  await database.transaction((tx) => tx.rows('INSERT INTO users (user_id) VALUES ($1)', [userId]))
+  await database.transaction((tx) => tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1)', [userId]))
   return userId
 }
 

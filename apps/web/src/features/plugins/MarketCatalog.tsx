@@ -4,9 +4,10 @@ import type { ManagedSkillInstallation, ManagedSkillMarketItem, MarketItem, Mark
 import { ApiError, currentSessionRevision, errorText } from '../../api/client'
 import { useProjectPages, useProjectRequest } from '../projects/queries'
 import { ProjectStatus } from '../projects/ProjectStatus'
-import { ManagedMarketCard, ManagedMarketDetails, managedMarketSource } from './ManagedMarketSkill'
+import { ManagedMarketCard, ManagedMarketDetails, managedMarketSources } from './ManagedMarketSkill'
 import { MarketAdmin } from './MarketAdmin'
 import { MarketHeader } from './MarketHeader'
+import { managedPluginsApi } from './managed-plugins-api'
 import { managedSkillsApi } from './managed-skills-api'
 import { notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
 import { marketApi } from './market-api'
@@ -80,17 +81,19 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   const broadcastingChange = useRef(false)
   const loadSources = useCallback((signal: AbortSignal) => marketApi.sources(kind, signal), [kind])
   const sources = useProjectRequest(loadSources, '市场来源加载失败。')
-  const managedSourceOption = kind === 'skill'
+  const managedSource = managedMarketSources[kind]
+  const managedApi = kind === 'plugin' ? managedPluginsApi : managedSkillsApi
+  const kindName = kind === 'skill' ? '技能' : '插件'
   const sourceOptions = sources.data?.sources.map(source => ({
     code: source.sourceCode,
-    value: managedSourceOption && source.sourceCode === managedMarketSource.code ? 'repository:' + source.sourceCode : source.sourceCode,
-    label: managedSourceOption && source.name === managedMarketSource.name ? source.name + '（仓库链接）' : source.name,
+    value: source.sourceCode === managedSource.code ? 'repository:' + source.sourceCode : source.sourceCode,
+    label: source.name === managedSource.name ? source.name + '（仓库链接）' : source.name,
   }))
-  const managedFilter = managedSourceOption && sourceCode === managedMarketSource.code
+  const managedFilter = sourceCode === managedSource.code
   const repositoryFilter = sourceOptions?.find(source => source.value === sourceCode)
   const enabledSourceCode = managedFilter || repositoryFilter ? sourceCode : ''
   const includeRepository = !managedFilter
-  const includeManaged = kind === 'skill' && (!enabledSourceCode || managedFilter)
+  const includeManaged = !enabledSourceCode || managedFilter
   const repositorySourceCode = repositoryFilter?.code
   const term = query.trim()
   const load = useCallback(async (cursor: string | undefined, signal: AbortSignal) => {
@@ -102,7 +105,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   const loadManaged = useCallback(async (cursor: string | undefined, signal: AbortSignal) => {
     if (!includeManaged) return emptyPage
     const revision = installationRevision.current
-    const page = await managedSkillsApi.catalog({ q: term, category, cursor }, signal)
+    const page = await managedApi.catalog({ q: term, category, cursor }, signal)
     if (!signal.aborted) {
       const received = new Set(page.items.map(item => item.skill.id))
       setInstalled(previous => new Map([...previous].filter(([id, change]) => change.revision > revision || !received.has(id))))
@@ -112,13 +115,13 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
       }
     }
     return page
-  }, [includeManaged, enabledSourceCode, category, term])
+  }, [managedApi, includeManaged, enabledSourceCode, category, term])
   const listing = useProjectPages<MarketItem>(load, '市场条目加载失败。')
-  const managedListing = useProjectPages<ManagedSkillMarketItem>(loadManaged, '平台技能加载失败。')
+  const managedListing = useProjectPages<ManagedSkillMarketItem>(loadManaged, `平台${kindName}加载失败。`)
   const reloadManaged = managedListing.reload
   useManagedSkillUpdates(workspaceKey ?? '', useCallback(update => {
-    if (kind === 'skill' && update.kind === 'directory' && !broadcastingChange.current) reloadManaged()
-  }, [kind, reloadManaged]))
+    if (update.kind === 'directory' && !broadcastingChange.current) reloadManaged()
+  }, [reloadManaged]), kind)
   const repositoryItems = [...new Map(listing.page?.items.map(item => [item.id, item])).values()]
   function withInstallation(item: ManagedSkillMarketItem) {
     const change = installed.get(item.skill.id)
@@ -138,7 +141,6 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   const categories = category && !availableCategories.includes(category) ? [...availableCategories, category] : availableCategories
   const loading = (includeRepository && !listing.page && listing.loading)
     || (includeManaged && !managedListing.page && managedListing.loading)
-  const kindName = kind === 'skill' ? '技能' : '插件'
   const title = kindName + '市场'
 
   function reload() {
@@ -164,20 +166,20 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
     setInstallState({ id, pending: action, error: '' })
     try {
       let installation: ManagedSkillInstallation | null = null
-      if (action === 'install') installation = await managedSkillsApi.install(id, { source: 'market', version: item.publication.version })
-      else await managedSkillsApi.uninstall(id)
+      if (action === 'install') installation = await managedApi.install(id, { source: 'market', version: item.publication.version })
+      else await managedApi.uninstall(id)
       if (session !== currentSessionRevision()) return
       const change = { installation, revision: ++installationRevision.current }
       setInstalled(previous => new Map(previous).set(id, change))
       setManagedDetail(previous => previous?.skill.id === id ? { ...previous, installation } : previous)
       if (workspaceKey) {
         broadcastingChange.current = true
-        notifyManagedSkillsChanged(workspaceKey)
+        notifyManagedSkillsChanged(workspaceKey, { kind: 'directory' }, kind)
       }
       setInstallState(undefined)
     } catch (failure) {
       if (session !== currentSessionRevision()) return
-      setInstallState({ id, error: errorText(failure, action === 'install' ? '安装技能失败。' : '卸载技能失败。') })
+      setInstallState({ id, error: errorText(failure, `${action === 'install' ? '安装' : '卸载'}${kindName}失败。`) })
       if (failure instanceof ApiError && (failure.status === 404 || failure.status === 409)) reloadManaged()
     } finally {
       broadcastingChange.current = false
@@ -197,10 +199,10 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
       {sources.data?.canManage && <MarketAdmin kind={kind} onChanged={reload} />}
     </MarketHeader>
     <div className="market-filters" role="group" aria-label="市场筛选">
-      <label>来源<select aria-label="来源" value={enabledSourceCode} disabled={!sources.data && !managedSourceOption}
+      <label>来源<select aria-label="来源" value={enabledSourceCode}
         onChange={event => { setSourceCode(event.target.value); setCategory(''); setCopyNotice(undefined) }}>
         <option value="">全部来源</option>
-        {managedSourceOption && <option value={managedMarketSource.code}>{managedMarketSource.name}</option>}
+        <option value={managedSource.code}>{managedSource.name}</option>
         {sourceOptions?.map(source => <option value={source.value} key={source.value}>{source.label}</option>)}
       </select></label>
       <label>分类<select aria-label="分类" value={category} onChange={event => { setCategory(event.target.value); setCopyNotice(undefined) }}>
@@ -214,14 +216,14 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
     {includeManaged && <ProjectStatus error={managedListing.error} loading={false} reload={managedListing.reload} label="" />}
     {!!items.length && <section aria-label={title + '条目'} className="market-card-grid">
       {items.map(card => card.kind === 'managed'
-        ? <ManagedMarketCard key={'managed-' + card.item.skill.id} item={card.item} locked={!!installState?.pending}
+        ? <ManagedMarketCard key={'managed-' + card.item.skill.id} kind={kind} item={card.item} locked={!!installState?.pending}
           pending={installState?.id === card.item.skill.id ? installState.pending : undefined}
           install={() => void changeInstallation(card.item, 'install')} inspect={() => setManagedDetail(card.item)} />
         : <MarketCard key={'repository-' + card.item.id} item={card.item}
           copied={copyNotice?.id === card.item.id && !copyNotice.error} copy={copy} />)}
     </section>}
     {!loading && !items.length && !listing.error && !managedListing.error && <p className="market-empty">
-      {managedFilter && !managedAvailable ? '平台托管技能市场尚未启用。'
+      {managedFilter && !managedAvailable ? `平台托管${kindName}市场尚未启用。`
         : term || enabledSourceCode || category ? '没有符合条件的' + kindName : '暂无已上架' + kindName}
     </p>}
     {(listing.moreError || managedListing.moreError) && <p className="market-notice" role="alert">{listing.moreError || managedListing.moreError}</p>}
@@ -235,7 +237,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
     </button>}
     {copyNotice && <p className="market-notice" role={copyNotice.error ? 'alert' : 'status'}>{copyNotice.text}</p>}
     {installState?.error && installState.id !== detail?.skill.id && <p className="market-notice" role="alert">{installState.error}</p>}
-    {detail && <ManagedMarketDetails key={detail.skill.id} item={detail} locked={!!installState?.pending}
+    {detail && <ManagedMarketDetails key={detail.skill.id} kind={kind} item={detail} locked={!!installState?.pending}
       pending={installState?.id === detail.skill.id ? installState.pending : undefined}
       error={installState?.id === detail.skill.id ? installState.error : ''}
       install={() => void changeInstallation(detail, 'install')} uninstall={() => void changeInstallation(detail, 'uninstall')} close={closeDetail} />}

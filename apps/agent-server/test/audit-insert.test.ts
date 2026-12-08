@@ -60,9 +60,9 @@ test.for(engines)('audits batch and conditional inserts ($name)', async (options
   const ids = Array.from({ length: 3 }, () => randomUUID())
   const created = new Date('2026-01-02T03:04:05.006Z')
   await withAuditUser(actor, () => db.transaction(async tx => {
-    await tx.run(`INSERT INTO users (user_id, created_at, created_by_user_id)
-      VALUES ($1, $3, $5), ($2, $4, $5)`, [ids[0], ids[1], created, null, 'spoof'])
-    const sql = 'INSERT INTO users (user_id, display_name) SELECT $1, user_id FROM users WHERE user_id = $2'
+    await tx.run(`INSERT INTO users (user_id, display_name, created_at, created_by_user_id)
+      VALUES ($1, $1, $3, $5), ($2, $2, $4, $5)`, [ids[0], ids[1], created, null, 'spoof'])
+    const sql = 'INSERT INTO users (user_id, display_name) SELECT $1, $1 FROM users WHERE user_id = $2'
     expect(await tx.run(sql, [ids[2], randomUUID()])).toBe(0)
     expect(await tx.run(sql, [ids[2], ids[0]])).toBe(1)
     const rows = await tx.rows('SELECT * FROM users WHERE user_id IN ($1, $2, $3)', ids)

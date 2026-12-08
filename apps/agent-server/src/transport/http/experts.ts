@@ -20,10 +20,13 @@ export function createExpertApi(
   capabilities: ExpertCapabilityCatalog,
   access: Pick<ConversationRepository, 'authorize'>,
 ) {
-  async function validateBindings(actor: Actor, input: Pick<ExpertInput, 'skillIds' | 'pluginIds'>) {
-    const skillIds = input.skillIds ?? []
-    const pluginIds = input.pluginIds ?? []
-    if (skillIds.length || pluginIds.length) await capabilities.resolve(actor, { skillIds, pluginIds })
+  async function prepareValidation(actor: Actor) {
+    const prepared = await capabilities.prepareValidation?.(actor)
+    return async ({ skillIds = [], pluginIds = [] }: Pick<ExpertInput, 'skillIds' | 'pluginIds'>) => {
+      if (!skillIds.length && !pluginIds.length) return
+      if (prepared) await prepared({ skillIds, pluginIds })
+      else await capabilities.resolve(actor, { skillIds, pluginIds })
+    }
   }
 
   async function marketEntries(actor: Actor, expertId?: string): Promise<ExpertMarketEntry[]> {
@@ -58,7 +61,8 @@ export function createExpertApi(
     if (path === '/experts' && method === 'POST') {
       const input = parse(expertInputSchema, await readJson(request))
       const key = request.headers['idempotency-key'] === undefined ? undefined : idempotencyKey(request)
-      return success(response, await experts.create(actor, input, key, () => validateBindings(actor, input)), 201)
+      const verify = input.skillIds?.length || input.pluginIds?.length ? await prepareValidation(actor) : undefined
+      return success(response, await experts.create(actor, input, key, verify && (() => verify(input))), 201)
     }
     if (path === '/experts/capabilities' && method === 'GET') {
       await access.authorize(actor)
@@ -80,7 +84,7 @@ export function createExpertApi(
     if (!match) throw new HttpError('NOT_FOUND', 404)
     const id = parse(idSchema, match[1])
     const action = match[2]
-    const verify: ValidateExpertBindings = bindings => validateBindings(actor, bindings)
+    const verify = (): Promise<ValidateExpertBindings> => prepareValidation(actor)
     switch (`${method} ${action ?? ''}`) {
       case 'PATCH pin': {
         const { pinned } = parse(expertPinSchema, await readJson(request))
@@ -93,25 +97,27 @@ export function createExpertApi(
       case 'GET publication':
         return success(response, await experts.publication(actor, id))
       case 'PATCH publication':
-        return success(response, await experts.setPublication(actor, id, parse(expertPublicationInputSchema, await readJson(request)), verify))
+        return success(response, await experts.setPublication(actor, id, parse(expertPublicationInputSchema, await readJson(request)), await verify()))
       case 'PATCH publication/classification': {
         const { categoryId } = parse(expertMarketClassificationInputSchema, await readJson(request))
         return success(response, await experts.classifyPublication(actor, id, categoryId))
       }
       case 'PATCH installation':
-        return success(response, await experts.setInstallation(actor, id, parse(expertInstallationInputSchema, await readJson(request)), verify))
+        return success(response, await experts.setInstallation(actor, id, parse(expertInstallationInputSchema, await readJson(request)), await verify()))
       case 'GET disable-impact':
         return success(response, await experts.disableImpact(actor, id))
       case 'PATCH availability': {
         const { enabled, reason } = parse(expertAvailabilityInputSchema, await readJson(request))
-        return success(response, await experts.update(actor, id, { enabled }, verify, reason))
+        return success(response, await experts.update(actor, id, { enabled }, enabled ? await verify() : undefined, reason))
       }
       case 'GET ':
         return success(response, await experts.detail(actor, id))
       case 'DELETE ':
         return success(response, await experts.remove(actor, id))
-      case 'PATCH ':
-        return success(response, await experts.update(actor, id, parse(expertUpdateSchema, await readJson(request)), verify))
+      case 'PATCH ': {
+        const patch = parse(expertUpdateSchema, await readJson(request))
+        return success(response, await experts.update(actor, id, patch, patch.skillIds || patch.pluginIds || patch.enabled ? await verify() : undefined))
+      }
       default:
         throw new HttpError('NOT_FOUND', 404)
     }

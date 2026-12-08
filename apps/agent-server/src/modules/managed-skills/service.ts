@@ -1,27 +1,43 @@
-import type { ManagedSkillApprovalInput, ManagedSkillPublishInput, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView } from '@agent-server/protocol'
+import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillInstallation, ManagedSkillPublishInput, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
-import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, type ManagedSkillGit } from './git-repository.js'
-import { managedSkillMarketPath, type ManagedSkillRepository } from './repository.js'
-import { validateManagedSkillSource } from './validate-source.js'
+import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, type GitSkillFiles, type ManagedSkillGit } from './git-repository.js'
+import { managedSkillMarketPath, type ManagedSkillRepository, type OwnedSkill } from './repository.js'
+import { prepareManagedSkillImport, validateManagedSkillSource } from './validate-source.js'
 
 export type ManagedSkills = {
-  repository: ManagedSkillRepository
+  repository: Pick<ManagedSkillRepository, 'owned' | 'create' | 'update' | 'remove' | 'mine' | 'market' | 'catalog' | 'versions' | 'version'
+    | 'createVersion' | 'publication' | 'publish' | 'unlist' | 'installations' | 'installation' | 'install' | 'uninstall'>
   git: Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive'>
   ensureDraftSpace?: (actor: Actor) => Promise<void>
 }
 const marketBranch = 'market'
 
-async function gitResult<T>(operation: () => Promise<T>) {
-  try { return await operation() } catch (error) {
-    if (error instanceof GitSkillInvalid) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
-    if (error instanceof GitSkillConflict) throw new ServiceError('SKILL_SOURCE_CONFLICT', 409)
-    if (error instanceof GitSkillUnavailable) throw new ServiceError('SKILL_GIT_UNAVAILABLE', 503)
-    throw error
-  }
+type SourcePolicy = {
+  kind: 'skill' | 'plugin'
+  marketPath(workspaceId: string, id: string): string
+  checkFiles?(source: GitSkillFiles): void
+  validate(id: string, source: GitSkillFiles, ready: boolean): { packageVersion: string; packageDigest: string } | void
+}
+const skillPolicy: SourcePolicy = {
+  kind: 'skill', marketPath: managedSkillMarketPath,
+  validate(id, source, ready) { validateManagedSkillSource(id, source, ready) },
 }
 
-export function createManagedSkillService({ repository, git, ensureDraftSpace }: ManagedSkills) {
+export function createManagedSkillService({ repository, git, ensureDraftSpace }: ManagedSkills, policy = skillPolicy) {
+  const errorPrefix = policy.kind.toUpperCase()
+  const conflict = () => new ServiceError(`${errorPrefix}_SOURCE_CONFLICT`, 409)
+  const unavailable = () => new ServiceError(`${errorPrefix}_GIT_UNAVAILABLE`, 503)
+
+  async function gitResult<T>(operation: () => Promise<T>) {
+    try { return await operation() } catch (error) {
+      if (error instanceof GitSkillInvalid) throw new ServiceError(`${errorPrefix}_SOURCE_INVALID`, 422)
+      if (error instanceof GitSkillConflict) throw conflict()
+      if (error instanceof GitSkillUnavailable) throw unavailable()
+      throw error
+    }
+  }
+
   const read = (branch: string, path: string, commit?: string, legacyPath?: string) =>
     gitResult(() => git.read(branch, path, commit, legacyPath))
 
@@ -34,18 +50,22 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
     return repository.owned(actor, id)
   }
 
+  async function installedSources(actor: Actor, id: string, installation: ManagedSkillInstallation) {
+    if (installation.source === 'market') return read(marketBranch, policy.marketPath(actor.workspaceId, id), installation.commit)
+    const owned = await ownedDraft(actor, id)
+    return read(owned.draftBranch, owned.draftPath, installation.commit, owned.legacyDraftPath)
+  }
+
   async function sources(actor: Actor, id: string, view: ManagedSkillSourcesView, expectedVersion?: number) {
     if (view === 'market') {
       const { publication } = await repository.market(actor, id)
-      if (expectedVersion !== undefined && expectedVersion !== publication.version) throw new ServiceError('SKILL_MARKET_VERSION_CHANGED', 409)
-      return read(marketBranch, managedSkillMarketPath(actor.workspaceId, id), publication.commit)
+      if (expectedVersion !== undefined && expectedVersion !== publication.version) throw new ServiceError(`${errorPrefix}_MARKET_VERSION_CHANGED`, 409)
+      return read(marketBranch, policy.marketPath(actor.workspaceId, id), publication.commit)
     }
     if (view === 'installed') {
       const installation = await repository.installation(actor, id)
       if (!installation || (expectedVersion !== undefined && expectedVersion !== installation.version)) throw new ServiceError('NOT_FOUND', 404)
-      if (installation.source === 'market') return read(marketBranch, managedSkillMarketPath(actor.workspaceId, id), installation.commit)
-      const owned = await ownedDraft(actor, id)
-      return read(owned.draftBranch, owned.draftPath, installation.commit, owned.legacyDraftPath)
+      return installedSources(actor, id, installation)
     }
     const owned = await ownedDraft(actor, id)
     if (view === 'draft') return read(owned.draftBranch, owned.draftPath)
@@ -56,36 +76,57 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
 
   async function saveSources(actor: Actor, id: string, input: ManagedSkillSaveSourcesInput) {
     const owned = await ownedDraft(actor, id)
-    if (input.files.length === 0) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
-    if (input.operation) validateManagedSkillSource(id, input)
-    if (input.operation === 'initialize' && input.baseCommit !== null) throw new ServiceError('SKILL_SOURCE_CONFLICT', 409)
-    return gitResult(() => git.write(owned.draftBranch, owned.draftPath, input.baseCommit, input, `Save skill ${id}`))
+    if (input.files.length === 0) throw new ServiceError(`${errorPrefix}_SOURCE_INVALID`, 422)
+    policy.checkFiles?.(input)
+    if (input.renameFrom !== undefined && policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
+    let source: GitSkillFiles = input
+    if (policy.kind === 'skill' && input.operation === 'import') source = prepareManagedSkillImport(id, input, input.renameFrom)
+    else if (input.operation) policy.validate(id, input, policy.kind === 'plugin' && input.operation === 'import')
+    if (input.operation === 'initialize' && input.baseCommit !== null) throw conflict()
+    return gitResult(() => git.write(owned.draftBranch, owned.draftPath, input.baseCommit, source, `Save ${policy.kind} ${id}`))
+  }
+
+  async function validateDraft(owned: OwnedSkill, commit: string) {
+    const draft = await read(owned.draftBranch, owned.draftPath)
+    if (draft.commit !== commit) throw conflict()
+    return policy.validate(owned.id, draft, true)
   }
 
   async function approve(actor: Actor, id: string, input: ManagedSkillApprovalInput) {
-    const draft = await sources(actor, id, 'draft')
-    if (draft.commit !== input.commit) throw new ServiceError('SKILL_SOURCE_CONFLICT', 409)
-    validateManagedSkillSource(id, draft, true)
-    return repository.createVersion(actor, id, input)
+    const metadata = await validateDraft(await ownedDraft(actor, id), input.commit)
+    return repository.createVersion(actor, id, { ...input, ...metadata })
+  }
+
+  async function install(actor: Actor, id: string, input: ManagedSkillInstallInput) {
+    if ('approval' in input) {
+      if (policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
+      await prepareDraft(actor)
+    }
+    return repository.install(actor, id, input, validateDraft)
   }
 
   async function publish(actor: Actor, id: string, input: ManagedSkillPublishInput) {
+    if ('approval' in input && policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
     await prepareDraft(actor)
     return repository.publish(actor, id, input, async (owned, version) => {
       const market = await read(marketBranch, owned.marketPath)
       const mirrored = await gitResult(() => git.publish(owned.draftBranch, owned.draftPath, version.commit,
-        owned.marketPath, market.commit, `Publish ${id} v${input.version} (${input.requestId})`, owned.legacyDraftPath))
-      if (!mirrored.commit) throw new ServiceError('SKILL_GIT_UNAVAILABLE', 503)
+        owned.marketPath, market.commit, `Publish ${id} v${version.version} (${input.requestId})`, owned.legacyDraftPath))
+      if (!mirrored.commit) throw unavailable()
+      if (policy.kind === 'plugin') {
+        const metadata = policy.validate(id, mirrored, true)
+        if (!metadata || metadata.packageDigest !== version.packageDigest || metadata.packageVersion !== version.packageVersion) throw unavailable()
+      }
       return mirrored.commit
-    })
+    }, validateDraft)
   }
 
   async function trialPackage(actor: Actor, id: string, commit: string) {
     const owned = await ownedDraft(actor, id)
     const candidate = await read(owned.draftBranch, owned.draftPath, commit, owned.legacyDraftPath)
-    validateManagedSkillSource(id, candidate, true)
+    policy.validate(id, candidate, true)
     return gitResult(() => git.archive(owned.draftBranch, owned.draftPath, commit, owned.legacyDraftPath))
   }
 
-  return { sources, saveSources, approve, publish, trialPackage }
+  return { sources, saveSources, approve, install, publish, trialPackage, installedSources }
 }

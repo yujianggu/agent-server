@@ -2,11 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, PencilLine, Puzzle, Search, Settings, Store } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { catalog, searchPlugins, type Plugin } from './catalog'
-import { customPlugin, installedPlugins, pluginDirectoryKey, readDirectory, type CustomEntry, type CustomPlugin, type Directory } from './local-directory'
+import { installedPlugins, pluginDirectoryKey, readDirectory, type CustomPlugin, type Directory } from './local-directory'
 import { MarketCatalog } from './MarketCatalog'
 import { MarketHeader } from './MarketHeader'
-import { PluginAdd, PluginEntryDialog } from './PluginAdd'
+import { ManagedInstalledPlugins } from './ManagedInstalledPlugins'
+import { ManagedPluginsWorkspace } from './ManagedPluginsWorkspace'
+import { myPluginsRoute, myPluginsUrl } from './plugin-routes'
 import { mySkillsRoute, mySkillsUrl } from './skill-routes'
+import './plugin-add.css'
 import './plugins.css'
 import { SkillsWorkspace } from './SkillsWorkspace'
 
@@ -63,12 +66,12 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
   })
   const [workspaceView, setWorkspaceView] = useState<View>('plugin-market')
   const skillsRoute = mySkillsRoute(route)
-  const view = skillsRoute ? 'develop-skills' : workspaceView
+  const pluginsRoute = myPluginsRoute(route)
+  const view = skillsRoute ? 'develop-skills' : pluginsRoute ? 'develop-plugins' : workspaceView
   const [sectionsOpen, setSectionsOpen] = useState({ development: true, installed: true, market: true })
   const sidebarId = useId()
   const [query, setQuery] = useState('')
   const [detailId, setDetailId] = useState<string>()
-  const [editing, setEditing] = useState<CustomPlugin>()
   const [creation, setCreation] = useState<{ view: View; route: string }>()
   const creating = creation?.view === view && creation.route === route
   const [settings, setSettings] = useState(false)
@@ -80,7 +83,7 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
   const detail = entries.find(plugin => plugin.id === detailId)
   const detailInstalled = !!detailId && directory.installed.includes(detailId)
   const developing = view === 'develop-plugins'
-  const results = searchPlugins(developing ? directory.custom : installed, query)
+  const results = searchPlugins(installed, query)
 
   useEffect(() => {
     function sync(event: StorageEvent) {
@@ -108,16 +111,6 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
     }
   }
 
-  function savePlugin(entry: CustomEntry, id?: string) {
-    const plugin = customPlugin(entry, id ?? 'custom-' + crypto.randomUUID())
-    if (!save(current => {
-      const exists = current.custom.some(existing => existing.id === plugin.id)
-      return { ...current, custom: exists ? current.custom.map(existing => existing.id === plugin.id ? plugin : existing)
-        : [...current.custom, plugin] }
-    })) throw new Error('插件保存失败，请检查浏览器存储权限后重试。')
-    setQuery('')
-  }
-
   function setInstalled(id: string, install: boolean) {
     if (save(current => ({ ...current, installed: install ? [...new Set([...current.installed, id])]
       : current.installed.filter(installedId => installedId !== id) }))) setDetailId(undefined)
@@ -130,15 +123,22 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
       backToMySkills(skillsRoute.skillId)
       return
     }
-    const nextRoute = next === 'develop-skills' ? mySkillsUrl() : skillsRoute ? '/plugins' : route
-    if (next === 'develop-skills') navigate(nextRoute, true, skillsRoute?.skillId !== undefined ? 'replace' : 'push')
+    if (next === 'develop-plugins' && pluginsRoute?.pluginId !== undefined && focus !== 'dialog') {
+      if (narrow) setSidebarOpen(false)
+      backToMyPlugins(pluginsRoute.pluginId)
+      return
+    }
+    const directoryRoute = skillsRoute || pluginsRoute
+    const nextRoute = next === 'develop-skills' ? mySkillsUrl() : next === 'develop-plugins' ? myPluginsUrl() : directoryRoute ? '/plugins' : route
+    if (next === 'develop-skills' || next === 'develop-plugins') {
+      navigate(nextRoute, true, focus === 'dialog' && (skillsRoute?.skillId || pluginsRoute?.pluginId) ? 'replace' : 'push')
+    }
     else {
       setWorkspaceView(next)
-      if (skillsRoute) navigate(nextRoute, true)
+      if (directoryRoute) navigate(nextRoute, true)
     }
     setQuery('')
     setDetailId(undefined)
-    setEditing(undefined)
     setCreation(focus === 'dialog' ? { view: next, route: nextRoute } : undefined)
     if (narrow) setSidebarOpen(false)
     requestAnimationFrame(() => {
@@ -157,6 +157,17 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
     if (mySkillsRoute(window.location.pathname + window.location.search)?.skillId !== id) return
     if (window.history.state?.mySkillsDetail === true) window.history.back()
     else navigate(mySkillsUrl(), true, 'replace')
+  }
+
+  function openMyPlugin(id: string) {
+    navigate(myPluginsUrl(id), true)
+    window.history.replaceState({ ...window.history.state, myPluginsDetail: true }, '')
+  }
+
+  function backToMyPlugins(id: string) {
+    if (myPluginsRoute(window.location.pathname + window.location.search)?.pluginId !== id) return
+    if (window.history.state?.myPluginsDetail === true) window.history.back()
+    else navigate(myPluginsUrl(), true, 'replace')
   }
 
   function closeCreation() {
@@ -220,38 +231,31 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
         workspaceKey={workspaceKey} plugins={installed} developing={view === 'develop-skills'}
         closeSidebarEditor={creating ? closeCreation : undefined} mySkillId={skillsRoute?.skillId}
         openMySkill={openMySkill} backToMySkills={backToMySkills} />}
-      {view === 'plugin-market' && <MarketCatalog kind="plugin" key={view} />}
+      {view === 'plugin-market' && <MarketCatalog kind="plugin" workspaceKey={workspaceKey} key={view} />}
       {view === 'skill-market' && <MarketCatalog kind="skill" workspaceKey={workspaceKey} key={view} />}
-      {(developing || view === 'installed-plugins') && <div className="plugin-page">
-        <MarketHeader title={developing ? '我的插件' : '已安装插件'} icon={Puzzle}
-          searchLabel={developing ? '搜索开发中的插件' : '搜索已安装插件'} searchRef={searchInput} query={query} onSearch={setQuery}>
-          {developing ? <PluginAdd onAdd={savePlugin} />
-            : <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
-              onClick={() => setSettings(true)}><Settings size={17} /></button>}
+      {developing && <ManagedPluginsWorkspace workspaceKey={workspaceKey} myPluginId={pluginsRoute?.pluginId}
+        openMyPlugin={openMyPlugin} backToMyPlugins={backToMyPlugins} closeSidebarEditor={creating ? closeCreation : undefined} />}
+      {view === 'installed-plugins' && <div className="plugin-page">
+        <MarketHeader title="已安装插件" icon={Puzzle}
+          searchLabel="搜索已安装插件" searchRef={searchInput} query={query} onSearch={setQuery}>
+          <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
+            onClick={() => setSettings(true)}><Settings size={17} /></button>
         </MarketHeader>
         {error && <p role="alert">{error}</p>}
-        <PluginGrid plugins={results} inspect={plugin => setDetailId(plugin.id)} />
-        {!results.length && <p className="plugin-empty">{query.trim() ? '没有匹配的插件'
-          : developing ? '还没有开发中的插件' : '还没有已安装的插件'}</p>}
+        {!!results.length && <PluginGrid plugins={results} inspect={plugin => setDetailId(plugin.id)} />}
+        <ManagedInstalledPlugins workspaceKey={workspaceKey} query={query} legacyCount={results.length} />
       </div>}
     </main>
     {settings && <Modal title="插件设置" close={() => setSettings(false)}><div className="plugin-detail">
-      <p>已安装的插件保存在此浏览器的当前工作区。选择插件即可管理。</p>
+      <p>管理此浏览器中保存的插件记录。</p>
       {installed.map(plugin => <button className="sidebar-item" key={plugin.id} onClick={() => { setSettings(false); setDetailId(plugin.id) }}><Logo plugin={plugin} />{plugin.name}</button>)}
       {!installed.length && <p>还没有已安装的插件</p>}</div></Modal>}
-    {(editing || (developing && creating)) && <PluginEntryDialog title={editing ? '编辑插件' : '创建插件'}
-      initial={editing} close={editing ? () => setEditing(undefined) : closeCreation}
-      onSave={entry => savePlugin(entry, editing?.id)} />}
-    {detail && !editing && <Modal title={detail.name} close={() => setDetailId(undefined)}><div className="plugin-detail"><Logo plugin={detail} /><p>{detail.summary}</p>
+    {detail && <Modal title={detail.name} close={() => setDetailId(undefined)}><div className="plugin-detail"><Logo plugin={detail} /><p>{detail.summary}</p>
       {detail.endpoint && <p>{detail.endpoint}</p>}
       {!!detail.capabilities.length && <ul>{detail.capabilities.map(capability => <li key={capability}>{capability}</li>)}</ul>}
       <small>{detailInstalled ? '已安装' : '未安装'} · 个人目录记录保存在此浏览器。</small>
       {error && <p role="alert">{error}</p>}
       <div className="plugin-detail-actions">
-        {developing && <button type="button" className="line-button" onClick={() => {
-          setDetailId(undefined)
-          setEditing(detail)
-        }}>编辑插件</button>}
         <button type="button" className="solid-button" onClick={() => setInstalled(detail.id, !detailInstalled)}>
           {detailInstalled ? '移除插件' : '安装插件'}
         </button>

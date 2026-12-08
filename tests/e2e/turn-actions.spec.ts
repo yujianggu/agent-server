@@ -2,7 +2,7 @@ import { expect, test } from './fixture'
 
 test('回合结束后可以复制回复和提交、修改或撤销反馈', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.goto('/')
+  await page.goto('/chat')
   const prompt = '保留 **Markdown** 格式'
   await page.getByRole('textbox', { name: '输入工作任务' }).fill(prompt)
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -44,7 +44,7 @@ test('回合结束后可以复制回复和提交、修改或撤销反馈', async
 })
 
 test('加载较早回复时保留服务端刚更新的反馈', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/chat')
   await page.getByRole('textbox', { name: '输入工作任务' }).fill('第一回合')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page).toHaveURL(/\/c\/[\w-]+$/)

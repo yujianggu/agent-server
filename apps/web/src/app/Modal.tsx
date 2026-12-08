@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
-export function Modal({ title, close, children, className = '', dismissible = true }: {
-  title: string; close: () => void; children: ReactNode; className?: string; dismissible?: boolean
+export function Modal({ title, close, children, className = '', dismissible = true, onEscape = close }: {
+  title: string; close: () => void; children: ReactNode; className?: string; dismissible?: boolean; onEscape?: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const headingId = useId()
@@ -13,7 +13,7 @@ export function Modal({ title, close, children, className = '', dismissible = tr
   }, [])
 
   return <dialog ref={ref} className={('modal ' + className).trim()} aria-labelledby={headingId}
-    onCancel={(event) => { event.preventDefault(); if (dismissible) close() }}
+    onCancel={(event) => { event.preventDefault(); if (dismissible) onEscape() }}
     onClick={(event) => { if (dismissible && event.target === event.currentTarget) close() }}>
     <section className="modal-body">
       <header className="modal-header">

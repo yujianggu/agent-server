@@ -42,6 +42,7 @@ type RouteContext = {
   attachments?: AttachmentService
   library?: LibraryService
   managedSkills?: ManagedSkills
+  managedPlugins?: ManagedSkills
   allowLibraryExecution?: boolean
   feishuOAuth?: FeishuOAuthHttp
   shutdown: AbortSignal
@@ -55,7 +56,7 @@ const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills,
+export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills, managedPlugins,
   allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
@@ -64,6 +65,7 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
   const libraryApi = library ? createLibraryApi(library) : undefined
   const market = createMarketApi(store.market, marketAdminUserIds)
   const skills = createManagedSkillApi(managedSkills)
+  const plugins = createManagedSkillApi(managedPlugins, 'plugins')
 
   function canExecute(actor: Actor) {
     return executionUserId === undefined || actor.userId === executionUserId
@@ -105,6 +107,7 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
     if (path === '/experts' || path.startsWith('/experts/')) return experts(actor, path, request, response)
     if (path === '/skills' || path.startsWith('/skills/')) return skills(actor, path, params, request, response, requireActiveSession)
+    if (path === '/plugins' || path.startsWith('/plugins/')) return plugins(actor, path, params, request, response, requireActiveSession)
     if (path === '/market' || path.startsWith('/market/')) return market(actor, path, params, request, response, requireActiveSession)
     if (route === 'GET /business-systems') return success(response, await store.businessSystems.list(actor))
     if (route === 'GET /library/feishu/status') {

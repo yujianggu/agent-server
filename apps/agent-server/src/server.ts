@@ -6,7 +6,8 @@ import type { AttachmentService } from './modules/attachments/ports/attachment-s
 import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
 import type { ManagedSkills } from './modules/managed-skills/service.js'
-import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
+import { managedPluginExpertCapabilities } from './modules/managed-plugins/expert-capabilities.js'
+import { createExpertCapabilityCatalog, withInstalledExpertPlugins, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import type { ExpertRepository } from './modules/experts/ports/expert-repository.js'
 import type { MarketplaceRepository } from './modules/marketplace/marketplace-repository.js'
 import { createRunner, type ReportEvent } from './modules/turns/application/runner.js'
@@ -39,6 +40,7 @@ type ServerOptions = {
   attachments?: AttachmentService
   library?: LibraryService
   managedSkills?: ManagedSkills
+  managedPlugins?: ManagedSkills
   allowLibraryExecution?: boolean
   feishuOAuth?: FeishuOAuthHttp
   publicOrigin?: string
@@ -56,10 +58,12 @@ export function createAgentServer(options: ServerOptions) {
   const report = options.report ?? (() => {})
   const pollMs = options.pollMs ?? 250
   const shutdown = new AbortController()
-  const expertCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
+  const configuredCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
+  const expertCapabilities = options.managedPlugins
+    ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins)) : configuredCapabilities
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
   const api = createApi({ store, modelProvider: provider, executionUserId, marketAdminUserIds: options.marketAdminUserIds,
-    expertCapabilities, attachments, library, managedSkills: options.managedSkills, allowLibraryExecution, feishuOAuth,
+    expertCapabilities, attachments, library, managedSkills: options.managedSkills, managedPlugins: options.managedPlugins, allowLibraryExecution, feishuOAuth,
     shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
@@ -104,7 +108,8 @@ export function createAgentServer(options: ServerOptions) {
         return
       }
       if (error instanceof ServiceError) {
-        json(response, error.status, { success: false, error: publicError(error.code, requestId, error.activeTurnId) })
+        json(response, error.status, { success: false,
+          error: { ...publicError(error.code, requestId, error.activeTurnId), details: error.details } })
         return
       }
       report('http.unhandled_error', { requestId })

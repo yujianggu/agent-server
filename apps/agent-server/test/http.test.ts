@@ -186,9 +186,11 @@ test('validates write intent and inputs, and updates all visible conversation gr
   assert.deepEqual([home.recent.length, home.pinned.length], [0, 0])
   assert.equal((await decode<{ items: Conversation[] }>(await get(search))).items.length, 0)
   assert.equal((await patch({ archived: false })).pinned, true)
-  const web = await get(`/c/${conversationId}`)
-  assert.equal(web.status, 200)
-  assert.match(await web.text(), /Agent Server/)
+  for (const route of ['/', '/chat', `/chat?project=${project.id}`, `/c/${conversationId}`]) {
+    const web = await get(route)
+    assert.equal(web.status, 200, route)
+    assert.match(await web.text(), /Agent Server/)
+  }
   for (const path of ['/library', `/library/spaces/${project.id}`, `/library/sources/${project.id}`, `/library/items/${project.id}`]) {
     assert.equal((await get(path)).status, 200)
   }
@@ -326,7 +328,7 @@ test('recovers an already dispatched turn by reading the stored provider mapping
     },
   })
   const detail = await waitForFinished(get, `${api}/conversations/${submission.conversationId}`)
-  const scope = { ...actor, projectId: project.id, names: { user: '', project: project.name } }
+  const scope = { ...actor, projectId: project.id, names: { user: actor.userId, project: project.name } }
   assert.deepEqual(observed, [{ scope, threadId: 'stored-thread-id', providerTurnId: 'stored-turn-id', clientUserMessageId: submission.turnId }])
   assert.equal(sent, 0)
   assert.equal(detail.messages.at(-1)?.text, '恢复到的回复')

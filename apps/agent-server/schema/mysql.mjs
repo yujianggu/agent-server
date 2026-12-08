@@ -6,7 +6,8 @@ function mysqlType(column) {
     case 'uuid': return 'CHAR(36) CHARACTER SET ascii COLLATE ascii_bin'
     case 'text': {
       if (column.byteLimit) return `VARBINARY(${column.byteLimit})`
-      return column.limit ? `VARCHAR(${column.limit})` : 'LONGTEXT'
+      const limit = column.mysqlLimit ?? column.limit
+      return limit ? `VARCHAR(${limit})` : 'LONGTEXT'
     }
     case 'text-list':
     case 'json': return 'JSON'

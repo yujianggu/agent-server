@@ -8,12 +8,13 @@ import { conversationUrl, InternalLink, type Navigate } from '../../app/navigati
 import { projectGlyph, projectRoute, projectTabs, projectUrl, type ProjectPinActions } from './model'
 import { ProjectDirectory, type ProjectDirectoryData } from './ProjectDirectory'
 import { ProjectFiles } from './ProjectFiles'
-import { ProjectMembers } from './ProjectMembers'
+import { ProjectInstalledExperts, ProjectInstalledPlugins } from './ProjectInstallations'
 import { useProjectPages, useProjectRequest } from './queries'
 import { ProjectStatus } from './ProjectStatus'
 
 type WorkspaceProps = {
   route: string
+  workspaceKey: string
   navigate: Navigate
   openProject: Navigate
   directory: ProjectDirectoryData
@@ -32,7 +33,7 @@ export function ProjectWorkspace(props: WorkspaceProps) {
     <div className="project-content">
       {location.id
         ? <ProjectDetails id={location.id} tab={location.tab} navigate={props.navigate}
-          startChat={props.startChat} pin={props.pin} revision={props.revision} remove={props.remove} />
+          workspaceKey={props.workspaceKey} startChat={props.startChat} pin={props.pin} revision={props.revision} remove={props.remove} />
         : <>
           <header className="project-page-header">
             <h1>{location.pinned ? '置顶项目' : '全部项目'}</h1>
@@ -48,12 +49,12 @@ export function ProjectWorkspace(props: WorkspaceProps) {
   </div>
 }
 
-type DetailProps = Pick<WorkspaceProps, 'navigate' | 'pin' | 'startChat' | 'revision' | 'remove'> & {
+type DetailProps = Pick<WorkspaceProps, 'workspaceKey' | 'navigate' | 'pin' | 'startChat' | 'revision' | 'remove'> & {
   id: string
   tab: ReturnType<typeof projectRoute>['tab']
 }
 
-function ProjectDetails({ id, tab, navigate, pin, startChat, revision, remove }: DetailProps) {
+function ProjectDetails({ id, tab, workspaceKey, navigate, pin, startChat, revision, remove }: DetailProps) {
   const load = useCallback((signal: AbortSignal) => api.project(id, signal), [id])
   const request = useProjectRequest(load, '项目详情加载失败', revision)
   const project = request.data
@@ -84,7 +85,8 @@ function ProjectDetails({ id, tab, navigate, pin, startChat, revision, remove }:
       {tab === 'overview' && <ProjectOverview project={project} navigate={navigate} startChat={startChat} />}
       {tab === 'chats' && <ProjectChats id={project.id} navigate={navigate} revision={revision} startChat={() => startChat(project)} />}
       {tab === 'files' && <ProjectFiles id={project.id} startChat={(file) => startChat(project, file)} />}
-      {tab === 'members' && <ProjectMembers id={project.id} owner={project.role === 'owner'} />}
+      {tab === 'plugins' && <ProjectInstalledPlugins workspaceKey={workspaceKey} />}
+      {tab === 'experts' && <ProjectInstalledExperts navigate={navigate} />}
     </>}
   </>
 }

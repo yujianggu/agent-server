@@ -11,7 +11,8 @@ export const projectTabs = [
   ['overview', '基本信息'],
   ['chats', '聊天信息'],
   ['files', '项目资料'],
-  ['members', '项目成员'],
+  ['plugins', '已装插件'],
+  ['experts', '已装专家'],
 ] as const
 
 export type ProjectTab = typeof projectTabs[number][0]

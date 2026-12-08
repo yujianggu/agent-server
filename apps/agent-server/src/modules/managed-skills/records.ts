@@ -6,23 +6,29 @@ import { ServiceError } from '../../service-error.js'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { legacySpacePath, managedSkillMarketPath } from './draft-spaces.js'
 
-export type OwnedSkill = ManagedSkill & { draftBranch: string; draftPath: string; legacyDraftPath: string; marketPath: string }
+export type OwnedSkill = ManagedSkill & { draftBranch: string; draftPath: string; legacyDraftPath?: string; marketPath: string }
+export type PackageKind = 'skill' | 'plugin'
+export type PackageMetadata = { packageVersion: string; packageDigest: string }
+type PackageRow = { package_version?: string; package_digest?: string }
 
 type MetadataRow = { name: string; summary: string; icon: NonNullable<ManagedSkill['icon']> | null }
 export type SkillRow = MetadataRow & { skill_id: string; workspace_id: string; owner_user_id: string;
   draft_branch: string; user_path: string; author_name: string }
 export type VersionRow = MetadataRow & { version_number: number; draft_commit: string; scenario: string;
-  trial_result: string; confirmed_at: Date }
+  trial_result: string; confirmed_at: Date } & PackageRow
 export type PublicationRow = { request_id: string; version_number: number; market_commit: string;
-  category: string; published_at: Date; enabled: boolean }
+  category: string; published_at: Date; enabled: boolean } & PackageRow
 export type MarketRow = MetadataRow & PublicationRow & { skill_id: string; author_name: string }
 export type InstallationRow = MetadataRow & { skill_id: string; version_number: number; author_name: string;
-  source_commit: string; source: 'mine' | 'market'; installed_at: Date }
+  source_commit: string; source: 'mine' | 'market'; installed_at: Date } & PackageRow
 
-export const marketFrom = `FROM managed_skill_listings l JOIN managed_skill_releases r
-  ON (r.skill_id, r.request_id) = (l.skill_id, l.request_id)
-  JOIN managed_skill_versions v ON (v.skill_id, v.version_number) = (r.skill_id, r.version_number)
-  JOIN managed_skills s ON s.skill_id = l.skill_id JOIN users u ON u.user_id = s.owner_user_id`
+// The repository interpolates only these fixed identifiers, never caller input.
+export const packageTables = {
+  skill: { items: 'managed_skills', versions: 'managed_skill_versions', releases: 'managed_skill_releases',
+    listings: 'managed_skill_listings', installations: 'managed_skill_installations', id: 'skill_id' },
+  plugin: { items: 'managed_plugins', versions: 'managed_plugin_versions', releases: 'managed_plugin_releases',
+    listings: 'managed_plugin_listings', installations: 'managed_plugin_installations', id: 'plugin_id' },
+} as const
 
 function metadata(row: MetadataRow): Pick<ManagedSkill, 'name' | 'summary' | 'icon'> {
   return { name: row.name, summary: row.summary, ...(row.icon === null ? {} : { icon: row.icon }) }
@@ -32,65 +38,88 @@ export function skillView(row: MetadataRow & { skill_id: string; author_name: st
   return { id: row.skill_id, ...metadata(row), ...(row.author_name ? { authorName: row.author_name } : {}) }
 }
 
-export function ownedView(row: SkillRow): OwnedSkill {
+export function managedPluginMarketPath(workspaceId: string, id: string): string {
+  return managedSkillMarketPath(workspaceId, id).replace(/^skills\//, 'plugins/')
+}
+
+export function ownedView(row: SkillRow, kind: PackageKind): OwnedSkill {
+  if (kind === 'plugin') {
+    const userPath = row.user_path.replace(/^skills\//, 'plugins/')
+    return { ...skillView(row), draftBranch: row.draft_branch, draftPath: `${userPath}/${row.skill_id}`,
+      marketPath: managedPluginMarketPath(row.workspace_id, row.skill_id) }
+  }
   return { ...skillView(row), draftBranch: row.draft_branch, draftPath: `${row.user_path}/${row.skill_id}`,
     legacyDraftPath: `${legacySpacePath(row.workspace_id, row.owner_user_id)}/${row.skill_id}`,
     marketPath: managedSkillMarketPath(row.workspace_id, row.skill_id) }
 }
 
-export function versionView(row: VersionRow): ManagedSkillVersion {
+function packageView(row: PackageRow): Partial<PackageMetadata> {
+  return row.package_version && row.package_digest ? { packageVersion: row.package_version, packageDigest: row.package_digest } : {}
+}
+
+export function versionView(row: VersionRow): ManagedSkillVersion & Partial<PackageMetadata> {
   return { ...metadata(row), version: row.version_number, commit: row.draft_commit,
-    scenario: row.scenario, result: row.trial_result, createdAt: row.confirmed_at.toISOString() }
+    scenario: row.scenario, result: row.trial_result, createdAt: row.confirmed_at.toISOString(), ...packageView(row) }
 }
 
-export function publicationView(row: PublicationRow): ManagedSkillPublication {
+export function publicationView(row: PublicationRow): ManagedSkillPublication & Partial<PackageMetadata> {
   return { version: row.version_number, commit: row.market_commit, category: row.category,
-    status: row.enabled ? 'published' : 'unlisted', publishedAt: row.published_at.toISOString() }
+    status: row.enabled ? 'published' : 'unlisted', publishedAt: row.published_at.toISOString(), ...packageView(row) }
 }
 
-export function installationView(row: InstallationRow): ManagedSkillInstallation {
+export function installationView(row: InstallationRow): ManagedSkillInstallation & Partial<PackageMetadata> {
   return { skill: skillView(row), version: row.version_number, source: row.source,
-    commit: row.source_commit, installedAt: row.installed_at.toISOString() }
+    commit: row.source_commit, installedAt: row.installed_at.toISOString(), ...packageView(row) }
 }
 
-export async function skillRow(tx: Transaction, actor: Actor, id: string, write = false, owned = true): Promise<SkillRow> {
-  const [row] = await tx.rows<SkillRow>(`SELECT s.*, d.draft_branch, d.user_path, u.display_name AS author_name
-    FROM managed_skills s JOIN managed_skill_spaces d ON (d.workspace_id, d.user_id) = (s.workspace_id, s.owner_user_id)
-    JOIN users u ON u.user_id = s.owner_user_id
-    WHERE s.workspace_id = $1 AND s.skill_id = $2 AND s.archived_at IS NULL
-    AND ($3::text IS NULL OR s.owner_user_id = $3) ${write ? 'FOR UPDATE OF s' : ''}`,
-    [actor.workspaceId, id, owned ? actor.userId : null])
-  if (!row) throw new ServiceError('NOT_FOUND', 404)
-  return row
-}
+export function packageRecords(kind: PackageKind) {
+  const { items, versions, releases, listings, installations, id: key } = packageTables[kind]
+  const packageSelect = kind === 'plugin' ? ', v.package_version, v.package_digest' : ''
+  const versionJoin = (alias: 'r' | 'i') => `JOIN ${versions} v ON (v.${key}, v.version_number) = (${alias}.${key}, ${alias}.version_number)`
+  const listingJoin = `FROM ${listings} l JOIN ${releases} r ON (r.${key}, r.request_id) = (l.${key}, l.request_id)`
+  const marketFrom = `${listingJoin} ${versionJoin('r')}
+    JOIN ${items} s ON s.${key} = l.${key} JOIN users u ON u.user_id = s.owner_user_id`
 
-export async function versionRow(tx: Transaction, id: string, version: number): Promise<VersionRow> {
-  const [row] = await tx.rows<VersionRow>('SELECT * FROM managed_skill_versions WHERE skill_id = $1 AND version_number = $2', [id, version])
-  if (!row) throw new ServiceError('NOT_FOUND', 404)
-  return row
-}
+  async function itemRow(tx: Transaction, actor: Actor, id: string, write = false, owned = true): Promise<SkillRow> {
+    const [row] = await tx.rows<SkillRow>(`SELECT s.*, s.${key} AS skill_id, d.draft_branch, d.user_path, u.display_name AS author_name
+      FROM ${items} s JOIN managed_skill_spaces d ON (d.workspace_id, d.user_id) = (s.workspace_id, s.owner_user_id)
+      JOIN users u ON u.user_id = s.owner_user_id
+      WHERE s.workspace_id = $1 AND s.${key} = $2 AND s.archived_at IS NULL
+      AND ($3::text IS NULL OR s.owner_user_id = $3) ${write ? 'FOR UPDATE OF s' : ''}`,
+      [actor.workspaceId, id, owned ? actor.userId : null])
+    if (!row) throw new ServiceError('NOT_FOUND', 404)
+    return row
+  }
 
-export async function releaseRow(tx: Transaction, id: string, requestId: string): Promise<PublicationRow | undefined> {
-  const [row] = await tx.rows<PublicationRow>(`SELECT r.*, true AS enabled FROM managed_skill_releases r
-    WHERE r.skill_id = $1 AND r.request_id = $2`, [id, requestId])
-  return row
-}
+  async function versionRow(tx: Transaction, id: string, version: number): Promise<VersionRow> {
+    const [row] = await tx.rows<VersionRow>(`SELECT * FROM ${versions} WHERE ${key} = $1 AND version_number = $2`, [id, version])
+    if (!row) throw new ServiceError('NOT_FOUND', 404)
+    return row
+  }
 
-export async function listingRow(tx: Transaction, id: string): Promise<PublicationRow | undefined> {
-  const [row] = await tx.rows<PublicationRow>(`SELECT r.*, l.enabled FROM managed_skill_listings l JOIN managed_skill_releases r
-    ON (r.skill_id, r.request_id) = (l.skill_id, l.request_id) WHERE l.skill_id = $1`, [id])
-  return row
-}
+  async function releaseRow(tx: Transaction, id: string, requestId: string): Promise<PublicationRow | undefined> {
+    const [row] = await tx.rows<PublicationRow>(`SELECT r.*, true AS enabled${packageSelect}
+      FROM ${releases} r ${versionJoin('r')} WHERE r.${key} = $1 AND r.request_id = $2`, [id, requestId])
+    return row
+  }
 
-export async function installedRows(tx: Transaction, actor: Actor, ids: string[] | null = null): Promise<InstallationRow[]> {
-  if (ids?.length === 0) return []
-  const placeholders = ids?.map((_, index) => `$${index + 3}`).join(', ')
-  return tx.rows<InstallationRow>(`SELECT i.*, v.name, v.summary, v.icon, u.display_name AS author_name
-    FROM managed_skill_installations i JOIN managed_skill_versions v
-    ON (i.skill_id, i.version_number) = (v.skill_id, v.version_number)
-    JOIN managed_skills s ON s.skill_id = i.skill_id JOIN users u ON u.user_id = s.owner_user_id
-    WHERE i.workspace_id = $1 AND i.user_id = $2 ${placeholders ? `AND i.skill_id IN (${placeholders})` : ''}
-    ORDER BY i.installed_at DESC, i.skill_id`, [actor.workspaceId, actor.userId, ...(ids ?? [])])
+  async function listingRow(tx: Transaction, id: string): Promise<PublicationRow | undefined> {
+    const [row] = await tx.rows<PublicationRow>(`SELECT r.*, l.enabled${packageSelect} ${listingJoin} ${versionJoin('r')}
+      WHERE l.${key} = $1`, [id])
+    return row
+  }
+
+  async function installedRows(tx: Transaction, actor: Actor, ids: string[] | null = null): Promise<InstallationRow[]> {
+    if (ids?.length === 0) return []
+    const placeholders = ids?.map((_, index) => `$${index + 3}`).join(', ')
+    return tx.rows<InstallationRow>(`SELECT i.*, i.${key} AS skill_id, v.name, v.summary, v.icon, u.display_name AS author_name${packageSelect}
+      FROM ${installations} i ${versionJoin('i')}
+      JOIN ${items} s ON s.${key} = i.${key} JOIN users u ON u.user_id = s.owner_user_id
+      WHERE i.workspace_id = $1 AND i.user_id = $2 ${placeholders ? `AND i.${key} IN (${placeholders})` : ''}
+      ORDER BY i.installed_at DESC, i.${key}`, [actor.workspaceId, actor.userId, ...(ids ?? [])])
+  }
+
+  return { itemRow, versionRow, releaseRow, listingRow, installedRows, marketFrom, packageSelect }
 }
 
 export function categoryKey(category: string): string {

@@ -1,0 +1,140 @@
+[
+  {
+    "name": "managed_plugins",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"plugin_id","type":"text","nullable":false,"limit":64},
+      {"name":"owner_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"name","type":"text","nullable":false,"limit":80},
+      {"name":"summary","type":"text","nullable":false,"limit":500},
+      {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"archived_at","type":"instant","nullable":true,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_plugins_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_plugins_code_key","kind":"unique","columns":["plugin_id"]},
+      {"name":"managed_plugins_workspace_code_key","kind":"unique","columns":["workspace_id","plugin_id"]},
+      {"name":"managed_plugins_space_fkey","kind":"foreign","columns":["workspace_id","owner_user_id"],"references":{"table":"managed_skill_spaces","columns":["workspace_id","user_id"]}},
+      {"name":"managed_plugins_code_check","kind":"check","expression":"plugin_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
+    ],
+    "indexes": [
+      {"name":"managed_plugins_owner_list","unique":false,"columns":["workspace_id","owner_user_id","archived_at","updated_at DESC","plugin_id"]}
+    ]
+  },
+  {
+    "name": "managed_plugin_versions",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"plugin_id","type":"text","nullable":false,"limit":64},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"draft_commit","type":"text","nullable":false,"limit":64},
+      {"name":"package_version","type":"text","nullable":false,"limit":64},
+      {"name":"package_digest","type":"text","nullable":false,"limit":64},
+      {"name":"name","type":"text","nullable":false,"limit":80},
+      {"name":"summary","type":"text","nullable":false,"limit":500},
+      {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"scenario","type":"text","nullable":false,"limit":1000},
+      {"name":"trial_result","type":"text","nullable":false,"limit":2000},
+      {"name":"confirmed_by","type":"text","nullable":false,"limit":128},
+      {"name":"confirmed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_plugin_versions_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_plugin_versions_number_key","kind":"unique","columns":["plugin_id","version_number"]},
+      {"name":"managed_plugin_versions_package_key","kind":"unique","columns":["plugin_id","package_version"]},
+      {"name":"managed_plugin_versions_digest_check","kind":"check","expression":"char_length(package_digest) = 64"},
+      {"name":"managed_plugin_versions_plugin_fkey","kind":"foreign","columns":["plugin_id"],"references":{"table":"managed_plugins","columns":["plugin_id"]}},
+      {"name":"managed_plugin_versions_number_check","kind":"check","expression":"version_number > 0"},
+      {"name":"managed_plugin_versions_commit_check","kind":"check","expression":"(char_length(draft_commit) = 40 OR char_length(draft_commit) = 64)"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "managed_plugin_releases",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"plugin_id","type":"text","nullable":false,"limit":64},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"market_commit","type":"text","nullable":false,"limit":64},
+      {"name":"category","type":"text","nullable":false,"limit":64},
+      {"name":"category_key","type":"text","nullable":false,"byteLimit":256},
+      {"name":"published_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_plugin_releases_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_plugin_releases_request_key","kind":"unique","columns":["plugin_id","request_id"]},
+      {"name":"managed_plugin_releases_version_fkey","kind":"foreign","columns":["plugin_id","version_number"],"references":{"table":"managed_plugin_versions","columns":["plugin_id","version_number"]}},
+      {"name":"managed_plugin_releases_commit_check","kind":"check","expression":"(char_length(market_commit) = 40 OR char_length(market_commit) = 64)"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "managed_plugin_listings",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"plugin_id","type":"text","nullable":false,"limit":64},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"enabled","type":"boolean","nullable":false},
+      {"name":"published_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_plugin_listings_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_plugin_listings_plugin_key","kind":"unique","columns":["plugin_id"]},
+      {"name":"managed_plugin_listings_plugin_fkey","kind":"foreign","columns":["workspace_id","plugin_id"],"references":{"table":"managed_plugins","columns":["workspace_id","plugin_id"]}},
+      {"name":"managed_plugin_listings_release_fkey","kind":"foreign","columns":["plugin_id","request_id"],"references":{"table":"managed_plugin_releases","columns":["plugin_id","request_id"]}}
+    ],
+    "indexes": [
+      {"name":"managed_plugin_listings_market","unique":false,"columns":["workspace_id","enabled","published_at DESC","plugin_id DESC"]}
+    ]
+  },
+  {
+    "name": "managed_plugin_installations",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"user_id","type":"text","nullable":false,"limit":128},
+      {"name":"plugin_id","type":"text","nullable":false,"limit":64},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"source","type":"text","nullable":false,"limit":16},
+      {"name":"source_commit","type":"text","nullable":false,"limit":64},
+      {"name":"release_request_id","type":"text","nullable":true,"limit":128},
+      {"name":"installed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_plugin_installations_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_plugin_installations_user_key","kind":"unique","columns":["workspace_id","user_id","plugin_id"]},
+      {"name":"managed_plugin_installations_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]}},
+      {"name":"managed_plugin_installations_plugin_fkey","kind":"foreign","columns":["workspace_id","plugin_id"],"references":{"table":"managed_plugins","columns":["workspace_id","plugin_id"]}},
+      {"name":"managed_plugin_installations_version_fkey","kind":"foreign","columns":["plugin_id","version_number"],"references":{"table":"managed_plugin_versions","columns":["plugin_id","version_number"]}},
+      {"name":"managed_plugin_installations_release_fkey","kind":"foreign","columns":["plugin_id","release_request_id"],"references":{"table":"managed_plugin_releases","columns":["plugin_id","request_id"]}},
+      {"name":"managed_plugin_installations_source_check","kind":"check","expression":"(source = 'mine' AND release_request_id IS NULL) OR (source = 'market' AND release_request_id IS NOT NULL)"},
+      {"name":"managed_plugin_installations_commit_check","kind":"check","expression":"(char_length(source_commit) = 40 OR char_length(source_commit) = 64)"}
+    ],
+    "indexes": [
+      {"name":"managed_plugin_installations_plugin","unique":false,"columns":["plugin_id"]}
+    ]
+  }
+]

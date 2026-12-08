@@ -104,7 +104,42 @@ test('访客工作区自动打开登录弹窗，关闭后可重新登录', async
   await expect(rail.getByRole('button', { name: '账户', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await rail.getByRole('button', { name: '聊天', exact: true }).click()
+  await expect(page).toHaveURL('/chat')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '登录后输入工作任务', exact: true })).toBeVisible()
   expect(new Set(apiRequests)).toEqual(new Set(['GET /api/v1/auth/session']))
+})
+
+test('访客从实验室打开 Auto Skill，登录后进入质量工单', async ({ page }) => {
+  await authFixture(page)
+  await page.goto('/')
+  const dialog = page.getByRole('dialog', { name: '登录 Agent Server' })
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '实验室', exact: true }).click()
+  await page.getByRole('region', { name: '实验室菜单' }).getByText('Auto Skill', { exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await login(page)
+  await page.getByRole('button', { name: '工作区 A' }).click()
+  await expect(page.getByRole('heading', { name: '质量工单', exact: true })).toBeVisible()
+})
+
+test('访客关闭登录后可用首页导航浏览流程', async ({ page }) => {
+  await authFixture(page)
+  await page.goto('/')
+  const loginDialog = page.getByRole('dialog', { name: '登录 Agent Server' })
+  await expect(loginDialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  const jump = page.getByRole('navigation', { name: '首页栏目' }).getByRole('link', { name: '流程知识' })
+  await jump.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('region', { name: '质量流程全景' })).toBeFocused()
+  await page.getByRole('button', { name: /产品端到端质量/ }).click()
+  await expect(page.getByRole('dialog', { name: '产品端到端质量' })).toBeVisible()
+  await expect(loginDialog).toHaveCount(0)
 })
 
 test('受保护页面等待自有账号登录，工作区切换和退出清除草稿', async ({ page }) => {
@@ -121,12 +156,14 @@ test('受保护页面等待自有账号登录，工作区切换和退出清除�
   const account = rail.getByRole('button', { name: '账户', exact: true })
   await expect(account).toBeVisible()
   await expect(rail.getByRole('button', { name: '用户管理', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '首页', exact: true }).click()
+  const chat = rail.getByRole('button', { name: '聊天', exact: true })
+  await chat.click()
   const draft = page.getByRole('textbox', { name: '输入工作任务' })
   await draft.fill('工作区 A 的私有草稿')
   await account.click()
   const accountDialog = page.getByRole('dialog', { name: '账户', exact: true })
   await accountDialog.getByRole('button', { name: '工作区 B' }).click()
+  await chat.click()
   await expect(draft).toHaveValue('')
   await draft.fill('工作区 B 的私有草稿')
   await account.click()
@@ -134,6 +171,7 @@ test('受保护页面等待自有账号登录，工作区切换和退出清除�
   await expect(page.getByRole('heading', { name: '登录 Agent Server' })).toBeVisible()
   await login(page)
   await page.getByRole('button', { name: '工作区 B' }).click()
+  await chat.click()
   await expect(draft).toHaveValue('')
 })
 
@@ -141,7 +179,7 @@ test('企业登录携带站内返回位置，外部返回地址降级到首页',
   const auth = await authFixture(page)
   await page.goto('/login?returnTo=%2F%2Foutside.example')
   await page.getByRole('link', { name: '企业 SSO 登录' }).click()
-  await expect(page.getByRole('textbox', { name: '输入工作任务' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('heading', { name: '数字质量超级大脑', exact: true })).toBeVisible()
   expect(auth.ssoReturn()).toBe('/')
   await page.getByRole('button', { name: '账户', exact: true }).click()
   await page.getByRole('button', { name: '退出登录' }).click()
@@ -149,6 +187,14 @@ test('企业登录携带站内返回位置，外部返回地址降级到首页',
   await page.getByRole('link', { name: '企业 SSO 登录' }).click()
   await expect(page).toHaveURL(/\/projects\/pinned$/)
   expect(auth.ssoReturn()).toBe('/projects/pinned')
+})
+
+test('直接打开触发记录可在企业登录后回到原页面', async ({ page }) => {
+  const auth = await authFixture(page)
+  await page.goto('/intent-recognition/trigger-history')
+  await page.getByRole('link', { name: '企业 SSO 登录' }).click()
+  expect(auth.ssoReturn()).toBe('/intent-recognition/trigger-history')
+  await expect(page.getByRole('main').getByRole('heading', { name: '触发记录', exact: true })).toBeVisible()
 })
 
 test('邀请码从地址栏移除，业务认证失效后回到登录页', async ({ page }) => {
@@ -162,7 +208,7 @@ test('邀请码从地址栏移除，业务认证失效后回到登录页', async
   expect(auth.inviteSubmission()).toEqual({ token: 'fake-invitation-token', password: 'valid-test-passphrase' })
   await login(page)
   await page.getByRole('button', { name: '工作区 A' }).click()
-  await expect(page.getByRole('textbox', { name: '输入工作任务' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('heading', { name: '数字质量超级大脑', exact: true })).toBeVisible()
   auth.expire()
   await page.route('**/api/v1/projects', (route) => route.fulfill({
     status: 401,
@@ -200,7 +246,7 @@ test('重置密码后可登录，当前工作区撤销时提示重新选择', as
   expect(auth.resetSubmission()).toEqual({ token: 'fake-reset-token', password: 'replacement-passphrase' })
   await login(page)
   await page.getByRole('button', { name: '工作区 A' }).click()
-  await expect(page.getByRole('textbox', { name: '输入工作任务' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('heading', { name: '数字质量超级大脑', exact: true })).toBeVisible()
   auth.revokeWorkspace()
   await page.route('**/api/v1/projects', (route) => route.fulfill({
     status: 403,
@@ -222,7 +268,7 @@ test('旧标签页请求绑定到原会话上下文，只有切换工作区才�
       json: { success: false, error: { code: 'AUTH_CONTEXT_CHANGED', message: '会话已变化', requestId: 'test' } },
     })
   })
-  await page.goto('/')
+  await page.goto('/chat')
   await login(page)
   await page.getByRole('button', { name: '工作区 A' }).click()
   const draft = page.getByRole('textbox', { name: '输入工作任务' })

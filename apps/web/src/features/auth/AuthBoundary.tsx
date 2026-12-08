@@ -131,7 +131,7 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
   </AuthPage>
 
   const { session } = check
-  if (!session.user || route.token) return <GuestWorkspace navigate={path => {
+  if (!session.user || route.token) return <GuestWorkspace route={route.returnTo} navigate={path => {
     replacePath(path)
     updateRoute(currentRoute())
   }}>{close => <LoginPage route={route} canSso={session.ssoAvailable} onLogin={login} onClearToken={clearToken}

@@ -5,4 +5,5 @@ export const schemaTables: readonly {
 }[]
 export function schemaStatements(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
 export function managedSkillSchemaStatements(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
+export function managedPluginSchemaStatements(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
 export function renderDatabaseSchema(engine: 'postgres' | 'mysql' | 'sqlite'): string

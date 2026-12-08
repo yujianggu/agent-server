@@ -1,0 +1,27 @@
+.laboratory-rail-entry { display: flex; }
+.laboratory-rail-entry .rail-button[aria-expanded="true"] { background: #ffffff27; }
+
+.laboratory-menu-panel {
+  position: fixed;
+  z-index: 5;
+  color: var(--ink);
+  width: min(200px, calc(100vw - var(--rail-width) - 16px));
+  padding: 5px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px #183d3724, 0 2px 4px #183d370a;
+}
+
+.laboratory-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  text-align: left;
+}
+.laboratory-menu-item:hover { background: var(--selection); }
+.laboratory-menu-item:focus-visible { outline-offset: -2px; }

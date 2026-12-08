@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import type { ConversationDetail } from '@agent-server/protocol'
+import type { ConversationDetail, Expert } from '@agent-server/protocol'
 import { expect, test, type Page } from './fixture'
+import { mockEmptyManagedPluginInstallations, seedInstalledDirectory } from './plugin-fixture'
 
 const projectPath = /\/projects\/[\w-]+$/
 const conversationPath = /\/c\/[\w-]+$/
 const menu = (page: Page) => page.getByRole('complementary', { name: '项目菜单' })
 const main = (page: Page) => page.getByRole('main')
-const openTab = (page: Page, name: string) => main(page).getByText(name, { exact: true }).click()
+const detailTabs = (page: Page) => main(page).getByRole('navigation', { name: '项目详情' })
+const openTab = (page: Page, name: string) => detailTabs(page).getByRole('link', { name, exact: true }).click()
 const projectCard = (page: Page, name: string) => main(page).getByRole('link', { name, exact: true })
 
 test('全部项目的选中和悬停背景覆盖右侧新建图标', async ({ page }) => {
@@ -106,6 +108,51 @@ test('项目卡片列表加载失败后可以重试，并显示空列表状态',
   await expect(main(page).getByRole('status')).toHaveText('还没有项目')
 })
 
+test('项目详情显示安装标签和空状态，旧成员链接打开基本信息', async ({ page }) => {
+  await page.route('**/api/v1/experts', route => route.fulfill({ json: { success: true, data: [] } }))
+  await mockEmptyManagedPluginInstallations(page)
+  const url = await createProject(page, `安装标签 ${randomUUID().slice(0, 8)}`, '验证项目详情标签')
+  await expect(detailTabs(page).getByRole('link')).toHaveText(['基本信息', '聊天信息', '项目资料', '已装插件', '已装专家'])
+  await openTab(page, '已装插件')
+  await expect(page).toHaveURL(url + '?tab=plugins')
+  await expect(main(page).getByText('当前账号还没有已安装的插件。')).toBeVisible()
+  await openTab(page, '已装专家')
+  await expect(page).toHaveURL(url + '?tab=experts')
+  await expect(main(page).getByText('当前账号还没有已安装的专家。')).toBeVisible()
+  await page.goto(url + '?tab=members')
+  await expect(detailTabs(page).getByRole('link', { name: '基本信息' })).toHaveAttribute('aria-current', 'page')
+  await expect(main(page).getByRole('heading', { name: '项目描述' })).toBeVisible()
+})
+
+test('项目详情显示当前账号安装的插件和专家，专家列表加载失败后可重试', async ({ page, request }) => {
+  await seedInstalledDirectory(page, request, { plugins: ['github'] })
+  await mockEmptyManagedPluginInstallations(page)
+
+  const installed: Expert = {
+    id: randomUUID(), code: 'market-installed', name: '已安装的巡检专家', icon: 'graduation-cap',
+    description: '检查巡检记录', category: '', skillIds: [], pluginIds: [], enabled: false,
+    builtin: false, pinned: false, canManage: false, folderId: null, version: 2, installedVersion: 1, source: 'shared',
+  }
+  const own: Expert = { ...installed, id: randomUUID(), code: 'own-expert', name: '自建专家', installedVersion: null, source: 'owner', canManage: true }
+  const url = await createProject(page, `查看安装 ${randomUUID().slice(0, 8)}`, '查看账号安装记录')
+  await page.goto(url + '?tab=plugins')
+  const plugins = main(page).getByRole('region', { name: '当前账号已安装的插件' })
+  await expect(plugins.getByRole('listitem')).toHaveCount(1)
+  await expect(plugins.getByText('GitHub', { exact: true })).toBeVisible()
+
+  const endpoint = '**/api/v1/experts'
+  await page.route(endpoint, route => route.fulfill({ status: 503 }))
+  await openTab(page, '已装专家')
+  const experts = main(page).getByRole('region', { name: '当前账号已安装的专家' })
+  await expect(experts.getByRole('alert')).toContainText('请求失败')
+  await page.unroute(endpoint)
+  await page.route(endpoint, route => route.fulfill({ json: { success: true, data: [installed, own] } }))
+  await experts.getByRole('button', { name: '重试' }).click()
+  await expect(experts.getByRole('listitem')).toHaveCount(1)
+  await expect(experts.getByRole('link', { name: installed.name })).toHaveAttribute('href', '/experts/' + installed.id)
+  await expect(experts.getByText('已停用', { exact: true })).toBeVisible()
+})
+
 test('创建者取消移除可保留项目，确认移除后可重建同名项目', async ({ page }) => {
   const name = `移除验证 ${randomUUID().slice(0, 8)}`
   const originalUrl = await createProject(page, name, '首次创建的项目')
@@ -147,11 +194,11 @@ test('创建者取消移除可保留项目，确认移除后可重建同名项�
   await expect(main(page).getByText('重建后的项目', { exact: true })).toBeVisible()
 })
 
-test('移除项目后保留首页草稿并要求明确选择新的归属', async ({ page }) => {
+test('移除项目后保留聊天草稿并要求明确选择新的归属', async ({ page }) => {
   const name = `草稿项目 ${randomUUID().slice(0, 8)}`
   const url = await createProject(page, name, '验证项目移除时保留草稿归属')
   const rail = page.getByRole('navigation', { name: '一级菜单' })
-  const home = rail.getByRole('button', { name: '首页', exact: true })
+  const chat = rail.getByRole('button', { name: '聊天', exact: true })
   const projects = rail.getByRole('button', { name: '项目', exact: true })
   const context = page.getByLabel('工作上下文')
   const picker = page.getByRole('dialog', { name: '选择项目', exact: true })
@@ -159,7 +206,7 @@ test('移除项目后保留首页草稿并要求明确选择新的归属', async
   const send = page.getByRole('button', { name: '发送', exact: true })
   const draft = '项目原始草稿，归属由我确认'
 
-  await home.click()
+  await chat.click()
   await context.getByRole('button', { name: '个人聊天', exact: true }).click()
   await picker.getByRole('button', { name, exact: true }).click()
   await input.fill(draft)
@@ -171,12 +218,12 @@ test('移除项目后保留首页草稿并要求明确选择新的归属', async
   await page.getByRole('dialog', { name: '移除项目', exact: true }).getByRole('button', { name: '确认移除' }).click()
   await expect(page).toHaveURL(/\/projects$/)
 
-  await home.click()
+  await chat.click()
   await expect(input).toHaveValue(draft)
   await expect(main(page).getByRole('alert')).toHaveText('所选项目已不可用，草稿已保留。请重新选择聊天归属。')
   await expect(send).toBeDisabled()
   await input.press('Enter')
-  await expect(page).toHaveURL('/')
+  await expect(page).toHaveURL('/chat')
 
   await context.getByRole('button', { name: '项目不可用', exact: true }).click()
   await picker.getByRole('button', { name: '个人聊天', exact: true }).click()
@@ -187,8 +234,16 @@ test('移除项目后保留首页草稿并要求明确选择新的归属', async
 test('移除项目后可查阅历史并停止仍在运行的回合', async ({ page }) => {
   const name = `历史项目 ${randomUUID().slice(0, 8)}`
   const projectUrl = await createProject(page, name, '验证只读聊天历史')
+  const projectId = projectUrl.split('/').at(-1)
+  const projectQuery = `?project=${projectId}`
+  await page.goto('/' + projectQuery)
+  await expect(page.getByRole('navigation', { name: '一级菜单' }).getByRole('button', { name: '聊天', exact: true }))
+    .toHaveAttribute('aria-current', 'page')
+  await expect(page.getByLabel('工作上下文').getByRole('button', { name, exact: true })).toBeVisible()
+  await page.goto(projectUrl)
   const originalMessage = '这条历史仍应可以查看'
   await main(page).getByText('在项目中开始对话', { exact: true }).click()
+  await expect(page).toHaveURL('/chat' + projectQuery)
   await page.getByRole('textbox', { name: '输入工作任务' }).fill(originalMessage)
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page).toHaveURL(conversationPath)
@@ -243,8 +298,8 @@ test('从全部和置顶侧栏移除其他项目时保留当前项目详情', as
   await directory.getByRole('link', { name: '研发协作', exact: true }).click()
   const currentHeading = main(page).getByRole('heading', { name: '研发协作', exact: true })
   await expect(currentHeading).toBeVisible()
-  await openTab(page, '项目成员')
-  await expect(page).toHaveURL(/\?tab=members$/)
+  await openTab(page, '已装插件')
+  await expect(page).toHaveURL(/\?tab=plugins$/)
   const currentUrl = page.url()
 
   const remove = { name: `移除项目 ${name}`, exact: true }
@@ -332,29 +387,27 @@ test('新建项目的图标选择器悬浮展示，支持按 Esc、点击输入�
   await expect(trigger.locator('.lucide-rocket')).toBeVisible()
 })
 
-test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详情同步更新', async ({ page }) => {
+test('从聊天新建项目，在侧栏就地置顶和取消置顶，项目详情同步更新', async ({ page }) => {
   const name = `质量项目 ${randomUUID().slice(0, 8)}`
   const description = '质量检查的项目说明'
   const url = await createProject(page, name, description, { checkRequirements: true, icon: '火箭' })
   await expect(main(page).locator('.project-title .lucide-rocket')).toBeVisible()
   await expect(main(page).getByText(description, { exact: true })).toBeVisible()
-  await openTab(page, '项目成员')
-  await expect(page).toHaveURL(url + '?tab=members')
-  await expect(main(page).getByText('当前用户', { exact: true })).toBeVisible()
-  await expect(main(page).getByText('创建者', { exact: true })).toBeVisible()
+  await openTab(page, '聊天信息')
+  const chatsUrl = url + '?tab=chats'
+  await expect(page).toHaveURL(chatsUrl)
 
   const rail = page.getByRole('navigation', { name: '一级菜单' })
-  await rail.getByRole('button', { name: '首页', exact: true }).click()
-  const homeProject = page.getByRole('complementary', { name: '首页菜单' }).getByRole('button', { name, exact: true })
-  await expect(homeProject.locator('.lucide-rocket')).toBeVisible()
+  await rail.getByRole('button', { name: '聊天', exact: true }).click()
+  const chatProject = page.getByRole('complementary', { name: '聊天菜单' }).getByRole('button', { name, exact: true })
+  await expect(chatProject.locator('.lucide-rocket')).toBeVisible()
   await page.getByLabel('工作上下文').getByRole('button', { name: '个人聊天', exact: true }).click()
   const projectOption = page.getByRole('dialog', { name: '选择项目' }).getByRole('button', { name, exact: true })
   await expect(projectOption.locator('.lucide-rocket')).toBeVisible()
   await projectOption.click()
   await expect(page.getByLabel('工作上下文').getByRole('button', { name, exact: true }).locator('.lucide-rocket')).toBeVisible()
   await rail.getByRole('button', { name: '项目', exact: true }).click()
-  const membersUrl = url + '?tab=members'
-  await expect(page).toHaveURL(membersUrl)
+  await expect(page).toHaveURL(chatsUrl)
 
   const pinnedGroup = menu(page).getByRole('region', { name: '置顶项目列表' })
   const allGroup = menu(page).getByRole('region', { name: '全部项目列表' })
@@ -377,7 +430,7 @@ test('从首页新建项目，在侧栏就地置顶和取消置顶，项目详�
   await expect(shortcut).toBeVisible()
   await expect(directoryLink).toBeVisible()
   await expect(main(page).getByRole('button', { name: /^取消置顶(项目)?$/ })).toBeVisible()
-  await expect(page).toHaveURL(membersUrl)
+  await expect(page).toHaveURL(chatsUrl)
   await page.unroute(projectReads)
   await menu(page).getByRole('link', { name: '置顶项目', exact: true }).click()
   await expect(page).toHaveURL(/\/projects\/pinned$/)

@@ -5,7 +5,6 @@ import { localPlugin, mcpPlugin, parseManifest, type PluginEntry } from './plugi
 import './plugin-add.css'
 
 const choices = [
-  { label: '创建插件', icon: Plus },
   { label: '上传插件清单', icon: FileUp },
   { label: '添加自定义 MCP 服务器', icon: Server },
 ] as const
@@ -53,7 +52,7 @@ export function PluginAdd({ onAdd }: { onAdd: (entry: PluginEntry) => void }) {
     <button className="plugin-add-trigger" ref={trigger} aria-haspopup="menu" aria-expanded={open}
       aria-controls={open ? menuId : undefined} type="button" onClick={() => setOpen(value => !value)}
       onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } }}>
-      <Plus size={17} aria-hidden="true" />添加<ChevronDown size={14} aria-hidden="true" />
+      <Plus size={17} aria-hidden="true" />添加本地记录<ChevronDown size={14} aria-hidden="true" />
     </button>
     {open && <div className="plugin-add-menu" id={menuId} role="menu" aria-label="添加插件" onKeyDown={move}>
       {choices.map(({ label, icon: Icon }) => <button type="button" key={label} role="menuitem"

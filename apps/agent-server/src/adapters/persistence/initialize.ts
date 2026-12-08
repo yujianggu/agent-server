@@ -1,7 +1,9 @@
-import { managedSkillSchemaStatements, schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
+import { managedPluginSchemaStatements, managedSkillSchemaStatements, schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
 import type { Database, Engine, Transaction } from './database.js'
 
 type Field = { table_name: string; column_name: string; is_primary: number; generated_bigint: number; is_required: number }
+
+export class DisplayNameMigrationError extends Error {}
 
 function incompatible(reason: string): never {
   throw new Error(`Incompatible database schema (${reason}). Configure an empty database for schema v${schemaVersion}. Existing data has not been migrated.`)
@@ -47,16 +49,15 @@ function verifyInstalled(fields: Field[], tables = schemaTables): void {
   if (Number(project?.is_required) !== 1) incompatible('expected required conversations.project_id')
 }
 
-async function migrateManagedSkills(tx: Transaction, engine: Engine, fields: Field[]) {
-  verifyInstalled(fields, schemaTables.filter(table => !table.name.startsWith('managed_skill')))
-  const statements = managedSkillSchemaStatements(engine)
+async function installPackageTables(tx: Transaction, engine: Engine, fields: Field[],
+  family: 'managed_skill' | 'managed_plugin', statements: string[]) {
   if (engine === 'mysql') {
     // MySQL commits DDL implicitly. A restart can complete a partially applied migration.
     const tables = new Set(fields.map(field => field.table_name))
     const indexes = await tx.rows<{ index_name: string }>(`SELECT DISTINCT index_name AS index_name FROM information_schema.statistics
-      WHERE table_schema = DATABASE() AND table_name LIKE 'managed_skill%'`)
+      WHERE table_schema = DATABASE() AND LEFT(table_name, $1) = $2`, [family.length, family])
     const constraints = await tx.rows<{ constraint_name: string }>(`SELECT constraint_name AS constraint_name FROM information_schema.table_constraints
-      WHERE constraint_schema = DATABASE() AND table_name LIKE 'managed_skill%'`)
+      WHERE constraint_schema = DATABASE() AND LEFT(table_name, $1) = $2`, [family.length, family])
     const existing = new Set([...indexes.map(row => row.index_name), ...constraints.map(row => row.constraint_name), ...tables])
     for (const statement of statements) {
       const object = /(?:^CREATE TABLE|^CREATE INDEX|ADD CONSTRAINT) `([^\x60]+)`/.exec(statement)?.[1]
@@ -65,9 +66,36 @@ async function migrateManagedSkills(tx: Transaction, engine: Engine, fields: Fie
   } else {
     await tx.exec(statements.join('\n'))
   }
-  verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)))
+}
+
+async function advanceVersion(tx: Transaction, from: number, to: number) {
   await tx.run(`UPDATE schema_migrations SET version = $1, updated_at = $2::timestamptz, updated_by_user_id = 'system'
-    WHERE version = 34`, [schemaVersion, new Date()])
+    WHERE version = $3`, [to, new Date(), from])
+}
+
+async function migrateUniqueDisplayNames(tx: Transaction, engine: Engine) {
+  const [duplicate] = await tx.rows('SELECT 1 FROM users GROUP BY display_name HAVING COUNT(*) > 1 LIMIT 1')
+  if (duplicate) throw new DisplayNameMigrationError('Cannot upgrade the database. Resolve duplicate users.display_name values first.')
+  if (engine === 'mysql') {
+    // The ALTER is atomic, but it can commit before the version update.
+    const indexes = await tx.rows<{ column_name: string; non_unique: number; sub_part: number | null }>(`
+      SELECT column_name, non_unique, sub_part FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name = 'users' AND index_name = 'users_display_name_key'
+    `)
+    if (indexes.length === 0) {
+      const [tooLong] = await tx.rows('SELECT 1 FROM users WHERE CHAR_LENGTH(display_name) > 255 LIMIT 1')
+      if (tooLong) throw new DisplayNameMigrationError('Cannot upgrade the database. Shorten users.display_name values longer than 255 characters.')
+      await tx.exec(`ALTER TABLE users
+        MODIFY COLUMN display_name VARCHAR(255) NOT NULL DEFAULT '',
+        ADD UNIQUE INDEX users_display_name_key (display_name)`)
+    } else if (indexes.length !== 1 || indexes[0]?.column_name !== 'display_name'
+      || Number(indexes[0].non_unique) !== 0 || indexes[0].sub_part !== null) {
+      throw new DisplayNameMigrationError('Cannot upgrade the database. users_display_name_key must uniquely index the full display name.')
+    }
+  } else {
+    await tx.exec('CREATE UNIQUE INDEX users_display_name_key ON users (display_name)')
+  }
+  await advanceVersion(tx, 35, 36)
 }
 
 async function prepareInstalled(tx: Transaction, engine: Engine, fields: Field[]): Promise<void> {
@@ -75,9 +103,24 @@ async function prepareInstalled(tx: Transaction, engine: Engine, fields: Field[]
     incompatible('missing schema_migrations.version')
   }
   const versions = await tx.rows<{ version: number }>('SELECT version FROM schema_migrations')
-  if (versions.length === 1 && versions[0]?.version === 34) return migrateManagedSkills(tx, engine, fields)
-  if (versions.length !== 1 || versions[0]?.version !== schemaVersion) incompatible('unexpected or missing version')
-  verifyInstalled(fields)
+  const version = versions.length === 1 ? versions[0]?.version : undefined
+  if (version === schemaVersion) return verifyInstalled(fields)
+  if (version !== 34 && version !== 35 && version !== 36) incompatible('unexpected or missing version')
+
+  const priorTables = schemaTables.filter(table => !table.name.startsWith('managed_plugin'))
+  if (version === 34) {
+    verifyInstalled(fields, priorTables.filter(table => !table.name.startsWith('managed_skill')))
+    await installPackageTables(tx, engine, fields, 'managed_skill', managedSkillSchemaStatements(engine))
+    verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)), priorTables)
+    await advanceVersion(tx, 34, 35)
+  } else {
+    verifyInstalled(fields, priorTables)
+  }
+  if (version <= 35) await migrateUniqueDisplayNames(tx, engine)
+
+  await installPackageTables(tx, engine, fields, 'managed_plugin', managedPluginSchemaStatements(engine))
+  verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)))
+  await advanceVersion(tx, 36, schemaVersion)
 }
 
 async function prepare(tx: Transaction, engine: Engine): Promise<void> {

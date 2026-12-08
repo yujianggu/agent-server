@@ -374,7 +374,7 @@ CREATE TABLE `turns` (
 CREATE TABLE `users` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `user_id` VARCHAR(128) NOT NULL,
-  `display_name` LONGTEXT NOT NULL DEFAULT (''),
+  `display_name` VARCHAR(255) NOT NULL DEFAULT '',
   `active` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`active` IN (0, 1)),
   `auth_version` INT NOT NULL DEFAULT 1,
   `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
@@ -1055,6 +1055,104 @@ CREATE TABLE `managed_skill_installations` (
   CONSTRAINT `managed_skill_installations_commit_check` CHECK ((char_length(`source_commit`) = 40 OR char_length(`source_commit`) = 64))
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE `managed_plugins` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `plugin_id` VARCHAR(64) NOT NULL,
+  `owner_user_id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(80) NOT NULL,
+  `summary` VARCHAR(500) NOT NULL,
+  `icon` VARCHAR(64),
+  `archived_at` DATETIME(3),
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_plugins_code_key` UNIQUE (`plugin_id`),
+  CONSTRAINT `managed_plugins_workspace_code_key` UNIQUE (`workspace_id`, `plugin_id`),
+  CONSTRAINT `managed_plugins_code_check` CHECK (`plugin_id` REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$')
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_plugin_versions` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `plugin_id` VARCHAR(64) NOT NULL,
+  `version_number` INT NOT NULL,
+  `draft_commit` VARCHAR(64) NOT NULL,
+  `package_version` VARCHAR(64) NOT NULL,
+  `package_digest` VARCHAR(64) NOT NULL,
+  `name` VARCHAR(80) NOT NULL,
+  `summary` VARCHAR(500) NOT NULL,
+  `icon` VARCHAR(64),
+  `scenario` VARCHAR(1000) NOT NULL,
+  `trial_result` VARCHAR(2000) NOT NULL,
+  `confirmed_by` VARCHAR(128) NOT NULL,
+  `confirmed_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_plugin_versions_number_key` UNIQUE (`plugin_id`, `version_number`),
+  CONSTRAINT `managed_plugin_versions_package_key` UNIQUE (`plugin_id`, `package_version`),
+  CONSTRAINT `managed_plugin_versions_digest_check` CHECK (char_length(`package_digest`) = 64),
+  CONSTRAINT `managed_plugin_versions_number_check` CHECK (`version_number` > 0),
+  CONSTRAINT `managed_plugin_versions_commit_check` CHECK ((char_length(`draft_commit`) = 40 OR char_length(`draft_commit`) = 64))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_plugin_releases` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `plugin_id` VARCHAR(64) NOT NULL,
+  `request_id` VARCHAR(128) NOT NULL,
+  `version_number` INT NOT NULL,
+  `market_commit` VARCHAR(64) NOT NULL,
+  `category` VARCHAR(64) NOT NULL,
+  `category_key` VARBINARY(256) NOT NULL,
+  `published_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_plugin_releases_request_key` UNIQUE (`plugin_id`, `request_id`),
+  CONSTRAINT `managed_plugin_releases_commit_check` CHECK ((char_length(`market_commit`) = 40 OR char_length(`market_commit`) = 64))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_plugin_listings` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `plugin_id` VARCHAR(64) NOT NULL,
+  `request_id` VARCHAR(128) NOT NULL,
+  `enabled` BOOLEAN NOT NULL CHECK (`enabled` IN (0, 1)),
+  `published_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_plugin_listings_plugin_key` UNIQUE (`plugin_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `managed_plugin_installations` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `plugin_id` VARCHAR(64) NOT NULL,
+  `version_number` INT NOT NULL,
+  `source` VARCHAR(16) NOT NULL,
+  `source_commit` VARCHAR(64) NOT NULL,
+  `release_request_id` VARCHAR(128),
+  `installed_at` DATETIME(3) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `managed_plugin_installations_user_key` UNIQUE (`workspace_id`, `user_id`, `plugin_id`),
+  CONSTRAINT `managed_plugin_installations_source_check` CHECK ((`source` = 'mine' AND `release_request_id` IS NULL) OR (`source` = 'market' AND `release_request_id` IS NOT NULL)),
+  CONSTRAINT `managed_plugin_installations_commit_check` CHECK ((char_length(`source_commit`) = 40 OR char_length(`source_commit`) = 64))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE INDEX `auth_oidc_flows_expiry` ON `auth_oidc_flows` (`expires_at`);
 
 CREATE INDEX `auth_sessions_active_user` ON `auth_sessions` (`user_id`);
@@ -1080,6 +1178,8 @@ CREATE INDEX `scheduled_tasks_due` ON `scheduled_tasks` (`next_run_at`, `task_id
 CREATE INDEX `scheduled_tasks_owner` ON `scheduled_tasks` (`workspace_id`, `owner_id`, `created_at` DESC, `task_id` DESC);
 
 CREATE UNIQUE INDEX `one_active_turn` ON `turns` (`_one_active_turn`);
+
+CREATE UNIQUE INDEX `users_display_name_key` ON `users` (`display_name`);
 
 CREATE INDEX `business_systems_category` ON `business_systems` (`workspace_id`, `category_id`);
 
@@ -1118,6 +1218,12 @@ CREATE INDEX `managed_skills_owner_list` ON `managed_skills` (`workspace_id`, `o
 CREATE INDEX `managed_skill_listings_market` ON `managed_skill_listings` (`workspace_id`, `enabled`, `published_at` DESC, `skill_id` DESC);
 
 CREATE INDEX `managed_skill_installations_skill` ON `managed_skill_installations` (`skill_id`);
+
+CREATE INDEX `managed_plugins_owner_list` ON `managed_plugins` (`workspace_id`, `owner_user_id`, `archived_at`, `updated_at` DESC, `plugin_id`);
+
+CREATE INDEX `managed_plugin_listings_market` ON `managed_plugin_listings` (`workspace_id`, `enabled`, `published_at` DESC, `plugin_id` DESC);
+
+CREATE INDEX `managed_plugin_installations_plugin` ON `managed_plugin_installations` (`plugin_id`);
 
 ALTER TABLE `auth_account_tokens` ADD CONSTRAINT `auth_account_tokens_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
 
@@ -1291,6 +1397,24 @@ ALTER TABLE `managed_skill_installations` ADD CONSTRAINT `managed_skill_installa
 
 ALTER TABLE `managed_skill_installations` ADD CONSTRAINT `managed_skill_installations_release_fkey` FOREIGN KEY (`skill_id`, `release_request_id`) REFERENCES `managed_skill_releases` (`skill_id`, `request_id`);
 
+ALTER TABLE `managed_plugins` ADD CONSTRAINT `managed_plugins_space_fkey` FOREIGN KEY (`workspace_id`, `owner_user_id`) REFERENCES `managed_skill_spaces` (`workspace_id`, `user_id`);
+
+ALTER TABLE `managed_plugin_versions` ADD CONSTRAINT `managed_plugin_versions_plugin_fkey` FOREIGN KEY (`plugin_id`) REFERENCES `managed_plugins` (`plugin_id`);
+
+ALTER TABLE `managed_plugin_releases` ADD CONSTRAINT `managed_plugin_releases_version_fkey` FOREIGN KEY (`plugin_id`, `version_number`) REFERENCES `managed_plugin_versions` (`plugin_id`, `version_number`);
+
+ALTER TABLE `managed_plugin_listings` ADD CONSTRAINT `managed_plugin_listings_plugin_fkey` FOREIGN KEY (`workspace_id`, `plugin_id`) REFERENCES `managed_plugins` (`workspace_id`, `plugin_id`);
+
+ALTER TABLE `managed_plugin_listings` ADD CONSTRAINT `managed_plugin_listings_release_fkey` FOREIGN KEY (`plugin_id`, `request_id`) REFERENCES `managed_plugin_releases` (`plugin_id`, `request_id`);
+
+ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_installations_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_installations_plugin_fkey` FOREIGN KEY (`workspace_id`, `plugin_id`) REFERENCES `managed_plugins` (`workspace_id`, `plugin_id`);
+
+ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_installations_version_fkey` FOREIGN KEY (`plugin_id`, `version_number`) REFERENCES `managed_plugin_versions` (`plugin_id`, `version_number`);
+
+ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_installations_release_fkey` FOREIGN KEY (`plugin_id`, `release_request_id`) REFERENCES `managed_plugin_releases` (`plugin_id`, `request_id`);
+
 INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT 'quality-safety', '质量安全', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'quality-safety');
@@ -1336,4 +1460,4 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, UTC_TIMESTAMP(3), UT
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (35, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
+    VALUES (37, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');

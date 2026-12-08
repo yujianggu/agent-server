@@ -12,11 +12,13 @@ import { createFeishuOAuth } from './adapters/library-auth/service.js'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { databaseTarget, openDatabase } from './adapters/persistence/database.js'
 import { Store } from './adapters/persistence/index.js'
+import { DisplayNameMigrationError } from './adapters/persistence/initialize.js'
 import { authConfig, codexRuntimeConfig, defaultDataDirectory } from './auth-config.js'
 import { createSessionAuth } from './auth-runtime.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
-import { createManagedSkills, managedSkillStorage } from './modules/managed-skills/runtime.js'
+import { createManagedSkills, managedPackageStorage, openManagedGit } from './modules/managed-skills/runtime.js'
+import { ManagedPluginRepository } from './modules/managed-plugins/repository.js'
 import { createExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import { createAgentServer } from './server.js'
 import { indexExistingWorkingDirectories } from './named-directory-startup.js'
@@ -72,8 +74,9 @@ async function main() {
   const executionRoot = runtimePath('AGENT_EXECUTION_ROOT', localCodexUser ? '.agent-server/local-codex-workspace' : '.agent-server/workspace')
   const namedWorkspaceRoot = runtimePath('AGENT_NAMED_WORKSPACE_ROOT', resolve(executionRoot, 'by-name'))
   const dataDir = runtimePath('AGENT_DATA_DIR', defaultDataDirectory(config.mode, providerMode))
-  const localSkillStorage = config.mode === 'development' || (config.allowLoopbackHttp && config.publicOrigin?.startsWith('http://') === true)
-  const skillStorage = managedSkillStorage(dataDir, process.env.AGENT_SKILL_GIT_REMOTE, localSkillStorage)
+  const allowLocalGit = config.mode === 'development' || (config.allowLoopbackHttp && config.publicOrigin?.startsWith('http://') === true)
+  const skillStorage = managedPackageStorage(dataDir, 'skills', process.env.AGENT_SKILL_GIT_REMOTE, allowLocalGit)
+  const pluginStorage = managedPackageStorage(dataDir, 'plugins', process.env.AGENT_PLUGIN_GIT_REMOTE, allowLocalGit)
   const databaseOptions = { databaseUrl: process.env.DATABASE_URL, dataDir }
   const attachmentRoot = runtimePath('AGENT_ATTACHMENT_DIR', `${dataDir}.attachments`)
   const libraryRoot = process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined
@@ -82,10 +85,9 @@ async function main() {
   const webRoot = runtimePath('AGENT_WEB_ROOT', 'apps/web/dist')
   if (providerMode === 'codex' || process.env.AGENT_NAMED_WORKSPACE_ROOT !== undefined) {
     const protectedPaths = [dataDir, attachmentRoot, webRoot, resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'))]
-    if (skillStorage) {
-      await validateExecutionStoragePaths(executionRoot, skillStorage.protectedPaths)
-      protectedPaths.push(...skillStorage.protectedPaths)
-    }
+    const gitPaths = [...(skillStorage?.protectedPaths ?? []), ...(pluginStorage?.protectedPaths ?? [])]
+    await validateExecutionStoragePaths(executionRoot, gitPaths)
+    protectedPaths.push(...gitPaths)
     if (libraryRoot) protectedPaths.push(libraryRoot)
     if (fileStorage) protectedPaths.push(fileStorage)
     const target = databaseTarget(databaseOptions)
@@ -136,9 +138,13 @@ async function main() {
           trustProxyIp: config.trustProxyIp,
         }) }
       : { identity: () => localActor }
+    const managedSkills = await createManagedSkills(database, skillStorage)
+    const pluginGit = await openManagedGit(pluginStorage)
+    const managedPlugins = pluginGit && { git: pluginGit, repository: new ManagedPluginRepository(database),
+      ensureDraftSpace: managedSkills?.ensureDraftSpace }
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
-      managedSkills: await createManagedSkills(database, skillStorage),
+      managedSkills, managedPlugins,
       executionUserId: localCodexUser,
       marketAdminUserIds: process.env.AGENT_MARKET_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean),
       expertCapabilities: createExpertCapabilityCatalog(process.env.AGENT_EXPERT_CAPABILITIES_FILE
@@ -173,6 +179,7 @@ async function main() {
 }
 
 void main().catch(error => {
-  console.error(error instanceof Error ? `Agent Server could not start (${error.name})` : 'Agent Server could not start')
+  if (error instanceof DisplayNameMigrationError) console.error(error.message)
+  else console.error(error instanceof Error ? `Agent Server could not start (${error.name})` : 'Agent Server could not start')
   process.exitCode = 1
 })

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Box, Plus } from 'lucide-react'
+import { Box, Plus, Puzzle } from 'lucide-react'
 import { managedSkillIdSchema, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
 import { ApiError } from '../../api/client'
 import { useProjectRequest } from '../projects/queries'
@@ -8,6 +8,7 @@ import { SkillDetail } from './SkillDetail'
 import { SkillEditor } from './SkillEditor'
 import { InstalledSkillsWorkspace } from './InstalledSkillsWorkspace'
 import { managedSkillsApi } from './managed-skills-api'
+import { managedPluginsApi } from './managed-plugins-api'
 import { notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
 import { removeSkillSourceDrafts } from './useSkillSourceDrafts'
 import type { Plugin } from './catalog'
@@ -24,26 +25,30 @@ export function SkillsWorkspace(props: WorkspaceProps) {
     : <InstalledSkillsWorkspace workspaceKey={props.workspaceKey} plugins={props.plugins} />
 }
 
-function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId, openMySkill, backToMySkills }: WorkspaceProps) {
+export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId, openMySkill, backToMySkills, kind = 'skill' }:
+  Omit<WorkspaceProps, 'plugins' | 'developing'> & { kind?: 'skill' | 'plugin' }) {
+  const plugin = kind === 'plugin'
+  const noun = plugin ? '插件' : '技能'
+  const api = plugin ? managedPluginsApi : managedSkillsApi
   const [query, setQuery] = useState('')
   const [editor, setEditor] = useState<{ initial?: ManagedSkill }>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const directory = useProjectRequest(managedSkillsApi.mine, '无法读取我的技能。', 0, mySkillId === undefined)
+  const directory = useProjectRequest(api.mine, `无法读取我的${noun}。`, 0, mySkillId === undefined)
   const { reload } = directory
   const loadDetail = useCallback(async (signal: AbortSignal) => {
     if (!mySkillId || !managedSkillIdSchema.safeParse(mySkillId).success) return null
-    try { return await managedSkillsApi.detail(mySkillId, signal) }
+    try { return await api.detail(mySkillId, signal) }
     catch (failure) { if (failure instanceof ApiError && failure.status === 404) return null; throw failure }
-  }, [mySkillId])
-  const detail = useProjectRequest(loadDetail, '无法读取技能详情。', 0, mySkillId !== undefined)
+  }, [api, mySkillId])
+  const detail = useProjectRequest(loadDetail, `无法读取${noun}详情。`, 0, mySkillId !== undefined)
   const { reload: reloadDetail } = detail
   useManagedSkillUpdates(workspaceKey, useCallback(change => {
     if (change.kind === 'directory') {
       if (mySkillId === undefined) reload()
       else reloadDetail()
     }
-  }, [mySkillId, reload, reloadDetail]))
+  }, [mySkillId, reload, reloadDetail]), kind)
   const page = useRef<HTMLDivElement>(null)
   const returnTo = useRef<{ id: string; scrollTop: number }>(undefined)
   const visitedDetail = useRef(false)
@@ -81,48 +86,49 @@ function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId, openMy
 
   async function saveSkill({ id, ...metadata }: ManagedSkillCreateInput) {
     const editing = !!editor?.initial
-    if (editing) await managedSkillsApi.update(id, metadata)
-    else await managedSkillsApi.create({ id, ...metadata })
-    notifyManagedSkillsChanged(workspaceKey)
+    if (editing) await api.update(id, metadata)
+    else await api.create({ id, ...metadata })
+    notifyManagedSkillsChanged(workspaceKey, undefined, kind)
     setMessage(metadata.name + ' 已保存')
     closeEditor()
     if (!editing) { setQuery(''); inspect(id) }
   }
 
   async function removeSkill(id: string) {
-    await managedSkillsApi.remove(id)
-    notifyManagedSkillsChanged(workspaceKey)
+    await api.remove(id)
+    notifyManagedSkillsChanged(workspaceKey, undefined, kind)
     backToMySkills(id)
-    try { await removeSkillSourceDrafts(workspaceKey, id) }
-    catch { setError('技能已删除，但浏览器未能清理本地草稿。') }
+    try { await removeSkillSourceDrafts(workspaceKey, plugin ? 'plugin:' + id : id) }
+    catch { setError(`${noun}已删除，但浏览器未能清理本地草稿。`) }
   }
 
   const editing = editor?.initial?.id === mySkillId ? editor : undefined
-  const editorDialog = (editing || closeSidebarEditor) && <SkillEditor initial={editing?.initial} close={closeEditor} onSave={saveSkill} />
+  const editorDialog = (editing || closeSidebarEditor) && <SkillEditor initial={editing?.initial} kind={kind} close={closeEditor} onSave={saveSkill} />
   const requestError = directory.error && <p role="alert" className="skill-error">{directory.error}
     <button type="button" className="line-button" onClick={reload}>重试</button></p>
   if (mySkillId !== undefined) return <div className="skill-detail-container" ref={page}>
-    {skill && detail.data ? <SkillDetail key={skill.id} workspaceKey={workspaceKey} detail={detail.data}
+    {skill && detail.data ? <SkillDetail key={skill.id} workspaceKey={workspaceKey} detail={detail.data} kind={kind}
       edit={() => setEditor({ initial: skill })} remove={() => removeSkill(skill.id)} />
       : <div className="plugin-page">{detail.error ? <p role="alert" className="skill-error">{detail.error}
-        <button type="button" className="line-button" onClick={reloadDetail}>重试</button></p> : (detail.loading ? <p role="status">正在读取技能…</p>
-        : <><h1 tabIndex={-1}>技能不存在</h1><p className="skill-empty">此技能在当前账号和工作区中不可用。</p>
-          <button className="line-button" type="button" onClick={() => backToMySkills(mySkillId)}>返回我的技能</button></>)}</div>}
+        <button type="button" className="line-button" onClick={reloadDetail}>重试</button></p> : (detail.loading ? <p role="status">正在读取{noun}…</p>
+        : <><h1 tabIndex={-1}>{noun}不存在</h1><p className="skill-empty">此{noun}在当前账号和工作区中不可用。</p>
+          <button className="line-button" type="button" onClick={() => backToMySkills(mySkillId)}>返回我的{noun}</button></>)}</div>}
     <span className="skill-live" role="status">{message}</span>
     {editorDialog}
   </div>
 
   return <div className="plugin-page" ref={page}>
-    <MarketHeader title="我的技能" icon={Box} searchLabel="搜索开发中的技能" query={query} onSearch={setQuery}>
+    <MarketHeader title={`我的${noun}`} icon={plugin ? Puzzle : Box} searchLabel={`搜索开发中的${noun}`} query={query} onSearch={setQuery}>
       <button type="button" className="plugin-add-trigger" onClick={() => setEditor({})}>
-        <Plus size={17} aria-hidden="true" />创建技能
+        <Plus size={17} aria-hidden="true" />创建{noun}
       </button>
     </MarketHeader>
     {requestError}
     {error && <p role="alert" className="skill-error">{error}</p>}
     <span className="skill-live" role="status">{message}</span>
-    <div className="skills-grid">{visible.map(item => <SkillRow key={item.id} skill={item} inspect={() => inspect(item.id)} />)}</div>
-    {!directory.error && !visible.length && <p className="skill-empty">{directory.loading ? '正在读取技能…' : term ? '没有匹配的技能' : '还没有开发中的技能'}</p>}
+    <div className="skills-grid">{visible.map(item => <SkillRow key={item.id} skill={item} kind={kind} inspect={() => inspect(item.id)} />)}</div>
+    {!directory.error && !visible.length && <p className="skill-empty">{directory.loading ? `正在读取${noun}…` : term
+      ? `没有匹配的${noun}` : `还没有开发中的${noun}`}</p>}
     {editorDialog}
   </div>
 }

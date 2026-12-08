@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { importSkillArchive, readSkillSourceText, withSkillSourceDirectory, withSkillSourceFile } from '../src/features/plugins/skill-sources'
+import { importPluginArchive, initializePluginSources, pluginEntryPath } from '../src/features/plugins/plugin-sources'
 
 type Entry = { path: string; text?: string; bytes?: Uint8Array; deflate?: boolean; descriptor?: boolean;
   attributes?: number; unpackedSize?: number; checksum?: number }
@@ -71,6 +72,35 @@ function archive(entries: Entry[], name = 'notes.zip') {
   end.writeUInt32LE(offset, 16)
   return new File([Uint8Array.from(Buffer.concat([...locals, ...central, end]))], name)
 }
+
+describe('managed plugin sources', () => {
+  it('initializes a compatible plugin manifest and a nested skill', async () => {
+    const sources = initializePluginSources({ root: 'review', files: [] }, '整理周报', '周报助手')
+    expect(sources.files.map(file => file.path)).toEqual([pluginEntryPath, 'skills/review/SKILL.md'])
+    expect(JSON.parse((await readSkillSourceText(sources.files[0]!))!)).toEqual({
+      name: 'review', description: '整理周报', version: '1.0.0', skills: './skills/',
+    })
+    expect(await readSkillSourceText(sources.files[1]!)).toContain('name: "review"')
+  })
+
+  it('recognizes the manifest at the archive root or below one outer directory', async () => {
+    for (const prefix of ['', 'weekly-review/']) {
+      const file = archive([
+        { path: prefix + pluginEntryPath, text: '{"name":"review","version":"1.0.0","skills":"./skills/"}' },
+        { path: prefix + 'skills/review/SKILL.md', text: '# 周报助手' },
+      ])
+      const result = await importPluginArchive(file, 'review')
+      expect(result.files.map(entry => entry.path)).toEqual([pluginEntryPath, 'skills/review/SKILL.md'])
+    }
+  })
+
+  it('reports a missing manifest and a mismatched plugin identifier', async () => {
+    await expect(importPluginArchive(archive([{ path: 'SKILL.md', text: 'skill' }]), 'review'))
+      .rejects.toThrow('.codex-plugin/plugin.json')
+    await expect(importPluginArchive(archive([{ path: pluginEntryPath, text: '{"name":"other"}' }]), 'review'))
+      .rejects.toThrow('插件代号')
+  })
+})
 
 describe('skill ZIP import', () => {
   it('loads the files below a single skill root and reads stored and deflated text', async () => {

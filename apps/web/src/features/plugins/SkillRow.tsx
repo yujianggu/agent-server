@@ -1,13 +1,14 @@
-import { Check } from 'lucide-react'
+import { Check, Puzzle } from 'lucide-react'
 import type { ManagedSkill } from '@agent-server/protocol'
 import { directoryIconOptions } from '../../app/directory-icons'
 import skillIcon from './skill-icon.png'
 import browserIcon from './browser-skill-icon.png'
 
-export function SkillRow({ skill, inspect, installed, version }: {
+export function SkillRow({ skill, inspect, installed, version, kind = 'skill' }: {
   skill: ManagedSkill; inspect: () => void; installed?: boolean; version?: number
+  kind?: 'skill' | 'plugin'
 }) {
-  const Icon = skill.icon && directoryIconOptions[skill.icon].icon
+  const Icon = skill.icon ? directoryIconOptions[skill.icon].icon : kind === 'plugin' ? Puzzle : undefined
   return <div className="skill-row">
     <button type="button" className="skill-description" data-skill-id={skill.id} onClick={inspect}>
       {Icon ? <Icon className="skill-custom-icon" size={40} aria-hidden="true" />

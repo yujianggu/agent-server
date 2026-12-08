@@ -79,6 +79,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
   async function createInvite({ email: input, workspaceId, userId, displayName }: AccountInvite) {
     const email = normalizeLoginEmail(input)
     if (!email || (displayName?.trim().length ?? 0) > 100) return null
+    const name = displayName?.trim() || email.split('@')[0]
     const grant = grantDetails(now(), inviteLifetimeMs)
     return database.transaction(async (tx) => {
       if (userId !== undefined && !(await lockActiveAccount(tx, userId))) return null
@@ -86,7 +87,12 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
         INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, workspace_id, display_name, expires_at)
         SELECT $1, 'invite', $2, $3, w.workspace_id, $5, $6 FROM workspaces w
         WHERE w.workspace_id = $4 AND NOT EXISTS (SELECT 1 FROM local_credentials WHERE email = $2 OR user_id = $3)
-      `, [tokenDigest(grant.token), email, userId ?? null, workspaceId, displayName?.trim() ?? '', grant.expiresAt])
+          AND NOT EXISTS (
+            SELECT 1 FROM users WHERE display_name = $5 AND ($3 IS NULL OR EXISTS (
+              SELECT 1 FROM users WHERE user_id = $3 AND display_name = ''
+            ))
+          )
+      `, [tokenDigest(grant.token), email, userId ?? null, workspaceId, name, grant.expiresAt])
       return issued ? grant : null
     })
   }
@@ -112,10 +118,15 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
         `, [digest])
         if (!grant?.workspace_id) throw new InviteConflict()
         const displayName = grant.display_name || grant.email.split('@')[0]
-        if (!grant.user_id) {
-          await tx.run('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [userId, displayName])
-        } else {
-          await tx.run("UPDATE users SET display_name = $2 WHERE user_id = $1 AND display_name = ''", [userId, displayName])
+        try {
+          if (!grant.user_id) {
+            await tx.run('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [userId, displayName])
+          } else {
+            await tx.run("UPDATE users SET display_name = $2 WHERE user_id = $1 AND display_name = ''", [userId, displayName])
+          }
+        } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === '23505') throw new InviteConflict()
+          throw error
         }
         const credential = await tx.run(`
           INSERT INTO local_credentials (user_id, email, password_hash) VALUES ($1, $2, $3)

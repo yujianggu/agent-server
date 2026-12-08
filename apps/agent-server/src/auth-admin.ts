@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { idSchema } from '@agent-server/protocol'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
-import { openDatabase, type Database } from './adapters/persistence/database.js'
+import { openDatabase, type Database, type Transaction } from './adapters/persistence/database.js'
+import { DisplayNameMigrationError } from './adapters/persistence/initialize.js'
 import { ensurePersonalProject } from './adapters/persistence/personal-project.js'
 import { authConfig, defaultDataDirectory } from './auth-config.js'
 import { createSessionAuth } from './auth-runtime.js'
@@ -38,21 +39,34 @@ function subject(value: string | undefined) {
   return value
 }
 
-async function allowSso(database: Database, issuer: string, sub: string, workspaceId: string, displayName: string) {
+async function ssoOwner(tx: Transaction, issuer: string, sub: string) {
+  const [owner] = await tx.rows<{ user_id: string; active: boolean }>(`
+    SELECT u.user_id, u.active FROM users u
+    JOIN external_identities e ON e.user_id = u.user_id
+    WHERE e.issuer = $1 AND e.subject = $2 FOR UPDATE OF u
+  `, [issuer, sub])
+  return owner
+}
+
+async function allowSso(database: Database, issuer: string, sub: string, workspaceId: string, displayName?: string) {
   return database.transaction(async tx => {
-    const candidate = randomUUID()
-    await tx.run('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [candidate, displayName])
-    const bound = await tx.run(
-      'INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
-      [issuer, sub, candidate],
-    )
-    if (!bound) await tx.run('DELETE FROM users WHERE user_id = $1', [candidate])
-    const [owner] = await tx.rows<{ user_id: string }>(`
-      SELECT u.user_id FROM users u
-      JOIN external_identities e ON e.user_id = u.user_id
-      WHERE e.issuer = $1 AND e.subject = $2 AND u.active FOR UPDATE OF u
-    `, [issuer, sub])
-    if (!owner) throw new Error('The OIDC identity is unavailable')
+    let owner = await ssoOwner(tx, issuer, sub)
+    if (!owner) {
+      const candidate = randomUUID()
+      const created = await tx.run(`
+        INSERT INTO users (user_id, display_name) VALUES ($1, $2) ON CONFLICT DO NOTHING
+      `, [candidate, displayName ?? `企业用户-${candidate}`])
+      if (created) {
+        const bound = await tx.run(
+          'INSERT INTO external_identities (issuer, subject, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+          [issuer, sub, candidate],
+        )
+        if (!bound) await tx.run('DELETE FROM users WHERE user_id = $1', [candidate])
+      }
+      owner = await ssoOwner(tx, issuer, sub)
+      if (!created && !owner) throw new Error('The display name is already in use')
+    }
+    if (!owner?.active) throw new Error('The OIDC identity is unavailable')
     await tx.run(`
       INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
       ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
@@ -87,7 +101,7 @@ async function main() {
           email: text(first, 254), workspaceId: id(second),
           displayName: third ? text(third) : undefined, userId: fourth ? id(fourth) : undefined,
         })
-        if (!result) throw new Error('Could not issue the invitation for this user and workspace')
+        if (!result) throw new Error('Could not issue the invitation. Check the account, workspace, email and display name.')
         console.log(origin + '/login#invite=' + result.token)
         break
       }
@@ -103,7 +117,7 @@ async function main() {
         const issuer = config.oidc.issuerIdentifier
         if (!issuer) throw new Error('Configure the OIDC issuer')
         if (command === 'sso-allow') {
-          console.log(await allowSso(database, issuer, subject(first), id(second), third ? text(third) : '企业用户'))
+          console.log(await allowSso(database, issuer, subject(first), id(second), third ? text(third) : undefined))
         } else if (!await accounts.bindExternalIdentity({ issuer, userId: id(first), subject: subject(second) })) {
           throw new Error('The OIDC identity could not be bound to this user')
         }
@@ -156,7 +170,8 @@ async function main() {
 }
 
 void main().catch(error => {
-  const message = error instanceof Error && error.constructor === Error ? error.message : 'The supplied arguments or database operation failed'
+  const knownError = error instanceof DisplayNameMigrationError || (error instanceof Error && error.constructor === Error)
+  const message = knownError ? error.message : 'The supplied arguments or database operation failed'
   console.error(message)
   process.exitCode = 1
 })

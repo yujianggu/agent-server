@@ -34,7 +34,7 @@ async function member() {
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
   await database.transaction(async (tx) => {
     await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [actor.workspaceId])
-    await tx.rows('INSERT INTO users (user_id) VALUES ($1)', [actor.userId])
+    await tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1)', [actor.userId])
     await tx.rows('INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [actor.workspaceId, actor.userId])
   })
   const sessions = createDatabaseSessionAuth(database)

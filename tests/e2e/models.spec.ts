@@ -5,7 +5,7 @@ const send = (page: Page) => page.getByRole('button', { name: '发送', exact: t
 
 test('从后端读取模型，在新聊天和续聊时使用所选模型', async ({ page }) => {
   const options = page.waitForResponse(response => response.url().includes('/api/v1/home/options') && response.ok())
-  await page.goto('/')
+  await page.goto('/chat')
   const { data: catalog } = await (await options).json()
   expect(catalog.defaultModelId).toBe('mock-standard')
   await expect(page.getByText('模拟执行', { exact: true })).toBeVisible()
@@ -39,7 +39,7 @@ test('从后端读取模型，在新聊天和续聊时使用所选模型', async
 
 test('聊天原模型失效后可以切换到后端提供的新模型', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 720 })
-  await page.goto('/')
+  await page.goto('/chat')
   await picker(page).selectOption('mock-fast')
   await page.getByRole('textbox', { name: '输入工作任务' }).fill('发起需要切换模型的聊天')
   await send(page).click()
@@ -71,7 +71,7 @@ test('聊天原模型失效后可以切换到后端提供的新模型', async ({
 })
 
 test('本轮模型失效时刷新模型列表并提示更换模型', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/chat')
   await picker(page).selectOption('mock-fast')
   await page.getByRole('textbox', { name: '输入工作任务' }).fill('检查已选模型失效后的提示')
   await send(page).click()

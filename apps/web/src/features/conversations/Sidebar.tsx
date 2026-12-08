@@ -4,6 +4,7 @@ import { Archive, Clock3, Folder, MessageSquare, PanelLeftClose, PencilLine, Pin
 import { projectGlyph, projectLabel } from '../projects/model'
 import { api, errorText } from '../../api/client'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
+import { chatUrl } from '../chat/routes'
 
 export interface SidebarProps {
   home?: Home
@@ -30,9 +31,9 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, cre
   const row = (conversation: Conversation, showProject = false) => <ConversationRow conversation={conversation}
     active={active === conversation.id} navigation={navigation} changeView={changeView} showProject={showProject} key={conversation.id} />
   const mixedRow = (conversation: Conversation) => row(conversation, true)
-  return <aside className="sidebar home-sidebar" aria-label="首页菜单">
+  return <aside className="sidebar home-sidebar" aria-label="聊天菜单">
     <header className="sidebar-header">
-      <h2>首页</h2>
+      <h2>聊天</h2>
       <div className="sidebar-actions">
         <button className="icon-button" type="button" onClick={search} aria-label="搜索聊天" title="搜索聊天">
           <Search size={18} />
@@ -42,7 +43,7 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, cre
       </div>
     </header>
     <div className="sidebar-scroll">
-      <InternalLink className="sidebar-item new-link" href="/" navigate={navigation} aria-current={newChatActive ? 'page' : undefined}>
+      <InternalLink className="sidebar-item new-link" href={chatUrl()} navigate={navigation} aria-current={newChatActive ? 'page' : undefined}>
         <PencilLine size={17} />新聊天
       </InternalLink>
       {!!home?.pinned.length && <section className="sidebar-section sidebar-chat-group" aria-labelledby={pinnedId + '-label'}>

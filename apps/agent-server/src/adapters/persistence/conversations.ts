@@ -77,7 +77,7 @@ export class ConversationQueries implements ConversationRepository {
   ensureLocalActor(actor: Actor, projects: Project[] = []): Promise<void> {
     return this.database.transaction(async (tx) => {
       await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.workspaceId])
-      await tx.rows('INSERT INTO users (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.userId])
+      await tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1) ON CONFLICT (user_id) DO NOTHING', [actor.userId])
       await tx.rows(`
         INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
       `, [actor.workspaceId, actor.userId])

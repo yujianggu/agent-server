@@ -58,6 +58,7 @@ export type ExpertCapabilityRef = {
 
 export interface ExpertCapabilityCatalog {
   list(actor: Actor, binding?: Binding): Promise<ExpertCapabilities>
+  prepareValidation?(actor: Actor): Promise<(binding: Binding) => Promise<void>>
   resolve(actor: Actor, binding: Binding, expected?: readonly ExpertCapabilityRef[]): Promise<{
     refs: ExpertCapabilityRef[]
     instruction: string | null
@@ -120,7 +121,13 @@ async function readCatalog(file: string): Promise<{ root: string; catalog: Catal
   }
 }
 
-type LoadedSkill = { ref: ExpertCapabilityRef; guidance: string }
+export type LoadedSkill = { ref: ExpertCapabilityRef; guidance: string }
+
+export type InstalledExpertPlugins = {
+  owns(id: string): boolean
+  list(actor: Actor, ids?: readonly string[]): Promise<Option[]>
+  load(actor: Actor, id: string): Promise<{ ref: ExpertCapabilityRef; skills: LoadedSkill[] }>
+}
 
 async function loadSkill(root: string, skill: PinnedSkill, pluginId?: string): Promise<LoadedSkill> {
   const markdown = await readPinned(root, skill.file, maxSkillBytes, skill.sha256)
@@ -198,6 +205,50 @@ function skillGuidance(skills: readonly LoadedSkill[]) {
   const guidance = [...unique.values()].map(({ ref, guidance }) => `技能 ${ref.id}（${ref.version}）\n${guidance}`).join('\n\n')
   if (guidance.length > maxGuidanceLength) throw unavailable()
   return guidance || null
+}
+
+export function withInstalledExpertPlugins(base: ExpertCapabilityCatalog, installed: InstalledExpertPlugins): ExpertCapabilityCatalog {
+  const belongsToInstalled = (ref: ExpertCapabilityRef) => installed.owns(ref.pluginId ?? (ref.kind === 'plugin' ? ref.id : ''))
+  return {
+    async prepareValidation(actor) {
+      // Expert mutations validate inside a write transaction. Capture the actor's grants before it opens.
+      // Queued execution checks the installation and its exact bytes again.
+      const grants = new Set((await installed.list(actor)).map(plugin => plugin.id))
+      return async binding => {
+        const pluginIds = binding.pluginIds ?? []
+        if (pluginIds.some(id => installed.owns(id) && !grants.has(id))) {
+          throw new ServiceError('EXPERT_PLUGIN_INSTALLATION_UNAVAILABLE', 422)
+        }
+        await base.resolve(actor, { ...binding, pluginIds: pluginIds.filter(id => !installed.owns(id)) })
+      }
+    },
+    async list(actor, binding) {
+      const [existing, plugins] = await Promise.all([
+        base.list(actor, binding && { ...binding, pluginIds: (binding.pluginIds ?? []).filter(id => !installed.owns(id)) }),
+        installed.list(actor, binding?.pluginIds?.filter(id => installed.owns(id)) ?? (binding ? [] : undefined)),
+      ])
+      return { skills: existing.skills, plugins: [...existing.plugins.filter(plugin => !installed.owns(plugin.id)), ...plugins] }
+    },
+    async resolve(actor, binding, expected) {
+      const pluginIds = binding.pluginIds ?? []
+      const managed = [...new Set(pluginIds.filter(id => installed.owns(id)))]
+      if (!managed.length) return base.resolve(actor, binding, expected)
+      const existing = await base.resolve(actor, { ...binding, pluginIds: pluginIds.filter(id => !installed.owns(id)) },
+        expected?.filter(ref => !belongsToInstalled(ref)))
+      const refs = [...existing.refs]
+      const standaloneDigests = new Set(existing.refs.filter(ref => ref.kind === 'skill').map(ref => ref.digest))
+      const skills: LoadedSkill[] = []
+      for (const id of managed) {
+        const plugin = await installed.load(actor, id)
+        refs.push(plugin.ref, ...plugin.skills.map(skill => skill.ref))
+        skills.push(...plugin.skills.filter(skill => !standaloneDigests.has(skill.ref.digest)))
+      }
+      if (refs.filter(ref => ref.kind === 'skill').length > maxSkillsPerExpert || (expected && didChange(refs, expected))) throw unavailable()
+      const instruction = [existing.instruction, skillGuidance(skills)].filter(Boolean).join('\n\n')
+      if (instruction.length > maxGuidanceLength) throw unavailable()
+      return { refs, instruction: instruction || null }
+    },
+  }
 }
 
 export function createExpertCapabilityCatalog(file?: string): ExpertCapabilityCatalog {

@@ -8,7 +8,8 @@ import { withAuditUser } from '../src/audit-actor.js'
 import { openDatabase, type Transaction } from '../src/adapters/persistence/database.js'
 import { initialize } from '../src/adapters/persistence/initialize.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
-import { renderDatabaseSchema, schemaVersion } from '../schema/index.mjs'
+import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
+import { managedPluginSchemaStatements, managedSkillSchemaStatements, renderDatabaseSchema, schemaStatements, schemaTables, schemaVersion } from '../schema/index.mjs'
 
 async function readAudit(tx: Transaction, table: 'users' | 'turns', businessId: string) {
   const [row] = await tx.rows(`SELECT id, created_at, created_by_user_id, updated_at, updated_by_user_id
@@ -97,6 +98,106 @@ test('rejects legacy databases before any changes', async (t) => {
   expect(await db.transaction(tx => tx.rows('SELECT * FROM schema_migrations'))).toEqual([{ version: 20 }])
   expect(await db.transaction(tx => tx.rows('SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()')))
     .toEqual([{ table_name: 'schema_migrations' }])
+})
+
+const migrationEngines = [
+  { engine: 'postgres', open: openPgliteConnection },
+  ...(isBuiltin('node:sqlite') ? [{ engine: 'sqlite', open: () => openSqliteConnection(':memory:') } as const] : []),
+] as const
+
+test.for(migrationEngines)('upgrades v35 with globally unique display names and preserves existing users ($engine)', async ({ engine, open }, t) => {
+  const db = await open()
+  t.onTestFinished(() => db.close())
+  const pluginTables = new Set(managedPluginSchemaStatements(engine))
+  await db.transaction(tx => tx.exec(`
+    ${schemaStatements(engine).filter(sql => !pluginTables.has(sql)).join('\n')}
+    DROP INDEX IF EXISTS users_display_name_key;
+    UPDATE schema_migrations SET version = 35;
+    INSERT INTO users (user_id, display_name) VALUES ('member-a', '赵敏'), ('member-b', '张宁');
+  `))
+  const users = () => db.transaction(tx => tx.rows('SELECT * FROM users ORDER BY id'))
+  const before = await users()
+  await initialize(db, engine)
+  await initialize(db, engine)
+  expect(await users()).toEqual(before)
+  await expect(db.transaction(tx => tx.run("UPDATE users SET display_name = '赵敏' WHERE user_id = 'member-b'")))
+    .rejects.toMatchObject({ code: '23505' })
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
+})
+
+test('reports existing display-name collisions without rewriting users or advancing v35', async t => {
+  const db = await openPgliteConnection()
+  t.onTestFinished(() => db.close())
+  await db.transaction(tx => tx.exec(`
+    ${renderDatabaseSchema('postgres').replace(/^BEGIN;|COMMIT;\s*$/g, '')}
+    DROP INDEX IF EXISTS users_display_name_key;
+    UPDATE schema_migrations SET version = 35;
+    INSERT INTO users (user_id, display_name) VALUES ('member-a', '赵敏'), ('member-b', '赵敏');
+  `))
+  await expect(initialize(db, 'postgres')).rejects.toThrow(/duplicate users\.display_name/)
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 35 }])
+  expect(await db.transaction(tx => tx.rows('SELECT user_id, display_name FROM users ORDER BY id'))).toEqual([
+    { user_id: 'member-a', display_name: '赵敏' }, { user_id: 'member-b', display_name: '赵敏' },
+  ])
+})
+
+test('chains the v34 managed-skill, display-name and plugin migrations', async t => {
+  const db = await openPgliteConnection()
+  t.onTestFinished(() => db.close())
+  const newTables = new Set([...managedSkillSchemaStatements('postgres'), ...managedPluginSchemaStatements('postgres')])
+  await db.transaction(tx => tx.exec(`
+    ${schemaStatements('postgres').filter(sql => !newTables.has(sql)).join('\n')}
+    DROP INDEX users_display_name_key;
+    UPDATE schema_migrations SET version = 34;
+    INSERT INTO users (user_id, display_name) VALUES ('v34-user', '原有成员');
+  `))
+  await initialize(db, 'postgres')
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
+  expect(await db.transaction(tx => tx.rows('SELECT id FROM managed_skill_spaces'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows('SELECT id FROM managed_plugins'))).toEqual([])
+  await expect(db.transaction(tx => tx.run("INSERT INTO users (user_id, display_name) VALUES ('other', '原有成员')")))
+    .rejects.toMatchObject({ code: '23505' })
+})
+
+test('resumes a v35 MySQL upgrade whose unique index committed before the version update', async () => {
+  let version = 35
+  let alterCount = 0
+  let interrupt = true
+  const tx: Transaction = {
+    async rows<T extends Record<string, unknown>>(sql: string) {
+      const rows = sql.includes('GET_LOCK') ? [{ acquired: 1 }]
+        : sql.includes('information_schema.columns') ? schemaTables.flatMap(table => table.columns.map(column => ({
+          table_name: table.name, column_name: column.name, is_primary: Number(column.identity ?? false),
+          generated_bigint: Number(column.identity ?? false), is_required: 1,
+        })))
+        : sql.includes('SELECT version') ? [{ version }]
+        : sql.includes('information_schema.statistics') && alterCount > 0
+          ? [{ column_name: 'display_name', non_unique: 0, sub_part: null }]
+          : []
+      return rows as unknown as T[]
+    },
+    async run(sql, values) {
+      expect(sql).toMatch(/UPDATE schema_migrations/)
+      if (interrupt) {
+        interrupt = false
+        throw new Error('interrupted before updating schema version')
+      }
+      version = Number(values?.[0])
+      return 1
+    },
+    async exec(sql) {
+      if (sql.startsWith('ALTER TABLE users')) {
+        expect(sql).toContain('ADD UNIQUE INDEX users_display_name_key (display_name)')
+        alterCount++
+      }
+    },
+  }
+  const db = { transaction: <T>(run: (tx: Transaction) => Promise<T>) => run(tx), async close() {} }
+  await expect(initialize(db, 'mysql')).rejects.toThrow('interrupted before updating schema version')
+  expect(version).toBe(35)
+  await initialize(db, 'mysql')
+  expect(alterCount).toBe(1)
+  expect(version).toBe(schemaVersion)
 })
 
 test('accepts the standalone CLI schema and rejects v33 without modifying data', async (t) => {

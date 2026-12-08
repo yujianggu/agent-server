@@ -1141,6 +1141,109 @@ CREATE TABLE "managed_skill_installations" (
   CONSTRAINT "managed_skill_installations_commit_check" CHECK ((length("source_commit") = 40 OR length("source_commit") = 64))
 ) STRICT;
 
+CREATE TABLE "managed_plugins" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "plugin_id" TEXT NOT NULL CHECK ("plugin_id" IS NULL OR (length("plugin_id") <= 64)),
+  "owner_user_id" TEXT NOT NULL CHECK ("owner_user_id" IS NULL OR (length("owner_user_id") <= 128)),
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 80)),
+  "summary" TEXT NOT NULL CHECK ("summary" IS NULL OR (length("summary") <= 500)),
+  "icon" TEXT CHECK ("icon" IS NULL OR (length("icon") <= 64)),
+  "archived_at" INTEGER,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_plugins_code_key" UNIQUE ("plugin_id"),
+  CONSTRAINT "managed_plugins_workspace_code_key" UNIQUE ("workspace_id", "plugin_id"),
+  CONSTRAINT "managed_plugins_space_fkey" FOREIGN KEY ("workspace_id", "owner_user_id") REFERENCES "managed_skill_spaces" ("workspace_id", "user_id"),
+  CONSTRAINT "managed_plugins_code_check" CHECK (("plugin_id" GLOB '[a-z0-9]*' AND "plugin_id" NOT GLOB '*[^a-z0-9-]*'
+        AND "plugin_id" NOT GLOB '*--*' AND "plugin_id" NOT GLOB '*-' AND instr("plugin_id", char(0)) = 0))
+) STRICT;
+
+CREATE TABLE "managed_plugin_versions" (
+  "id" INTEGER PRIMARY KEY,
+  "plugin_id" TEXT NOT NULL CHECK ("plugin_id" IS NULL OR (length("plugin_id") <= 64)),
+  "version_number" INTEGER NOT NULL,
+  "draft_commit" TEXT NOT NULL CHECK ("draft_commit" IS NULL OR (length("draft_commit") <= 64)),
+  "package_version" TEXT NOT NULL CHECK ("package_version" IS NULL OR (length("package_version") <= 64)),
+  "package_digest" TEXT NOT NULL CHECK ("package_digest" IS NULL OR (length("package_digest") <= 64)),
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 80)),
+  "summary" TEXT NOT NULL CHECK ("summary" IS NULL OR (length("summary") <= 500)),
+  "icon" TEXT CHECK ("icon" IS NULL OR (length("icon") <= 64)),
+  "scenario" TEXT NOT NULL CHECK ("scenario" IS NULL OR (length("scenario") <= 1000)),
+  "trial_result" TEXT NOT NULL CHECK ("trial_result" IS NULL OR (length("trial_result") <= 2000)),
+  "confirmed_by" TEXT NOT NULL CHECK ("confirmed_by" IS NULL OR (length("confirmed_by") <= 128)),
+  "confirmed_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_plugin_versions_number_key" UNIQUE ("plugin_id", "version_number"),
+  CONSTRAINT "managed_plugin_versions_package_key" UNIQUE ("plugin_id", "package_version"),
+  CONSTRAINT "managed_plugin_versions_digest_check" CHECK (length("package_digest") = 64),
+  CONSTRAINT "managed_plugin_versions_plugin_fkey" FOREIGN KEY ("plugin_id") REFERENCES "managed_plugins" ("plugin_id"),
+  CONSTRAINT "managed_plugin_versions_number_check" CHECK ("version_number" > 0),
+  CONSTRAINT "managed_plugin_versions_commit_check" CHECK ((length("draft_commit") = 40 OR length("draft_commit") = 64))
+) STRICT;
+
+CREATE TABLE "managed_plugin_releases" (
+  "id" INTEGER PRIMARY KEY,
+  "plugin_id" TEXT NOT NULL CHECK ("plugin_id" IS NULL OR (length("plugin_id") <= 64)),
+  "request_id" TEXT NOT NULL CHECK ("request_id" IS NULL OR (length("request_id") <= 128)),
+  "version_number" INTEGER NOT NULL,
+  "market_commit" TEXT NOT NULL CHECK ("market_commit" IS NULL OR (length("market_commit") <= 64)),
+  "category" TEXT NOT NULL CHECK ("category" IS NULL OR (length("category") <= 64)),
+  "category_key" TEXT NOT NULL CHECK ("category_key" IS NULL OR (length(CAST("category_key" AS BLOB)) <= 256)),
+  "published_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_plugin_releases_request_key" UNIQUE ("plugin_id", "request_id"),
+  CONSTRAINT "managed_plugin_releases_version_fkey" FOREIGN KEY ("plugin_id", "version_number") REFERENCES "managed_plugin_versions" ("plugin_id", "version_number"),
+  CONSTRAINT "managed_plugin_releases_commit_check" CHECK ((length("market_commit") = 40 OR length("market_commit") = 64))
+) STRICT;
+
+CREATE TABLE "managed_plugin_listings" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "plugin_id" TEXT NOT NULL CHECK ("plugin_id" IS NULL OR (length("plugin_id") <= 64)),
+  "request_id" TEXT NOT NULL CHECK ("request_id" IS NULL OR (length("request_id") <= 128)),
+  "enabled" INTEGER NOT NULL CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
+  "published_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_plugin_listings_plugin_key" UNIQUE ("plugin_id"),
+  CONSTRAINT "managed_plugin_listings_plugin_fkey" FOREIGN KEY ("workspace_id", "plugin_id") REFERENCES "managed_plugins" ("workspace_id", "plugin_id"),
+  CONSTRAINT "managed_plugin_listings_release_fkey" FOREIGN KEY ("plugin_id", "request_id") REFERENCES "managed_plugin_releases" ("plugin_id", "request_id")
+) STRICT;
+
+CREATE TABLE "managed_plugin_installations" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "plugin_id" TEXT NOT NULL CHECK ("plugin_id" IS NULL OR (length("plugin_id") <= 64)),
+  "version_number" INTEGER NOT NULL,
+  "source" TEXT NOT NULL CHECK ("source" IS NULL OR (length("source") <= 16)),
+  "source_commit" TEXT NOT NULL CHECK ("source_commit" IS NULL OR (length("source_commit") <= 64)),
+  "release_request_id" TEXT CHECK ("release_request_id" IS NULL OR (length("release_request_id") <= 128)),
+  "installed_at" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "managed_plugin_installations_user_key" UNIQUE ("workspace_id", "user_id", "plugin_id"),
+  CONSTRAINT "managed_plugin_installations_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
+  CONSTRAINT "managed_plugin_installations_plugin_fkey" FOREIGN KEY ("workspace_id", "plugin_id") REFERENCES "managed_plugins" ("workspace_id", "plugin_id"),
+  CONSTRAINT "managed_plugin_installations_version_fkey" FOREIGN KEY ("plugin_id", "version_number") REFERENCES "managed_plugin_versions" ("plugin_id", "version_number"),
+  CONSTRAINT "managed_plugin_installations_release_fkey" FOREIGN KEY ("plugin_id", "release_request_id") REFERENCES "managed_plugin_releases" ("plugin_id", "request_id"),
+  CONSTRAINT "managed_plugin_installations_source_check" CHECK (("source" = 'mine' AND "release_request_id" IS NULL) OR ("source" = 'market' AND "release_request_id" IS NOT NULL)),
+  CONSTRAINT "managed_plugin_installations_commit_check" CHECK ((length("source_commit") = 40 OR length("source_commit") = 64))
+) STRICT;
+
 CREATE INDEX "auth_oidc_flows_expiry" ON "auth_oidc_flows" ("expires_at");
 
 CREATE INDEX "auth_sessions_active_user" ON "auth_sessions" ("user_id") WHERE "revoked_at" IS NULL;
@@ -1166,6 +1269,8 @@ CREATE INDEX "scheduled_tasks_due" ON "scheduled_tasks" ("next_run_at", "task_id
 CREATE INDEX "scheduled_tasks_owner" ON "scheduled_tasks" ("workspace_id", "owner_id", "created_at" DESC, "task_id" DESC);
 
 CREATE UNIQUE INDEX "one_active_turn" ON "turns" ("conversation_id") WHERE "status" IN ('queued', 'running', 'stopping');
+
+CREATE UNIQUE INDEX "users_display_name_key" ON "users" ("display_name");
 
 CREATE INDEX "business_systems_category" ON "business_systems" ("workspace_id", "category_id");
 
@@ -1204,6 +1309,12 @@ CREATE INDEX "managed_skills_owner_list" ON "managed_skills" ("workspace_id", "o
 CREATE INDEX "managed_skill_listings_market" ON "managed_skill_listings" ("workspace_id", "enabled", "published_at" DESC, "skill_id" DESC);
 
 CREATE INDEX "managed_skill_installations_skill" ON "managed_skill_installations" ("skill_id");
+
+CREATE INDEX "managed_plugins_owner_list" ON "managed_plugins" ("workspace_id", "owner_user_id", "archived_at", "updated_at" DESC, "plugin_id");
+
+CREATE INDEX "managed_plugin_listings_market" ON "managed_plugin_listings" ("workspace_id", "enabled", "published_at" DESC, "plugin_id" DESC);
+
+CREATE INDEX "managed_plugin_installations_plugin" ON "managed_plugin_installations" ("plugin_id");
 
 INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT 'quality-safety', '质量安全', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
@@ -1272,7 +1383,7 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, (CAST(strftime('%s',
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (35, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    VALUES (37, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
 

@@ -197,14 +197,9 @@
   gap: 4px;
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .project-list-row time { font-size: 12px; }
-.project-role {
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: #edf3ef;
-  color: var(--accent-dark);
-}
 .project-load-more { margin-top: 12px; }
 
 .project-form { display: grid; gap: 9px; }

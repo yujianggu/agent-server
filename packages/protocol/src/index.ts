@@ -3,6 +3,7 @@ import { idSchema, timestamp, turnStatusSchema } from './primitives.js'
 import { modelCatalogSchema, modelIdSchema } from './models.js'
 import { directoryIcons as projectIcons } from './directory-icons.js'
 import { expertSourceSchema } from './experts.js'
+import { managedSkillIdSchema } from './managed-skills.js'
 
 export { idSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
@@ -175,7 +176,10 @@ export const conversationEventSchema = z.discriminatedUnion('type', [
   z.object({ ...eventFields, type: z.literal('message.updated'), data: z.object({ message: messageSchema }) }),
 ])
 
-export const errorSchema = z.object({ code: z.string(), message: z.string(), requestId: z.string(), activeTurnId: idSchema.optional() })
+export const errorSchema = z.object({
+  code: z.string(), message: z.string(), requestId: z.string(), activeTurnId: idSchema.optional(),
+  details: z.object({ importedSkillName: managedSkillIdSchema }).optional(),
+})
 export const responseSchema = <T extends z.ZodType>(data: T) => z.discriminatedUnion('success', [
   z.object({ success: z.literal(true), data }),
   z.object({ success: z.literal(false), error: errorSchema }),

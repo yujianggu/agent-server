@@ -34,6 +34,7 @@ const moveSubject = 'Move skill drafts to username directory'
 const oidPattern = /^[a-f0-9]{40}$/
 const componentPattern = /^(?:[A-Za-z0-9_-]{1,128}|~[A-Za-z0-9_-]{1,239})$/
 const skillIdPattern = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
+const sourceCollections = new Set(['skills', 'plugins'])
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 function command(args: string[], input?: Buffer | string): Promise<CommandResult> {
@@ -96,7 +97,7 @@ function draftSpaceParts(branch: string, path: string) {
   const parts = path.replace(/\/$/, '').split('/')
   const user = parts[2]
   if (!/^draft\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(branch) || parts.length !== 3
-    || parts[0] !== 'skills' || !componentPattern.test(parts[1]!) || !user || Buffer.byteLength(user) > 255
+    || !sourceCollections.has(parts[0]!) || !componentPattern.test(parts[1]!) || !user || Buffer.byteLength(user) > 255
     || user === '.' || user === '..' || /^(?:\.git|git~1)[. ]*$/i.test(user)
     || /[\\:\p{Cc}\p{Cf}]/u.test(user) || Buffer.from(user).toString('utf8') !== user) throw new GitSkillInvalid()
   return parts
@@ -107,7 +108,7 @@ function scope(branch: string, target: string) {
   const id = parts.pop()
   if (!id || !skillIdPattern.test(id)) throw new GitSkillInvalid()
   if (branch === 'market') {
-    if (parts.length !== 2 || parts[0] !== 'skills' || !componentPattern.test(parts[1]!)) throw new GitSkillInvalid()
+    if (parts.length !== 2 || !sourceCollections.has(parts[0]!) || !componentPattern.test(parts[1]!)) throw new GitSkillInvalid()
   } else {
     if (parts.length !== 3) throw new GitSkillInvalid()
     draftSpaceParts(branch, parts.join('/'))
@@ -259,7 +260,7 @@ export class ManagedSkillGit {
     const current = await this.treeAt(revision, target)
     if (current || !legacyDraftPath || legacyDraftPath === target) return current
     const legacy = scope(branch, legacyDraftPath)
-    if (branch === 'market' || legacy[1] !== parts[1] || legacy[3] !== parts[3]) throw new GitSkillInvalid()
+    if (branch === 'market' || legacy[0] !== parts[0] || legacy[1] !== parts[1] || legacy[3] !== parts[3]) throw new GitSkillInvalid()
     return this.treeAt(revision, legacy.join('/'))
   }
 
@@ -405,7 +406,7 @@ export class ManagedSkillGit {
     message: string, legacyDraftPath?: string): Promise<GitSkillSnapshot> {
     const draft = scope(draftBranch, draftPath)
     const market = scope('market', marketPath)
-    if (draftBranch === 'market' || draft[1] !== market[1] || draft[3] !== market[2]
+    if (draftBranch === 'market' || draft[0] !== market[0] || draft[1] !== market[1] || draft[3] !== market[2]
       || (baseCommit && !oidPattern.test(baseCommit))) throw new GitSkillInvalid()
     return this.withHead(draftBranch, async head => {
       if (!await this.includes(head, draftCommit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
@@ -488,7 +489,7 @@ export class ManagedSkillGit {
   async moveDraftSpace(branch: string, from: string, to: string, skillIds: string[]): Promise<void> {
     const oldSpace = draftSpaceParts(branch, from)
     const newSpace = draftSpaceParts(branch, to)
-    if (oldSpace[1] !== newSpace[1] || skillIds.some(id => !skillIdPattern.test(id))) throw new GitSkillInvalid()
+    if (oldSpace[0] !== newSpace[0] || oldSpace[1] !== newSpace[1] || skillIds.some(id => !skillIdPattern.test(id))) throw new GitSkillInvalid()
     if (!skillIds.length) return
     const origin = oldSpace.join('/')
     const target = newSpace.join('/')

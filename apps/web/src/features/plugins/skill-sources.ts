@@ -270,17 +270,17 @@ async function inflate(bytes: Uint8Array<ArrayBuffer>, size: number) {
   return output
 }
 
-export async function importSkillArchive(file: File): Promise<SkillSources> {
+export async function importSourceArchive(file: File, entryPath: string, missingEntryMessage: string): Promise<SkillSources> {
   // Allow ZIP headers and filenames in addition to the uncompressed source budget.
   if (!/\.zip$/i.test(file.name) || file.size > maxArchiveBytes + 512 * 1024) throw new Error('请选择源文件总大小不超过 8 MB 的 ZIP 压缩包。')
   const records = readZipDirectory(await file.arrayBuffer())
   let root = file.name.slice(0, -4) || 'skill'
   let prefix = ''
-  if (!records.some(entry => !entry.directory && entry.path === skillEntryPath)) {
+  if (!records.some(entry => !entry.directory && entry.path === entryPath)) {
     const folder = records[0]?.path.split('/')[0]
     if (!folder || !records.every(entry => (entry.directory && entry.path === folder) || entry.path.startsWith(folder + '/'))
-      || !records.some(entry => !entry.directory && entry.path === folder + '/' + skillEntryPath)) {
-      throw new Error('压缩包需包含一个技能，且根目录下须有 SKILL.md。')
+      || !records.some(entry => !entry.directory && entry.path === folder + '/' + entryPath)) {
+      throw new Error(missingEntryMessage)
     }
     root = folder
     prefix = folder + '/'
@@ -313,7 +313,12 @@ export async function importSkillArchive(file: File): Promise<SkillSources> {
     files.push({ path, contents: new Blob([bytes], { type }), executable: entry.executable })
   }
   if (paths.size > maxArchiveEntries) throw new Error('技能源文件和目录合计最多 220 个。')
-  const skillFile = files.find(file => file.path === skillEntryPath)
-  if (!skillFile || !(await readSkillSourceText(skillFile))?.trim()) throw new Error('SKILL.md 需为非空的 UTF-8 文本。')
   return { root, files, directories: [...directories] }
+}
+
+export async function importSkillArchive(file: File): Promise<SkillSources> {
+  const sources = await importSourceArchive(file, skillEntryPath, '压缩包需包含一个技能，且根目录下须有 SKILL.md。')
+  const skillFile = sources.files.find(file => file.path === skillEntryPath)
+  if (!skillFile || !(await readSkillSourceText(skillFile))?.trim()) throw new Error('SKILL.md 需为非空的 UTF-8 文本。')
+  return sources
 }

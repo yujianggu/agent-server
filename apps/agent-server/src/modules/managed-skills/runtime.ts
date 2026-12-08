@@ -10,8 +10,8 @@ import { ManagedSkillRepository } from './repository.js'
 
 const runCommand = promisify(execFile)
 
-export function managedSkillStorage(dataDir: string, configuredRemote: string | undefined, allowLocal: boolean) {
-  const storageDirectory = dataDir + '.skills'
+export function managedPackageStorage(dataDir: string, kind: 'skills' | 'plugins', configuredRemote: string | undefined, allowLocal: boolean) {
+  const storageDirectory = dataDir + '.' + kind
   const remote = configuredRemote?.trim() || (allowLocal ? join(storageDirectory, 'remote.git') : undefined)
   if (!remote) return undefined
   const localRemote = isAbsolute(remote) ? remote : /^file:/i.test(remote) ? fileURLToPath(remote) : undefined
@@ -44,12 +44,17 @@ async function initializeLocalRemote(storageDirectory: string, remote: string) {
   }
 }
 
-export async function createManagedSkills(database: Database, storage: ReturnType<typeof managedSkillStorage>) {
+export async function openManagedGit(storage: ReturnType<typeof managedPackageStorage>) {
   if (!storage) return undefined
   await mkdir(storage.storageDirectory, { recursive: true, mode: 0o700 })
   if (storage.initializeRemote) await initializeLocalRemote(storage.storageDirectory, storage.remote)
+  return new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, 'cache') })
+}
+
+export async function createManagedSkills(database: Database, storage: ReturnType<typeof managedPackageStorage>) {
+  const git = await openManagedGit(storage)
+  if (!git) return undefined
   const repository = new ManagedSkillRepository(database)
-  const git = new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, 'cache') })
   const move = git.moveDraftSpace.bind(git)
   // Serve other modules while existing skill spaces are being renamed.
   let migrationComplete = false

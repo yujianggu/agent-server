@@ -4,6 +4,7 @@ import { marketCategorySchema } from './market.js'
 import { idSchema, timestamp } from './primitives.js'
 
 export const managedSkillSourceCode = 'ai-coding-skills'
+export const managedPluginSourceCode = 'ai-coding-plugins'
 export const managedSkillIdSchema = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 export const managedSkillCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
 export const managedSkillVersionNumberSchema = z.number().int().min(1).max(2_147_483_647)
@@ -29,25 +30,34 @@ export const managedSkillApprovalSchema = z.strictObject({
   scenario: textField(1000),
   result: textField(1000),
 })
+const packageMetadata = {
+  packageVersion: z.string().optional(),
+  packageDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+}
 export const managedSkillVersionSchema = managedSkillApprovalSchema.extend({
-  ...metadata, version: managedSkillVersionNumberSchema, createdAt: timestamp,
+  ...metadata, ...packageMetadata, version: managedSkillVersionNumberSchema, createdAt: timestamp,
 })
-export const managedSkillPublishSchema = z.strictObject({
+export const managedPackageVersionPublishSchema = z.strictObject({
   version: managedSkillVersionNumberSchema, category: marketCategorySchema, requestId: idSchema,
 })
+export const managedSkillPublishSchema = z.union([managedPackageVersionPublishSchema,
+  managedPackageVersionPublishSchema.omit({ version: true }).extend({ approval: managedSkillApprovalSchema })])
 export const managedSkillPublicationSchema = z.object({
+  ...packageMetadata,
   version: managedSkillVersionNumberSchema,
   commit: managedSkillCommitSchema,
   category: marketCategorySchema,
   status: z.enum(['published', 'unlisted']),
   publishedAt: timestamp,
 })
-export const managedSkillInstallSchema = z.strictObject({
+export const managedPackageVersionInstallSchema = z.strictObject({
   version: managedSkillVersionNumberSchema,
   source: z.enum(['mine', 'market']),
 })
-export const managedSkillInstallationSchema = managedSkillInstallSchema.extend({
-  skill: managedSkillSchema, commit: managedSkillCommitSchema, installedAt: timestamp,
+export const managedSkillInstallSchema = z.union([managedPackageVersionInstallSchema,
+  z.strictObject({ source: z.literal('mine'), approval: managedSkillApprovalSchema })])
+export const managedSkillInstallationSchema = managedPackageVersionInstallSchema.extend({
+  ...packageMetadata, skill: managedSkillSchema, commit: managedSkillCommitSchema, installedAt: timestamp,
 })
 export const managedSkillInstallationsSchema = z.object({ items: z.array(managedSkillInstallationSchema) })
 export const managedSkillMarketItemSchema = z.object({
@@ -79,7 +89,8 @@ const files = {
 export const managedSkillSourcesSchema = z.strictObject({ commit: managedSkillCommitSchema.nullable(), ...files })
 export const managedSkillSaveSourcesSchema = z.strictObject({
   baseCommit: managedSkillCommitSchema.nullable(), ...files, operation: z.enum(['import', 'initialize']).optional(),
-})
+  renameFrom: managedSkillIdSchema.optional(),
+}).refine(value => value.renameFrom === undefined || value.operation === 'import')
 export const managedSkillSourcesViewSchema = z.enum(['draft', 'version', 'market', 'installed'])
 
 export type ManagedSkill = z.infer<typeof managedSkillSchema>

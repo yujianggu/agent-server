@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
 
-type ManagedSkillUpdate = { kind: 'directory' } | { kind: 'sources'; skillId: string }
+export type ManagedSkillUpdate = { kind: 'directory' } | { kind: 'sources'; skillId: string }
 
-const eventName = 'managed-skill-change'
-const eventKey = (workspaceKey: string) => `${eventName}.${workspaceKey}`
+type ManagedPackageKind = 'skill' | 'plugin'
+const eventKey = (workspaceKey: string, kind: ManagedPackageKind) => `managed-${kind}-change.${workspaceKey}`
 
 function readUpdate(value: string | null): ManagedSkillUpdate | undefined {
   if (!value) return undefined
@@ -14,16 +14,16 @@ function readUpdate(value: string | null): ManagedSkillUpdate | undefined {
   } catch { /* A browser event from another origin or format can be ignored. */ }
 }
 
-export function notifyManagedSkillsChanged(workspaceKey: string, update: ManagedSkillUpdate = { kind: 'directory' }) {
-  const key = eventKey(workspaceKey)
+export function notifyManagedSkillsChanged(workspaceKey: string, update: ManagedSkillUpdate = { kind: 'directory' }, kind: ManagedPackageKind = 'skill') {
+  const key = eventKey(workspaceKey, kind)
   window.dispatchEvent(new CustomEvent(key, { detail: update }))
   try { localStorage.setItem(key, JSON.stringify({ ...update, nonce: crypto.randomUUID() })) }
   catch { /* The current view can still reload when cross-tab signaling is unavailable. */ }
 }
 
-export function useManagedSkillUpdates(workspaceKey: string, onChange: (update: ManagedSkillUpdate) => void) {
+export function useManagedSkillUpdates(workspaceKey: string, onChange: (update: ManagedSkillUpdate) => void, kind: ManagedPackageKind = 'skill') {
   useEffect(() => {
-    const key = eventKey(workspaceKey)
+    const key = eventKey(workspaceKey, kind)
     function local(event: Event) { onChange((event as CustomEvent<ManagedSkillUpdate>).detail) }
     function remote(event: StorageEvent) {
       if (event.key !== key) return
@@ -36,5 +36,5 @@ export function useManagedSkillUpdates(workspaceKey: string, onChange: (update: 
       window.removeEventListener(key, local)
       window.removeEventListener('storage', remote)
     }
-  }, [workspaceKey, onChange])
+  }, [workspaceKey, onChange, kind])
 }

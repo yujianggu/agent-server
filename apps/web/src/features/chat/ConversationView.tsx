@@ -125,6 +125,7 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
     MODEL_UNAVAILABLE: modelSelectionEnabled ? '本轮模型已不可用，请更换模型后重新发送消息。' : '本轮模型已不可用。',
     EXPERT_UNAVAILABLE: '该专家已停用或当前不可用，请换用其他专家或本轮不使用专家。',
     EXPERT_CAPABILITY_UNAVAILABLE: '专家绑定的技能或插件不可用，请更新绑定后发送新消息。',
+    EXPERT_PLUGIN_INSTALLATION_UNAVAILABLE: '专家绑定的插件不可用，请确认已安装该插件后重新发送消息。',
   }
   const failureText = latest?.outcome === 'unknown' ? '未能确认上游执行结果'
     : failureLabels[latest?.errorCode ?? ''] ?? '本轮执行失败'

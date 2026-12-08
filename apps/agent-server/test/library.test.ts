@@ -21,7 +21,7 @@ test('a shared space has an isolated overview and versioned uploads with live me
   await db.transaction(async (tx) => {
     for (const actor of [owner, member, third, outside]) {
       await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.workspaceId])
-      await tx.rows('INSERT INTO users (user_id) VALUES ($1)', [actor.userId])
+      await tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1)', [actor.userId])
       await tx.rows('INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ($1,$2)', [actor.workspaceId, actor.userId])
     }
   })
@@ -77,7 +77,7 @@ test('revalidates the reader at the source and resolves exact versions after sou
   await db.transaction(async (tx) => {
     await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [workspaceId])
     for (const actor of [owner, member]) {
-      await tx.rows('INSERT INTO users (user_id) VALUES ($1)', [actor.userId])
+      await tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1)', [actor.userId])
       await tx.rows('INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ($1,$2)', [workspaceId, actor.userId])
     }
   })
