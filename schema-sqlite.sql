@@ -1244,6 +1244,73 @@ CREATE TABLE "managed_plugin_installations" (
   CONSTRAINT "managed_plugin_installations_commit_check" CHECK ((length("source_commit") = 40 OR length("source_commit") = 64))
 ) STRICT;
 
+CREATE TABLE "home_work_items" (
+  "id" INTEGER PRIMARY KEY,
+  "work_item_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "kind" TEXT NOT NULL CHECK ("kind" IS NULL OR (length("kind") <= 16)),
+  "title" TEXT NOT NULL CHECK ("title" IS NULL OR (length("title") <= 200)),
+  "summary" TEXT CHECK ("summary" IS NULL OR (length("summary") <= 2000)),
+  "source_label" TEXT CHECK ("source_label" IS NULL OR (length("source_label") <= 120)),
+  "reference_code" TEXT CHECK ("reference_code" IS NULL OR (length("reference_code") <= 120)),
+  "task" TEXT CHECK ("task" IS NULL OR (length("task") <= 200)),
+  "due_date" TEXT CHECK ("due_date" IS NULL OR (length("due_date") <= 10)),
+  "completion_note" TEXT CHECK ("completion_note" IS NULL OR (length("completion_note") <= 2000)),
+  "completed_at" INTEGER,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "home_work_items_item_key" UNIQUE ("work_item_id"),
+  CONSTRAINT "home_work_items_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
+  CONSTRAINT "home_work_items_kind_check" CHECK ("kind" IN ('issue','work-order','verification')),
+  CONSTRAINT "home_work_items_task_check" CHECK ("due_date" IS NULL OR "task" IS NOT NULL),
+  CONSTRAINT "home_work_items_completion_check" CHECK (("completed_at" IS NULL AND "completion_note" IS NULL) OR ("completed_at" IS NOT NULL AND "completion_note" IS NOT NULL AND "task" IS NOT NULL))
+) STRICT;
+
+CREATE TABLE "business_dashboard_folders" (
+  "id" INTEGER PRIMARY KEY,
+  "folder_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 120)),
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "business_dashboard_folders_key" UNIQUE ("workspace_id", "folder_id"),
+  CONSTRAINT "business_dashboard_folders_workspace_fkey" FOREIGN KEY ("workspace_id") REFERENCES "workspaces" ("workspace_id")
+) STRICT;
+
+CREATE TABLE "business_dashboard_reports" (
+  "id" INTEGER PRIMARY KEY,
+  "report_id" TEXT NOT NULL,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "folder_id" TEXT NOT NULL,
+  "name" TEXT NOT NULL CHECK ("name" IS NULL OR (length("name") <= 120)),
+  "embed_url" TEXT NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "business_dashboard_reports_key" UNIQUE ("workspace_id", "report_id"),
+  CONSTRAINT "business_dashboard_reports_folder_fkey" FOREIGN KEY ("workspace_id", "folder_id") REFERENCES "business_dashboard_folders" ("workspace_id", "folder_id")
+) STRICT;
+
+CREATE TABLE "business_dashboard_pins" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "report_id" TEXT NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "business_dashboard_pins_key" UNIQUE ("workspace_id", "user_id", "report_id"),
+  CONSTRAINT "business_dashboard_pins_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id") ON DELETE CASCADE,
+  CONSTRAINT "business_dashboard_pins_report_fkey" FOREIGN KEY ("workspace_id", "report_id") REFERENCES "business_dashboard_reports" ("workspace_id", "report_id") ON DELETE CASCADE
+) STRICT;
+
 CREATE INDEX "auth_oidc_flows_expiry" ON "auth_oidc_flows" ("expires_at");
 
 CREATE INDEX "auth_sessions_active_user" ON "auth_sessions" ("user_id") WHERE "revoked_at" IS NULL;
@@ -1316,6 +1383,14 @@ CREATE INDEX "managed_plugin_listings_market" ON "managed_plugin_listings" ("wor
 
 CREATE INDEX "managed_plugin_installations_plugin" ON "managed_plugin_installations" ("plugin_id");
 
+CREATE INDEX "home_work_items_recent" ON "home_work_items" ("workspace_id", "user_id", "updated_at" DESC, "id" DESC);
+
+CREATE INDEX "business_dashboard_reports_folder" ON "business_dashboard_reports" ("workspace_id", "folder_id");
+
+CREATE INDEX "business_dashboard_pins_recent" ON "business_dashboard_pins" ("workspace_id", "user_id", "created_at" DESC, "id" DESC);
+
+CREATE INDEX "business_dashboard_pins_report" ON "business_dashboard_pins" ("workspace_id", "report_id");
+
 INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT 'quality-safety', '质量安全', 1, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
@@ -1383,7 +1458,7 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, (CAST(strftime('%s',
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (37, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    VALUES (40, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
 

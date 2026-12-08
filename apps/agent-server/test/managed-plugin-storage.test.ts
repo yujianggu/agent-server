@@ -1,6 +1,6 @@
 import { isBuiltin } from 'node:module'
 import { expect, test } from 'vitest'
-import { managedPluginSchemaStatements, schemaStatements, schemaTables } from '../schema/index.mjs'
+import { businessDashboardSchemaStatements, schemaVersion, homeWorkItemSchemaStatements, managedPluginSchemaStatements, schemaStatements, schemaTables } from '../schema/index.mjs'
 import { openDatabase, type Transaction } from '../src/adapters/persistence/database.js'
 import { initialize } from '../src/adapters/persistence/initialize.js'
 import { Store } from '../src/adapters/persistence/index.js'
@@ -25,7 +25,7 @@ const engines = [
 test.for(engines)('adds the plugin storage to schema v36 and preserves users ($engine)', async ({ engine, open }, t) => {
   const raw = await open()
   t.onTestFinished(() => raw.close())
-  const pluginStatements = new Set(managedPluginSchemaStatements(engine))
+  const pluginStatements = new Set([...managedPluginSchemaStatements(engine), ...homeWorkItemSchemaStatements(engine), ...businessDashboardSchemaStatements(engine)])
   await raw.transaction(tx => tx.exec(`
     ${schemaStatements(engine).filter(sql => !pluginStatements.has(sql)).join('\n')}
     UPDATE schema_migrations SET version = 36;
@@ -33,7 +33,7 @@ test.for(engines)('adds the plugin storage to schema v36 and preserves users ($e
   `))
   await initialize(raw, engine)
   await initialize(raw, engine)
-  expect(await raw.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 37 }])
+  expect(await raw.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
   expect(await raw.transaction(tx => tx.rows('SELECT user_id FROM users WHERE user_id = $1', ['existing-user'])))
     .toEqual([{ user_id: 'existing-user' }])
   expect(await raw.transaction(tx => tx.rows('SELECT plugin_id FROM managed_plugins'))).toEqual([])
@@ -41,7 +41,7 @@ test.for(engines)('adds the plugin storage to schema v36 and preserves users ($e
 
 test('resumes a MySQL migration after plugin tables, indexes, and some foreign keys have committed', async () => {
   const statements = managedPluginSchemaStatements('mysql')
-  const tables = new Set(schemaTables.map(table => table.name).filter(name => !name.startsWith('managed_plugin')))
+  const tables = new Set(schemaTables.map(table => table.name).filter(name => !name.startsWith('managed_plugin') && name !== 'home_work_items' && !name.startsWith('business_dashboard_')))
   const indexes = new Set<string>()
   const foreignKeys = new Set<string>()
   let version = 36
@@ -85,8 +85,8 @@ test('resumes a MySQL migration after plugin tables, indexes, and some foreign k
   expect(version).toBe(36)
   expect(applied).toBe(statements.length - 1)
   await initialize(database, 'mysql')
-  expect(version).toBe(37)
-  expect(applied).toBe(statements.length)
+  expect(version).toBe(schemaVersion)
+  expect(applied).toBe(statements.length + homeWorkItemSchemaStatements('mysql').length + businessDashboardSchemaStatements('mysql').length)
 })
 
 test.for(engines)('scopes plugin identities, version metadata and installations on $engine', async ({ databaseUrl }, t) => {

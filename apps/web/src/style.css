@@ -121,7 +121,9 @@ h1, h2, h3, p { margin: 0; }
   border-radius: 11px;
   box-shadow: 0 10px 28px #183d3726;
 }
-.rail-spacer { flex: 1 0 7px; }
+.rail-group { display: flex; flex: none; flex-direction: column; align-items: center; gap: inherit; }
+.rail-divider { flex: none; width: 22px; height: 1px; margin: 0; border: 0; background: #ffffff60; }
+.rail-footer-divider { margin-top: auto; }
 .icon-button:hover, .icon-button.selected { background: var(--wash); }
 .sidebar {
   --sidebar-group-spacing: 5px;

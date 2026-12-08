@@ -2,7 +2,7 @@ export type LoginToken = { mode: 'invite' | 'reset'; value: string }
 export type LoginRoute = { returnTo: string; token: LoginToken | null; error: '' | 'sso' | 'sso_link' }
 
 const resourceId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
-const workspacePath = new RegExp(`^/(?:(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:/trigger-history)?)/?|c/${resourceId}|projects(?:/(?:pinned|${resourceId}))?/?|(?:tasks|experts)(?:/${resourceId})?/?|library(?:/(?:sources|spaces|items)/${resourceId})?/?)?$`)
+const workspacePath = new RegExp(`^/(?:(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:/trigger-history)?)/?|c/${resourceId}|projects(?:/(?:pinned|${resourceId}))?/?|(?:tasks|experts|business-dashboards)(?:/${resourceId})?/?|library(?:/(?:sources|spaces|items)/${resourceId})?/?)?$`)
 
 export function safeReturnTo(candidate: string | null): string {
   if (!candidate || /[\\#\u0000-\u001f\u007f]/.test(candidate)) return '/'

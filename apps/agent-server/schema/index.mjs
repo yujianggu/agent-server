@@ -9,9 +9,12 @@ function model(name) {
 
 const managedSkillTables = model('managed-skills')
 const managedPluginTables = model('managed-plugins')
-export const schemaTables = [...['core', 'catalog', 'market'].flatMap(model), ...managedSkillTables, ...managedPluginTables]
+const homeWorkItemTables = model('home-work-items')
+const businessDashboardTables = model('business-dashboards')
+export const schemaTables = [...['core', 'catalog', 'market'].flatMap(model), ...managedSkillTables, ...managedPluginTables,
+  ...homeWorkItemTables, ...businessDashboardTables]
 
-export const schemaVersion = 37
+export const schemaVersion = 40
 
 const auditNow = { postgres: 'CURRENT_TIMESTAMP(3)', mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
@@ -74,6 +77,18 @@ export function managedSkillSchemaStatements(engine) {
 
 export function managedPluginSchemaStatements(engine) {
   return statementsFor(engine, managedPluginTables)
+}
+
+export function homeWorkItemSchemaStatements(engine) {
+  return statementsFor(engine, homeWorkItemTables)
+}
+
+export function businessDashboardSchemaStatements(engine) {
+  return statementsFor(engine, businessDashboardTables)
+}
+
+export function businessDashboardPinSchemaStatements(engine) {
+  return statementsFor(engine, businessDashboardTables.filter(table => table.name === 'business_dashboard_pins'))
 }
 
 export function schemaStatements(engine) {

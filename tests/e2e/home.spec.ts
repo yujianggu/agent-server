@@ -4,6 +4,37 @@ import { expect, test, type Page } from './fixture'
 const conversationPath = /\/c\/[\w-]+$/
 const send = (page: Page) => page.getByRole('button', { name: '发送', exact: true }).click()
 
+test('首页一级菜单按业务分组排列，分组之间显示分隔线', async ({ page }) => {
+  await page.goto('/')
+  const rail = page.getByRole('navigation', { name: '一级菜单' })
+  const groups = rail.getByRole('group')
+  const separators = rail.getByRole('separator')
+  const sections = groups.or(separators)
+  const expected = [
+    { name: '业务工作台', buttons: ['首页', '业务系统', '业务看板'] },
+    { name: '工作执行', buttons: ['聊天', '项目', '定时任务'] },
+    { name: '业务支持', buttons: ['资料空间', '专家', '插件', '实验室'] },
+    { name: '账户与用量', buttons: ['Token 用量'] },
+  ]
+  await expect(groups).toHaveCount(expected.length)
+  await expect(separators).toHaveCount(expected.length - 1)
+  for (const [index, group] of expected.entries()) {
+    const section = sections.nth(index * 2)
+    await expect(section).toHaveRole('group')
+    await expect(section).toHaveAccessibleName(group.name)
+    const buttons = section.getByRole('button')
+    await expect(buttons).toHaveCount(group.buttons.length)
+    for (const [position, name] of group.buttons.entries()) {
+      await expect(buttons.nth(position)).toHaveAccessibleName(name)
+    }
+    if (index > 0) {
+      const separator = sections.nth(index * 2 - 1)
+      await expect(separator).toHaveRole('separator')
+      await expect(separator).toBeVisible()
+    }
+  }
+})
+
 test('首页保留独立入口，聊天一级菜单打开聊天工作区', async ({ page }) => {
   await page.goto('/')
   await expect(page).toHaveTitle('业务工作台')

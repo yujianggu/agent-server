@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  continueSchema, idSchema, newConversationSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
+  completeHomeWorkItemSchema, createHomeWorkItemSchema, continueSchema, idSchema, newConversationSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
   type FileRef,
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { AttachmentService } from '../../modules/attachments/ports/attachment-service.js'
+import type { HomeWorkItemRepository } from '../../modules/home-work-items/repository.js'
+import type { BusinessDashboardRepository } from '../../modules/business-dashboards/repository.js'
 import type { BusinessSystemRepository } from '../../modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from '../../modules/library/service.js'
 import type { ManagedSkills } from '../../modules/managed-skills/service.js'
@@ -19,6 +21,7 @@ import { availableModels, validateSelectedModel } from '../../modules/turns/appl
 import type { TurnProvider } from '../../modules/turns/ports/turn-provider.js'
 import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
 import { createEventStream } from './events.js'
+import { createBusinessDashboardApi } from './business-dashboards.js'
 import { createProjectApi } from './projects.js'
 import { createExpertApi } from './experts.js'
 import { createTaskApi } from './tasks.js'
@@ -33,11 +36,15 @@ type RouteContext = {
     schedules: TaskRepository
     expertManagement: ExpertRepository
     market: MarketplaceRepository
+    workItems: HomeWorkItemRepository
+    businessDashboards: BusinessDashboardRepository
     businessSystems: BusinessSystemRepository
   }
   modelProvider: Pick<TurnProvider, 'listModels' | 'simulatedExecution'>
   executionUserId?: string
   marketAdminUserIds?: readonly string[]
+  businessDashboardAdminUserIds?: readonly string[]
+  publicOrigin?: string
   expertCapabilities: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
@@ -57,13 +64,14 @@ const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
 export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills, managedPlugins,
-  allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
+  businessDashboardAdminUserIds, publicOrigin, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
   const tasks = createTaskApi(store.schedules, requireExecution)
   const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
   const market = createMarketApi(store.market, marketAdminUserIds)
+  const dashboards = createBusinessDashboardApi(store.businessDashboards, businessDashboardAdminUserIds, publicOrigin)
   const skills = createManagedSkillApi(managedSkills)
   const plugins = createManagedSkillApi(managedPlugins, 'plugins')
 
@@ -109,6 +117,9 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     if (path === '/skills' || path.startsWith('/skills/')) return skills(actor, path, params, request, response, requireActiveSession)
     if (path === '/plugins' || path.startsWith('/plugins/')) return plugins(actor, path, params, request, response, requireActiveSession)
     if (path === '/market' || path.startsWith('/market/')) return market(actor, path, params, request, response, requireActiveSession)
+    if (path === '/business-dashboards' || path.startsWith('/business-dashboards/')) {
+      return dashboards(actor, path, request, response, requireActiveSession)
+    }
     if (route === 'GET /business-systems') return success(response, await store.businessSystems.list(actor))
     if (route === 'GET /library/feishu/status') {
       return feishuOAuth ? feishuOAuth.status(actor, response) : success(response, { connected: false })
@@ -117,6 +128,20 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     const legacyFiles = route === 'GET /library/files' && attachments?.canBrowseLibrary(actor)
       && !['view', 'sourceId', 'spaceId', 'type'].some((key) => params.has(key))
     if (libraryApi && path.startsWith('/library/') && !legacyFiles) return libraryApi(actor, path, request, response)
+    if (route === 'GET /home/work-items') return success(response, await store.workItems.list(actor))
+    if (route === 'POST /home/work-items') {
+      const input = parse(createHomeWorkItemSchema, await readJson(request))
+      const key = request.headers['idempotency-key'] === undefined ? undefined : idempotencyKey(request)
+      await requireActiveSession()
+      return success(response, await store.workItems.create(actor, input, key), 201)
+    }
+    const completeItem = /^\/home\/work-items\/([^/]+)\/complete$/.exec(path)
+    if (request.method === 'POST' && completeItem) {
+      const id = parse(z.uuid(), completeItem[1])
+      const { note } = parse(completeHomeWorkItemSchema, await readJson(request))
+      await requireActiveSession()
+      return success(response, await store.workItems.complete(actor, id, note))
+    }
     if (route === 'GET /home') {
       await store.authorize(actor)
       const [personalProject, projects, pinned, personal, recent] = await Promise.all([

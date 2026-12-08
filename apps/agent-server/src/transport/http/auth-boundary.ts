@@ -32,7 +32,7 @@ export function returnPath(value: string | null) {
   const url = new URL(value, origin)
   if (url.origin !== origin) return '/'
   if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (/^\/(?:tasks|experts)(?:\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
+  if (/^\/(?:tasks|experts|business-dashboards)(?:\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(url.pathname)) return url.pathname + url.search
   if (url.pathname === '/' || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
     || /^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(url.pathname)) return url.pathname + url.search

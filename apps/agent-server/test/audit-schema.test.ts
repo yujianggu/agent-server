@@ -9,7 +9,7 @@ import { openDatabase, type Transaction } from '../src/adapters/persistence/data
 import { initialize } from '../src/adapters/persistence/initialize.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
-import { managedPluginSchemaStatements, managedSkillSchemaStatements, renderDatabaseSchema, schemaStatements, schemaTables, schemaVersion } from '../schema/index.mjs'
+import { businessDashboardSchemaStatements, homeWorkItemSchemaStatements, managedPluginSchemaStatements, managedSkillSchemaStatements, renderDatabaseSchema, schemaStatements, schemaTables, schemaVersion } from '../schema/index.mjs'
 
 async function readAudit(tx: Transaction, table: 'users' | 'turns', businessId: string) {
   const [row] = await tx.rows(`SELECT id, created_at, created_by_user_id, updated_at, updated_by_user_id
@@ -105,10 +105,73 @@ const migrationEngines = [
   ...(isBuiltin('node:sqlite') ? [{ engine: 'sqlite', open: () => openSqliteConnection(':memory:') } as const] : []),
 ] as const
 
+test.for(migrationEngines)('adds dashboards to v38 and preserves existing home work items ($engine)', async ({ engine, open }, t) => {
+  const db = await open()
+  t.onTestFinished(() => db.close())
+  const newStatements = new Set(businessDashboardSchemaStatements(engine))
+  await db.transaction(tx => tx.exec(`
+    ${schemaStatements(engine).filter(sql => !newStatements.has(sql)).join('\n')}
+    UPDATE schema_migrations SET version = 38;
+    INSERT INTO workspaces (workspace_id) VALUES ('team');
+    INSERT INTO users (user_id, display_name) VALUES ('member', '原有成员');
+    INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('team', 'member');
+  `))
+  await db.transaction(tx => tx.run(`INSERT INTO home_work_items
+    (work_item_id, workspace_id, user_id, kind, title, created_at, updated_at, created_by_user_id, updated_by_user_id)
+    VALUES ($1, 'team', 'member', 'issue', '原有事项', $2::timestamptz, $2::timestamptz, 'member', 'member')`,
+  [randomUUID(), new Date()]))
+  await initialize(db, engine)
+  await initialize(db, engine)
+  expect(await db.transaction(tx => tx.rows('SELECT title FROM home_work_items'))).toEqual([{ title: '原有事项' }])
+  expect(await db.transaction(tx => tx.rows('SELECT folder_id FROM business_dashboard_folders'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows('SELECT report_id FROM business_dashboard_reports'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
+})
+
+test.for(migrationEngines)('adds private dashboard pins to v39 without replacing existing reports ($engine)', async ({ engine, open }, t) => {
+  const db = await open()
+  t.onTestFinished(() => db.close())
+  const folderId = randomUUID()
+  const reportId = randomUUID()
+  const now = new Date()
+  await db.transaction(async tx => {
+    await tx.exec(schemaStatements(engine).filter(sql => !sql.includes('business_dashboard_pins')).join('\n'))
+    await tx.exec("UPDATE schema_migrations SET version = 39; INSERT INTO workspaces (workspace_id) VALUES ('team')")
+    await tx.run(`INSERT INTO business_dashboard_folders
+      (workspace_id, folder_id, name, created_at, updated_at, created_by_user_id, updated_by_user_id)
+      VALUES ('team', $1, '品質', $2::timestamptz, $2::timestamptz, 'system', 'system')`, [folderId, now])
+    await tx.run(`INSERT INTO business_dashboard_reports
+      (workspace_id, report_id, folder_id, name, embed_url, created_at, updated_at, created_by_user_id, updated_by_user_id)
+      VALUES ('team', $1, $2, '品质看板', 'https://bi.example/embed', $3::timestamptz, $3::timestamptz, 'system', 'system')`,
+    [reportId, folderId, now])
+  })
+  await initialize(db, engine)
+  await initialize(db, engine)
+  expect(await db.transaction(tx => tx.rows('SELECT report_id FROM business_dashboard_reports'))).toEqual([{ report_id: reportId }])
+  expect(await db.transaction(tx => tx.rows('SELECT report_id FROM business_dashboard_pins'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 40 }])
+})
+
+test.for(migrationEngines)('adds empty work item storage to v37 and preserves existing users ($engine)', async ({ engine, open }, t) => {
+  const db = await open()
+  t.onTestFinished(() => db.close())
+  const newStatements = new Set([...homeWorkItemSchemaStatements(engine), ...businessDashboardSchemaStatements(engine)])
+  await db.transaction(tx => tx.exec(`
+    ${schemaStatements(engine).filter(sql => !newStatements.has(sql)).join('\n')}
+    UPDATE schema_migrations SET version = 37;
+    INSERT INTO users (user_id, display_name) VALUES ('member', '原有成员');
+  `))
+  await initialize(db, engine)
+  await initialize(db, engine)
+  expect(await db.transaction(tx => tx.rows('SELECT work_item_id FROM home_work_items'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows('SELECT display_name FROM users'))).toEqual([{ display_name: '原有成员' }])
+  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
+})
+
 test.for(migrationEngines)('upgrades v35 with globally unique display names and preserves existing users ($engine)', async ({ engine, open }, t) => {
   const db = await open()
   t.onTestFinished(() => db.close())
-  const pluginTables = new Set(managedPluginSchemaStatements(engine))
+  const pluginTables = new Set([...managedPluginSchemaStatements(engine), ...homeWorkItemSchemaStatements(engine), ...businessDashboardSchemaStatements(engine)])
   await db.transaction(tx => tx.exec(`
     ${schemaStatements(engine).filter(sql => !pluginTables.has(sql)).join('\n')}
     DROP INDEX IF EXISTS users_display_name_key;
@@ -144,7 +207,7 @@ test('reports existing display-name collisions without rewriting users or advanc
 test('chains the v34 managed-skill, display-name and plugin migrations', async t => {
   const db = await openPgliteConnection()
   t.onTestFinished(() => db.close())
-  const newTables = new Set([...managedSkillSchemaStatements('postgres'), ...managedPluginSchemaStatements('postgres')])
+  const newTables = new Set([...managedSkillSchemaStatements('postgres'), ...managedPluginSchemaStatements('postgres'), ...homeWorkItemSchemaStatements('postgres'), ...businessDashboardSchemaStatements('postgres')])
   await db.transaction(tx => tx.exec(`
     ${schemaStatements('postgres').filter(sql => !newTables.has(sql)).join('\n')}
     DROP INDEX users_display_name_key;

@@ -20,7 +20,7 @@ function webPath(pathname: string) {
   if (pathname === '/' || pathname === '/login' || /^\/c\/[0-9a-f-]{36}$/.test(pathname)) return 'index.html'
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(pathname)) return 'index.html'
   if (/^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(pathname)) return 'index.html'
-  if (/^\/(?:tasks|experts)(?:\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/(?:tasks|experts|business-dashboards)(?:\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
   if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
   if (/^\/assets\/[A-Za-z0-9_./-]+$/.test(pathname) && pathname.split('/').every(part => part !== '..' && part !== '.')) return pathname.slice(1)
   if (/^\/(favicon\.ico|favicon\.svg)$/.test(pathname)) return pathname.slice(1)
@@ -44,7 +44,7 @@ export async function serveWeb(root: string | undefined, url: URL, request: Inco
     'Content-Type': type,
     'Content-Length': info.size,
     'Cache-Control': url.pathname === '/login' ? 'no-store' : relativePath.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src https:; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': url.pathname === '/login' ? 'no-referrer' : 'strict-origin-when-cross-origin',
   })

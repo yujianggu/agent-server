@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import {
-  ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Clock3, Command, Grid2X2, MessageCircle, Network, Sparkles,
+  ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Command, Grid2X2, LayoutDashboard, Network, Sparkles,
 } from 'lucide-react'
 import type { BusinessSystemDirectory, Home } from '@agent-server/protocol'
 import { chatUrl } from '../features/chat/routes'
 import { businessSystemsUrl } from '../features/business-systems/model'
+import { businessDashboardUrl } from '../features/business-dashboards/routes'
 import {
   qualityApplications, qualityProcesses, qualitySuggestions, type QualityApplication, type QualityProcess,
 } from '../features/quality-home/catalog'
 import { applicationDirectoryUrl, processTask } from '../features/quality-home/model'
+import { WorkPanels } from '../features/quality-home/WorkPanels'
 import heroImage from '../features/quality-home/vehicle-digital-twin.webp'
 import '../features/quality-home/quality-home.css'
 import { Modal } from './Modal'
@@ -16,15 +18,17 @@ import { conversationUrl, InternalLink, type Navigate } from './navigation'
 
 type HomePanel = { process: QualityProcess } | { application: QualityApplication; from?: QualityProcess }
 
-const localDate = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
+const commonApplications = qualityApplications.filter(({ code }) => ['PQCP', 'QWO', 'TPQM', 'COP'].includes(code))
 
-export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome, directory, accountAction }: {
+export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome, directory, accountAction, draftText, draftUpdatedAt }: {
   navigate: Navigate
   startTask?: (text: string) => string | undefined
   home?: Home
   homeError?: string
   reloadHome?: () => void
   directory?: BusinessSystemDirectory
+  draftText?: string
+  draftUpdatedAt?: string
   accountAction?: ReactNode
 }) {
   const [panel, setPanel] = useState<HomePanel>()
@@ -86,6 +90,7 @@ export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome
           <a href="#quality-process" onClick={jumpToSection}><Network size={16} aria-hidden="true" />流程知识</a>
           <a href="#quality-apps" onClick={jumpToSection}><Grid2X2 size={16} aria-hidden="true" />质量应用</a>
           <InternalLink href="/library" navigate={navigate}><BookOpen size={16} aria-hidden="true" />资料空间</InternalLink>
+          <InternalLink href={businessDashboardUrl()} navigate={navigate}><LayoutDashboard size={16} aria-hidden="true" />业务看板</InternalLink>
         </nav>
         {accountAction}
       </header>
@@ -115,6 +120,26 @@ export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome
         </div>
       </section>
 
+      <WorkPanels navigate={navigate} startTask={startTask} home={home} homeError={homeError} reloadHome={reloadHome}
+        draftText={draftText} draftUpdatedAt={draftUpdatedAt}>
+        <section id="quality-apps" className="quality-work-panel" aria-labelledby="quality-apps-title" tabIndex={-1}>
+          <header className="quality-work-heading">
+            <h2 id="quality-apps-title">常用应用</h2>
+            <InternalLink className="quality-section-link" href={businessSystemsUrl()} navigate={navigate}>
+              业务系统目录 <ArrowRight size={14} aria-hidden="true" />
+            </InternalLink>
+          </header>
+          <div className="quality-application-grid">
+            {commonApplications.map((item) => <button type="button" className="quality-application-card" key={item.code}
+              data-tone={item.tone} aria-haspopup="dialog" aria-label={item.code + ' ' + item.title}
+              onClick={(event) => showPanel({ application: item }, event.currentTarget)}>
+              <span className="quality-card-icon"><item.icon size={18} aria-hidden="true" /></span>
+              <span className="quality-application-title"><strong>{item.title}</strong><small>{item.code}</small></span>
+            </button>)}
+          </div>
+        </section>
+      </WorkPanels>
+
       <section id="quality-process" className="quality-section" aria-labelledby="quality-process-title" tabIndex={-1}>
         <header className="quality-section-header">
           <div>
@@ -142,62 +167,6 @@ export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome
           })}
         </div>
       </section>
-
-      <div className="quality-lower-grid">
-        <section id="quality-apps" className="quality-section" aria-labelledby="quality-apps-title" tabIndex={-1}>
-          <header className="quality-section-header">
-            <div>
-              <h2 id="quality-apps-title">质量应用</h2>
-              <p>从质量任务找到对应的业务系统</p>
-            </div>
-            <InternalLink className="quality-section-link" href={businessSystemsUrl()} navigate={navigate}>
-              业务系统目录 <ArrowRight size={15} aria-hidden="true" />
-            </InternalLink>
-          </header>
-          <div className="quality-application-grid">
-            {qualityApplications.map((item) => <button type="button" className="quality-application-card" key={item.code}
-              data-tone={item.tone} aria-haspopup="dialog" aria-label={item.code + ' ' + item.title}
-              onClick={(event) => showPanel({ application: item }, event.currentTarget)}>
-              <span className="quality-card-icon"><item.icon size={19} aria-hidden="true" /></span>
-              <span className="quality-application-copy">
-                <span className="quality-application-title"><strong>{item.title}</strong><small>{item.code}</small></span>
-                <span className="quality-card-description">{item.summary}</span>
-              </span>
-              <ArrowUpRight className="quality-application-arrow" size={15} aria-hidden="true" />
-            </button>)}
-          </div>
-        </section>
-
-        <section className="quality-section" aria-labelledby="quality-recent-title">
-          <header className="quality-section-header">
-            <div>
-              <h2 id="quality-recent-title">最近工作</h2>
-              <p>继续你的质量分析与协作</p>
-            </div>
-            <Clock3 className="quality-recent-clock" size={19} aria-hidden="true" />
-          </header>
-          <div className="quality-recent">
-            {homeError ? <div className="quality-recent-empty">
-              <p role="alert">{homeError}</p>
-              <button type="button" className="quality-section-link" onClick={reloadHome}>重新加载</button>
-            </div> : home?.recent.length ? <ul className="quality-recent-list">
-              {home.recent.slice(0, 3).map(({ id, title, projectName, updatedAt }) => <li key={id}>
-                <InternalLink href={conversationUrl(id)} navigate={navigate}>
-                  <MessageCircle size={17} aria-hidden="true" />
-                  <span><strong>{title}</strong><small>{projectName}</small></span>
-                  <time dateTime={updatedAt}>{localDate.format(new Date(updatedAt))}</time>
-                </InternalLink>
-              </li>)}
-            </ul> : <div className="quality-recent-empty">
-              <span className="quality-recent-empty-icon"><MessageCircle size={22} aria-hidden="true" /></span>
-              <p role={startTask && !home ? 'status' : undefined}>{!startTask ? '登录后查看最近会话' : home ? '暂无最近会话' : '正在加载最近会话…'}</p>
-            </div>}
-            <InternalLink className="quality-recent-footer" href={chatUrl()} navigate={navigate}>
-              打开聊天 <ArrowRight size={15} aria-hidden="true" />
-            </InternalLink>
-          </div>
-        </section>
-      </div>
     </div>
 
     {process && <Modal key={process.code} title={process.title} close={() => showPanel()} className="quality-detail">

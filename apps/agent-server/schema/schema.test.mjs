@@ -15,8 +15,8 @@ INSERT INTO business_system_categories (workspace_id, category_id, name)
 VALUES ('first', 'delivery', '交付'), ('second', 'delivery', '交付');
 `
 
-test('PostgreSQL schema creates 63 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 63)
+test('PostgreSQL schema creates 67 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 67)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -45,7 +45,7 @@ test('PostgreSQL schema creates 63 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 63 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 67 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,

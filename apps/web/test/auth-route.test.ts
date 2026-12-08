@@ -11,6 +11,9 @@ describe('auth return routes', () => {
     expect(safeReturnTo('/projects/pinned?tab=files')).toBe('/projects/pinned?tab=files')
     expect(safeReturnTo('/tasks/00000000-0000-0000-0000-000000000000')).toBe('/tasks/00000000-0000-0000-0000-000000000000')
     expect(safeReturnTo('/business-systems?category=quality&system=inspection')).toBe('/business-systems?category=quality&system=inspection')
+    expect(safeReturnTo('/business-dashboards')).toBe('/business-dashboards')
+    expect(safeReturnTo('/business-dashboards/c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'))
+      .toBe('/business-dashboards/c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7')
     expect(safeReturnTo('/c/00000000-0000-0000-0000-000000000000')).toBe('/c/00000000-0000-0000-0000-000000000000')
   })
 

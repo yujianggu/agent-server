@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from 'react'
-import { BookOpen, CalendarClock, ChartNoAxesCombined, FlaskConical, Folder, GraduationCap, House, MessageCircle, Puzzle } from 'lucide-react'
+import { BookOpen, CalendarClock, ChartNoAxesCombined, FlaskConical, Folder, GraduationCap, House, LayoutDashboard, MessageCircle, Puzzle } from 'lucide-react'
 import { laboratorySections } from '../features/laboratory/routes'
 import { BusinessSystemsRailButton, type BusinessSystemsPreview } from './BusinessSystemsRailButton'
 import './laboratory-menu.css'
@@ -21,14 +21,9 @@ export function conversationUrl(id: string) {
   return '/c/' + encodeURIComponent(id)
 }
 
-const upper = [
-  ['专家', GraduationCap], ['资料空间', BookOpen],
-  ['定时任务', CalendarClock], ['插件', Puzzle],
-] as const
-
-export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, onBusinessSystems, businessSystemsPreview,
+export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, onBusinessSystems, onBusinessDashboards, businessSystemsPreview,
   navigate, onPlugins, onLibrary, onTasks, accountButton }: {
-  section: 'home' | 'chat' | 'experts' | 'projects' | 'business-systems' | 'plugins' | 'library' | 'tasks' | 'laboratory'
+  section: 'home' | 'chat' | 'experts' | 'projects' | 'business-systems' | 'business-dashboards' | 'plugins' | 'library' | 'tasks' | 'laboratory'
   onExperts: () => void
   navigate: Navigate
   onPlugins: () => void
@@ -38,6 +33,7 @@ export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, on
   onChat: () => void
   onProjects: () => void
   onBusinessSystems: () => void
+  onBusinessDashboards: () => void
   businessSystemsPreview?: BusinessSystemsPreview
   accountButton?: ReactNode
 }) {
@@ -76,19 +72,30 @@ export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, on
       setTip(null)
       businessSystemsPreview?.setOpen(false)
     }}>
-      {railButton('首页', House, onHome, section === 'home')}
-      {railButton('聊天', MessageCircle, onChat, section === 'chat')}
-      {railButton(...upper[0], onExperts, section === 'experts')}
-      {railButton('项目', Folder, onProjects, section === 'projects')}
-      <BusinessSystemsRailButton active={section === 'business-systems'} navigate={onBusinessSystems} preview={businessSystemsPreview} />
-      {railButton(...upper[1], onLibrary, section === 'library')}
-      {railButton(...upper[2], onTasks, section === 'tasks')}
-      {railButton(...upper[3], onPlugins, section === 'plugins')}
-      <LaboratoryRailMenu active={section === 'laboratory'} navigate={navigate} described={tip?.label === '实验室'}
-        showTip={(button) => showTip('实验室', button)} hideTip={() => setTip(null)} />
-      <div className="rail-spacer" />
-      {railButton('Token 用量', ChartNoAxesCombined)}
-      {accountButton}
+      <div className="rail-group" role="group" aria-label="业务工作台">
+        {railButton('首页', House, onHome, section === 'home')}
+        <BusinessSystemsRailButton active={section === 'business-systems'} navigate={onBusinessSystems} preview={businessSystemsPreview} />
+        {railButton('业务看板', LayoutDashboard, onBusinessDashboards, section === 'business-dashboards')}
+      </div>
+      <hr className="rail-divider" />
+      <div className="rail-group" role="group" aria-label="工作执行">
+        {railButton('聊天', MessageCircle, onChat, section === 'chat')}
+        {railButton('项目', Folder, onProjects, section === 'projects')}
+        {railButton('定时任务', CalendarClock, onTasks, section === 'tasks')}
+      </div>
+      <hr className="rail-divider" />
+      <div className="rail-group" role="group" aria-label="业务支持">
+        {railButton('资料空间', BookOpen, onLibrary, section === 'library')}
+        {railButton('专家', GraduationCap, onExperts, section === 'experts')}
+        {railButton('插件', Puzzle, onPlugins, section === 'plugins')}
+        <LaboratoryRailMenu active={section === 'laboratory'} navigate={navigate} described={tip?.label === '实验室'}
+          showTip={(button) => showTip('实验室', button)} hideTip={() => setTip(null)} />
+      </div>
+      <hr className="rail-divider rail-footer-divider" />
+      <div className="rail-group" role="group" aria-label="账户与用量">
+        {railButton('Token 用量', ChartNoAxesCombined)}
+        {accountButton}
+      </div>
     </nav>
     {tip && <span className="rail-tooltip" role="tooltip" id="rail-menu-tip" style={{ left: tip.left, top: tip.top }}>
       {tip.label}{tip.label === 'Token 用量' && ' · 暂未开放'}
@@ -109,18 +116,30 @@ function LaboratoryRailMenu({ active, navigate, described, showTip, hideTip }: {
   const panel = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
-    if (!open || !panel.current || !trigger.current) return
-    const bounds = trigger.current.getBoundingClientRect()
-    const maxTop = window.innerHeight - panel.current.offsetHeight - 8
-    panel.current.style.left = (bounds.right + 8) + 'px'
-    panel.current.style.top = Math.max(8, Math.min(bounds.top, maxTop)) + 'px'
-    panel.current.querySelector('a')?.focus({ preventScroll: true })
+    const button = trigger.current
+    const menu = panel.current
+    if (!open || !button || !menu) return
+    const rail = button.closest('nav')
+    const positionMenu = () => {
+      const bounds = button.getBoundingClientRect()
+      const railBounds = rail?.getBoundingClientRect()
+      if (railBounds && (bounds.bottom <= railBounds.top || bounds.top >= railBounds.bottom)) {
+        setOpen(false)
+        return
+      }
+      const maxTop = window.innerHeight - menu.offsetHeight - 8
+      menu.style.left = (bounds.right + 8) + 'px'
+      menu.style.top = Math.max(8, Math.min(bounds.top, maxTop)) + 'px'
+    }
+    positionMenu()
+    menu.querySelector('a')?.focus({ preventScroll: true })
+    rail?.addEventListener('scroll', positionMenu)
+    return () => rail?.removeEventListener('scroll', positionMenu)
   }, [open])
 
   useEffect(() => {
     if (!open) return
     const dismiss = () => setOpen(false)
-    const rail = entry.current?.closest('nav')
     function dismissOutside(event: PointerEvent) {
       if (event.target instanceof Node && !entry.current?.contains(event.target)) dismiss()
     }
@@ -134,13 +153,11 @@ function LaboratoryRailMenu({ active, navigate, described, showTip, hideTip }: {
     window.addEventListener('keydown', dismissWithEscape)
     window.addEventListener('resize', dismiss)
     window.addEventListener('popstate', dismiss)
-    rail?.addEventListener('scroll', dismiss)
     return () => {
       document.removeEventListener('pointerdown', dismissOutside)
       window.removeEventListener('keydown', dismissWithEscape)
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('popstate', dismiss)
-      rail?.removeEventListener('scroll', dismiss)
     }
   }, [open])
 

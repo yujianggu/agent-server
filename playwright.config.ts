@@ -25,6 +25,7 @@ export default defineConfig({
       AGENT_MOCK_DELAY_MS: '300',
       // The isolated development server's fixed local identity can exercise market maintenance.
       AGENT_MARKET_ADMIN_USER_IDS: 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1',
+      AGENT_BUSINESS_DASHBOARD_ADMIN_USER_IDS: 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1',
       DATABASE_URL: '',
       AGENT_DATA_DIR: join(testRunDirectory, 'db'),
       AGENT_EXECUTION_ROOT: join(testRunDirectory, 'workspace'),

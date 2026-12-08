@@ -2,6 +2,7 @@ import type { FileRef, LibraryItem, Project, ProjectFilePreview } from '@agent-s
 import type { CreateInput, TurnInput } from '../../api/client'
 
 export interface Draft {
+  textUpdatedAt?: string
   text: string
   projectId?: string
   librarySpaceId?: string

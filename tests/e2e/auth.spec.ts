@@ -142,6 +142,29 @@ test('访客关闭登录后可用首页导航浏览流程', async ({ page }) => 
   await expect(loginDialog).toHaveCount(0)
 })
 
+test('业务看板直达链接在登录并选择工作区后打开原看板', async ({ page }) => {
+  await authFixture(page)
+  const folderId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
+  const reportId = '4514ad72-bce1-47fb-ada6-ce9c961c63fa'
+  const embedUrl = 'https://bi.example.test/embed'
+  let requests = 0
+  await page.route('**/api/v1/business-dashboards', route => {
+    requests++
+    return route.fulfill({ json: { success: true, data: { canManage: false, folders: [
+      { id: folderId, name: '品质', reports: [{ id: reportId, folderId, name: '合格率', embedUrl }] },
+    ] } } })
+  })
+  await page.route(embedUrl, route => route.fulfill({ body: 'Report' }))
+  const path = '/business-dashboards/' + reportId
+  await page.goto(path)
+  await expect(page.getByRole('dialog', { name: '登录 Agent Server' })).toBeVisible()
+  expect(requests).toBe(0)
+  await login(page)
+  await page.getByRole('button', { name: '工作区 A' }).click()
+  await expect(page.getByRole('heading', { name: '合格率' })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(path + '$'))
+})
+
 test('受保护页面等待自有账号登录，工作区切换和退出清除草稿', async ({ page }) => {
   await authFixture(page)
   await page.goto('/projects')
@@ -204,7 +227,7 @@ test('邀请码从地址栏移除，业务认证失效后回到登录页', async
   await expect(page).toHaveURL(/\/login$/)
   await page.getByLabel('新密码').fill('valid-test-passphrase')
   await page.getByRole('button', { name: '设置密码' }).click()
-  await expect(page.getByRole('status')).toContainText('现在可以登录')
+  await expect(page.getByRole('dialog', { name: '登录 Agent Server' }).getByRole('status')).toContainText('现在可以登录')
   expect(auth.inviteSubmission()).toEqual({ token: 'fake-invitation-token', password: 'valid-test-passphrase' })
   await login(page)
   await page.getByRole('button', { name: '工作区 A' }).click()
@@ -242,7 +265,7 @@ test('重置密码后可登录，当前工作区撤销时提示重新选择', as
   await expect(page).toHaveURL(/\/login$/)
   await page.getByLabel('新密码').fill('replacement-passphrase')
   await page.getByRole('button', { name: '重置密码' }).click()
-  await expect(page.getByRole('status')).toContainText('密码已重置')
+  await expect(page.getByRole('dialog', { name: '登录 Agent Server' }).getByRole('status')).toContainText('密码已重置')
   expect(auth.resetSubmission()).toEqual({ token: 'fake-reset-token', password: 'replacement-passphrase' })
   await login(page)
   await page.getByRole('button', { name: '工作区 A' }).click()

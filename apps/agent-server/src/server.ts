@@ -3,6 +3,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { withAuditUser } from './audit-actor.js'
 import type { AttachmentService } from './modules/attachments/ports/attachment-service.js'
+import type { HomeWorkItemRepository } from './modules/home-work-items/repository.js'
+import type { BusinessDashboardRepository } from './modules/business-dashboards/repository.js'
 import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
 import type { ManagedSkills } from './modules/managed-skills/service.js'
@@ -29,6 +31,8 @@ type ServerOptions = {
     projectManagement: ProjectRepository
     expertManagement: ExpertRepository
     market: MarketplaceRepository
+    workItems: HomeWorkItemRepository
+    businessDashboards: BusinessDashboardRepository
     businessSystems: BusinessSystemRepository
     schedules: TaskRepository
     close(): Promise<void>
@@ -36,6 +40,7 @@ type ServerOptions = {
   provider: TurnProvider
   executionUserId?: string
   marketAdminUserIds?: readonly string[]
+  businessDashboardAdminUserIds?: readonly string[]
   expertCapabilities?: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
@@ -63,6 +68,7 @@ export function createAgentServer(options: ServerOptions) {
     ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins)) : configuredCapabilities
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
   const api = createApi({ store, modelProvider: provider, executionUserId, marketAdminUserIds: options.marketAdminUserIds,
+    businessDashboardAdminUserIds: options.businessDashboardAdminUserIds, publicOrigin,
     expertCapabilities, attachments, library, managedSkills: options.managedSkills, managedPlugins: options.managedPlugins, allowLibraryExecution, feishuOAuth,
     shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
@@ -71,6 +77,7 @@ export function createAgentServer(options: ServerOptions) {
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const requestId = randomUUID()
     response.setHeader('X-Request-Id', requestId)
+    response.setHeader('X-Frame-Options', 'DENY')
     try {
       validateRequestOrigin(request, publicOrigin, Boolean(managedAuth))
       if (!request.url?.startsWith('/') || request.url.startsWith('//')) throw new HttpError('INVALID_INPUT', 400)

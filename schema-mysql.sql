@@ -1153,6 +1153,72 @@ CREATE TABLE `managed_plugin_installations` (
   CONSTRAINT `managed_plugin_installations_commit_check` CHECK ((char_length(`source_commit`) = 40 OR char_length(`source_commit`) = 64))
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE `home_work_items` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `work_item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `kind` VARCHAR(16) NOT NULL,
+  `title` VARCHAR(200) NOT NULL,
+  `summary` VARCHAR(2000),
+  `source_label` VARCHAR(120),
+  `reference_code` VARCHAR(120),
+  `task` VARCHAR(200),
+  `due_date` VARCHAR(10),
+  `completion_note` VARCHAR(2000),
+  `completed_at` DATETIME(3),
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `home_work_items_item_key` UNIQUE (`work_item_id`),
+  CONSTRAINT `home_work_items_kind_check` CHECK (`kind` IN ('issue','work-order','verification')),
+  CONSTRAINT `home_work_items_task_check` CHECK (`due_date` IS NULL OR `task` IS NOT NULL),
+  CONSTRAINT `home_work_items_completion_check` CHECK ((`completed_at` IS NULL AND `completion_note` IS NULL) OR (`completed_at` IS NOT NULL AND `completion_note` IS NOT NULL AND `task` IS NOT NULL))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `business_dashboard_folders` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `business_dashboard_folders_key` UNIQUE (`workspace_id`, `folder_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `business_dashboard_reports` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `report_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `embed_url` LONGTEXT NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `business_dashboard_reports_key` UNIQUE (`workspace_id`, `report_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `business_dashboard_pins` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `report_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `business_dashboard_pins_key` UNIQUE (`workspace_id`, `user_id`, `report_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE INDEX `auth_oidc_flows_expiry` ON `auth_oidc_flows` (`expires_at`);
 
 CREATE INDEX `auth_sessions_active_user` ON `auth_sessions` (`user_id`);
@@ -1224,6 +1290,14 @@ CREATE INDEX `managed_plugins_owner_list` ON `managed_plugins` (`workspace_id`, 
 CREATE INDEX `managed_plugin_listings_market` ON `managed_plugin_listings` (`workspace_id`, `enabled`, `published_at` DESC, `plugin_id` DESC);
 
 CREATE INDEX `managed_plugin_installations_plugin` ON `managed_plugin_installations` (`plugin_id`);
+
+CREATE INDEX `home_work_items_recent` ON `home_work_items` (`workspace_id`, `user_id`, `updated_at` DESC, `id` DESC);
+
+CREATE INDEX `business_dashboard_reports_folder` ON `business_dashboard_reports` (`workspace_id`, `folder_id`);
+
+CREATE INDEX `business_dashboard_pins_recent` ON `business_dashboard_pins` (`workspace_id`, `user_id`, `created_at` DESC, `id` DESC);
+
+CREATE INDEX `business_dashboard_pins_report` ON `business_dashboard_pins` (`workspace_id`, `report_id`);
 
 ALTER TABLE `auth_account_tokens` ADD CONSTRAINT `auth_account_tokens_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`);
 
@@ -1415,6 +1489,16 @@ ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_instal
 
 ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_installations_release_fkey` FOREIGN KEY (`plugin_id`, `release_request_id`) REFERENCES `managed_plugin_releases` (`plugin_id`, `request_id`);
 
+ALTER TABLE `home_work_items` ADD CONSTRAINT `home_work_items_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `business_dashboard_folders` ADD CONSTRAINT `business_dashboard_folders_workspace_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
+
+ALTER TABLE `business_dashboard_reports` ADD CONSTRAINT `business_dashboard_reports_folder_fkey` FOREIGN KEY (`workspace_id`, `folder_id`) REFERENCES `business_dashboard_folders` (`workspace_id`, `folder_id`);
+
+ALTER TABLE `business_dashboard_pins` ADD CONSTRAINT `business_dashboard_pins_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
+
+ALTER TABLE `business_dashboard_pins` ADD CONSTRAINT `business_dashboard_pins_report_fkey` FOREIGN KEY (`workspace_id`, `report_id`) REFERENCES `business_dashboard_reports` (`workspace_id`, `report_id`) ON DELETE CASCADE;
+
 INSERT INTO expert_market_domains (domain_id, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT 'quality-safety', '质量安全', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system' FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_domains WHERE domain_id = 'quality-safety');
@@ -1460,4 +1544,4 @@ SELECT 'supply-chain-general', 'supply-chain', '通用', 1, UTC_TIMESTAMP(3), UT
 WHERE NOT EXISTS (SELECT 1 FROM expert_market_categories WHERE category_id = 'supply-chain-general');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (37, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
+    VALUES (40, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');

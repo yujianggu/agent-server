@@ -147,6 +147,8 @@ async function main() {
       managedSkills, managedPlugins,
       executionUserId: localCodexUser,
       marketAdminUserIds: process.env.AGENT_MARKET_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean),
+      businessDashboardAdminUserIds: process.env.AGENT_BUSINESS_DASHBOARD_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean)
+        ?? (config.mode === 'development' ? [localActor.userId] : []),
       expertCapabilities: createExpertCapabilityCatalog(process.env.AGENT_EXPERT_CAPABILITIES_FILE
         ? runtimePath('AGENT_EXPERT_CAPABILITIES_FILE', '') : undefined),
       feishuOAuth: feishu && sessions ? createFeishuOAuthHttp(feishu, sessions, config.trustProxyIp) : undefined,

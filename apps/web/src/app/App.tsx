@@ -3,6 +3,8 @@ import { ArrowLeft, MessageCircle, Minus, PanelLeftOpen, Search, X } from 'lucid
 import type { Conversation, Home, HomeOptions, LibraryItem, Message, Project, ProjectFilePreview, ScheduledTask } from '@agent-server/protocol'
 import { api, ApiError, currentSessionRevision, errorText, projectChatReadOnlyMessage } from '../api/client'
 import { AuthBoundary } from '../features/auth/AuthBoundary'
+import { BusinessDashboardWorkspace } from '../features/business-dashboards/BusinessDashboardWorkspace'
+import { businessDashboardRoute, businessDashboardUrl } from '../features/business-dashboards/routes'
 import { BusinessSystemQuickList, BusinessSystemsWorkspace, businessSystemsUrl, isBusinessSystemsRoute,
   useBusinessSystemDirectory } from '../features/business-systems'
 import { Composer } from '../features/chat/Composer'
@@ -81,6 +83,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const laboratory = laboratoryRoute(route)
   const inProjects = isProjectRoute(route)
   const inBusinessSystems = isBusinessSystemsRoute(route)
+  const dashboards = businessDashboardRoute(route)
   const inExperts = isExpertRoute(route)
   const inLibrary = isLibraryRoute(route)
   const scheduleRoute = taskRoute(route)
@@ -117,6 +120,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const scrollPositions = useRef(new Map<string, { atBottom: boolean; top: number }>())
   const reopen = useRef<HTMLButtonElement>(null)
   const projectMenu = useRef<HTMLElement>(null)
+  const dashboardMenu = useRef<HTMLElement>(null)
   const workspaceMain = useRef<HTMLElement>(null)
   const projectDirectory = useProjects(inProjects)
   const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback } = useConversation(id)
@@ -125,7 +129,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const projectId = current?.conversation.projectId ?? draft.projectId
   const spaceId = current?.conversation.librarySpaceId ?? draft.librarySpaceId
   const librarySection = inLibrary || !!spaceId
-  const inChat = !inHome && !inBusinessSystems && !inPlugins && !laboratory && !inExperts && !inProjects && !inTasks && !librarySection
+  const inChat = !inHome && !inBusinessSystems && !dashboards && !inPlugins && !laboratory && !inExperts && !inProjects && !inTasks && !librarySection
   const libraryDirectory = useLibraryDirectory(librarySection)
   const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId, spaceId, !id)
   const active = current?.activeTurn
@@ -209,6 +213,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
 
   function openHomeDestination(path: string) {
     if (isBusinessSystemsRoute(path)) openBusinessSystems(path)
+    else if (path === businessDashboardUrl()) openBusinessDashboards()
     else navigate(path)
     if (path === chatUrl()) requestAnimationFrame(() => composerInput.current?.focus())
   }
@@ -260,6 +265,16 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     requestAnimationFrame(() => projectMenu.current?.focus())
   }
 
+  function openDashboardSidebar() {
+    setSidebarOpen(true)
+    requestAnimationFrame(() => dashboardMenu.current?.focus({ preventScroll: true }))
+  }
+
+  function openBusinessDashboards() {
+    navigate(businessDashboardUrl(), true)
+    openDashboardSidebar()
+  }
+
   function openWorkspacePage(path: string) {
     navigate(path)
     if (window.matchMedia(narrowScreen).matches) {
@@ -309,7 +324,13 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   }
 
   function updateDraft(key: string, update: (value: Draft) => Draft) {
-    setDrafts((previous) => ({ ...previous, [key]: update(previous[key] ?? initialDraft(key)) }))
+    const editedAt = new Date().toISOString()
+    setDrafts((previous) => {
+      const current = previous[key] ?? initialDraft(key)
+      const next = update(current)
+      const changedText = key === 'new' && next.text && next.text !== current.text
+      return { ...previous, [key]: changedText ? { ...next, textUpdatedAt: editedAt } : next }
+    })
   }
 
   function notify(text: string) {
@@ -499,20 +520,25 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     </section>) : undefined
 
   return <div className={'workspace' + (sidebarOpen && !inHome && !inBusinessSystems ? ' sidebar-open' : '')}>
-    <PrimaryRail section={inHome ? 'home' : inBusinessSystems ? 'business-systems' : inPlugins ? 'plugins' : laboratory ? 'laboratory' : inExperts ? 'experts' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'chat'}
+    <PrimaryRail section={inHome ? 'home' : inBusinessSystems ? 'business-systems' : dashboards ? 'business-dashboards' : inPlugins ? 'plugins' : laboratory ? 'laboratory' : inExperts ? 'experts' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'chat'}
       onLibrary={() => navigate(libraryDirectoryUrl())} onPlugins={() => navigate('/plugins')}
       navigate={openWorkspacePage} onHome={() => navigate('/')}
       onChat={() => navigate(chatUrl())}
       onExperts={() => navigate(expertUrl())}
       onBusinessSystems={openBusinessSystems}
+      onBusinessDashboards={openBusinessDashboards}
       businessSystemsPreview={{ open: businessSystemsPreviewOpen, setOpen: setBusinessSystemsPreviewOpen,
         render: (searchRef, close) => <BusinessSystemQuickList directory={businessSystemDirectory} searchRef={searchRef}
           navigate={(path) => { close(); openBusinessSystems(path) }} /> }}
       onProjects={() => navigate(recentProjectRoute.current)} onTasks={() => navigate(recentTaskRoute.current)} accountButton={accountButton} />
     {inHome ? <main className="workspace-main"><WorkspaceHome navigate={openHomeDestination} startTask={startQualityTask}
-      home={home} homeError={homeError} reloadHome={reloadHome} directory={businessSystemDirectory.data} /></main>
+      home={home} homeError={homeError} reloadHome={reloadHome} directory={businessSystemDirectory.data}
+      draftText={drafts.new?.text} draftUpdatedAt={drafts.new?.textUpdatedAt} /></main>
       : inBusinessSystems ? <BusinessSystemsWorkspace route={route} directory={businessSystemDirectory} navigate={navigate} focusRevision={businessSystemsFocus}
       replaceRoute={(path) => navigate(path, false, 'replace')} />
+      : dashboards ? <BusinessDashboardWorkspace reportId={dashboards.reportId} navigate={navigate} sidebarOpen={sidebarOpen}
+        expand={openDashboardSidebar} collapse={closeSidebar} menuRef={dashboardMenu} reopenRef={reopen}
+        backAfterDelete={() => navigate(businessDashboardUrl(), false, 'replace')} />
       : inPlugins ? <PluginWorkspace workspaceKey={workspaceKey} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}
         route={route} navigate={navigate} />
       : inExperts ? <ExpertWorkspace route={route} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)}

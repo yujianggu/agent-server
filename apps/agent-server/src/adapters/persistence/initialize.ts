@@ -1,4 +1,5 @@
-import { managedPluginSchemaStatements, managedSkillSchemaStatements, schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
+import { businessDashboardPinSchemaStatements, businessDashboardSchemaStatements, homeWorkItemSchemaStatements, managedPluginSchemaStatements,
+  managedSkillSchemaStatements, schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
 import type { Database, Engine, Transaction } from './database.js'
 
 type Field = { table_name: string; column_name: string; is_primary: number; generated_bigint: number; is_required: number }
@@ -50,7 +51,7 @@ function verifyInstalled(fields: Field[], tables = schemaTables): void {
 }
 
 async function installPackageTables(tx: Transaction, engine: Engine, fields: Field[],
-  family: 'managed_skill' | 'managed_plugin', statements: string[]) {
+  family: 'managed_skill' | 'managed_plugin' | 'home_work_item' | 'business_dashboard', statements: string[]) {
   if (engine === 'mysql') {
     // MySQL commits DDL implicitly. A restart can complete a partially applied migration.
     const tables = new Set(fields.map(field => field.table_name))
@@ -105,22 +106,41 @@ async function prepareInstalled(tx: Transaction, engine: Engine, fields: Field[]
   const versions = await tx.rows<{ version: number }>('SELECT version FROM schema_migrations')
   const version = versions.length === 1 ? versions[0]?.version : undefined
   if (version === schemaVersion) return verifyInstalled(fields)
-  if (version !== 34 && version !== 35 && version !== 36) incompatible('unexpected or missing version')
+  if (version === 39) {
+    verifyInstalled(fields, schemaTables.filter(table => table.name !== 'business_dashboard_pins'))
+    await installPackageTables(tx, engine, fields, 'business_dashboard', businessDashboardPinSchemaStatements(engine))
+    verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)))
+    await advanceVersion(tx, 39, schemaVersion)
+    return
+  }
+  if (version !== 34 && version !== 35 && version !== 36 && version !== 37 && version !== 38) incompatible('unexpected or missing version')
 
-  const priorTables = schemaTables.filter(table => !table.name.startsWith('managed_plugin'))
+  const v38Tables = schemaTables.filter(table => !table.name.startsWith('business_dashboard_'))
+  const v37Tables = v38Tables.filter(table => table.name !== 'home_work_items')
+  const priorTables = v37Tables.filter(table => !table.name.startsWith('managed_plugin'))
   if (version === 34) {
     verifyInstalled(fields, priorTables.filter(table => !table.name.startsWith('managed_skill')))
     await installPackageTables(tx, engine, fields, 'managed_skill', managedSkillSchemaStatements(engine))
     verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)), priorTables)
     await advanceVersion(tx, 34, 35)
   } else {
-    verifyInstalled(fields, priorTables)
+    verifyInstalled(fields, version === 38 ? v38Tables : version === 37 ? v37Tables : priorTables)
   }
   if (version <= 35) await migrateUniqueDisplayNames(tx, engine)
 
-  await installPackageTables(tx, engine, fields, 'managed_plugin', managedPluginSchemaStatements(engine))
+  if (version <= 36) {
+    await installPackageTables(tx, engine, fields, 'managed_plugin', managedPluginSchemaStatements(engine))
+    verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)), v37Tables)
+    await advanceVersion(tx, 36, 37)
+  }
+  if (version <= 37) {
+    await installPackageTables(tx, engine, fields, 'home_work_item', homeWorkItemSchemaStatements(engine))
+    verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)), v38Tables)
+    await advanceVersion(tx, 37, 38)
+  }
+  await installPackageTables(tx, engine, fields, 'business_dashboard', businessDashboardSchemaStatements(engine))
   verifyInstalled(await tx.rows<Field>(inventoryQuery(engine)))
-  await advanceVersion(tx, 36, schemaVersion)
+  await advanceVersion(tx, 38, schemaVersion)
 }
 
 async function prepare(tx: Transaction, engine: Engine): Promise<void> {

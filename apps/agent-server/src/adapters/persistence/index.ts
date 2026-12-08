@@ -1,11 +1,13 @@
 import type { ContinueInput, NewConversationInput, Submission } from '@agent-server/protocol'
 import type { TurnRepository } from '../../modules/turns/ports/turn-repository.js'
+import { BusinessDashboardQueries } from './business-dashboards.js'
 import { BusinessSystemQueries } from './business-systems.js'
 import { ConversationQueries } from './conversations.js'
 import { openDatabase } from './database.js'
 import type { Database, DatabaseOptions } from './database.js'
 import { ExecutionJobs } from './executions.js'
 import { ExpertQueries } from './experts.js'
+import { HomeWorkItemQueries } from './home-work-items.js'
 import { MarketQueries } from './market.js'
 import type { Actor } from './model.js'
 import { ProjectQueries } from './projects.js'
@@ -20,6 +22,8 @@ export class Store extends ConversationQueries implements TurnRepository {
   readonly projectManagement: ProjectQueries
   readonly expertManagement: ExpertQueries
   readonly market: MarketQueries
+  readonly workItems: HomeWorkItemQueries
+  readonly businessDashboards: BusinessDashboardQueries
   readonly businessSystems: BusinessSystemQueries
   readonly schedules: TaskQueries
 
@@ -29,6 +33,8 @@ export class Store extends ConversationQueries implements TurnRepository {
     this.projectManagement = new ProjectQueries(adapter)
     this.expertManagement = new ExpertQueries(adapter)
     this.market = new MarketQueries(adapter)
+    this.workItems = new HomeWorkItemQueries(adapter)
+    this.businessDashboards = new BusinessDashboardQueries(adapter)
     this.businessSystems = new BusinessSystemQueries(adapter)
     this.schedules = new TaskQueries(adapter, executionUserId)
   }

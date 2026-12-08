@@ -31,6 +31,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
+    headers: { 'X-Frame-Options': 'DENY' },
     proxy: {
       '/api': { target: process.env.AGENT_API_TARGET ?? 'http://127.0.0.1:8787', changeOrigin: false },
     },
