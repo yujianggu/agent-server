@@ -1,0 +1,859 @@
+schemaVersion: agent-server.ontology/v1
+id: workplace-operations
+title: 工作台、定时任务与系统配置
+status: source_verified
+
+imports:
+  - topic: conversation-execution
+    objects: [Conversation, ConversationEvent, ExecutionJob, Message, Turn]
+    valueTypes: [TurnStatus]
+  - topic: expertise-capabilities
+    objects: [Expert]
+  - topic: identity-projects
+    objects: [Project, Workspace, WorkspaceMembership]
+  - topic: library
+    objects: [LibrarySpace]
+
+valueTypes:
+  - id: ScheduledTaskFrequency
+    description: 用户设置定时任务的执行频率。
+    baseType: text
+    values: [once, daily, weekly]
+    evidence: [E-TASK]
+  - id: ScheduledTaskStatus
+    description: 任务计划的状态，独立于每次实际回合的执行结果。
+    baseType: text
+    values: [enabled, paused, completed]
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: DataDictionaryStructure
+    description: 数据字典的平铺或两级结构。
+    baseType: text
+    values: [flat, two_level]
+    evidence: [E-DICTIONARY]
+
+objectTypes:
+  - id: HomeWorkItem
+    description: 工作区成员自行登记的个人工作记录，可补充下一步与完成说明。
+    primaryKey: id
+    tables: [home_work_items]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成，API 返回十进制字符串。 }
+      - { name: kind, type: enum, description: 'issue、work-order 或 verification。' }
+      - { name: title, type: text, description: 工作项标题。 }
+      - { name: summary, type: text, description: 可空的简要说明。 }
+      - { name: source_label, type: text, description: 可空的来源名称。 }
+      - { name: reference_code, type: text, description: 可空的外部业务编号。 }
+      - { name: task, type: text, description: 可空的下一步。 }
+      - { name: due_date, type: date, description: 可空的截止日，以日期字符串保存。 }
+      - { name: completed_at, type: instant, description: 下一步完成时间，与完成说明同时写入。 }
+      - { name: completion_note, type: text, description: 下一步完成说明。 }
+    evidence: [E-WORKITEM]
+  - id: ScheduledTask
+    description: 由一名工作区成员负责、绑定专用会话的提示词执行计划。
+    primaryKey: id
+    tables: [scheduled_tasks]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成，API 返回十进制字符串。 }
+      - { name: name, type: text, description: 任务名称，更新名称时同步更新专用会话标题。 }
+      - { name: prompt, type: text, description: 派发时提交给会话的提示词。 }
+      - { name: frequency, type: enum, valueType: ScheduledTaskFrequency, description: 提示词计划的重复频率。 }
+      - { name: start_at, type: instant, description: 定时计划的起始时间点。 }
+      - { name: time_zone, type: text, description: 计算周期发生时间的时区。 }
+      - { name: status, type: enum, valueType: ScheduledTaskStatus, description: 任务计划状态。 }
+      - { name: next_run_at, type: instant, description: 仅启用状态有下一次执行时间。 }
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: ScheduledTaskRun
+    description: 一次成功入队的任务派发记录，详情通过关联回合读取执行状态。
+    primaryKey: id
+    tables: [scheduled_task_runs]
+    properties:
+      - { name: id, type: bigint, description: 运行记录内部主键。 }
+      - { name: turn_id, type: uuid, description: 唯一引用本次派发生成的原始回合。 }
+      - { name: trigger, type: enum, description: 'scheduled 或 manual。' }
+      - { name: started_at, type: instant, description: 本次任务入队时间。 }
+      - { name: status, type: enum, valueType: conversation-execution.TurnStatus, derivedFrom: ResolveScheduledRunStatus, description: 从同一次运行的最新重试回合投影的状态。 }
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: BusinessSystemCategory
+    description: 工作区中组织业务系统目录的分类。
+    primaryKey: id
+    tables: [business_system_categories]
+    properties:
+      - { name: id, type: bigint, description: 目录分类记录主键。 }
+      - { name: category_id, type: text, description: 同工作区内唯一的业务分类编码，目录 API 将其返回为 id。 }
+      - { name: name, type: text, description: 分类显示名称。 }
+      - { name: enabled, type: boolean, description: 控制分类及其系统进入目录投影的资格。 }
+    evidence: [E-SYSTEM]
+  - id: BusinessSystem
+    description: 工作区业务系统导航项，提供显示信息与经过验证的外部链接。
+    primaryKey: id
+    tables: [business_systems]
+    properties:
+      - { name: id, type: bigint, description: 业务系统记录主键。 }
+      - { name: system_id, type: text, description: 同工作区内唯一的系统业务标识，目录 API 将其返回为 id。 }
+      - { name: name, type: text, description: 系统显示名称。 }
+      - { name: description, type: text, description: 可空的系统简介。 }
+      - { name: url, type: text, description: 可空的导航地址，目录响应将无效地址投影为空。 }
+      - { name: product_owner_name, type: text, description: 可空的产品负责人显示文本。 }
+      - { name: technical_owner_name, type: text, description: 可空的技术负责人显示文本。 }
+      - { name: enabled, type: boolean, description: 控制系统进入目录投影的资格。 }
+    evidence: [E-SYSTEM]
+  - id: BusinessDashboardFolder
+    description: 工作区内的业务看板目录。
+    primaryKey: id
+    tables: [business_dashboard_folders]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成，API 返回十进制字符串。 }
+      - { name: name, type: text, description: 目录显示名称。 }
+    evidence: [E-DASHBOARD]
+  - id: BusinessDashboardReport
+    description: 在工作区看板目录中登记的外部嵌入报表。
+    primaryKey: id
+    tables: [business_dashboard_reports]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成，API 返回十进制字符串。 }
+      - { name: folder_id, type: bigint, description: 所属看板目录的主键，API 返回为 folderId。 }
+      - { name: name, type: text, description: 报表显示名称。 }
+      - { name: embed_url, type: text, description: 外部报表的 HTTPS 嵌入地址。 }
+    evidence: [E-DASHBOARD]
+  - id: BusinessDashboardPin
+    description: 工作区成员对单个报表的个人置顶，成员和报表的组合同工作区内唯一。
+    primaryKey: id
+    tables: [business_dashboard_pins]
+    properties:
+      - { name: id, type: bigint, description: 置顶记录内部主键。 }
+      - { name: created_at, type: instant, description: 置顶时间，用于置顶列表排序。 }
+    evidence: [E-DASHBOARD]
+  - id: DataDictionaryType
+    description: 平台级数据字典定义，限定字典值的层级与类型是否启用。
+    primaryKey: id
+    tables: [data_dictionary_types]
+    properties:
+      - { name: id, type: bigint, description: 字典类型内部主键。 }
+      - { name: code, type: text, description: 全局唯一的类型编码，对外按该编码定位。 }
+      - { name: name, type: text, description: 字典显示名称。 }
+      - { name: structure, type: enum, valueType: DataDictionaryStructure, description: 字典值可采用的层级结构。 }
+      - { name: description, type: text, description: 可空的字典说明。 }
+      - { name: icon, type: text, description: 可空的字典图标标识。 }
+      - { name: enabled, type: boolean, description: 控制普通成员是否可读取该字典。 }
+    evidence: [E-DICTIONARY]
+  - id: DataDictionaryValue
+    description: 字典类型下的可枚举配置项，可保存附加 JSON 配置。
+    primaryKey: id
+    tables: [data_dictionary_values]
+    properties:
+      - { name: id, type: bigint, description: 字典值内部主键。 }
+      - { name: parent_id, type: bigint, description: 可空的父值主键，API 投影为父值编码 parentCode。 }
+      - { name: code, type: text, description: 同一字典类型内唯一的值编码。 }
+      - { name: name, type: text, description: 值的显示名称。 }
+      - { name: value_json, type: json, description: 可空的附加配置，由消费模块解释。 }
+      - { name: enabled, type: boolean, description: 控制值是否可提供给普通业务调用。 }
+      - { name: sort_order, type: integer, description: 同级字典值排序权重。 }
+    evidence: [E-DICTIONARY]
+  - id: ServerWorkDirectory
+    description: 平台级服务器目录配置记录，可按目录类型配置多条。
+    primaryKey: id
+    tables: [server_work_directories]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成，API 返回十进制字符串。 }
+      - { name: dir_type_code, type: text, description: 字典 sys_server_dir_type 中的值编码。 }
+      - { name: directory_path, type: text, description: 待运行时校验的服务端路径文本。 }
+    evidence: [E-DIRECTORY]
+
+linkTypes:
+  - id: MemberOwnsHomeWorkItems
+    description: 每个工作项归属于记录中的工作区和用户共同确定的成员。
+    from: WorkspaceMembership
+    to: HomeWorkItem
+    cardinality: '1:N'
+    evidence: [E-WORKITEM]
+  - id: MemberOwnsScheduledTasks
+    description: 每个计划归属于其工作区中的一名成员。
+    from: WorkspaceMembership
+    to: ScheduledTask
+    cardinality: '1:N'
+    evidence: [E-TASK]
+  - id: ScheduledTaskUsesConversation
+    description: 每项计划拥有一个专用会话，同一会话最多服务一项计划。计划创建时将会话归入所有者的个人聊天项目。
+    from: ScheduledTask
+    to: Conversation
+    cardinality: '1:1'
+    evidence: [E-TASK]
+  - id: ScheduledTaskHasRuns
+    description: 一个计划可多次派发，运行记录与计划具有相同工作区及会话。
+    from: ScheduledTask
+    to: ScheduledTaskRun
+    cardinality: '1:N'
+    evidence: [E-TASK]
+  - id: ScheduledTaskRunStartsTurn
+    description: 每条运行记录引用一个原始回合，每个原始回合至多对应一条计划运行记录。
+    from: ScheduledTaskRun
+    to: Turn
+    cardinality: '1:1'
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: WorkspaceHasBusinessSystemCategories
+    description: 分类隶属单个工作区。
+    from: Workspace
+    to: BusinessSystemCategory
+    cardinality: '1:N'
+    evidence: [E-SYSTEM]
+  - id: BusinessSystemCategoryListsSystems
+    description: 以工作区和分类业务编码关联，分类启用与系统启用共同决定目录可见性。
+    from: BusinessSystemCategory
+    to: BusinessSystem
+    cardinality: '1:N'
+    evidence: [E-SYSTEM]
+  - id: WorkspaceHasBusinessDashboardFolders
+    description: 看板目录隶属单个工作区。
+    from: Workspace
+    to: BusinessDashboardFolder
+    cardinality: '1:N'
+    evidence: [E-DASHBOARD]
+  - id: BusinessDashboardFolderContainsReports
+    description: 报表属于同一工作区的一个看板目录。
+    from: BusinessDashboardFolder
+    to: BusinessDashboardReport
+    cardinality: '1:N'
+    evidence: [E-DASHBOARD]
+  - id: MemberHasBusinessDashboardPins
+    description: 看板置顶归该工作区的单个成员。
+    from: WorkspaceMembership
+    to: BusinessDashboardPin
+    cardinality: '1:N'
+    evidence: [E-DASHBOARD]
+  - id: BusinessDashboardReportHasPins
+    description: 置顶指向同工作区的报表，报表删除时级联清理置顶。
+    from: BusinessDashboardReport
+    to: BusinessDashboardPin
+    cardinality: '1:N'
+    evidence: [E-DASHBOARD]
+  - id: DataDictionaryTypeContainsValues
+    description: 每个字典值归属单个类型，值编码在类型内唯一。
+    from: DataDictionaryType
+    to: DataDictionaryValue
+    cardinality: '1:N'
+    evidence: [E-DICTIONARY]
+  - id: DataDictionaryValueHasChildren
+    description: 双层字典中的子项引用同类型顶层项，顶层项的父引用为空。
+    from: DataDictionaryValue
+    to: DataDictionaryValue
+    cardinality: '1:N'
+    evidence: [E-DICTIONARY]
+  - id: ServerWorkDirectoryUsesDictionaryValue
+    description: 目录配置按编码引用 sys_server_dir_type 中的一个字典值，由应用层事务验证与保护引用。
+    from: ServerWorkDirectory
+    to: DataDictionaryValue
+    cardinality: 'N:1'
+    evidence: [E-DIRECTORY, E-DICTIONARY]
+
+actionTypes:
+  - id: ResolveHomePersonalProject
+    description: 为工作台或发起对话选项取得当前成员的个人聊天项目，缺失时初始化。
+    entryPoint: 'GET /api/v1/home 或 GET /api/v1/home/options'
+    targets: [Project]
+    parameters:
+      - { name: workspaceId, source: context, type: text, required: true }
+      - { name: userId, source: context, type: text, required: true }
+    logic: [EnsureWorkplacePersonalProject]
+    policies: [PersonalOperationsScope]
+    preconditions: [当前工作区成员有效。]
+    changes: [{ object: Project, operation: create, properties: [workspace_id, owner_user_id, personal_owner_id, name], when: 成员尚无个人聊天项目。 }]
+    effects: [按工作区和个人所有者读取或建立唯一的个人聊天项目，并将其返回工作台。]
+    evidence: [E-HOME]
+  - id: RegisterHomeWorkItem
+    description: 为本人登记工作项。
+    entryPoint: 'POST /api/v1/home/work-items'
+    targets: [HomeWorkItem]
+    parameters:
+      - { name: body, source: body, type: createHomeWorkItemSchema, required: true }
+      - { name: idempotency-key, source: header, type: text, required: false }
+    logic: [InsertScopedHomeWorkItem]
+    policies: [PersonalOperationsScope]
+    linkEffects: [MemberOwnsHomeWorkItems]
+    preconditions: [当前工作区成员，提交合法工作项属性。]
+    changes: [{ object: HomeWorkItem, operation: create, properties: [kind, title, summary, source_label, reference_code, task, due_date], when: 没有同键的成功回执。 }]
+    effects: [写入本人工作项，提供幂等键时保存幂等回执。]
+    evidence: [E-WORKITEM]
+  - id: CompleteHomeWorkItem
+    description: 完成本人工作项的下一步。
+    entryPoint: 'POST /api/v1/home/work-items/{id}/complete'
+    targets: [HomeWorkItem]
+    parameters:
+      - { name: id, source: path, type: homeWorkItemReferenceSchema, required: true }
+      - { name: body, source: body, type: completeHomeWorkItemSchema, required: true }
+    logic: [RecordHomeWorkItemCompletion]
+    policies: [PersonalOperationsScope]
+    preconditions: [该工作项属于当前工作区的本人，已有待完成的下一步。]
+    changes: [{ object: HomeWorkItem, operation: update, properties: [completed_at, completion_note], when: 下一步尚未完成。 }]
+    effects: [同时写入完成时间与处理说明，同说明重试返回已有结果，已完成但说明不同则返回冲突。]
+    evidence: [E-WORKITEM]
+  - id: CreateScheduledTask
+    description: 保存一项新的执行计划。
+    entryPoint: 'POST /api/v1/tasks'
+    targets: [ScheduledTask, Conversation, Project]
+    parameters:
+      - { name: body, source: body, type: taskInputSchema, required: true }
+      - { name: idempotency-key, source: header, type: text, required: true }
+    logic: [PersistScheduledTask, NextScheduledOccurrence]
+    policies: [PersonalOperationsScope]
+    linkEffects: [MemberOwnsScheduledTasks, ScheduledTaskUsesConversation]
+    preconditions: [工作区成员有执行权限，输入合法计划并提供幂等键。]
+    changes:
+      - { object: Project, operation: create, when: 非幂等回放且所有者尚无个人聊天项目。 }
+      - { object: Conversation, operation: create, properties: [owner_id, project_id, title], when: 非幂等回放。 }
+      - { object: ScheduledTask, operation: create, properties: [name, prompt, frequency, start_at, time_zone, status, next_run_at], when: 非幂等回放。 }
+    effects: [在所有者个人聊天项目下创建专用会话，同时写入启用状态的计划及幂等回执。]
+    evidence: [E-TASK]
+  - id: UpdateScheduledTask
+    description: 更新计划内容和发生时间规则。
+    entryPoint: 'PATCH /api/v1/tasks/{id}'
+    targets: [ScheduledTask, Conversation]
+    parameters:
+      - { name: id, source: path, type: taskReferenceSchema, required: true }
+      - { name: body, source: body, type: taskInputSchema, required: true, when: 请求走完整计划内容分支。 }
+    logic: [ApplyScheduledTaskPatch, NextScheduledOccurrence]
+    policies: [PersonalOperationsScope, ScheduleStateSeparateFromRun]
+    preconditions: [本人是计划所有者且有执行权限，提交完整的计划内容。]
+    changes:
+      - { object: ScheduledTask, operation: update, properties: [name, prompt, frequency, start_at, time_zone, status, next_run_at] }
+      - { object: Conversation, operation: update, properties: [title], when: 计划名称变化。 }
+    effects: [按计划变化重算下次运行时间，改动发生时间规则时可重新启用已完成计划，名称变化时同步会话标题。]
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: SetScheduledTaskStatus
+    description: 暂停或启用后续自动派发。
+    entryPoint: 'PATCH /api/v1/tasks/{id}'
+    targets: [ScheduledTask]
+    parameters:
+      - { name: id, source: path, type: taskReferenceSchema, required: true }
+      - { name: status, source: body, type: 'enum(enabled, paused)', required: true, when: 请求仅包含状态。 }
+    logic: [ApplyScheduledTaskPatch, ChangeScheduledTaskStatus, NextScheduledOccurrence]
+    policies: [PersonalOperationsScope, ScheduleStateSeparateFromRun]
+    preconditions: [本人是计划所有者且有执行权限。]
+    changes: [{ object: ScheduledTask, operation: update, properties: [status, next_run_at], when: 状态有变化且非对已完成计划申请暂停。 }]
+    effects: [暂停时清除后续时间，启用时重算，已完成计划重新启用时验证下一次发生时间仍在未来。]
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: RunScheduledTaskManually
+    description: 手动提交一轮任务执行。
+    entryPoint: 'POST /api/v1/tasks/{id}/run'
+    targets: [ScheduledTask, ScheduledTaskRun, Conversation, Message, Turn, ExecutionJob, ConversationEvent]
+    parameters:
+      - { name: id, source: path, type: taskReferenceSchema, required: true }
+      - { name: idempotency-key, source: header, type: text, required: true }
+    logic: [QueueManualScheduledRun, MaterializeScheduledTaskRun]
+    policies: [PersonalOperationsScope, ScheduleStateSeparateFromRun]
+    linkEffects: [ScheduledTaskHasRuns, ScheduledTaskRunStartsTurn]
+    preconditions: [本人是计划所有者且有执行权限，提交幂等键，会话可以创建新回合。]
+    changes:
+      - { object: ScheduledTaskRun, operation: create, properties: [trigger, started_at, turn_id], when: 非幂等回放。 }
+      - { object: Conversation, operation: update, properties: [last_activity_at, last_message_seq, last_event_seq], when: 非幂等回放。 }
+      - { object: Message, operation: create, properties: [message_id, message_seq, role, body], when: 非幂等回放。 }
+      - { object: Turn, operation: create, properties: [status, turn_id, user_message_id], when: 非幂等回放。 }
+      - { object: ExecutionJob, operation: create, properties: [state], when: 非幂等回放。 }
+      - { object: ConversationEvent, operation: create, properties: [seq, type, payload], when: 非幂等回放。 }
+    effects: [按任务提示创建排队回合与 manual 运行记录，保留既定计划，保存运行回执。]
+    sideEffects: [回合由后续执行器领取执行。]
+    evidence: [E-TASK, E-TASK-SUBMISSION]
+  - id: DispatchScheduledTask
+    description: 后台调度领取并派发已到期的计划。
+    entryPoint: TaskQueries.dispatchNext
+    targets: [ScheduledTask, ScheduledTaskRun, Conversation, Message, Turn, ExecutionJob, ConversationEvent]
+    parameters:
+      - { name: now, source: context, type: instant, required: false }
+      - { name: executionUserId, source: context, type: text, required: false }
+    logic: [DispatchDueScheduledRun, MaterializeScheduledTaskRun, NextScheduledOccurrence]
+    policies: [PersonalOperationsScope, DueScheduledTaskEligibility, ScheduleStateSeparateFromRun]
+    linkEffects: [ScheduledTaskHasRuns, ScheduledTaskRunStartsTurn]
+    preconditions: [任务已启用且到期，所有者和成员有效，符合实例的执行范围，会话没有活动回合。]
+    changes:
+      - { object: ScheduledTaskRun, operation: create, properties: [trigger, started_at, turn_id] }
+      - { object: ScheduledTask, operation: update, properties: [status, next_run_at] }
+      - { object: Conversation, operation: update, properties: [last_activity_at, last_message_seq, last_event_seq] }
+      - { object: Message, operation: create, properties: [message_id, message_seq, role, body] }
+      - { object: Turn, operation: create, properties: [status, turn_id, user_message_id] }
+      - { object: ExecutionJob, operation: create, properties: [state] }
+      - { object: ConversationEvent, operation: create, properties: [seq, type, payload] }
+    effects: [同一事务内写入排队回合与 scheduled 运行记录，单次任务置为完成，周期任务前推下次时间。]
+    sideEffects: [回合由后续执行器领取执行。]
+    evidence: [E-TASK, E-SCHEDULER, E-TASK-SUBMISSION]
+  - id: CreateBusinessDashboardReport
+    description: 在当前工作区登记外部报表。
+    entryPoint: 'POST /api/v1/business-dashboards/reports'
+    targets: [BusinessDashboardReport, BusinessDashboardFolder]
+    parameters:
+      - { name: body, source: body, type: businessDashboardCreateReportInputSchema, required: true }
+      - { name: idempotency-key, source: header, type: text, required: true }
+    logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardReport]
+    policies: [BusinessDashboardManagementScope, DashboardEmbedUrlPolicy]
+    linkEffects: [WorkspaceHasBusinessDashboardFolders, BusinessDashboardFolderContainsReports]
+    preconditions: [有效工作区成员，合法 HTTPS 嵌入地址，提供幂等键。]
+    changes:
+      - { object: BusinessDashboardFolder, operation: create, properties: [name], when: 非幂等回放且省略目录而工作区没有目录。 }
+      - { object: BusinessDashboardReport, operation: create, properties: [folder_id, name, embed_url], when: 非幂等回放。 }
+    effects: [写入报表并归到指定目录，省略时选择排序后的首个目录，空工作区创建默认目录。]
+    evidence: [E-DASHBOARD]
+  - id: UpdateBusinessDashboardReport
+    description: 修改报表名称、嵌入地址和所属目录。
+    entryPoint: 'PUT /api/v1/business-dashboards/reports/{id}'
+    targets: [BusinessDashboardReport, BusinessDashboardFolder]
+    parameters:
+      - { name: id, source: path, type: dashboardReferenceSchema, required: true }
+      - { name: body, source: body, type: businessDashboardReportInputSchema, required: true }
+    logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardReport]
+    policies: [BusinessDashboardManagementScope, DashboardEmbedUrlPolicy]
+    linkEffects: [BusinessDashboardFolderContainsReports]
+    preconditions: [在看板管理名单中，报表和指定目录都位于当前工作区。]
+    changes: [{ object: BusinessDashboardReport, operation: update, properties: [folder_id, name, embed_url] }]
+    effects: [保存新的报表名称及嵌入地址，更改目录时重设报表的目录关联。]
+    evidence: [E-DASHBOARD]
+  - id: DeleteBusinessDashboardReport
+    description: 删除当前工作区的报表。
+    entryPoint: 'DELETE /api/v1/business-dashboards/reports/{id}'
+    targets: [BusinessDashboardReport, BusinessDashboardPin]
+    parameters: [{ name: id, source: path, type: dashboardReferenceSchema, required: true }]
+    logic: [ApplyBusinessDashboardWrite, RemoveBusinessDashboardReport]
+    policies: [BusinessDashboardManagementScope]
+    linkEffects: [BusinessDashboardFolderContainsReports, MemberHasBusinessDashboardPins, BusinessDashboardReportHasPins]
+    preconditions: [在看板管理名单中且目标报表位于当前工作区。]
+    changes:
+      - { object: BusinessDashboardReport, operation: delete }
+      - { object: BusinessDashboardPin, operation: delete, when: 报表存在置顶记录。 }
+    effects: [移除报表及报表目录关联，级联移除所有成员对该报表的置顶。]
+    evidence: [E-DASHBOARD]
+  - id: SetBusinessDashboardPin
+    description: 设置本人对指定报表的置顶状态。
+    entryPoint: 'PUT /api/v1/business-dashboards/reports/{id}/pin'
+    targets: [BusinessDashboardPin, BusinessDashboardReport]
+    parameters:
+      - { name: id, source: path, type: dashboardReferenceSchema, required: true }
+      - { name: pinned, source: body, type: boolean, required: true }
+    logic: [PersistPersonalDashboardPin]
+    policies: [BusinessDashboardManagementScope]
+    linkEffects: [MemberHasBusinessDashboardPins, BusinessDashboardReportHasPins]
+    preconditions: [有效工作区成员，报表位于同一工作区。]
+    changes:
+      - { object: BusinessDashboardPin, operation: create, when: pinned 为 true 且尚未置顶。 }
+      - { object: BusinessDashboardPin, operation: delete, when: pinned 为 false 且已有置顶。 }
+    effects: [插入或清除本人的报表置顶记录，重复设置同状态保持现状。]
+    evidence: [E-DASHBOARD]
+  - id: CreateBusinessDashboardFolder
+    description: 为当前工作区登记一个看板目录。
+    entryPoint: 'POST /api/v1/business-dashboards/folders'
+    targets: [BusinessDashboardFolder]
+    parameters:
+      - { name: body, source: body, type: businessDashboardFolderInputSchema, required: true }
+      - { name: idempotency-key, source: header, type: text, required: true }
+    logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardFolder]
+    policies: [BusinessDashboardManagementScope]
+    linkEffects: [WorkspaceHasBusinessDashboardFolders]
+    preconditions: [有效工作区成员且在看板管理名单内，提供幂等键。]
+    changes: [{ object: BusinessDashboardFolder, operation: create, properties: [name], when: 非幂等回放。 }]
+    effects: [登记工作区内的新目录，保存创建回执。]
+    evidence: [E-DASHBOARD]
+  - id: RenameBusinessDashboardFolder
+    description: 修改当前工作区的看板目录名称。
+    entryPoint: 'PUT /api/v1/business-dashboards/folders/{id}'
+    targets: [BusinessDashboardFolder]
+    parameters:
+      - { name: id, source: path, type: dashboardReferenceSchema, required: true }
+      - { name: body, source: body, type: businessDashboardFolderInputSchema, required: true }
+    logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardFolder]
+    policies: [BusinessDashboardManagementScope]
+    preconditions: [在看板管理名单内且目录位于当前工作区。]
+    changes: [{ object: BusinessDashboardFolder, operation: update, properties: [name] }]
+    effects: [保存目录名称并保留目录与报表的原有关联。]
+    evidence: [E-DASHBOARD]
+  - id: DeleteBusinessDashboardFolder
+    description: 删除当前工作区的空看板目录。
+    entryPoint: 'DELETE /api/v1/business-dashboards/folders/{id}'
+    targets: [BusinessDashboardFolder]
+    parameters: [{ name: id, source: path, type: dashboardReferenceSchema, required: true }]
+    logic: [ApplyBusinessDashboardWrite, RemoveEmptyBusinessDashboardFolder]
+    policies: [BusinessDashboardManagementScope]
+    linkEffects: [WorkspaceHasBusinessDashboardFolders]
+    preconditions: [在看板管理名单内，目标位于当前工作区，目录中没有报表。]
+    changes: [{ object: BusinessDashboardFolder, operation: delete }]
+    effects: [移除空目录，非空目录返回冲突。]
+    evidence: [E-DASHBOARD]
+  - id: CreateDataDictionaryType
+    description: 登记全局字典类型。
+    entryPoint: 'POST /api/v1/admin/dictionaries'
+    targets: [DataDictionaryType]
+    parameters: [{ name: body, source: body, type: createDataDictionarySchema, required: true }]
+    logic: [ApplyDataDictionaryWrite, PersistDataDictionaryType]
+    policies: [DictionaryAdministrationScope, DictionaryValueHierarchy]
+    preconditions: [满足后台管理授权，类型编码全局唯一。]
+    changes: [{ object: DataDictionaryType, operation: create, properties: [code, name, structure, description, enabled, icon] }]
+    effects: [创建空字典类型，省略启用状态时默认启用。]
+    evidence: [E-DICTIONARY]
+  - id: UpdateDataDictionaryType
+    description: 更新字典类型可变的元数据或启用状态。
+    entryPoint: 'PATCH /api/v1/admin/dictionaries/{code}'
+    targets: [DataDictionaryType]
+    parameters:
+      - { name: code, source: path, type: dataDictionaryCodeSchema, required: true }
+      - { name: body, source: body, type: updateDataDictionarySchema, required: true }
+    logic: [ApplyDataDictionaryWrite, PersistDataDictionaryType, ValidateWorkDirectoryReferences]
+    policies: [DictionaryAdministrationScope, ProtectReferencedDirectoryType]
+    preconditions: [满足后台管理授权，类型存在，禁用时须保留工作目录引用。]
+    changes: [{ object: DataDictionaryType, operation: update, properties: [name, description, enabled, icon] }]
+    effects: [按给出的可变属性更新类型，编码和层级结构保持原值。]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: DeleteDataDictionaryType
+    description: 删除字典类型及全部字典值。
+    entryPoint: 'DELETE /api/v1/admin/dictionaries/{code}'
+    targets: [DataDictionaryType, DataDictionaryValue]
+    parameters:
+      - { name: code, source: path, type: dataDictionaryCodeSchema, required: true }
+      - { name: if-match, source: header, type: dictionaryETag, required: false }
+    logic: [ApplyDataDictionaryWrite, PersistDataDictionaryType, ValidateWorkDirectoryReferences]
+    policies: [DictionaryAdministrationScope, ProtectReferencedDirectoryType, CompareDictionaryVersion]
+    linkEffects: [DataDictionaryTypeContainsValues, DataDictionaryValueHasChildren]
+    preconditions: [满足后台管理授权，若提供 If-Match 则必须匹配当前详情版本，且无受保护的目录引用。]
+    changes:
+      - { object: DataDictionaryValue, operation: delete, when: 字典存在值。 }
+      - { object: DataDictionaryType, operation: delete }
+    effects: [同事务先删除子值，再删除其余值和类型。]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: CreateDataDictionaryValue
+    description: 在指定类型下新增字典值。
+    entryPoint: 'POST /api/v1/admin/dictionaries/{code}/values'
+    targets: [DataDictionaryType, DataDictionaryValue]
+    parameters:
+      - { name: code, source: path, type: dataDictionaryCodeSchema, required: true }
+      - { name: body, source: body, type: createDataDictionaryValueSchema, required: true }
+    logic: [ApplyDataDictionaryWrite, PersistDataDictionaryValue]
+    policies: [DictionaryAdministrationScope, DictionaryValueHierarchy]
+    linkEffects: [DataDictionaryTypeContainsValues, DataDictionaryValueHasChildren]
+    preconditions: [满足后台管理授权，类型存在，编码唯一，指定父项时该父项为同一双层字典的顶层值。]
+    changes: [{ object: DataDictionaryValue, operation: create, properties: [code, parent_id, name, value_json, sort_order, enabled] }]
+    effects: [新增顶层值或关联父值的新子项，事务内校验文档容量。]
+    evidence: [E-DICTIONARY]
+  - id: UpdateDataDictionaryValue
+    description: 更新指定字典值的名称、附加配置、排序或启用状态。
+    entryPoint: 'PATCH /api/v1/admin/dictionaries/{code}/values/{valueCode}'
+    targets: [DataDictionaryType, DataDictionaryValue]
+    parameters:
+      - { name: code, source: path, type: dataDictionaryCodeSchema, required: true }
+      - { name: valueCode, source: path, type: dataDictionaryCodeSchema, required: true }
+      - { name: body, source: body, type: updateDataDictionaryValueSchema, required: true }
+    logic: [ApplyDataDictionaryWrite, PersistDataDictionaryValue, ValidateWorkDirectoryReferences]
+    policies: [DictionaryAdministrationScope, DictionaryValueHierarchy, ProtectReferencedDirectoryType]
+    preconditions: [满足后台管理授权，类型和值存在，禁用时须保留工作目录引用。]
+    changes: [{ object: DataDictionaryValue, operation: update, properties: [name, value_json, sort_order, enabled] }]
+    effects: [按给出的可变属性更新字典值，编码和父项关联保持原值，事务内校验文档容量。]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: DeleteDataDictionaryValue
+    description: 删除指定字典值及其直接子值。
+    entryPoint: 'DELETE /api/v1/admin/dictionaries/{code}/values/{valueCode}'
+    targets: [DataDictionaryType, DataDictionaryValue]
+    parameters:
+      - { name: code, source: path, type: dataDictionaryCodeSchema, required: true }
+      - { name: valueCode, source: path, type: dataDictionaryCodeSchema, required: true }
+    logic: [ApplyDataDictionaryWrite, PersistDataDictionaryValue, ValidateWorkDirectoryReferences]
+    policies: [DictionaryAdministrationScope, DictionaryValueHierarchy, ProtectReferencedDirectoryType]
+    linkEffects: [DataDictionaryTypeContainsValues, DataDictionaryValueHasChildren]
+    preconditions: [满足后台管理授权，类型和值存在，删除结果必须保留目录引用。]
+    changes: [{ object: DataDictionaryValue, operation: delete }]
+    effects: [同事务先删除直接子值，再删除指定值，目录引用检查失败则回滚。]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: ConfirmDataDictionaryImport
+    description: 使用预览返回的版本确认导入字典。
+    entryPoint: 'POST /api/v1/admin/dictionaries/import'
+    targets: [DataDictionaryType, DataDictionaryValue]
+    parameters: [{ name: body, source: body, type: confirmDataDictionaryImportSchema, required: true }]
+    logic: [ApplyVersionedDictionaryImport, ValidateWorkDirectoryReferences]
+    policies: [DictionaryAdministrationScope, DictionaryValueHierarchy, ProtectReferencedDirectoryType, CompareDictionaryVersion]
+    linkEffects: [DataDictionaryTypeContainsValues, DataDictionaryValueHasChildren]
+    preconditions: [满足后台管理授权，文档合法且确认版本仍匹配，现有类型结构与导入一致，保留受保护的目录类型。]
+    changes:
+      - { object: DataDictionaryType, operation: create, properties: [code, name, structure, description, enabled, icon], when: 字典类型不存在。 }
+      - { object: DataDictionaryType, operation: update, properties: [name, description, enabled, icon], when: 字典类型已存在。 }
+      - { object: DataDictionaryValue, operation: create, properties: [code, parent_id, name, value_json, sort_order, enabled], when: 文档出现新值编码。 }
+      - { object: DataDictionaryValue, operation: update, properties: [parent_id, name, value_json, sort_order, enabled], when: 同编码值有变化。 }
+      - { object: DataDictionaryValue, operation: delete, when: 同类型现有值未出现在确认文档。 }
+    effects: [在事务中更新类型和同步值集合，保留同编码值的身份，允许调整保留项的父子关系。]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: CreateServerWorkDirectory
+    description: 新增服务端工作目录配置记录。
+    entryPoint: 'POST /api/v1/admin/work-directories'
+    targets: [ServerWorkDirectory, DataDictionaryValue]
+    parameters: [{ name: body, source: body, type: setWorkDirectorySchema, required: true }]
+    logic: [ApplyServerWorkDirectoryWrite, ValidateWorkDirectoryType]
+    policies: [DictionaryAdministrationScope, ProtectReferencedDirectoryType, WorkDirectoryEffectiveAtStartup]
+    linkEffects: [ServerWorkDirectoryUsesDictionaryValue]
+    preconditions: [满足后台管理授权，目录类型为 sys_server_dir_type 的有效值，路径文本满足格式约束。]
+    changes: [{ object: ServerWorkDirectory, operation: create, properties: [dir_type_code, directory_path] }]
+    effects: [写入目录配置并返回最新目录列表。]
+    sideEffects: [后续服务启动时按类型选择并验证运行路径。]
+    evidence: [E-DIRECTORY]
+  - id: UpdateServerWorkDirectory
+    description: 按主键修改服务端工作目录的类型及路径文本。
+    entryPoint: 'PUT /api/v1/admin/work-directories/{id}'
+    targets: [ServerWorkDirectory, DataDictionaryValue]
+    parameters:
+      - { name: id, source: path, type: workDirectoryIdSchema, required: true }
+      - { name: body, source: body, type: setWorkDirectorySchema, required: true }
+    logic: [ApplyServerWorkDirectoryWrite, ValidateWorkDirectoryType]
+    policies: [DictionaryAdministrationScope, ProtectReferencedDirectoryType, WorkDirectoryEffectiveAtStartup]
+    linkEffects: [ServerWorkDirectoryUsesDictionaryValue]
+    preconditions: [满足后台管理授权，目录记录存在，新目录类型有效且路径文本满足格式约束。]
+    changes: [{ object: ServerWorkDirectory, operation: update, properties: [dir_type_code, directory_path] }]
+    effects: [更新指定记录，更改目录类型时重设目录值关联，并返回最新目录列表。]
+    sideEffects: [后续服务启动时按类型选择并验证运行路径。]
+    evidence: [E-DIRECTORY]
+  - id: DeleteServerWorkDirectory
+    description: 按主键删除服务端工作目录配置。
+    entryPoint: 'DELETE /api/v1/admin/work-directories/{id}'
+    targets: [ServerWorkDirectory]
+    parameters: [{ name: id, source: path, type: workDirectoryIdSchema, required: true }]
+    logic: [ApplyServerWorkDirectoryWrite]
+    policies: [DictionaryAdministrationScope, WorkDirectoryEffectiveAtStartup]
+    linkEffects: [ServerWorkDirectoryUsesDictionaryValue]
+    preconditions: [满足后台管理授权，目录记录存在。]
+    changes: [{ object: ServerWorkDirectory, operation: delete }]
+    effects: [删除指定记录及其字典值引用，并返回最新目录列表。]
+    sideEffects: [后续服务启动时从其余配置重新选取运行路径。缺少项目根目录配置时启动失败。]
+    evidence: [E-DIRECTORY]
+  - id: ConfigureProjectRootOffline
+    description: 以离线命令为目标数据库登记项目根目录。
+    entryPoint: 'npm run config:project-root -- <absolutePath>'
+    targets: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
+    parameters: [{ name: absolutePath, source: context, type: text, required: true }]
+    logic: [PersistOfflineProjectRoot, ValidateWorkDirectoryType]
+    policies: [OfflineProjectRootScope, WorkDirectoryEffectiveAtStartup]
+    linkEffects: [DataDictionaryTypeContainsValues, ServerWorkDirectoryUsesDictionaryValue]
+    preconditions: [可在服务宿主环境执行命令并访问目标数据库，绝对路径通过宿主目录及存储边界检查。]
+    changes:
+      - { object: DataDictionaryType, operation: create, properties: [code, name, structure], when: 目标路径变化且目录类型字典缺失。 }
+      - { object: DataDictionaryValue, operation: create, properties: [code, name, sort_order], when: 目标路径变化且项目根目录值缺失。 }
+      - { object: ServerWorkDirectory, operation: create, properties: [dir_type_code, directory_path], when: 与当前生效候选路径不同。 }
+    effects: [规范化路径，与数据库当前有效配置比较。必要时补建字典及项目根目录值后新增目录记录，已有字典值须启用。]
+    sideEffects: [按需在宿主创建服务数据目录，下一次服务启动读取保存的根目录。]
+    evidence: [E-DIRECTORY-OFFLINE, E-DIRECTORY]
+
+functions:
+  - id: EnsureWorkplacePersonalProject
+    description: 核验成员身份后获取或初始化个人聊天项目。
+    implementation: ConversationQueries.personalProject → ensurePersonalProject
+    objects: [WorkspaceMembership, Project]
+    evidence: [E-HOME]
+  - id: QueryHomeSummaries
+    description: 组装个人项目、项目列表和最近会话摘要，或按项目、资料空间与执行资格返回对话选项。
+    implementation: createApi 中 GET /home 和 GET /home/options 分支
+    objects: [Project, Conversation, LibrarySpace, Expert]
+    evidence: [E-HOME]
+  - id: QueryPersonalWorkItems
+    description: 按成员范围读取个人工作项，并按更新倒序展示。
+    implementation: HomeWorkItemQueries.list
+    objects: [WorkspaceMembership, HomeWorkItem]
+    evidence: [E-WORKITEM]
+  - id: InsertScopedHomeWorkItem
+    description: 在工作区成员范围内写入本人工作项，有幂等键时使用同一事务认领及保存回执。
+    implementation: HomeWorkItemQueries.create
+    objects: [WorkspaceMembership, HomeWorkItem]
+    evidence: [E-WORKITEM]
+  - id: RecordHomeWorkItemCompletion
+    description: 按工作区和用户解析及锁定工作项，同时写入完成时间和说明。已完成且说明相同时返回原结果。
+    implementation: HomeWorkItemQueries.complete
+    objects: [WorkspaceMembership, HomeWorkItem]
+    evidence: [E-WORKITEM]
+  - id: PersistScheduledTask
+    description: 认领创建回执，校验首次发生时间，在所有者个人项目下创建专用会话后写入计划。
+    implementation: TaskQueries.create
+    objects: [WorkspaceMembership, Project, Conversation, ScheduledTask]
+    evidence: [E-TASK]
+  - id: ApplyScheduledTaskPatch
+    description: 锁定本人计划，更新内容或启停状态。重算适用的下次时间，计划改名时更新关联会话标题。
+    implementation: TaskQueries.update
+    objects: [WorkspaceMembership, ScheduledTask, Conversation]
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: ChangeScheduledTaskStatus
+    description: 处理计划启用、暂停及忽略无需变更的请求，重算或移除下一次运行时间。
+    implementation: changeStatus
+    objects: [ScheduledTask]
+    evidence: [E-TASK]
+  - id: QueryPersonalScheduledTasks
+    description: 核验成员状态，按当前用户和工作区读取计划列表。
+    implementation: TaskQueries.list
+    objects: [WorkspaceMembership, ScheduledTask]
+    evidence: [E-TASK]
+  - id: NextScheduledOccurrence
+    description: 以计划时区的本地时间计算日期周期，保留首次确切的时间点，并按实现规则处理夏令时切换。
+    implementation: nextOccurrence
+    objects: [ScheduledTask]
+    evidence: [E-SCHEDULER]
+  - id: QueueManualScheduledRun
+    description: 锁定本人计划并认领运行幂等键。按现有提示词提交手动运行，并保存回执。
+    implementation: TaskQueries.run
+    objects: [WorkspaceMembership, ScheduledTask, ScheduledTaskRun]
+    evidence: [E-TASK]
+  - id: DispatchDueScheduledRun
+    description: 按到期时间及主键锁定一个合格计划，加入执行队列，再置为完成或前推下一次发生时间。
+    implementation: TaskQueries.dispatchNext
+    objects: [WorkspaceMembership, ScheduledTask, ScheduledTaskRun, Turn]
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: MaterializeScheduledTaskRun
+    description: 使用计划所有者身份向专用会话提交提示词，在同一事务记录触发来源和生成的原始回合。
+    implementation: enqueueRun
+    objects: [ScheduledTask, Conversation, ScheduledTaskRun, Message, Turn, ExecutionJob, ConversationEvent]
+    evidence: [E-TASK, E-SCHEDULER, E-TASK-SUBMISSION]
+  - id: ResolveScheduledRunStatus
+    description: 查询运行记录时按原始用户消息找到最新重试回合，从该回合投影 ID 和状态。
+    implementation: TaskQueries.detail
+    objects: [ScheduledTask, ScheduledTaskRun, Turn, Message]
+    evidence: [E-SCHEDULER]
+  - id: QueryEnabledBusinessSystems
+    description: 查询工作区中分类和系统均启用的条目，分组并清理无效链接。
+    implementation: BusinessSystemQueries.list
+    objects: [Workspace, BusinessSystemCategory, BusinessSystem]
+    evidence: [E-SYSTEM]
+  - id: ApplyBusinessDashboardWrite
+    description: 分派报表和目录的写请求，按资源和操作核验管理名单、输入及会话状态，再调用相应仓储方法。
+    implementation: createBusinessDashboardApi
+    objects: [WorkspaceMembership, BusinessDashboardFolder, BusinessDashboardReport, BusinessDashboardPin]
+    evidence: [E-DASHBOARD]
+  - id: PersistBusinessDashboardReport
+    description: 检查工作区访问，回放适用的创建回执，锁定明确指定的目录或选择默认目录，再保存报表名称、嵌入地址和目录归属。
+    implementation: BusinessDashboardQueries.saveReport
+    objects: [Workspace, WorkspaceMembership, BusinessDashboardFolder, BusinessDashboardReport]
+    evidence: [E-DASHBOARD]
+  - id: PersistBusinessDashboardFolder
+    description: 处理目录创建回放，或在工作区内锁定并修改目录名称。
+    implementation: BusinessDashboardQueries.saveFolder
+    objects: [WorkspaceMembership, BusinessDashboardFolder]
+    evidence: [E-DASHBOARD]
+  - id: RemoveEmptyBusinessDashboardFolder
+    description: 锁定目录，检查目录中是否仍有报表，再删除空目录。
+    implementation: BusinessDashboardQueries.removeFolder
+    objects: [BusinessDashboardFolder, BusinessDashboardReport]
+    evidence: [E-DASHBOARD]
+  - id: RemoveBusinessDashboardReport
+    description: 删除当前工作区内的报表，数据库同时清除关联置顶。
+    implementation: BusinessDashboardQueries.removeReport
+    objects: [BusinessDashboardReport, BusinessDashboardPin]
+    evidence: [E-DASHBOARD]
+  - id: QueryBusinessDashboardDirectory
+    description: 读取工作区目录、报表和当前成员置顶，报表详情入口也支持同工作区的旧引用解析。
+    implementation: BusinessDashboardQueries.list 与 BusinessDashboardQueries.resolveReportId
+    objects: [WorkspaceMembership, BusinessDashboardFolder, BusinessDashboardReport, BusinessDashboardPin]
+    evidence: [E-DASHBOARD]
+  - id: PersistPersonalDashboardPin
+    description: 验证同一工作区内报表存在，再按成员和报表插入或清除个人置顶。
+    implementation: BusinessDashboardQueries.pin
+    objects: [WorkspaceMembership, BusinessDashboardReport, BusinessDashboardPin]
+    evidence: [E-DASHBOARD]
+  - id: ApplyDataDictionaryWrite
+    description: 校验类型、值编码和写入载荷，复核授权，再分派字典类型或值的创建、修改、删除。
+    implementation: createDictionaryApi
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY]
+  - id: PersistDataDictionaryType
+    description: 创建字典类型或在锁定当前类型后更新元数据，删除路径在同事务清除其中的值。
+    implementation: DataDictionaryRepository.create、DataDictionaryRepository.update、DataDictionaryRepository.deleteType
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY]
+  - id: PersistDataDictionaryValue
+    description: 在锁定同一类型时新增、编辑或清理字典值，执行父项及容量校验。
+    implementation: DataDictionaryRepository.addValue、DataDictionaryRepository.updateValue、DataDictionaryRepository.deleteValue
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY]
+  - id: QueryAdministrativeDictionaries
+    description: 读取全量类型摘要及当前详情，详情同时返回用于条件删除的 ETag。
+    implementation: DataDictionaryRepository.list 与 DataDictionaryRepository.versionedDetail
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY]
+  - id: ExportDataDictionaryDocument
+    description: 将当前字典及全部值投影成 schemaVersion 为 1 的可交换文档。
+    implementation: DataDictionaryRepository.export
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY]
+  - id: PreviewDataDictionaryImport
+    description: 校验规范化后的导入文档及其目录引用影响，比较当前字典并生成变更计数和确认版本。
+    implementation: DataDictionaryRepository.previewImport → importPlan
+    objects: [DataDictionaryType, DataDictionaryValue, ServerWorkDirectory]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: ApplyVersionedDictionaryImport
+    description: 对锁定的当前字典重算导入预览版本。版本一致且通过引用保护时，按文档更新类型及值集合。
+    implementation: DataDictionaryRepository.confirmImport
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: QueryEnabledDictionaryDetail
+    description: 按类型编码查找字典，业务读取只获得启用的字典和值，子项还要求父项启用。
+    implementation: DataDictionaryRepository.detail
+    objects: [DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DICTIONARY]
+  - id: ValidateWorkDirectoryReferences
+    description: 校验工作目录正在引用的类型编码在拟写入的字典状态下仍有效，引用失效时拒绝该字典变更。
+    implementation: protectWorkDirectoryReferences
+    objects: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DIRECTORY, E-DICTIONARY]
+  - id: ApplyServerWorkDirectoryWrite
+    description: 校验主键及写入载荷，核验后台管理权限后执行目录记录新增、修改或删除，返回最新目录列表。
+    implementation: createWorkDirectoryApi
+    objects: [ServerWorkDirectory, DataDictionaryValue]
+    evidence: [E-DIRECTORY]
+  - id: ValidateWorkDirectoryType
+    description: 新增或修改目录记录时，锁定目录类型字典并校验编码是否引用有效字典值。
+    implementation: validateType
+    objects: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DIRECTORY]
+  - id: QueryAdministrativeWorkDirectories
+    description: 读取工作目录记录及字典展示名，列表补充可选的启用类型。
+    implementation: WorkDirectoryRepository.list 与 WorkDirectoryRepository.get
+    objects: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DIRECTORY]
+  - id: ResolveConfiguredWorkDirectories
+    description: 各启用的目录类型按更新时间及记录 ID 排序，由最后一条配置提供运行路径。
+    implementation: WorkDirectoryRepository.configured
+    objects: [ServerWorkDirectory, DataDictionaryValue]
+    evidence: [E-DIRECTORY]
+  - id: PersistOfflineProjectRoot
+    description: 验证路径与目标数据库，读取当前根目录配置，必要时补齐字典并新增目录记录。
+    implementation: configureProjectRoot → restoreProjectRootType
+    objects: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
+    evidence: [E-DIRECTORY-OFFLINE]
+
+governance:
+  - id: PersonalOperationsScope
+    description: 个人工作项及计划的读写以服务端主体的工作区和用户为范围。计划派发仍使用所有者身份进入正常回合提交链路。
+    evidence: [E-WORKITEM, E-TASK, E-SCHEDULER]
+  - id: ScheduleStateSeparateFromRun
+    description: 计划启用或暂停控制后续自动派发，手动运行单独提交回合。单次计划在成功派发后即标记完成，具体执行结果从回合读取。
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: DueScheduledTaskEligibility
+    description: 自动派发只领取已启用、到期、所有者及成员均有效且符合实例执行范围的计划。计划关联会话存在活动回合时跳过该计划。
+    evidence: [E-TASK, E-SCHEDULER]
+  - id: BusinessDashboardManagementScope
+    description: 成员可查询、创建报表和维护个人置顶。手工管理目录及更新或删除报表依赖独立看板管理名单。
+    evidence: [E-DASHBOARD]
+  - id: DashboardEmbedUrlPolicy
+    description: 报表保存时要求合法 HTTPS 嵌入地址。已配置应用公开来源时，嵌入地址须来自不同来源。
+    evidence: [E-DASHBOARD]
+  - id: DictionaryAdministrationScope
+    description: 当前工作区成员可查询启用字典。字典和目录记录作为平台级配置，由满足后台管理授权的身份维护。
+    evidence: [E-DICTIONARY, E-DIRECTORY]
+  - id: DictionaryValueHierarchy
+    description: 字典值编码在类型内唯一。父项只能位于同一双层字典的顶层。导入文档使用相同层级及编码规则。
+    evidence: [E-DICTIONARY]
+  - id: ProtectReferencedDirectoryType
+    description: 目录引用保护会拒绝使现有目录值失效的字典禁用、删除或导入，并与目录写入的值校验串行。
+    evidence: [E-DIRECTORY, E-DICTIONARY]
+  - id: CompareDictionaryVersion
+    description: 类型删除可用详情 ETag 检测保存后的变化。导入确认必须匹配由当前字典和拟导入文档计算的预览版本。
+    evidence: [E-DICTIONARY]
+  - id: WorkDirectoryEffectiveAtStartup
+    description: 配置写入保存路径文本，启动时再读取、选择并校验实际目录。目录记录和运行时项目工作目录按各自的数据来源核对。
+    evidence: [E-DIRECTORY]
+  - id: OfflineProjectRootScope
+    description: 离线配置使用命令进程的文件权限与数据库配置。写入前校验绝对路径、可访问性及与服务数据或 SQLite 文件的边界，保留既有目录类型的启用约束。
+    evidence: [E-DIRECTORY-OFFLINE, E-DIRECTORY]
+
+knownGaps:
+  - id: BusinessSystemCatalogAuthoring
+    description: 当前服务器只提供目录读取接口，业务系统及分类的写入来源需按实际部署核查。
+    evidence: [E-SYSTEM]
+  - id: DashboardUpstreamAccess
+    description: 看板对象记录嵌入入口，报表内容与外部平台的授权、可嵌入设置需在目标环境确认。
+    evidence: [E-DASHBOARD]
+  - id: WorkplaceEnvironmentState
+    description: 任务执行能力、看板管理名单和实际可用的宿主机路径需按目标部署确认。
+    evidence: [E-TASK, E-DASHBOARD, E-DIRECTORY]

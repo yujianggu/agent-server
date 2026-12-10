@@ -1,0 +1,21 @@
+# 身份、工作区与项目
+
+[平台本体知识库](../README.md) · [本体定义](ontology.yaml) · [能力目录](capability-catalog.md) · [证据](sources.md)
+
+平台用户以 `users.user_id` 在业务中标识。第三方账号绑定通过签发者与主体标识找到同一平台用户。托管模式下，服务端验证登录会话、账号状态和工作区成员资格后生成操作身份。平台管理员角色位于用户记录，工作区成员关系决定当前操作所在的工作区。
+
+项目属于某个工作区，由该工作区的一名成员拥有。普通项目的成员端入口只向所有者开放。系统「个人聊天」项目使用同一对象类型，每个工作区用户一份。创建项目时返回数据库分配的十进制字符串 ID，移除后用原名新建会分配新 ID。后台项目管理通过单独的只读查询，在当前工作区展示用户创建的项目和移除状态。
+
+移除普通项目时，系统保留其记录，把所有者的会话移到个人项目，并保存原项目引用。项目安装清理由持久队列处理。需要沿项目查会话历史时，读取 [会话与执行](../conversation-execution/README.md)。项目关联的资料和源端权限见 [资料空间](../library/README.md)。
+
+## 后台项目管理页面
+
+后台项目列表和详情只读，查询采用当前工作区范围，系统个人项目不在清单内。入口和打开方式见 [后台管理页面事实](../product-interaction/admin-pages.md#页面事实)，服务端权限与范围见 [本主题证据](sources.md)。
+
+## 后台账号管理行动
+
+`ChangePlatformUserRole` 修改账号的 `platform_role`。`SetPlatformUserActive` 在状态改变时更新 `active` 和 `auth_version`，停用还会作废未使用的邀请和重置授权。两项 HTTP 操作都检查当前管理员资格，账号事务内还会保护最后一名有效管理员。 [行动与规则](ontology.yaml) · [后台账号实现证据](sources.md)
+
+## 创建项目的本体关联
+
+`CreateProject` 作用于 `Project`，由 `CreateOwnedProject` 验证成员资格并创建记录。`ProjectCreationIdempotency` 决定是否复用已创建的项目。新记录通过 `WorkspaceContainsProject` 归入工作区，通过 `WorkspaceMembershipOwnsProject` 关联所有者。 [动作与关系定义](ontology.yaml) · [项目创建证据](sources.md)

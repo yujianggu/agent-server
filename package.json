@@ -24,6 +24,7 @@
     "pretest": "npm run build -w @agent-server/protocol",
     "test": "vitest run",
     "test:db": "vitest run --no-file-parallelism portable- sql-drivers database-target audit- auth-accounts auth-http auth-oidc auth-sessions library-feishu-auth library.test library-chat project-catalog business-systems business-dashboards",
+    "test:ontology": "node --test scripts/validate-ontology.test.mjs && node scripts/validate-ontology.mjs",
     "test:schema": "node --test apps/agent-server/schema/*.test.mjs",
     "test:coverage": "npm run pretest && node scripts/coverage.mjs",
     "test:e2e": "playwright test"
@@ -38,6 +39,7 @@
     "istanbul-reports": "^3.2.0",
     "tsx": "^4.21.0",
     "typescript": "~5.9.3",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yaml": "^2.9.1"
   }
 }

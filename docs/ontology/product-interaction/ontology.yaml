@@ -1,0 +1,95 @@
+schemaVersion: agent-server.ontology/v1
+id: product-interaction
+title: 产品交互
+status: source_verified
+
+systemFacts:
+  - id: HomeWorkItemCompletion
+    feature: 首页工作项处理
+    description: 从首页打开个人工作项，可登记处理说明并完成待办。最近工作列表支持关键词搜索和工作类型筛选。
+    evidence: [E-HOME-WORK]
+  - id: ConversationTurnControls
+    page: '/c/:conversationId'
+    feature: 生成、停止与重试
+    description: 输入区在回合活动时提供停止按钮。最近回合失败且当前会话允许重试时，会话页面提供重试本轮入口。
+    evidence: [E-CHAT]
+  - id: ProjectWorkspaceDetail
+    page: '/projects/:id'
+    feature: 成员端项目详情
+    description: 项目详情提供概览、对话、文件、插件和专家页签。可置顶或取消置顶，只有所有者看到移除入口。
+    evidence: [E-PROJECT]
+  - id: TaskHistoryAndControl
+    page: '/tasks/:id'
+    feature: 定时任务设置、运行和历史
+    description: 任务详情提供任务设置、立即运行和运行记录。单次任务完成后隐藏暂停或恢复入口，活动回合存在时禁用立即运行。运行记录关联同一页面内的会话回合状态。
+    evidence: [E-TASK]
+  - id: LibraryBrowseAndPreview
+    page: /library
+    feature: 按来源浏览及打开资料
+    description: 资料列表可按来源和名称过滤。点击资料打开详情弹窗，直接访问资料链接也会打开对应弹窗。
+    evidence: [E-LIBRARY]
+  - id: LibrarySpaceOwnerControls
+    page: '/library/spaces/:id'
+    feature: 资料空间管理入口
+    description: 空间页展示概览和资料列表，只有所有者看到空间操作入口。归档成功后回到所属来源页面。
+    evidence: [E-LIBRARY]
+  - id: ExpertDirectoryViews
+    page: /experts
+    feature: 专家目录和专家市场
+    description: 专家目录提供我的专家、置顶专家与分组入口，通过专家市场入口进入独立市场视图。
+    evidence: [E-EXPERT]
+  - id: PluginDirectoryViews
+    page: /plugins
+    feature: 开发、安装和市场入口
+    description: 插件工作区分组提供我的插件和技能、已安装插件和技能、插件及技能市场。内置目录的部分个人记录保存在浏览器。
+    evidence: [E-PLUGIN]
+  - id: BusinessSystemDirectoryFilters
+    page: /business-systems
+    feature: 业务系统搜索与分组
+    description: 业务系统目录可按系统名称或负责人搜索，也可按分类筛选。选中某系统时目录会定位对应卡片。
+    evidence: [E-BUSINESS-SYSTEM]
+  - id: BusinessDashboardReportPin
+    page: /business-dashboards
+    feature: 个人报表置顶
+    description: 从报表操作置顶或取消置顶时，页面保存个人置顶状态并同步侧栏中的置顶入口。
+    evidence: [E-BUSINESS-DASHBOARD]
+  - id: AdminEntryAccess
+    feature: 后台入口与页面权限
+    description: 具备 canAccessAdmin 的会话从首页栏目或头像菜单进入 /admin，默认打开市场卡片。普通成员直接访问后台路由会看到权限提示。
+    evidence: [E-ADMIN-ACCESS, E-ADMIN-NAVIGATION]
+  - id: AdminNavigation
+    feature: 后台管理导航
+    description: 后台提供项目管理入口、技能管理的市场卡片与来源配置，以及系统配置的数据字典和工作目录。各子页面路由由 AdminWorkspace 解析。
+    evidence: [E-ADMIN-NAVIGATION]
+  - id: AdminProjectList
+    page: /admin/projects
+    feature: 项目列表
+    description: 管理员查看当前工作区的普通项目。列表第一列显示项目 ID，默认筛选未移除的项目，支持按名称、所有者和状态查询。
+    evidence: [E-ADMIN-PROJECT]
+  - id: AdminProjectDetail
+    page: /admin/projects
+    feature: 项目详情
+    description: 点击项目名称或直接访问 /admin/projects/:id 时，在列表上打开右侧只读详情抽屉。从列表打开后关闭抽屉，筛选、分页和滚动位置得以保留。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PROJECT]
+  - id: AdminDictionaryTypeEdit
+    page: /admin/dictionaries
+    feature: 编辑字典类型
+    description: 点击当前字典的编辑字典按钮打开右侧抽屉，可保存名称、图标、描述和启用状态。类型编码和字典结构固定。
+    evidence: [E-ADMIN-DICTIONARY]
+  - id: AdminDictionaryValueEdit
+    page: /admin/dictionaries
+    feature: 编辑字典值
+    description: 点击字典值行的编辑按钮打开右侧抽屉，显示所属字典及适用的上级分类。编码只读，可保存名称、排序、启用状态和 JSON 配置。
+    evidence: [E-ADMIN-DICTIONARY]
+  - id: AdminWorkDirectoryEdit
+    page: /admin/work-directories
+    feature: 编辑工作目录
+    description: 点击目录记录的编辑按钮打开居中弹窗，可选择启用的目录类型并修改路径。
+    evidence: [E-ADMIN-DIRECTORY]
+
+recommendations:
+  - id: AdminListDetailAndEditDrawer
+    scope: 从后台管理列表发起查看详情或编辑的场景。
+    description: 可优先考虑右侧抽屉。具体页面可根据任务和表单规模选择交互方式。
+    rationale: 适合操作完成后仍需回到原列表继续处理的场景，可保留筛选、分页和滚动位置。
+    evidence: [E-DRAWER-RECOMMENDATION, E-ADMIN-PROJECT, E-ADMIN-DICTIONARY]

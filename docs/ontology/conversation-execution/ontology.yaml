@@ -1,0 +1,780 @@
+schemaVersion: agent-server.ontology/v1
+id: conversation-execution
+title: 会话与执行
+status: source_verified
+
+imports:
+  - topic: expertise-capabilities
+    objects: [Expert, ExpertRevision]
+  - topic: identity-projects
+    objects: [Project, WorkspaceMembership]
+  - topic: library
+    objects: [LibraryItemVersion, LibrarySpace]
+  - topic: workplace-operations
+    objects: [ScheduledTask]
+
+valueTypes:
+  - id: TurnStatus
+    description: 执行回合的生命周期状态，也是任务运行记录使用的状态契约。
+    baseType: text
+    values: [queued, running, stopping, completed, stopped, failed]
+    evidence: [E-EXEC-02]
+  - id: MessageRole
+    description: 平台会话记录的发言角色。
+    baseType: text
+    values: [user, assistant]
+    evidence: [E-EXEC-01, E-EXEC-02]
+
+objectTypes:
+  - id: Conversation
+    description: 用户在私有项目中的对话及其应用侧历史。
+    primaryKey: id
+    tables: [conversations]
+    properties:
+      - { name: id, type: bigint, description: API 使用其十进制字符串。 }
+      - { name: owner_id, type: text, description: 当前工作区的会话所有者。 }
+      - { name: project_id, type: bigint, description: 会话当前归属的项目。 }
+      - { name: title, type: text, description: 普通会话由首次提问生成并可改名，任务会话使用任务名称。 }
+      - { name: removed_project_id, type: bigint, description: 可空，保留移除前的原项目标识。 }
+      - { name: default_expert_id, type: bigint, description: 可空，提交时用于解析默认专家。 }
+      - { name: model_id, type: text, description: 可空，用于后续回合选择模型。 }
+      - { name: library_space_id, type: bigint, description: 可空，记录关联资料空间。 }
+      - { name: last_activity_at, type: instant, description: 提交和回合终结后更新的会话活动时间。 }
+      - { name: last_message_seq, type: integer, description: 已分配的最新消息序号。 }
+      - { name: last_event_seq, type: integer, description: 最新持久化事件序号，也是历史响应的续收游标。 }
+    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-04, E-EXEC-05]
+  - id: ConversationViewState
+    description: 指定用户在会话上的置顶和归档状态。
+    primaryKey: id
+    tables: [conversation_user_states]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: user_id, type: text, description: 状态归属的工作区成员。 }
+      - { name: pinned_at, type: instant, description: 可空，置顶时刻。 }
+      - { name: archived_at, type: instant, description: 可空，归档时刻。 }
+    evidence: [E-EXEC-01, E-EXEC-04]
+  - id: Message
+    description: 会话中的用户输入或助手回复。
+    primaryKey: id
+    tables: [messages]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: message_id, type: uuid, description: 业务唯一标识，作为消息 API 的 id。 }
+      - { name: message_seq, type: integer, description: 会话内唯一的消息顺序。 }
+      - { name: role, type: enum, valueType: MessageRole, description: 消息的发言角色。 }
+      - { name: body, type: text, description: API 返回为 text。 }
+      - { name: reply_to_turn_id, type: uuid, description: 仅助手消息填写，且每个回合至多对应一条。 }
+    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-05, E-EXEC-06]
+  - id: MessageFileReference
+    description: 用户消息中按提交顺序保存的文件引用。
+    primaryKey: id
+    tables: [message_files]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: position, type: integer, description: 同一消息内的引用位置。 }
+      - { name: kind, type: enum, description: 'attachment、library 或 library-version。' }
+      - { name: file_id, type: text, description: 仅附件或本地资料文件使用，保存 UUID 格式的引用。 }
+      - { name: library_version_id, type: bigint, description: 仅版本化资料使用，关联同工作区的固定版本。 }
+    evidence: [E-EXEC-01, E-EXEC-05, E-EXEC-08]
+  - id: Turn
+    description: 同一输入的一次独立执行尝试，以独立回合标识区分重试。
+    primaryKey: id
+    tables: [turns]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: turn_id, type: uuid, description: 业务唯一标识，作为回合 API 的 id。 }
+      - { name: user_message_id, type: uuid, description: 本次执行对应的用户消息业务标识。 }
+      - { name: retry_of_turn_id, type: uuid, description: 可空，引用同一用户消息的前次尝试。 }
+      - { name: attempt, type: integer, description: 同一输入的正整数尝试序号。 }
+      - { name: status, type: enum, valueType: TurnStatus, description: 当前回合的执行状态。 }
+      - { name: started_at, type: instant, description: 排队回合第一次被领取的时间。 }
+      - { name: stop_requested_at, type: instant, description: 可空，收到有效的回合停止请求时写入。 }
+      - { name: finished_at, type: instant, description: 可空，写入终态的时间。 }
+      - { name: error_code, type: text, description: 可空，失败时保存可投影的错误码。 }
+      - { name: execution_outcome, type: enum, description: 终态记录 known 或 unknown，执行中可为空。 }
+      - { name: expert_name, type: text, description: 可空，所用专家名称快照。 }
+      - { name: expert_version, type: integer, description: 可空，记录本轮专家版本。 }
+      - { name: expert_resources, type: json, description: 可空，记录本轮专家能力的资源清单。 }
+      - { name: expert_access_source, type: text, description: 可空，记录本轮访问专家的授权来源。 }
+      - { name: feedback, type: enum, description: 可空，取 helpful 或 unhelpful。 }
+    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-05, E-EXEC-06]
+  - id: ConversationEvent
+    description: 会话历史里可按序重放的回合及消息变动事件。
+    primaryKey: id
+    tables: [conversation_events]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: seq, type: integer, description: 会话内单调递增序号，对应 SSE 事件 ID。 }
+      - { name: type, type: text, description: 如 turn.queued、turn.finished 或 message.updated。 }
+      - { name: payload, type: json, description: 由事件类型决定结构。 }
+      - { name: occurred_at, type: instant, description: 事件写入时刻。 }
+    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-04, E-EXEC-07]
+  - id: ExecutionJob
+    description: 执行器领取回合和提交结果所用的队列记录。
+    primaryKey: id
+    tables: [execution_jobs]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: state, type: enum, description: 'queued、claimed、dispatched 或 closed，与回合状态分别维护。' }
+      - { name: lease_owner, type: text, description: 可空，当前执行器的标识。 }
+      - { name: lease_version, type: integer, description: 领取时递增，用于阻止已失去租约的执行器写入。 }
+      - { name: lease_until, type: instant, description: 可空，以数据库时钟计算的租约到期时间。 }
+      - { name: dispatch_started_at, type: instant, description: 可空，首次越过上游派发边界的时间。 }
+      - { name: closed_at, type: instant, description: 可空，回合进入终态后关闭作业的时间。 }
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: ProviderThread
+    description: Agent Server 会话对应的 Codex 线程绑定。
+    primaryKey: id
+    tables: [provider_threads]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: provider_id, type: text, description: 当前为 codex。 }
+      - { name: runtime_scope_id, type: text, description: 当前绑定写入工作区 ID。 }
+      - { name: provider_thread_id, type: text, description: Codex 返回的上游线程 ID。 }
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: ProviderTurnReference
+    description: 平台回合与已观测到的 Codex 回合的对应关系。
+    primaryKey: id
+    tables: [provider_turn_refs]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: turn_id, type: uuid, description: 平台回合的业务标识。 }
+      - { name: provider_turn_id, type: text, description: 在同一会话中唯一的上游回合标识。 }
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: TurnLibraryInput
+    description: 已派发回合所消费的资料版本和摘录的核验信息。
+    primaryKey: id
+    tables: [turn_library_inputs]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: version_id, type: bigint, description: 被读取的同工作区资料文件版本。 }
+      - { name: position, type: integer, description: 版本引用在本回合提取记录中的顺序。 }
+      - { name: characters, type: integer, description: 摘录的 JavaScript 字符串长度。 }
+      - { name: digest, type: text, description: 摘录文本的 SHA-256 十六进制摘要。 }
+    evidence: [E-EXEC-01, E-EXEC-06, E-EXEC-08]
+  - id: UploadedTextAttachment
+    description: 通过附件 API 上传，由文件适配器按工作区和用户保存的文本。
+    primaryKey: id
+    properties:
+      - { name: id, type: uuid, description: 适配器生成的上传标识，作为同一用户目录中的文件名标识。 }
+      - { name: name, type: text, description: 经过校验的上传文件名。 }
+      - { name: status, type: enum, description: 成功响应的状态为 ready。 }
+    evidence: [E-EXEC-02, E-EXEC-03, E-EXEC-08]
+
+linkTypes:
+  - id: MembershipOwnsConversation
+    from: WorkspaceMembership
+    to: Conversation
+    cardinality: '1:N'
+    description: 每个会话由同工作区的一位成员拥有。
+    evidence: [E-EXEC-01, E-EXEC-04]
+  - id: ProjectGroupsConversation
+    from: Project
+    to: Conversation
+    cardinality: '1:N'
+    description: 会话归属当前同工作区项目，移除项目时转归所有者个人项目。
+    evidence: [E-EXEC-01, E-EXEC-04, E-EXEC-05]
+  - id: LibrarySpaceScopesConversation
+    from: LibrarySpace
+    to: Conversation
+    cardinality: '1:N'
+    description: 会话可选关联同工作区的资料空间，关联后按空间及资料来源核验访问。
+    evidence: [E-EXEC-01, E-EXEC-03, E-EXEC-04]
+  - id: ExpertDefaultsForConversation
+    from: Expert
+    to: Conversation
+    cardinality: '1:N'
+    description: 会话可以保存一个默认专家标识，提交回合时解析并检查其可用性，单轮覆盖可改变本次选择。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: ExpertSelectedForTurn
+    from: Expert
+    to: Turn
+    cardinality: '1:N'
+    description: 回合可选引用专家，提交与执行均核验专家是否可用，并保存所用版本等信息。
+    evidence: [E-EXEC-05, E-EXEC-06]
+  - id: ExpertRevisionUsedByTurn
+    from: ExpertRevision
+    to: Turn
+    cardinality: '1:N'
+    description: 专家回合以工作区、专家 ID 和修订号定位所选配置，重试以原回合记录的修订号重新校验。
+    evidence: [E-EXEC-05, E-EXEC-06]
+  - id: ConversationHasViewState
+    from: Conversation
+    to: ConversationViewState
+    cardinality: '1:N'
+    description: 同一工作区和会话中每位用户最多一条，当前写入受会话所有权限制。
+    evidence: [E-EXEC-01, E-EXEC-04]
+  - id: ConversationHasMessages
+    from: Conversation
+    to: Message
+    cardinality: '1:N'
+    description: 消息序号在所属会话内唯一。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: MessageHasFileReferences
+    from: Message
+    to: MessageFileReference
+    cardinality: '1:N'
+    description: 一条消息可含多项引用，同条消息中的 position 唯一。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: MessageReferenceTargetsLibraryVersion
+    from: MessageFileReference
+    to: LibraryItemVersion
+    cardinality: 'N:1'
+    description: 仅 library-version 类型通过库内版本外键建立此链接。
+    evidence: [E-EXEC-01, E-EXEC-05, E-EXEC-08]
+  - id: MessageReferenceTargetsAttachment
+    from: MessageFileReference
+    to: UploadedTextAttachment
+    cardinality: 'N:1'
+    description: attachment 类型由文件适配器在用户范围内按 file_id 解析。
+    evidence: [E-EXEC-01, E-EXEC-08]
+  - id: ConversationHasTurns
+    from: Conversation
+    to: Turn
+    cardinality: '1:N'
+    description: 回合随所属会话保存，同一时间最多一个活动回合。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: UserMessageStartsTurn
+    from: Message
+    to: Turn
+    cardinality: '1:N'
+    description: 每次执行引用一条用户消息，重试沿用同一消息。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: TurnProducesAssistantMessage
+    from: Turn
+    to: Message
+    cardinality: '1:1'
+    description: 一个回合可产生至多一条助手消息。
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: TurnRetriesPreviousTurn
+    from: Turn
+    to: Turn
+    cardinality: '1:1'
+    description: 重试可追溯一条前序尝试，当前提交路径只允许重试最后一个失败回合。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: TurnEmitsEvents
+    from: Turn
+    to: ConversationEvent
+    cardinality: '1:N'
+    description: 每条事件引用同一工作区和会话中的一个回合。
+    evidence: [E-EXEC-01, E-EXEC-04, E-EXEC-06]
+  - id: TurnQueuesExecutionJob
+    from: Turn
+    to: ExecutionJob
+    cardinality: '1:1'
+    description: 提交回合时在同一事务创建一条执行作业。
+    evidence: [E-EXEC-01, E-EXEC-05]
+  - id: ConversationBindsProviderThread
+    from: Conversation
+    to: ProviderThread
+    cardinality: '1:1'
+    description: 会话建立上游线程后才有映射，每个会话至多一条。
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: ProviderThreadContainsTurnReferences
+    from: ProviderThread
+    to: ProviderTurnReference
+    cardinality: '1:N'
+    description: 通过同一工作区及业务会话标识关联到已绑定的线程。
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: TurnBindsProviderTurnReference
+    from: Turn
+    to: ProviderTurnReference
+    cardinality: '1:1'
+    description: 观测到上游回合标识后建立链接，一个平台回合至多一条。
+    evidence: [E-EXEC-01, E-EXEC-06]
+  - id: TurnRecordsLibraryInputs
+    from: Turn
+    to: TurnLibraryInput
+    cardinality: '1:N'
+    description: 派发时记录本回合经授权的版本摘录和摘要。
+    evidence: [E-EXEC-01, E-EXEC-06, E-EXEC-08]
+  - id: TurnInputUsesLibraryVersion
+    from: TurnLibraryInput
+    to: LibraryItemVersion
+    cardinality: 'N:1'
+    description: 每条版本摘录记录引用同工作区的一个固定资料版本。
+    evidence: [E-EXEC-01, E-EXEC-08]
+  - id: MembershipOwnsUploadedAttachment
+    from: WorkspaceMembership
+    to: UploadedTextAttachment
+    cardinality: '1:N'
+    description: 上传与读取均使用工作区和用户目录，附件标识在该目录范围内解析。
+    evidence: [E-EXEC-03, E-EXEC-08]
+
+actionTypes:
+  - id: CreateConversationWithTurn
+    description: 发送首条消息并开始新的会话。
+    entryPoint: 'POST /api/v1/conversations'
+    targets: [Project, Conversation, Message, MessageFileReference, Turn, ExecutionJob, ConversationEvent]
+    logic: [CommitTurnSubmission, CreateOwnedConversation]
+    policies: [ProtectConversationScope, GuardSubmissionAndRecovery, RecheckLibraryAccess]
+    parameters:
+      - { name: Idempotency-Key, source: header, type: text, required: true }
+      - { name: body, source: body, type: newConversationSchema, required: true }
+    changes:
+      - { object: Project, operation: create, when: 未指定项目且当前成员尚无个人项目。 }
+      - { object: Conversation, operation: create, when: 本次提交未命中幂等回执。 }
+      - { object: Message, operation: create, when: 本次提交未命中幂等回执。 }
+      - { object: MessageFileReference, operation: create, when: 实际创建消息且提交了文件引用。 }
+      - { object: Turn, operation: create, when: 本次提交未命中幂等回执。 }
+      - { object: ExecutionJob, operation: create, when: 创建首个回合。 }
+      - { object: ConversationEvent, operation: create, when: 创建首条消息与首个回合。 }
+    linkEffects:
+      - MembershipOwnsConversation
+      - ProjectGroupsConversation
+      - LibrarySpaceScopesConversation
+      - ExpertDefaultsForConversation
+      - ExpertSelectedForTurn
+      - ExpertRevisionUsedByTurn
+      - ConversationHasMessages
+      - MessageHasFileReferences
+      - MessageReferenceTargetsLibraryVersion
+      - MessageReferenceTargetsAttachment
+      - ConversationHasTurns
+      - UserMessageStartsTurn
+      - TurnQueuesExecutionJob
+      - TurnEmitsEvents
+    preconditions: [当前用户可执行并拥有目标项目, 提供幂等键和有效的新会话输入, 关联专家及文件可用]
+    effects: [确定指定项目或个人项目, 同一事务创建会话和用户消息并排队首个回合, 写入事件及幂等结果]
+    evidence: [E-EXEC-03, E-EXEC-05]
+  - id: SubmitOrRetryTurn
+    description: 继续已有会话，或对最近失败的回合创建新的执行尝试。
+    entryPoint: 'POST /api/v1/conversations/{conversationId}/turns'
+    targets: [Conversation, Message, MessageFileReference, Turn, ExecutionJob, ConversationEvent]
+    logic: [CommitTurnSubmission, ResolveRetrySource]
+    policies: [ProtectConversationScope, GuardSubmissionAndRecovery, RecheckLibraryAccess]
+    parameters:
+      - { name: conversationId, source: path, type: conversationReferenceSchema, required: true }
+      - { name: Idempotency-Key, source: header, type: text, required: true }
+      - { name: body, source: body, type: continueSchema, required: true }
+    changes:
+      - { object: Conversation, operation: update, properties: [last_activity_at, last_event_seq], when: 新增一次执行。 }
+      - { object: Conversation, operation: update, properties: [model_id], when: 续聊显式指定模型且新增一次执行。 }
+      - { object: Conversation, operation: update, properties: [last_message_seq], when: 续聊追加了新消息。 }
+      - { object: Message, operation: create, when: 续聊且未命中幂等回执。 }
+      - { object: MessageFileReference, operation: create, when: 续聊消息包含文件引用。 }
+      - { object: Turn, operation: create, when: 续聊或重试未命中幂等回执。 }
+      - { object: ExecutionJob, operation: create, when: 创建回合。 }
+      - { object: ConversationEvent, operation: create, when: 创建回合或新的用户消息。 }
+    linkEffects:
+      - ConversationHasMessages
+      - MessageHasFileReferences
+      - MessageReferenceTargetsLibraryVersion
+      - MessageReferenceTargetsAttachment
+      - ConversationHasTurns
+      - UserMessageStartsTurn
+      - TurnRetriesPreviousTurn
+      - ExpertSelectedForTurn
+      - ExpertRevisionUsedByTurn
+      - TurnQueuesExecutionJob
+      - TurnEmitsEvents
+    preconditions: [执行资格和会话访问有效, 会话可执行且没有活动回合, 提供幂等键，重试目标需为最近的失败回合]
+    effects: [追加一条用户消息或复用原消息, 排队新的回合及执行作业, 写入事件及幂等结果]
+    evidence: [E-EXEC-03, E-EXEC-05]
+  - id: StopTurn
+    description: 停止指定的会话回合。
+    entryPoint: 'POST /api/v1/conversations/{conversationId}/turns/{turnId}/stop'
+    targets: [Conversation, Turn, ExecutionJob, ConversationEvent]
+    logic: [RequestTurnStop]
+    policies: [ProtectConversationScope, RespectDispatchBoundaryOnStop]
+    parameters:
+      - { name: conversationId, source: path, type: conversationReferenceSchema, required: true }
+      - { name: turnId, source: path, type: idSchema, required: true }
+    changes:
+      - { object: Turn, operation: update, properties: [status, stop_requested_at], when: 回合尚在排队或运行中。 }
+      - { object: Turn, operation: update, properties: [execution_outcome, finished_at, error_code], when: 回合尚未派发且立即进入停止终态。 }
+      - { object: ExecutionJob, operation: update, properties: [state, closed_at, lease_owner, lease_until], when: 回合尚未派发且立即进入停止终态。 }
+      - { object: Conversation, operation: update, properties: [last_activity_at], when: 回合立即进入停止终态。 }
+      - { object: Conversation, operation: update, properties: [last_event_seq], when: 记录停止事件。 }
+      - { object: ConversationEvent, operation: create, when: 回合进入 stopping 或 stopped。 }
+    sideEffects:
+      - 已派发的停止请求通过执行器的中止信号和租约轮询通知运行中的上游调用。
+    linkEffects: [TurnEmitsEvents]
+    preconditions: [可以访问并锁定目标会话, 该回合与会话匹配]
+    effects: [未派发的活动回合直接进入停止终态, 已派发的活动回合先标记为 stopping 并通知执行器, 已结束或正在停止的回合返回当前状态]
+    evidence: [E-EXEC-03, E-EXEC-06]
+  - id: SetTurnFeedback
+    description: 设置或清除对某个回合回复的反馈。
+    entryPoint: 'PATCH /api/v1/conversations/{conversationId}/turns/{turnId}/feedback'
+    targets: [Conversation, Turn, Message, ConversationEvent]
+    logic: [RecordTurnFeedback]
+    policies: [ProtectConversationScope, RecheckLibraryAccess, RequireReviewableTurn]
+    parameters:
+      - { name: conversationId, source: path, type: conversationReferenceSchema, required: true }
+      - { name: turnId, source: path, type: idSchema, required: true }
+      - { name: body, source: body, type: turnFeedbackUpdateSchema, required: true }
+    changes:
+      - { object: Turn, operation: update, properties: [feedback], when: 提交值与已存反馈不同。 }
+      - { object: Conversation, operation: update, properties: [last_event_seq], when: 反馈发生变化。 }
+      - { object: ConversationEvent, operation: create, when: 反馈发生变化。 }
+    linkEffects: [TurnEmitsEvents]
+    preconditions: [会话历史可访问, 回合已结束且助手回复非空]
+    effects: [反馈变化时写入回合并追加反馈事件]
+    evidence: [E-EXEC-02, E-EXEC-03, E-EXEC-04]
+  - id: RenameConversation
+    description: 修改可访问的普通会话标题。
+    entryPoint: 'PATCH /api/v1/conversations/{conversationId}'
+    targets: [Conversation]
+    logic: [ResolveVisibleConversation, CheckStandaloneConversation, PersistConversationTitle]
+    policies: [ProtectConversationScope, ProtectTaskConversation]
+    parameters:
+      - { name: conversationId, source: path, type: conversationReferenceSchema, required: true }
+      - { name: body, source: body, type: renameConversationSchema, required: true }
+    changes:
+      - { object: Conversation, operation: update, properties: [title], when: 标题与现存值不同。 }
+    preconditions: [会话及登录仍有效, 会话为普通会话，标题符合协议]
+    effects: [标题变化时更新会话记录]
+    evidence: [E-EXEC-02, E-EXEC-03, E-EXEC-04]
+  - id: SetConversationViewState
+    description: 改变当前用户对会话的归档或置顶。
+    entryPoint: 'PATCH /api/v1/conversations/{conversationId}/view-state'
+    targets: [Conversation, ConversationViewState]
+    logic: [ApplyConversationViewState]
+    policies: [ProtectConversationScope]
+    parameters:
+      - { name: conversationId, source: path, type: conversationReferenceSchema, required: true }
+      - { name: body, source: body, type: viewStateSchema, required: true }
+    changes:
+      - { object: ConversationViewState, operation: upsert, properties: [pinned_at, archived_at], when: 只应用提交的置顶或归档字段。 }
+    linkEffects: [ConversationHasViewState]
+    preconditions: [会话归当前用户且可访问]
+    effects: [按工作区和会话及用户维护置顶与归档时间]
+    evidence: [E-EXEC-03, E-EXEC-04]
+  - id: DeleteConversation
+    description: 删除普通会话及其应用侧历史。
+    entryPoint: 'DELETE /api/v1/conversations/{conversationId}'
+    targets: [Conversation, ConversationViewState, Message, MessageFileReference, Turn, ConversationEvent, ExecutionJob, ProviderThread, ProviderTurnReference, TurnLibraryInput]
+    logic: [ResolveVisibleConversation, CheckStandaloneConversation, EraseConversationHistory]
+    policies: [ProtectConversationScope, ProtectTaskConversation, PreventDeleteDuringExecution]
+    parameters:
+      - { name: conversationId, source: path, type: conversationReferenceSchema, required: true }
+    changes:
+      - { object: ConversationViewState, operation: delete }
+      - { object: MessageFileReference, operation: delete }
+      - { object: ConversationEvent, operation: delete }
+      - { object: ExecutionJob, operation: delete }
+      - { object: ProviderTurnReference, operation: delete }
+      - { object: TurnLibraryInput, operation: delete }
+      - { object: ProviderThread, operation: delete }
+      - { object: Turn, operation: delete }
+      - { object: Message, operation: delete }
+      - { object: Conversation, operation: delete }
+    sideEffects:
+      - 在同一事务清理该会话的续聊和重试幂等回执。
+    linkEffects:
+      - MembershipOwnsConversation
+      - ProjectGroupsConversation
+      - LibrarySpaceScopesConversation
+      - ExpertDefaultsForConversation
+      - ExpertSelectedForTurn
+      - ExpertRevisionUsedByTurn
+      - ConversationHasViewState
+      - ConversationHasMessages
+      - MessageHasFileReferences
+      - MessageReferenceTargetsLibraryVersion
+      - MessageReferenceTargetsAttachment
+      - ConversationHasTurns
+      - UserMessageStartsTurn
+      - TurnProducesAssistantMessage
+      - TurnRetriesPreviousTurn
+      - TurnEmitsEvents
+      - TurnQueuesExecutionJob
+      - ConversationBindsProviderThread
+      - ProviderThreadContainsTurnReferences
+      - TurnBindsProviderTurnReference
+      - TurnRecordsLibraryInputs
+      - TurnInputUsesLibraryVersion
+    preconditions: [会话归当前用户且可访问, 会话未关联定时任务且没有活动回合]
+    effects: [在事务中删除应用侧会话及其消息和执行记录等依赖数据]
+    evidence: [E-EXEC-03, E-EXEC-04]
+  - id: ClaimExecutionJob
+    description: 领取可执行作业，或接管需要核对上游结果的已派发作业。
+    entryPoint: ExecutionJobs.claim
+    targets: [ExecutionJob, Turn, Conversation, ConversationEvent]
+    logic: [LeaseAvailableExecution]
+    policies: [GuardSubmissionAndRecovery, RequireLiveExecutionLease]
+    parameters:
+      - { name: workerId, source: context, type: uuid, required: true }
+      - { name: leaseMs, source: context, type: integer, required: true }
+    changes:
+      - { object: ExecutionJob, operation: update, properties: [lease_owner, lease_version, lease_until], when: 候选作业通过条件更新。 }
+      - { object: ExecutionJob, operation: update, properties: [state], when: 首次从队列领取或重新领取已重排作业。 }
+      - { object: Turn, operation: update, properties: [status, started_at], when: 回合仍为 queued。 }
+      - { object: Conversation, operation: update, properties: [last_event_seq], when: 回合首次进入 running。 }
+      - { object: ConversationEvent, operation: create, when: 回合首次进入 running。 }
+    linkEffects: [TurnEmitsEvents]
+    preconditions: [有满足执行器用户限制的排队作业或已派发且租约到期的活动作业, 候选作业的状态与租约版本仍匹配]
+    effects: [写入新租约并递增版本, 首次领取把排队回合改为 running 并写入 turn.started, 接管已派发作业时保留状态并返回恢复上下文]
+    evidence: [E-EXEC-06, E-EXEC-11]
+  - id: RequeueExpiredClaim
+    description: 回收已领取但尚未派发的过期作业，将其重新置为可领取。
+    entryPoint: ExecutionJobs.recover
+    targets: [ExecutionJob]
+    logic: [ResetExpiredUnsentJobs]
+    policies: [GuardSubmissionAndRecovery]
+    parameters: []
+    changes:
+      - { object: ExecutionJob, operation: update, properties: [state, lease_owner, lease_until], when: 作业仍是 claimed 且租约已过期。 }
+    preconditions: [候选租约已到期, 作业尚未越过派发边界且满足执行器用户限制]
+    effects: [每次扫描至多一百条并把满足条件的作业改为 queued, 保留原回合和作业记录]
+    evidence: [E-EXEC-06, E-EXEC-11]
+  - id: DispatchTurn
+    description: 由后台执行器提交已获得授权的回合给 Codex。
+    entryPoint: createRunner
+    targets: [Conversation, Turn, ExecutionJob, ProviderThread, ProviderTurnReference, TurnLibraryInput, Message, ConversationEvent]
+    logic: [AuthorizeExecutionLease, BuildExecutionContext, PersistDispatch, RunTurnProvider]
+    policies: [ProtectConversationScope, RecheckLibraryAccess, RequireLiveExecutionLease, IsolateExecutionDirectories]
+    parameters:
+      - { name: job, source: context, type: Execution, required: true }
+    changes:
+      - { object: ProviderThread, operation: upsert, properties: [provider_thread_id], when: 首次发起上游线程或以真实线程替换模拟线程。 }
+      - { object: TurnLibraryInput, operation: create, when: 有通过当次授权核验的版本化资料输入。 }
+      - { object: Turn, operation: update, properties: [expert_name, expert_version, expert_resources, expert_access_source], when: 回合采用当前校验通过的专家配置。 }
+      - { object: ExecutionJob, operation: update, properties: [state, dispatch_started_at], when: 线程已绑定且派发前授权及租约核验通过。 }
+      - { object: ExecutionJob, operation: update, properties: [lease_until], when: 运行期间续租成功。 }
+      - { object: ProviderTurnReference, operation: create, when: 观测到尚未绑定的上游回合。 }
+      - { object: Message, operation: upsert, properties: [body], when: 当前租约仍有效并收到需要写入的助手回复。 }
+      - { object: Conversation, operation: update, properties: [last_message_seq], when: 第一次写入该回合的助手回复。 }
+      - { object: Conversation, operation: update, properties: [last_event_seq], when: 保存回复事件。 }
+      - { object: ConversationEvent, operation: create, when: 助手回复追加或替换。 }
+    sideEffects:
+      - 本机或容器适配器准备执行目录并向绑定的 Codex 线程发起回合。
+    linkEffects:
+      - ConversationBindsProviderThread
+      - ProviderThreadContainsTurnReferences
+      - TurnBindsProviderTurnReference
+      - TurnRecordsLibraryInputs
+      - TurnInputUsesLibraryVersion
+      - ConversationHasMessages
+      - TurnProducesAssistantMessage
+      - TurnEmitsEvents
+    preconditions: [执行器具有当前租约, 项目及资料和专家权限仍有效, 实际向上游派发前已完成线程绑定]
+    effects: [记录资料摘要等派发输入并标记作业为 dispatched, 发送上游请求并按回调记录回合映射和已确认回复]
+    evidence: [E-EXEC-06, E-EXEC-08]
+  - id: RecoverDispatchedTurn
+    description: 接管已派发的回合，从上游核对已发生的执行并补齐可确认的本地结果。
+    entryPoint: createRunner 内的 perform 恢复分支
+    targets: [Conversation, Turn, ExecutionJob, ProviderThread, ProviderTurnReference, Message, ConversationEvent]
+    logic: [AuthorizeExecutionLease, ReconcileDispatchedTurn]
+    policies: [ProtectConversationScope, RecheckLibraryAccess, GuardSubmissionAndRecovery, RequireLiveExecutionLease]
+    parameters:
+      - { name: job, source: context, type: Execution, required: true, when: 领取结果包含 recovery 上下文。 }
+    changes:
+      - { object: ExecutionJob, operation: update, properties: [lease_until], when: 核对期间续租成功。 }
+      - { object: ProviderTurnReference, operation: create, when: 确认匹配的上游回合且尚无本地引用。 }
+      - { object: Message, operation: upsert, properties: [body], when: 确认上游回复与当前保存的正文不同。 }
+      - { object: Conversation, operation: update, properties: [last_message_seq], when: 核对时首次写入该回合的助手回复。 }
+      - { object: Conversation, operation: update, properties: [last_event_seq], when: 上游核对导致本地回复变更。 }
+      - { object: ConversationEvent, operation: create, when: 上游核对导致本地回复变更。 }
+    sideEffects:
+      - 通过已绑定的线程读取上游历史，并按上游回合标识或本地回合关联键核对结果。
+    linkEffects: [ProviderThreadContainsTurnReferences, TurnBindsProviderTurnReference, ConversationHasMessages, TurnProducesAssistantMessage, TurnEmitsEvents]
+    preconditions: [领取结果标记为恢复已派发的作业, 保持有效租约并复核会话及资料访问]
+    effects: [补齐核对到的回合映射或回复, 把核对结果交给终态写入, 无法确认时给出未知结果]
+    evidence: [E-EXEC-06, E-EXEC-10]
+  - id: FinalizeTurn
+    description: 在当前租约下把执行或恢复的结果写为回合终态。
+    entryPoint: ExecutionJobs.finish
+    targets: [Conversation, Turn, ExecutionJob, ConversationEvent]
+    logic: [PersistTerminalExecution]
+    policies: [RequireLiveExecutionLease, GuardSubmissionAndRecovery]
+    parameters:
+      - { name: job, source: context, type: Execution, required: true }
+      - { name: status, source: context, type: TerminalStatus, required: true }
+      - { name: errorCode, source: context, type: text, required: false }
+      - { name: outcome, source: context, type: Outcome, required: false }
+    changes:
+      - { object: Turn, operation: update, properties: [status, finished_at, error_code, execution_outcome], when: 当前作业租约仍有效。 }
+      - { object: ExecutionJob, operation: update, properties: [state, closed_at, lease_owner, lease_until], when: 成功写入回合终态。 }
+      - { object: Conversation, operation: update, properties: [last_activity_at, last_event_seq], when: 成功写入回合终态。 }
+      - { object: ConversationEvent, operation: create, when: 成功写入回合终态。 }
+    linkEffects: [TurnEmitsEvents]
+    preconditions: [当前执行器持有匹配的未到期租约, 终态为 completed、stopped 或 failed]
+    effects: [同一事务写入回合终态及结果确定性, 关闭作业和清除租约, 更新会话活动时间并追加 turn.finished]
+    evidence: [E-EXEC-06, E-EXEC-10, E-EXEC-11]
+  - id: UploadTextAttachment
+    description: 上传可供消息引用的文本。
+    entryPoint: 'POST /api/v1/attachments'
+    targets: [UploadedTextAttachment]
+    logic: [PersistActorAttachment]
+    policies: [ScopeTextAttachmentToUploader]
+    parameters:
+      - { name: body, source: body, type: uploadAttachmentSchema, required: true }
+    changes:
+      - { object: UploadedTextAttachment, operation: create }
+    linkEffects: [MembershipOwnsUploadedAttachment]
+    preconditions: [具有当前工作区访问权, 附件能力启用，内容格式和大小校验通过]
+    effects: [在当前用户目录保存文本并返回 ready 附件引用]
+    evidence: [E-EXEC-03, E-EXEC-08]
+
+functions:
+  - id: ResolveConversationIdentity
+    description: 解析十进制会话 ID 与有权限的历史 UUID，目标记录访问仍由后续查询校验。
+    implementation: ConversationQueries.resolveConversationId
+    objects: [Conversation, WorkspaceMembership]
+    evidence: [E-EXEC-02, E-EXEC-04]
+  - id: ResolveVisibleConversation
+    description: 通过当前用户、工作区、项目和资料空间权限查询会话。
+    implementation: visibleConversation
+    objects: [Conversation, WorkspaceMembership, Project, LibrarySpace]
+    evidence: [E-EXEC-04]
+  - id: OpenConversationEventStream
+    description: 支持 after 或 Last-Event-ID 恢复，并在轮询及推送批次时检查会话与资料权限。
+    implementation: createEventStream
+    objects: [Conversation, ConversationEvent]
+    evidence: [E-EXEC-03, E-EXEC-07]
+  - id: ListVisibleConversations
+    description: 按当前成员可见范围检索会话，按视图和标题过滤，排除归档会话并返回复合分页游标。
+    implementation: ConversationQueries.list
+    objects: [Conversation, ConversationViewState, WorkspaceMembership, Project, LibrarySpace]
+    evidence: [E-EXEC-03, E-EXEC-04]
+  - id: ReadConversationHistory
+    description: 在授权范围内投影会话、分页消息、相关回合和事件游标，HTTP 返回前复核资料访问权。
+    implementation: ConversationQueries.detail、ConversationQueries.messages 及 HTTP 入口中的 authorizeHistory
+    objects: [Conversation, Message, MessageFileReference, Turn, LibrarySpace]
+    evidence: [E-EXEC-03, E-EXEC-04]
+  - id: ReadConversationHome
+    description: 聚合个人项目、显式项目及置顶、个人和最近会话。个人项目缺失时在授权后确保其存在。
+    implementation: GET /home 分支与 ConversationQueries.personalProject
+    objects: [WorkspaceMembership, Project, Conversation, ConversationViewState]
+    evidence: [E-EXEC-03, E-EXEC-04]
+  - id: ResolveConversationOptions
+    description: 结合项目、资料范围、专家启用状态、执行资格和部署条件投影当前可选模型及附件能力。
+    implementation: GET /home/options 分支与 availableModels
+    objects: [WorkspaceMembership, Project, LibrarySpace, Expert, UploadedTextAttachment]
+    evidence: [E-EXEC-03, E-EXEC-09, E-EXEC-13]
+  - id: BuildExecutionContext
+    description: 解析授权文件、构造模型引用材料，并校验重试时已记录的版本和摘要。
+    implementation: executionContext
+    objects: [Turn, MessageFileReference, UploadedTextAttachment, LibraryItemVersion, TurnLibraryInput]
+    evidence: [E-EXEC-08]
+  - id: ResolveProjectWorkingDirectory
+    description: 基于工作区、用户及其 username、项目 ID 准备项目实体目录和命名入口。
+    implementation: prepareNamedWorkingDirectory
+    objects: [Project, WorkspaceMembership]
+    evidence: [E-EXEC-09]
+  - id: AuthorizeExecutionLease
+    description: 重新检查作业租约、项目归属及可用专家，防止过期执行器派发。
+    implementation: ExecutionJobs.authorizeExecution
+    objects: [ExecutionJob, Turn, Conversation, Project, Expert]
+    evidence: [E-EXEC-06]
+  - id: LeaseAvailableExecution
+    description: 锁定候选会话并在状态和版本仍匹配时更新租约，首次领取排队回合时追加启动事件。
+    implementation: ExecutionJobs.claim 与 claimAvailable
+    objects: [ExecutionJob, Turn, Conversation, ConversationEvent]
+    evidence: [E-EXEC-06]
+  - id: ResetExpiredUnsentJobs
+    description: 按到期及回合顺序扫描未派发的过期作业，带状态与到期条件清除旧租约。
+    implementation: ExecutionJobs.recover
+    objects: [ExecutionJob]
+    evidence: [E-EXEC-06]
+  - id: PersistTerminalExecution
+    description: 核验作业租约后，在一个事务内写入回合终态、会话活动时间和终态事件并关闭作业。
+    implementation: ExecutionJobs.finish 与 terminal
+    objects: [ExecutionJob, Turn, Conversation, ConversationEvent]
+    evidence: [E-EXEC-06]
+  - id: ReconcileDispatchedTurn
+    description: 读取已绑定上游线程的近期回合，按上游回合 ID 或精确的客户端关联键确认上游终态，补齐可确认的回复和映射。
+    implementation: CodexProvider.reconcile
+    objects: [Turn, ProviderThread, ProviderTurnReference, Message]
+    evidence: [E-EXEC-06, E-EXEC-10]
+  - id: CreateOwnedConversation
+    description: 以当前操作身份和已选项目建立会话，按输入保存默认专家及资料空间。
+    implementation: createConversation
+    objects: [WorkspaceMembership, Project, Conversation, Expert, LibrarySpace]
+    evidence: [E-EXEC-05]
+  - id: CommitTurnSubmission
+    description: 检查当前访问权限及幂等回执，根据请求创建或读取会话，保存消息、回合、作业和事件。
+    implementation: submitInTransaction
+    objects: [Conversation, Message, MessageFileReference, Turn, ExecutionJob, ConversationEvent]
+    evidence: [E-EXEC-05, E-EXEC-11]
+  - id: ResolveRetrySource
+    description: 从会话的消息顺序和尝试序号确认最后一个回合，要求该回合为指定失败回合，取得原消息、模型和专家信息。
+    implementation: retrySource
+    objects: [Conversation, Message, Turn]
+    evidence: [E-EXEC-05, E-EXEC-11]
+  - id: RequestTurnStop
+    description: 在已授权会话中根据作业派发状态决定直接提交停止终态，或记录停止请求并写入 stopping。
+    implementation: ExecutionJobs.stop
+    objects: [Conversation, Turn, ExecutionJob, ConversationEvent]
+    evidence: [E-EXEC-06, E-EXEC-11]
+  - id: RecordTurnFeedback
+    description: 检查回合已结束且有非空助手回复，反馈值有变化时更新回合并追加事件。
+    implementation: ConversationQueries.setTurnFeedback
+    objects: [Conversation, Turn, Message, ConversationEvent]
+    evidence: [E-EXEC-03, E-EXEC-04]
+  - id: CheckStandaloneConversation
+    description: 按工作区和会话 ID 查找定时任务绑定，为改名及删除操作确认会话是否由任务管理。
+    implementation: requireStandaloneChat
+    objects: [Conversation, ScheduledTask]
+    evidence: [E-EXEC-04]
+  - id: PersistConversationTitle
+    description: 在当前用户可写且未与任务关联的会话中，有变化时写入标题并返回新投影。
+    implementation: ConversationQueries.renameConversation
+    objects: [Conversation]
+    evidence: [E-EXEC-04]
+  - id: ApplyConversationViewState
+    description: 以工作区、会话和用户为键执行置顶及归档更新，未提交的字段保留已有时间戳。
+    implementation: ConversationQueries.viewState
+    objects: [Conversation, ConversationViewState, WorkspaceMembership]
+    evidence: [E-EXEC-01, E-EXEC-04]
+  - id: EraseConversationHistory
+    description: 在事务中核验会话归属、任务绑定及活动回合，按依赖顺序清除本平台历史和会话记录。
+    implementation: ConversationQueries.deleteConversation
+    objects: [Conversation, ConversationViewState, Message, MessageFileReference, Turn, ConversationEvent, ExecutionJob, ProviderThread, ProviderTurnReference, TurnLibraryInput]
+    evidence: [E-EXEC-04]
+  - id: PersistDispatch
+    description: 派发前再次检查当前作业租约和执行资格，保存资料输入及专家快照并将作业记为已派发。
+    implementation: ExecutionJobs.beginDispatch
+    objects: [Turn, ExecutionJob, TurnLibraryInput, ExpertRevision]
+    evidence: [E-EXEC-06, E-EXEC-08]
+  - id: RunTurnProvider
+    description: 执行器持续续租，调用适配器提交回合，通过回调记录上游标识和助手回复，再将执行结果交给终态逻辑。
+    implementation: createRunner 内的 perform
+    objects: [Conversation, Turn, ExecutionJob, ProviderThread, ProviderTurnReference, Message, ConversationEvent]
+    evidence: [E-EXEC-06, E-EXEC-10]
+  - id: PersistActorAttachment
+    description: 验证文件名、扩展名、编码和大小后，把文本原子写入当前工作区用户目录并返回上传标识。
+    implementation: text-files.ts 的 upload
+    objects: [WorkspaceMembership, UploadedTextAttachment]
+    evidence: [E-EXEC-03, E-EXEC-08]
+
+governance:
+  - id: ProtectConversationScope
+    description: 普通会话按工作区和所有者隔离，依赖工作区成员、用户及私有项目的有效状态。项目移除后允许所有者查看历史，阻止新回合。
+    evidence: [E-EXEC-04, E-EXEC-05, E-EXEC-06]
+  - id: RecheckLibraryAccess
+    description: 读取历史、回放事件及派发前核验资料引用的当前访问权。资料执行依赖部署启用的版本化资料服务。
+    evidence: [E-EXEC-03, E-EXEC-07, E-EXEC-08]
+  - id: GuardSubmissionAndRecovery
+    description: 相同作用域下按幂等键处理重复请求。同一会话仅允许一个活动回合。过期的未派发作业只重排作业，过期的已派发作业沿用既有回合核对结果，无法确认时记录 failed 和 unknown。
+    evidence: [E-EXEC-01, E-EXEC-05, E-EXEC-06, E-EXEC-10, E-EXEC-11]
+  - id: IsolateExecutionDirectories
+    description: 用已验证身份解析项目目录，托管容器只读挂载该目录，会话 Codex 状态独立保存。
+    evidence: [E-EXEC-06, E-EXEC-09]
+  - id: RespectDispatchBoundaryOnStop
+    description: 未派发的活动回合可直接停止，已派发的活动回合先请求停止，终态由当前租约执行器根据上游结果提交。
+    evidence: [E-EXEC-06, E-EXEC-10, E-EXEC-11]
+  - id: RequireLiveExecutionLease
+    description: 派发、回复写入和终态提交都受租约约束。持有者、版本和有效期匹配时才允许继续。
+    evidence: [E-EXEC-06, E-EXEC-11]
+  - id: RequireReviewableTurn
+    description: 回合处于终态并有非空助手回复时，允许当前会话用户设置或清除反馈。
+    evidence: [E-EXEC-02, E-EXEC-03, E-EXEC-04]
+  - id: ProtectTaskConversation
+    description: 已绑定定时任务的会话通过任务能力维护，普通会话的改名和删除入口拒绝该类会话。
+    evidence: [E-EXEC-04]
+  - id: PreventDeleteDuringExecution
+    description: 有活动回合时保留其会话和历史，删除入口返回冲突。
+    evidence: [E-EXEC-01, E-EXEC-04]
+  - id: ScopeTextAttachmentToUploader
+    description: 附件上传入口核验工作区访问资格，上传与读取均使用当前工作区和用户的目录。
+    evidence: [E-EXEC-03, E-EXEC-08]
+
+knownGaps:
+  - id: CrossHostProviderRouting
+    description: 现有线程绑定用工作区 ID 表达运行域。跨主机实例路由和集群接管能力需另行核验。
+    evidence: [E-EXEC-06, E-EXEC-09]
+  - id: RuntimeConfigurationVerification
+    description: 源码说明本机、容器和模拟适配路径，真实模型、附件服务及资料执行是否可用受部署配置影响。
+    evidence: [E-EXEC-03, E-EXEC-06, E-EXEC-09]
