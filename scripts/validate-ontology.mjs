@@ -5,7 +5,6 @@ import { parseDocument, visit } from 'yaml'
 import { schemaTables } from '../apps/agent-server/schema/index.mjs'
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
-const schemaByName = new Map(schemaTables.map(table => [table.name, table]))
 const version = 'agent-server.ontology/v1'
 const sections = ['valueTypes', 'interfaces', 'objectTypes', 'linkTypes', 'actionTypes', 'functions', 'governance', 'knownGaps', 'systemFacts', 'recommendations']
 const topLevelFields = new Set(['schemaVersion', 'id', 'title', 'status', 'imports', ...sections])
@@ -157,7 +156,20 @@ function readEvidence(documents, file, issue) {
   return evidence
 }
 
-function validateObject(entry, valueTypes, report) {
+function resolveTables(entry, schemaByName, report) {
+  if (!Object.hasOwn(entry, 'tables')) return []
+  if (!isUniqueTextList(entry.tables) || !entry.tables.length) {
+    report('tables must be a non-empty list of unique table names')
+    return []
+  }
+  return entry.tables.flatMap(name => {
+    const table = schemaByName.get(name)
+    if (!table) report(`unknown schema table ${name}`)
+    return table ? [table] : []
+  })
+}
+
+function validateObject(entry, valueTypes, schemaByName, report) {
   const primaryKey = Array.isArray(entry.primaryKey) ? entry.primaryKey : [entry.primaryKey]
   const properties = Array.isArray(entry.properties) ? entry.properties : []
   const names = new Set(properties.map(property => property?.name).filter(isText))
@@ -167,17 +179,10 @@ function validateObject(entry, valueTypes, report) {
   for (const key of primaryKey.filter(isText)) {
     if (!names.has(key)) report(`primaryKey refers to unknown property ${key}`)
   }
-  if (Object.hasOwn(entry, 'tables') && !Array.isArray(entry.tables)) report('tables must be a list')
   const columns = new Set()
-  const tables = Array.isArray(entry.tables) ? entry.tables : []
-  for (const table of tables) {
-    const model = schemaByName.get(table)
-    if (!model) {
-      report(`unknown schema table ${table}`)
-      continue
-    }
+  for (const model of resolveTables(entry, schemaByName, report)) {
     if (JSON.stringify(model.constraints.find(item => item.kind === 'primary')?.columns) !== JSON.stringify(primaryKey)) {
-      report(`primaryKey does not match schema table ${table}`)
+      report(`primaryKey does not match schema table ${model.name}`)
     }
     for (const { name } of model.columns) columns.add(name)
   }
@@ -337,7 +342,7 @@ function collectReferences(entry, fields, references, report) {
   }
 }
 
-function validateEntries(topic, { objects, valuesByTopic, references, counts }, issue) {
+function validateEntries(topic, { objects, valuesByTopic, schemaByName, references, counts }, issue) {
   const { file, model, evidence, catalog } = topic
   const { objects: visible, valueTypes } = resolveImports(topic, objects, valuesByTopic, message => issue(file, message))
   const actionFields = {
@@ -377,10 +382,11 @@ function validateEntries(topic, { objects, valuesByTopic, references, counts }, 
           for (const object of entry.implementations) checkProperties(object, entry.requiredProperties, objects, report)
         }
       } else if (section === 'objectTypes') {
-        validateObject(entry, valueTypes, report)
+        validateObject(entry, valueTypes, schemaByName, report)
       } else if (section === 'linkTypes') {
         if (!visible.has(entry.from)) report(`unknown link source ${entry.from}`)
         if (!visible.has(entry.to)) report(`unknown link target ${entry.to}`)
+        resolveTables(entry, schemaByName, report)
       } else if (section === 'actionTypes') {
         counts.actions++
         collectReferences(entry, actionFields, references, report)
@@ -402,13 +408,55 @@ function validateEntries(topic, { objects, valuesByTopic, references, counts }, 
   }
 }
 
-export function validateOntology(root = repositoryRoot) {
+function validateDataEntities({ file, documents, topics, schemaByName }, issue) {
+  const document = documents.get(file)
+  if (!document) {
+    issue(file, 'missing data entity catalog')
+    return 0
+  }
+  const definitions = new Map()
+  for (const { model } of topics) {
+    for (const section of ['objectTypes', 'linkTypes']) {
+      for (const entry of Array.isArray(model[section]) ? model[section] : []) {
+        if (!isText(entry?.id) || !Array.isArray(entry.tables)) continue
+        for (const table of entry.tables) {
+          const ids = definitions.get(table) ?? new Set()
+          ids.add(entry.id)
+          definitions.set(table, ids)
+        }
+      }
+    }
+  }
+  const seen = new Set()
+  const rows = document.content.matchAll(/^\|[ \t]*`(\w+)`[ \t]*\|[ \t]*(?:`(\w+)`|—)[ \t]*\|(.*)$/gm)
+  for (const [, name, definition, details] of rows) {
+    if (seen.has(name)) issue(file, `duplicate data entity table ${name}`)
+    seen.add(name)
+    if (!schemaByName.has(name)) issue(file, `unknown data entity table ${name}`)
+    const ids = definitions.get(name)
+    if (definition && !ids?.has(definition)) issue(file, `${name} does not map to ${definition}`)
+    if (!definition) {
+      if (ids?.size) issue(file, `${name} must reference its ontology definition`)
+      const purpose = details.split('[', 1)[0].trim()
+      if (!purpose || !markdownLinks(file, details, issue).some(link => link.inline)) {
+        issue(file, `${name} must document its purpose and link to implementation`)
+      }
+    }
+  }
+  for (const name of schemaByName.keys()) {
+    if (!seen.has(name)) issue(file, `missing data entity table ${name}`)
+  }
+  return seen.size
+}
+
+export function validateOntology(root = repositoryRoot, { tables = schemaTables } = {}) {
+  const schemaByName = new Map(tables.map(table => [table.name, table]))
   const ontologyRoot = resolve(root, 'docs/ontology')
   const designDirectory = resolve(root, 'docs/design')
   const design = { path: designDirectory, canonical: existsSync(designDirectory) ? realpathSync(designDirectory) : designDirectory }
   const rootIndex = join(ontologyRoot, 'README.md')
   const errors = []
-  const counts = { topics: 0, markdownFiles: 0, links: 0, actions: 0, functions: 0, systemFacts: 0, recommendations: 0 }
+  const counts = { topics: 0, dataEntities: 0, markdownFiles: 0, links: 0, actions: 0, functions: 0, systemFacts: 0, recommendations: 0 }
   const issue = (file, message) => errors.push(`${relative(root, file)}: ${message}`)
   if (!existsSync(rootIndex)) issue(rootIndex, 'missing index')
   if (!existsSync(ontologyRoot)) return { ...counts, errors }
@@ -419,6 +467,8 @@ export function validateOntology(root = repositoryRoot) {
   }))
   counts.markdownFiles = documents.size
   counts.links = validateLinks(documents, design, issue)
+  const dataEntities = join(ontologyRoot, 'data-entities.md')
+  validateNavigation(documents, rootIndex, dataEntities, issue)
 
   const topics = []
   for (const topic of readdirSync(ontologyRoot, { withFileTypes: true }).filter(entry => entry.isDirectory())) {
@@ -443,10 +493,11 @@ export function validateOntology(root = repositoryRoot) {
   const objects = indexObjects(topics, issue)
   const valuesByTopic = new Map(topics.map(({ topic, model }) => [topic, sectionIds(model.valueTypes)]))
   const references = []
-  for (const topic of topics) validateEntries(topic, { objects, valuesByTopic, references, counts }, issue)
+  for (const topic of topics) validateEntries(topic, { objects, valuesByTopic, schemaByName, references, counts }, issue)
   for (const { id, field, validIds, report } of references) {
     if (!validIds.has(id)) report(`unknown ${field} reference ${id}`)
   }
+  counts.dataEntities = validateDataEntities({ file: dataEntities, documents, topics, schemaByName }, issue)
   return { ...counts, errors }
 }
 
@@ -456,6 +507,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(errors.join('\n'))
     process.exitCode = 1
   } else {
-    console.log(`本体校验通过。专题 ${counts.topics} 个，动作 ${counts.actions} 项，逻辑函数 ${counts.functions} 项，Markdown ${counts.markdownFiles} 份，本地链接 ${counts.links} 条，系统事实 ${counts.systemFacts} 条，建议方案 ${counts.recommendations} 条。`)
+    console.log(`本体校验通过。专题 ${counts.topics} 个，数据实体 ${counts.dataEntities} 张表，动作 ${counts.actions} 项，逻辑函数 ${counts.functions} 项，Markdown ${counts.markdownFiles} 份，本地链接 ${counts.links} 条，系统事实 ${counts.systemFacts} 条，建议方案 ${counts.recommendations} 条。`)
   }
 }

@@ -17,7 +17,7 @@
 
 | 能力 | 入口及范围 | 本体条目 | 证据 |
 | --- | --- | --- | --- |
-| 托管作品元数据 | `GET /{skills\|plugins}/mine`，`POST /{skills\|plugins}`，`PATCH` 或 `DELETE /{skills\|plugins}/{id}`。归档检查上架和安装状态。 | `ReadManagedPackageDirectory`、`CreateManagedPackage`、`EditManagedPackageMetadata`、`ArchiveManagedPackage` | [EPackageApi、EPackageFlow](sources.md#托管作品与市场) |
+| 托管作品元数据 | `GET /{skills\|plugins}/mine`，`POST /{skills\|plugins}`，`PATCH` 或 `DELETE /{skills\|plugins}/{id}`。创建时按需分配成员的个人草稿空间。归档检查上架和安装状态。 | `ReadManagedPackageDirectory`、`CreateManagedPackage`、`EditManagedPackageMetadata`、`ArchiveManagedPackage` | [EPackageApi、EPackageFlow、EPackageDraftSpace](sources.md#托管作品与市场) |
 | 草稿、确认版本和试跑 | `GET /{skills\|plugins}/{id}/detail`，`GET` 或 `PUT /{skills\|plugins}/{id}/sources`，`GET /{skills\|plugins}/{id}/trial-package`、`POST /{skills\|plugins}/{id}/versions`。草稿和试跑经作者路径，安装源码按有效安装读取。 | `ReadManagedPackageDirectory`、`ReadManagedPackageSources`、`SavePackageDraft`、`ConfirmPackageVersion` | [EPackageApi、EPackageFlow](sources.md#托管作品与市场) |
 | 托管发布和安装 | `GET /{skills\|plugins}/market`、`GET /skills/market/categories`、`GET /{skills\|plugins}/installations`，`PUT` 或 `DELETE /{skills\|plugins}/{id}/publication`、`/installation`。插件按个人安装，技能还支持项目安装及查询系统预装。 | `ReadManagedPackageDirectory`、`PublishManagedPackage`、`UnlistManagedPackage`、`ChangeManagedPackageInstallation` | [EPackageApi、EPackageFlow、EInstallProjection](sources.md#托管作品与市场) |
 | 统一市场目录 | `GET /market/sources`、`GET /market/items[/{id}]`、`GET /market/skills`。面向工作区的来源和卡片查询，普通结果受启用和发布状态限制。 | `ReadMarketDirectory`、`ListSkillMarketCatalog` | [EMarketApi、EMarketQuery](sources.md#托管作品与市场) |

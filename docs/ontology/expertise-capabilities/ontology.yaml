@@ -133,6 +133,16 @@ objectTypes:
       - { name: user_id, type: text, description: 安装成员。 }
       - { name: version, type: integer, description: 已安装修订号，同一成员可保留多个修订。 }
     evidence: [EExpertModel, EExpertDistribution, EExpertAccess]
+  - id: ManagedPackageDraftSpace
+    description: 工作区成员的托管技能和插件共用一个个人草稿空间，记录共享草稿分支内的目录前缀。
+    primaryKey: id
+    tables: [managed_skill_spaces]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: workspace_id, type: text, description: 空间归属的工作区。 }
+      - { name: user_id, type: text, description: 与 workspace_id 共同唯一标识空间所属成员。 }
+      - { name: user_path, type: text, description: 全局唯一的个人草稿目录前缀。 }
+    evidence: [ESkillModel, EPluginModel, EPackageDraftSpace]
   - id: ManagedSkill
     description: 工作区成员在平台维护、确认和分发的技能作品。
     primaryKey: id
@@ -323,6 +333,9 @@ linkTypes:
   - { id: ExpertListingUsesMarketCategory, from: ExpertListing, to: ExpertMarketCategory, cardinality: "N:0..1", description: 上架须选有效市场分类，历史未归类记录允许分类为空。, evidence: [EExpertModel, EExpertDistribution, EExpertTaxonomy] }
   - { id: ExpertInstallationPinsRevision, from: ExpertInstallation, to: ExpertRevision, cardinality: "N:1", description: 每条安装固定一个专家修订，卸载移除该成员对此专家的安装记录。, evidence: [EExpertModel, EExpertDistribution] }
   - { id: MemberInstallsExpert, from: WorkspaceMembership, to: ExpertInstallation, cardinality: "1:N", description: 每次安装限定在安装成员当前的工作区。, evidence: [EExpertModel, EExpertDistribution] }
+  - { id: MembershipHasPackageDraftSpace, from: WorkspaceMembership, to: ManagedPackageDraftSpace, cardinality: "1:0..1", description: 每个工作区成员最多有一个草稿空间。, evidence: [ESkillModel, EPackageDraftSpace] }
+  - { id: PackageDraftSpaceHoldsSkills, from: ManagedPackageDraftSpace, to: ManagedSkill, cardinality: "1:N", description: 技能通过工作区和所有者引用草稿空间。, evidence: [ESkillModel, EPackageDraftSpace] }
+  - { id: PackageDraftSpaceHoldsPlugins, from: ManagedPackageDraftSpace, to: ManagedPlugin, cardinality: "1:N", description: 插件通过工作区和所有者定位草稿空间。, evidence: [EPluginModel, EPackageDraftSpace] }
   - { id: ManagedSkillHasVersions, from: ManagedSkill, to: SkillVersion, cardinality: "1:N", description: 同一技能可确认多个源码版本。, evidence: [ESkillModel] }
   - { id: ManagedSkillHasDraft, from: ManagedSkill, to: ManagedPackageDraft, cardinality: "1:0..1", description: 托管技能从专属目录读取当前 Git 草稿。, evidence: [EPackageFlow] }
   - { id: SkillPublicationUsesVersion, from: SkillPublication, to: SkillVersion, cardinality: "N:1", description: 发布固定一个已确认技能版本。, evidence: [ESkillModel, EPackageFlow] }
@@ -538,18 +551,20 @@ actionTypes:
   - id: CreateManagedPackage
     description: 创建归当前成员所有的托管技能或插件。
     entryPoint: ["POST /api/v1/skills", "POST /api/v1/plugins"]
-    targets: [ManagedSkill, ManagedPlugin]
+    targets: [ManagedSkill, ManagedPlugin, ManagedPackageDraftSpace]
     parameters:
       - { name: body, source: body, type: managedSkillCreateSchema, required: true, when: 创建技能 }
       - { name: body, source: body, type: managedPluginCreateSchema, required: true, when: 创建插件 }
     logic: [CreateOrUpdatePackageRecord]
     policies: [OwnedPackageWrites]
+    linkEffects: [MembershipHasPackageDraftSpace, PackageDraftSpaceHoldsSkills, PackageDraftSpaceHoldsPlugins]
     changes:
+      - { object: ManagedPackageDraftSpace, operation: create, properties: [workspace_id, user_id, user_path], when: 当前工作区成员尚无草稿空间 }
       - { object: ManagedSkill, operation: create, properties: [skill_id, owner_user_id, name, summary, icon], when: 创建技能 }
       - { object: ManagedPlugin, operation: create, properties: [plugin_id, owner_user_id, name, summary, icon], when: 创建插件 }
     preconditions: [当前工作区成员和会话有效, 代号在相同作品类型中全局唯一]
-    effects: [为当前所有者确保草稿空间, 创建作品元数据]
-    evidence: [EPackageApi, EPackageFlow, ESkillModel, EPluginModel]
+    effects: [在同一事务中按需创建个人草稿空间并写入技能或插件元数据]
+    evidence: [EPackageApi, EPackageFlow, ESkillModel, EPluginModel, EPackageDraftSpace]
   - id: EditManagedPackageMetadata
     description: 编辑作品当前的元数据。
     entryPoint: ["PATCH /api/v1/skills/{id}", "PATCH /api/v1/plugins/{id}"]
@@ -820,9 +835,9 @@ functions:
     evidence: [EExpertCapability, EExpertTurn]
   - id: CreateOrUpdatePackageRecord
     description: 创建作品及作者草稿空间，或按所有者权限更新尚未归档作品的元数据。
-    implementation: ManagedPackageRepository.create / ManagedPackageRepository.update
-    objects: [WorkspaceMembership, ManagedSkill, ManagedPlugin]
-    evidence: [EPackageApi, EPackageFlow]
+    implementation: ManagedPackageRepository.create / ensureDraftSpace / ManagedPackageRepository.update
+    objects: [WorkspaceMembership, ManagedSkill, ManagedPlugin, ManagedPackageDraftSpace]
+    evidence: [EPackageApi, EPackageFlow, EPackageDraftSpace]
   - id: ArchiveOwnedPackage
     description: 锁定当前作品，检查市场上架记录和工作区安装记录，满足归档条件后设置归档时间。
     implementation: ManagedPackageRepository.remove

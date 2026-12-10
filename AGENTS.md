@@ -32,3 +32,4 @@
 - 数据库字段必须采用可在 PostgreSQL、MySQL 和 SQLite 间移植的类型，禁止使用 PostgreSQL 专有字段类型。`TIMESTAMPTZ`、`TIMESTAMPTZ(3)` 及同一 PostgreSQL 类型的其他写法均在禁用范围内。
 - 此约束适用于共享数据模型、各数据库方言生成的建表 SQL，以及迁移中新增或修改的字段。时间字段在共享模型中使用 `instant` 表达 UTC 时间点，各数据库的物理映射须保留时间点语义和字段声明的精度。
 - 修改表结构时，以 [共享数据模型](apps/agent-server/schema/model/)和对应的方言生成器为源头，同步更新受影响的根目录建表脚本，并运行 `npm run test:schema`。
+- 新增、重命名或移除现行表时，同步更新[数据实体索引](docs/ontology/data-entities.md)和受影响的本体对象或关系，并运行 `npm run test:ontology`。

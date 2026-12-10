@@ -28,6 +28,10 @@
 | [资料空间](library/README.md) | 资料来源、空间、条目、版本、空间成员 | [空间与条目、查询、项目和飞书](library/capability-catalog.md) |
 | [工作台与后台配置](workplace-operations/README.md) | 工作项、定时任务、业务系统、看板、数据字典、服务端工作目录 | [工作台、计划执行与后台配置](workplace-operations/capability-catalog.md) |
 
+## 数据实体索引
+
+按表名查找对应的本体对象、关系、支撑记录及实现证据。 [数据实体索引](data-entities.md)
+
 ## 产品交互索引
 
 [产品交互专题](product-interaction/README.md)按具体页面和操作记录工作台、会话、项目、专家、资料等成员端行为，以及后台入口、列表、详情、编辑和可复用建议。可沿关联领域核对业务权限、状态和数据来源。
@@ -65,10 +69,11 @@ flowchart LR
 | `ontology.yaml` | 可解析的领域模型，包含对象、关系、动作、函数、治理和待核验项。页面或功能事实与建议方案按需写在 `systemFacts` 和 `recommendations`。 |
 | `sources.md` | 主题内证据 ID、源码、协议或测试所支持的结论，以及建议方案的确认依据和环境待核验项。 |
 | `capability-catalog.md` | 把业务入口、动作或查询、适用范围和证据串起来。部署依赖、兼容路径或待核验范围随对应能力记录。 |
+| `data-entities.md` | 从现行数据库表反查领域对象、业务关系及支撑记录。 |
 
 每份 YAML 声明 `schemaVersion: agent-server.ontology/v1`，`id` 与主题目录同名。对象 ID 在全库唯一，跨主题使用对象时在 `imports` 里声明其定义主题和对象 ID。链接的 `from`、`to` 引用对象 ID。其他条目的 ID 在各自主题和集合内唯一。
 
-`primaryKey` 引用 `properties` 中的字段名，`tables` 指向当前共享数据模型。数据库属性采用列名，投影属性用 `derivedFrom` 标注来源。有稳定取值集合的领域概念可以在 `valueTypes` 定义，通过属性或参数的 `valueType` 引用。跨主题复用值类型时，在 `imports` 声明来源，并使用 `主题ID.值类型ID`。有协议或源码证明多种对象遵循共同契约时，使用 `interfaces` 声明共同属性及实现对象。
+`primaryKey` 引用 `properties` 中的字段名。对象或关系通过 `tables` 关联当前共享数据模型。数据库属性采用列名，投影属性用 `derivedFrom` 标注来源。有稳定取值集合的领域概念可以在 `valueTypes` 定义，通过属性或参数的 `valueType` 引用。跨主题复用值类型时，在 `imports` 声明来源，并使用 `主题ID.值类型ID`。有协议或源码证明多种对象遵循共同契约时，使用 `interfaces` 声明共同属性及实现对象。
 
 - **入口与参数**由 `entryPoint` 记录一个或多个真实入口，`parameters` 记录名称、来源、类型和必填标记。对象型请求体可使用共享协议的 Schema 名称。条件参数用 `when` 说明何时适用。
 - **对象变更**由 `changes` 记录目标对象、创建、更新、删除或写入操作，以及可确定的字段和触发条件。字段引用必须来自该对象的 `properties`。

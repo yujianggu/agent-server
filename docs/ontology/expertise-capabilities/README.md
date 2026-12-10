@@ -9,6 +9,7 @@
 | 创建专家、配置指令、按业务分类归档 | `Expert`、`ExpertRevision`、`ExpertFolder` | 专家当前修订保存指令及绑定，分类有工作区作用域。 |
 | 启用或停用专家、核对启停历史 | `Expert`、`ExpertAvailabilityEvent` | 状态实际变化时记录新状态、操作者和可选原因，停用递增可用性代次。 |
 | 分享专家、浏览市场、安装专家 | `ExpertShare`、`ExpertListing`、`ExpertMarketDomain`、`ExpertMarketCategory`、`ExpertInstallation` | 分享使用当前修订。市场使用者取得已安装的修订，市场卡片按领域和市场分类分发。 |
+| 定位作者的托管作品草稿 | `ManagedPackageDraftSpace`、`ManagedPackageDraft` | 草稿空间保存成员的 Git 目录前缀，作品草稿保存各自的提交与文件。 |
 | 确认并分发托管技能或插件 | `ManagedSkill`、`SkillVersion`、`SkillPublication`、`ManagedPlugin`、`PluginVersion`、`PluginPublication`、`PluginListing` | 草稿提交、确认版本、当前上架版本和实际安装版本是独立状态。 |
 | 配置来源、查看市场卡片、安装外部技能 | `MarketSource`、`MarketItem`、`RepositorySkillSnapshot`、`SkillInstallation` | 来源和卡片决定可浏览范围。安装引用固定仓库快照。 |
 | 核对项目安装、恢复 Git 同步 | `SkillInstallation`、`SkillInstallGitOperation` | 安装记录是当前选用版本的依据，Git 同步记录跟踪写入或清理。 |

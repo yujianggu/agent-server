@@ -3,7 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { validateOntology } from './validate-ontology.mjs'
+import { schemaTables } from '../apps/agent-server/schema/index.mjs'
+import { validateOntology as validate } from './validate-ontology.mjs'
+
+const fixtureTables = schemaTables.filter(table => ['projects', 'schema_migrations'].includes(table.name))
+const validateOntology = root => validate(root, { tables: fixtureTables })
 
 const domainModel = `
 schemaVersion: agent-server.ontology/v1
@@ -102,7 +106,9 @@ function fixture(t) {
   const index = 'docs/ontology/README.md'
   const project = 'docs/ontology/projects'
   const product = 'docs/ontology/product-interaction'
-  write(index, '[项目](projects/README.md) · [产品交互](product-interaction/)\n')
+  const entities = 'docs/ontology/data-entities.md'
+  write(index, '[项目](projects/README.md) · [产品交互](product-interaction/) · [数据实体](data-entities.md)\n')
+  write(entities, '| `projects` | `Project` |\n| `schema_migrations` | — | 版本标记。 [实现](projects/README.md) |\n')
   write(project + '/README.md', '[本体](ontology.yaml) · [证据](sources.md)\n')
   write(project + '/ontology.yaml', domainModel)
   write(project + '/sources.md', '| ID | 证据 |\n| --- | --- |\n| E1 | 项目表 |\n')
@@ -111,7 +117,7 @@ function fixture(t) {
   write(product + '/sources.md', '| 证据 | 来源 |\n| --- | --- |\n| E2 | [示例](../projects/README.md) |\n')
   write(product + '/admin-pages.md', '## 页面详情\n')
   write(product + '/capability-catalog.md', '\x60UpdateProject\x60\n')
-  return { root, write, update, index, project, product }
+  return { root, write, update, index, entities, project, product }
 }
 
 test('accepts domain and product topics with cross-topic objects and linked evidence', t => {
@@ -119,6 +125,7 @@ test('accepts domain and product topics with cross-topic objects and linked evid
   const result = validateOntology(root)
   assert.deepEqual(result.errors, [])
   assert.equal(result.topics, 2)
+  assert.equal(result.dataEntities, 2)
   assert.equal(result.actions, 1)
   assert.equal(result.functions, 2)
   assert.equal(result.systemFacts, 1)
@@ -149,6 +156,46 @@ test('reports invalid primary keys, schema tables, and unresolved cross-topic li
   assert.match(errors, /unknown link target Unknown/)
 })
 
+test('requires each current table to have one catalog row with the matching ontology definition', t => {
+  const { root, write, entities } = fixture(t)
+  write(entities, '| `projects` | `UnknownProject` | 项目。 |\n| `projects` | — | 重复。 |\n| `project_memberships` | — | 旧表。 |\n')
+  const errors = validateOntology(root).errors.join('\n')
+  assert.match(errors, /projects does not map to UnknownProject/)
+  assert.match(errors, /projects must reference its ontology definition/)
+  assert.match(errors, /duplicate data entity table projects/)
+  assert.match(errors, /unknown data entity table project_memberships/)
+  assert.match(errors, /missing data entity table schema_migrations/)
+})
+
+test('accepts a table that persists an ontology link', t => {
+  const { root, update, project, entities } = fixture(t)
+  update(project + '/ontology.yaml', '    tables: [projects]\n', '')
+  update(project + '/ontology.yaml', '    to: Project', '    to: Project\n    tables: [projects]')
+  update(entities, '`Project`', '`OwnedProjectLink`')
+  assert.deepEqual(validateOntology(root).errors, [])
+  update(project + '/ontology.yaml', 'tables: [projects]', 'tables: [missing_table]')
+  assert.match(validateOntology(root).errors.join('\n'), /linkTypes\.OwnedProjectLink: unknown schema table missing_table/)
+})
+
+test('requires the data entity catalog and navigation to it', t => {
+  const { root, update, index, entities } = fixture(t)
+  update(index, ' · [数据实体](data-entities.md)', '')
+  assert.match(validateOntology(root).errors.join('\n'), /missing navigation link to data-entities\.md/)
+  rmSync(join(root, entities))
+  assert.match(validateOntology(root).errors.join('\n'), /missing data entity catalog/)
+})
+
+test('requires a purpose and local implementation evidence for a support table', t => {
+  const { root, update, entities } = fixture(t)
+  const support = '| `schema_migrations` | — |'
+  const full = `${support} 版本标记。 [实现](projects/README.md) |`
+  const onlyPurpose = `${support} 版本标记。 |`
+  update(entities, full, onlyPurpose)
+  assert.match(validateOntology(root).errors.join('\n'), /schema_migrations must document its purpose and link to implementation/)
+  update(entities, onlyPurpose, `${support} [实现](projects/README.md) |`)
+  assert.match(validateOntology(root).errors.join('\n'), /schema_migrations must document its purpose and link to implementation/)
+})
+
 test('requires nonempty action and function references and rejects duplicates', t => {
   const { root, update, product } = fixture(t)
   const file = product + '/ontology.yaml'
@@ -156,7 +203,7 @@ test('requires nonempty action and function references and rejects duplicates', 
   update(file, 'logic: [ResolveProject]', 'logic: []')
   update(file, 'policies: [AuthorizeChanges]', 'policies: AuthorizeChanges')
   update(file, 'linkEffects: [ProjectLink]', 'linkEffects: [ProjectLink, ProjectLink]')
-  update(file, '    objects: [Project]\n', '')
+  update(file, '    implementation: resolveProject\n    objects: [Project]\n', '    implementation: resolveProject\n')
   const errors = validateOntology(root).errors.join('\n')
   assert.match(errors, /actionTypes\.UpdateProject: targets must be a non-empty list of IDs/)
   assert.match(errors, /actionTypes\.UpdateProject: logic must be a non-empty list of IDs/)
@@ -172,7 +219,7 @@ test('resolves action and function objects globally and other action references 
   update(file, 'logic: [ResolveProject]', 'logic: [LoadProject]')
   update(file, 'policies: [AuthorizeChanges]', 'policies: [CheckProjectOwner]')
   update(file, 'linkEffects: [ProjectLink]', 'linkEffects: [OwnedProjectLink]')
-  update(file, 'objects: [Project]', 'objects: [UnknownObject]')
+  update(file, '    implementation: resolveProject\n    objects: [Project]', '    implementation: resolveProject\n    objects: [UnknownObject]')
   const errors = validateOntology(root).errors.join('\n')
   assert.match(errors, /actionTypes\.UpdateProject: unknown targets reference UnknownTarget/)
   assert.match(errors, /actionTypes\.UpdateProject: unknown logic reference LoadProject/)

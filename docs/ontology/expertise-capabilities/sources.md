@@ -24,6 +24,7 @@
 | EPluginModel | 托管插件及其固定包版本、发布、上架和个人安装 | [插件共享模型](../../../apps/agent-server/schema/model/managed-plugins.json) · [作品表映射](../../../apps/agent-server/src/modules/managed-skills/records.ts) |
 | EPackageApi | 读写草稿、确认版本、上架、下架和安装入口 | [技能与插件 HTTP 路由](../../../apps/agent-server/src/transport/http/managed-skills.ts) · [共享协议](../../../packages/protocol/src/managed-skills.ts) |
 | EPackageFlow | 所有者写入草稿、确认版本和发布的边界，发布资格、Git 镜像、当前上架和安装状态 | [托管作品服务](../../../apps/agent-server/src/modules/managed-skills/service.ts) · [发布与安装事务](../../../apps/agent-server/src/modules/managed-skills/repository.ts) · [共享草稿分支](../../../apps/agent-server/src/modules/managed-skills/draft-branch.ts) |
+| EPackageDraftSpace | 首次创建托管技能或插件时按成员分配个人目录，既有作品查询通过工作区和所有者取得草稿目录。 | [目录分配](../../../apps/agent-server/src/modules/managed-skills/draft-spaces.ts) · [作品创建事务](../../../apps/agent-server/src/modules/managed-skills/repository.ts) · [草稿目录查询](../../../apps/agent-server/src/modules/managed-skills/records.ts) |
 | EMarketModel | 来源、统一卡片、官方技能发布引用及外部安装快照 | [市场共享模型](../../../apps/agent-server/schema/model/market.json) · [仓库技能快照](../../../apps/agent-server/schema/model/repository-skill-snapshots.json) |
 | EMarketApi | 市场查询与后台管理入口，外部技能安装、刷新和卸载路径 | [市场 HTTP 路由](../../../apps/agent-server/src/transport/http/market.ts) · [API 管理边界](../../../apps/agent-server/src/transport/http/api.ts) · [市场协议](../../../packages/protocol/src/market.ts) |
 | EMarketQuery | 工作区与能力类型过滤、普通和后台可见性、来源仓库绑定及卡片仓库目录约束、旧快照清理 | [市场仓储](../../../apps/agent-server/src/adapters/persistence/market.ts) |

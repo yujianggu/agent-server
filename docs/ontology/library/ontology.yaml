@@ -178,8 +178,9 @@ linkTypes:
   - id: LibrarySpaceGroupsItem
     from: LibrarySpace
     to: LibraryItem
+    tables: [library_space_items]
     cardinality: 'N:M'
-    description: library_space_items 按同一工作区和来源记录资料放置，空间及条目组合去重。
+    description: 按同一工作区和来源记录资料放置，空间及条目组合去重。
     evidence: [E1, E4]
   - id: LibraryItemHasVersion
     from: LibraryItem
@@ -190,6 +191,7 @@ linkTypes:
   - id: WorkspaceMembershipSavesLibraryItem
     from: WorkspaceMembership
     to: LibraryItem
+    tables: [library_item_saves]
     cardinality: 'N:M'
     description: 保存记录以工作区、成员和资料条目确定。登记资料会为登记者建立这条关系，可作为目录可见性依据。
     evidence: [E1, E4, E5]
@@ -208,8 +210,9 @@ linkTypes:
   - id: ProjectReferencesLibraryItem
     from: Project
     to: LibraryItem
+    tables: [project_catalog_items]
     cardinality: 'N:M'
-    description: project_catalog_items 关联同工作区的项目和条目，读取关联资料时复核资料当前可见性。
+    description: 关联同工作区的项目和条目，读取关联资料时复核资料当前可见性。
     evidence: [E1, E6]
   - id: ProjectHasLegacyLibraryFile
     from: Project
