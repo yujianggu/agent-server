@@ -1,6 +1,6 @@
 import type {
-  CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemStatus, MarketItems, MarketKind, MarketSource,
-  UpdateMarketItemInput, UpdateMarketSourceInput,
+  CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItemStatus, MarketItems, MarketKind, MarketSource, SkillMarketItems,
+  UpdateMarketItemInput, UpdateMarketSourceInput, ManagedSkillSources, RepositoryMarketSource, RepositorySkillInstallation,
 } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 
@@ -14,12 +14,30 @@ export type MarketQuery = {
   cursor?: string
 }
 
+export type SkillCatalogQuery = Omit<MarketQuery, 'kind' | 'status'>
+
+export type SkillMarketPageQuery = Omit<MarketQuery, 'kind' | 'cursor'> & { page: number }
+
+export type RepositorySkillPackage = { source: RepositoryMarketSource; item: MarketItem }
+export type LoadRepositorySkill = (origin: RepositorySkillPackage) => Promise<ManagedSkillSources & { commit: string }>
+
+export interface RepositorySkillInstallations {
+  list(actor: Actor, scope: 'user' | 'project', projectId?: string): Promise<RepositorySkillInstallation[]>
+  install(actor: Actor, id: string, projectId: string | undefined, load: LoadRepositorySkill): Promise<RepositorySkillInstallation>
+  refresh(actor: Actor, id: string, projectId: string | undefined, load: LoadRepositorySkill): Promise<RepositorySkillInstallation>
+  sources(actor: Actor, id: string, projectId?: string): Promise<ManagedSkillSources>
+  uninstall(actor: Actor, id: string, projectId?: string): Promise<void>
+}
+
 export interface MarketplaceRepository {
+  readonly skillInstallations: RepositorySkillInstallations
   sources(actor: Actor, kind: MarketKind, includeDisabled?: boolean): Promise<MarketSource[]>
   items(actor: Actor, query: MarketQuery, includeHidden?: boolean): Promise<MarketItems>
-  item(actor: Actor, id: string, includeHidden?: boolean): Promise<MarketItem>
+  skillCatalog(actor: Actor, query: SkillCatalogQuery): Promise<SkillMarketItems>
+  skillItemsPage(actor: Actor, query: SkillMarketPageQuery): Promise<MarketItemPage>
+  item(actor: Actor, id: string, includeHidden?: boolean, requiredKind?: MarketKind): Promise<MarketItem>
   createSource(actor: Actor, input: CreateMarketSourceInput): Promise<MarketSource>
-  updateSource(actor: Actor, sourceCode: string, input: UpdateMarketSourceInput): Promise<MarketSource>
+  updateSource(actor: Actor, sourceCode: string, input: UpdateMarketSourceInput, requiredKind?: MarketKind): Promise<MarketSource>
   createItem(actor: Actor, input: CreateMarketItemInput): Promise<MarketItem>
-  updateItem(actor: Actor, id: string, input: UpdateMarketItemInput): Promise<MarketItem>
+  updateItem(actor: Actor, id: string, input: UpdateMarketItemInput, requiredKind?: MarketKind): Promise<MarketItem>
 }

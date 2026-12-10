@@ -66,8 +66,12 @@ export function createRunner(
       }
       if (job.recovery) await authorizeLibrary()
       const mapping = {
-        scope: { workspaceId: job.workspaceId, userId: job.userId, projectId: job.projectId, names: job.scopeNames },
-        conversationId: job.conversationId,
+        scope: {
+          workspaceId: job.workspaceId, userId: job.userId, username: job.username,
+          projectId: job.projectId, projectName: job.projectName, userDisplayName: job.userDisplayName,
+        },
+        // Existing Codex containers use their original UUID for the state path and lock name.
+        conversationId: job.legacyConversationId ?? job.conversationId,
         // Retry uses the same product message but requires a distinct upstream correlation key.
         clientUserMessageId: job.turnId,
         bindTurn: (turnId: string) => store.bindTurn(job, turnId),

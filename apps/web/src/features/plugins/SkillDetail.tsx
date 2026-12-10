@@ -97,13 +97,13 @@ function SourceComparison({ released, draft }: { released: SkillSources; draft: 
   </div>
 }
 
-export function InstalledManagedSkillSources({ installation }: { installation: ManagedSkillInstallation }) {
+export function InstalledManagedSkillSources({ installation, projectId }: { installation: ManagedSkillInstallation; projectId?: string }) {
   const { skill: { id }, version, commit } = installation
   const load = useCallback(async (signal: AbortSignal) => {
-    const snapshot = await managedSkillsApi.sources(id, { view: 'installed', version }, signal)
+    const snapshot = await managedSkillsApi.sources(id, { view: 'installed', version, projectId }, signal)
     if (snapshot.commit !== commit) throw new Error('安装记录已更新，请刷新已安装技能列表。')
     return decodeManagedSkillSources(id, snapshot)
-  }, [id, version, commit])
+  }, [id, version, commit, projectId])
   const { data, error, reload } = useProjectRequest(load, '无法读取已安装版本的源文件。')
   return data ? <ReadonlySkillSources sources={data} /> : <SourceStatus error={error} reload={reload} />
 }
@@ -120,15 +120,19 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const [version, setVersion] = useState<number>()
   const [compare, setCompare] = useState(false)
   const [action, setAction] = useState<SkillAction>()
+  const [notice, setNotice] = useState('')
   const [candidateCommit, setCandidateCommit] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const sourceHeadingId = useId()
   const menu = useRef<HTMLDetailsElement>(null)
   const draft = useSkillDraft(workspaceKey, skill.id, kind)
   const loadVersion = useCallback(async (signal: AbortSignal) => decodeManagedSkillSources(skill.id,
     await api.sources(skill.id, { view: 'version', version }, signal)), [api, skill.id, version])
   const released = useProjectRequest(loadVersion, '无法读取该版本。', 0, version !== undefined)
   const versions = [...detail.versions].sort((left, right) => right.version - left.version)
+  const visibleDraft = version === undefined ? draft.state : undefined
+  const fileCount = visibleDraft?.sources.files.length ?? 0
   const isPublished = published?.status === 'published'
   const publicationLabel = isPublished ? '发布新版本' : published ? '重新上架' : '上架到市场'
   const icon = directoryIcons.find(value => value === skill.icon)
@@ -139,12 +143,13 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
     : latest.commit === draft.state.commit ? `草稿与 ${packageVersionLabel(latest)} 一致` : '草稿有修改'
   const draftVersion = versions.find(item => item.commit === draft.state?.commit)
   const newDraftCommit = !plugin && !draftVersion ? draft.state?.commit : null
-  const installationVersions = plugin ? versions : versions.filter(item => item.version !== installation?.version)
-  const publicationVersions = !plugin && isPublished ? versions.filter(item => item.version > published.version) : versions
-  const hasInstallationTarget = !!newDraftCommit || installationVersions.length > 0
-  const hasPublicationTarget = !!newDraftCommit || publicationVersions.length > 0
-  const showInstall = !installation || (plugin ? versions.some(item => item.version !== installation.version) : hasInstallationTarget)
+  const publishableVersion = latest?.firstInstalledAt && (!isPublished || latest.version > published.version) ? latest : undefined
+  const publicationVersions = plugin ? versions : publishableVersion ? [publishableVersion] : []
+  const hasInstallationTarget = !!newDraftCommit || versions.length > 0
+  const hasPublicationTarget = publicationVersions.length > 0
+  const showInstall = !plugin || !installation || versions.some(item => item.version !== installation.version)
   const missingSources = plugin ? '请先生成可用版本' : '请先初始化或导入技能源文件'
+  const publicationHint = plugin ? missingSources : !latest?.firstInstalledAt ? '请先安装技能的最新版本' : '当前没有可发布的新版本'
 
   useEffect(() => {
     const details = menu.current
@@ -169,12 +174,14 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   }, [])
 
   function openAction(next: SkillAction) {
+    setNotice('')
     if (menu.current) menu.current.open = false
-    setCandidateCommit(next === 'version' ? draft.state?.commit ?? null : newDraftCommit ?? null)
+    setCandidateCommit(next === 'version' ? draft.state?.commit ?? null : next === 'install' ? newDraftCommit ?? null : null)
     setAction(next)
   }
 
   async function uninstall() {
+    setNotice('')
     setBusy(true)
     setError('')
     try {
@@ -192,7 +199,7 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
           <h1 tabIndex={-1}>{skill.name}</h1>
           <div className="skill-detail-states">
             {draftStatus && <span className="skill-detail-state">{draftStatus}</span>}
-            <span className={installation ? 'skill-detail-state is-installed' : 'skill-detail-state'}>{installation ? `已安装 ${packageVersionLabel(installation)}` : '未安装'}</span>
+            <span className={installation ? 'skill-detail-state is-installed' : 'skill-detail-state'}>{!plugin && '当前账号 '}<span>{installation ? `已安装 ${packageVersionLabel(installation)}` : '未安装'}</span></span>
             <span className="skill-detail-state">{isPublished ? `市场 ${packageVersionLabel(published)}` : published ? '已下架' : '未上架'}</span>
           </div>
         </div>
@@ -202,14 +209,15 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
         {installation && <button type="button" className="line-button" disabled={busy} onClick={() => void uninstall()}>卸载{noun}</button>}
         {showInstall && <button type="button" className="line-button" disabled={busy || !hasInstallationTarget}
           title={!hasInstallationTarget ? missingSources : undefined} onClick={() => openAction('install')}>
-          {installation ? '更换安装版本' : `安装${noun}`}
+          {plugin && installation ? '更换安装版本' : `安装${noun}`}
         </button>}
         <details className="skill-detail-more" ref={menu}>
           <summary className="icon-button" aria-label="更多操作" title="更多操作"><Ellipsis size={18} aria-hidden="true" /></summary>
           <div>
             <button type="button" disabled={busy || !hasPublicationTarget}
-              title={hasPublicationTarget ? undefined : isPublished && !plugin ? '当前没有可发布的新版本' : missingSources}
+              title={hasPublicationTarget ? undefined : publicationHint}
               onClick={() => openAction('publish')}><ArrowUpFromLine size={16} aria-hidden="true" />{publicationLabel}</button>
+            {!plugin && !latest?.firstInstalledAt && <small>{publicationHint}</small>}
             {isPublished && <button type="button" disabled={busy} onClick={() => openAction('unlist')}>
               <ArrowDownFromLine size={16} aria-hidden="true" />下架{noun}
             </button>}
@@ -231,40 +239,48 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
         </div>
       </dl>
     </header>
+    {notice && <p role="status">{notice}</p>}
     {error && <p className="skill-error" role="alert">{error}</p>}
-    {(plugin || versions.length > 0) && <div className="skill-version-controls">
-      <label>源文件版本<select value={version ?? 'draft'} onChange={event => {
-        const selection = event.currentTarget.value
-        setCompare(false)
-        setVersion(selection === 'draft' ? undefined : Number(selection))
-      }}>
-        <option value="draft">草稿</option>
-        {versions.map(item => <option key={item.version} value={item.version}>{packageVersionLabel(item)}</option>)}
-      </select></label>
-      {plugin && !versions.length && <small>安装或上架前，请先生成可用版本。</small>}
-      {plugin && draft.state?.commit && version === undefined &&
-        <button type="button" className="skill-source-button" disabled={busy} onClick={() => openAction('version')}>生成可用版本</button>}
-      {draft.state?.commit && version !== undefined &&
-        <button type="button" className="skill-source-button" aria-expanded={compare} onClick={() => setCompare(value => !value)}>对比草稿</button>}
-    </div>}
-    {selected && <details className="skill-version-record">
-      <summary>{packageVersionLabel(selected)} 版本记录</summary>
-      <dl><dt>{noun}名称</dt><dd>{selected.name}</dd><dt>说明</dt><dd>{selected.summary}</dd>
-        <dt>确认时间</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd>
-        <dt>Git 提交</dt><dd><code>{selected.commit}</code></dd>
-        <dt>试跑场景</dt><dd>{selected.scenario}</dd><dt>试跑结果</dt><dd>{selected.result}</dd></dl>
-    </details>}
-    {version === undefined ? (draft.state ? <SkillSourceWorkspace workspaceKey={workspaceKey} skillId={skill.id} sources={draft.state.sources}
-      commit={draft.state.commit} kind={kind} name={skill.name} summary={skill.summary} onSave={draft.save} />
-      : <SourceStatus error={draft.error} reload={draft.reload} />)
-      : (released.data && selected ? <section aria-label={`${packageVersionLabel(selected)} 源文件`}>
-        <h2 className="skill-version-heading">源文件 {packageVersionLabel(selected)}</h2>
-        {compare && draft.state && <SourceComparison released={released.data} draft={draft.state.sources} />}
-        <ReadonlySkillSources key={version} sources={released.data} entryPath={plugin ? pluginEntryPath : undefined} />
-      </section> : <SourceStatus error={released.error} reload={released.reload} />)}
+    <section className="skill-source-section skill-detail-source-section" aria-labelledby={sourceHeadingId}>
+      <header className="skill-source-heading">
+        <h2 id={sourceHeadingId}>源文件</h2>
+        {versions.length > 0 && <div className="skill-version-select">
+          <select aria-label="源文件版本" value={version ?? 'draft'} onChange={event => {
+            const selection = event.currentTarget.value
+            setCompare(false)
+            setVersion(selection === 'draft' ? undefined : Number(selection))
+          }}>
+            <option value="draft">草稿</option>
+            {versions.map(item => <option key={item.version} value={item.version}>{packageVersionLabel(item)}</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden="true" />
+        </div>}
+        {fileCount > 0 && <span>{fileCount} 个文件</span>}
+        {plugin && visibleDraft?.commit &&
+          <button type="button" className="skill-source-button" disabled={busy} onClick={() => openAction('version')}>生成可用版本</button>}
+        {draft.state?.commit && version !== undefined &&
+          <button type="button" className="skill-source-button" aria-expanded={compare} onClick={() => setCompare(value => !value)}>对比草稿</button>}
+      </header>
+      {plugin && !versions.length && <p className="skill-source-version-hint">安装或上架前，请先生成可用版本。</p>}
+      {selected && <details className="skill-version-record">
+        <summary>{packageVersionLabel(selected)} 版本记录</summary>
+        <dl><dt>{noun}名称</dt><dd>{selected.name}</dd><dt>说明</dt><dd>{selected.summary}</dd>
+          <dt>确认时间</dt><dd>{new Date(selected.createdAt).toLocaleString()}</dd>
+          <dt>Git 提交</dt><dd><code>{selected.commit}</code></dd>
+          <dt>试跑场景</dt><dd>{selected.scenario}</dd><dt>试跑结果</dt><dd>{selected.result}</dd></dl>
+      </details>}
+      {version === undefined ? (visibleDraft ? <SkillSourceWorkspace workspaceKey={workspaceKey} skillId={skill.id} sources={visibleDraft.sources}
+        commit={visibleDraft.commit} kind={kind} name={skill.name} summary={skill.summary} onSave={draft.save} />
+        : <SourceStatus error={draft.error} reload={draft.reload} />)
+        : (released.data && selected ? <section aria-label={`${packageVersionLabel(selected)} 源文件`}>
+          {compare && draft.state && <SourceComparison released={released.data} draft={draft.state.sources} />}
+          <ReadonlySkillSources key={version} sources={released.data} entryPath={plugin ? pluginEntryPath : undefined} />
+        </section> : <SourceStatus error={released.error} reload={released.reload} />)}
+    </section>
     {action && <SkillVersionActionDialog key={action} action={action} id={skill.id} name={skill.name} commit={candidateCommit}
-      versions={action === 'publish' ? publicationVersions : installationVersions}
-      selectedVersion={version ?? (plugin ? undefined : draftVersion?.version)} category={published?.category} publicationLabel={publicationLabel}
-      kind={kind} close={() => setAction(undefined)} remove={remove} onDone={() => { setAction(undefined); notifyChange() }} />}
+      versions={action === 'publish' ? publicationVersions : versions} personalInstalledVersion={installation?.version}
+      selectedVersion={version ?? (plugin ? undefined : draftVersion?.version)} category={published?.category} categoryId={published?.categoryId}
+      publicationLabel={publicationLabel}
+      kind={kind} close={() => setAction(undefined)} remove={remove} onDone={message => { setAction(undefined); setNotice(message ?? ''); notifyChange() }} />}
   </div>
 }

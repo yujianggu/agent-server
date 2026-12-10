@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, isAbsolute, relative, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { businessDashboardPagePath, conversationReferenceSchema, isExpertPagePath, isLibraryPagePath, taskPagePath } from '@agent-server/protocol'
 import { HttpError } from './boundary.js'
 
 const types: Record<string, string> = {
@@ -17,11 +18,15 @@ const types: Record<string, string> = {
 }
 
 function webPath(pathname: string) {
-  if (pathname === '/' || pathname === '/login' || /^\/c\/[0-9a-f-]{36}$/.test(pathname)) return 'index.html'
+  if (pathname === '/' || pathname === '/login') return 'index.html'
+  const conversation = /^\/c\/([^/]+)\/?$/.exec(pathname)
+  if (conversation && conversationReferenceSchema.safeParse(conversation[1]).success) return 'index.html'
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(pathname)) return 'index.html'
-  if (/^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(pathname)) return 'index.html'
-  if (/^\/(?:tasks|experts|business-dashboards)(?:\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
-  if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/projects(?:\/(?:pinned|[1-9]\d{0,18}))?\/?$/.test(pathname)) return 'index.html'
+  if (isExpertPagePath(pathname)) return 'index.html'
+  if (taskPagePath(pathname) || businessDashboardPagePath(pathname)) return 'index.html'
+  if (isLibraryPagePath(pathname)) return 'index.html'
   if (/^\/assets\/[A-Za-z0-9_./-]+$/.test(pathname) && pathname.split('/').every(part => part !== '..' && part !== '.')) return pathname.slice(1)
   if (/^\/(favicon\.ico|favicon\.svg)$/.test(pathname)) return pathname.slice(1)
   throw new HttpError('NOT_FOUND', 404)

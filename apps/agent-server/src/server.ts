@@ -1,3 +1,5 @@
+import { recoverInstalledSkills } from './installed-skill-recovery.js'
+import type { SkillInstallSync } from './modules/managed-skills/install-sync.js'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -7,7 +9,7 @@ import type { HomeWorkItemRepository } from './modules/home-work-items/repositor
 import type { BusinessDashboardRepository } from './modules/business-dashboards/repository.js'
 import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
-import type { ManagedSkills } from './modules/managed-skills/service.js'
+import type { ListSystemSkillInstallations, ManagedSkills } from './modules/managed-skills/service.js'
 import { managedPluginExpertCapabilities } from './modules/managed-plugins/expert-capabilities.js'
 import { createExpertCapabilityCatalog, withInstalledExpertPlugins, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import type { ExpertRepository } from './modules/experts/ports/expert-repository.js'
@@ -21,13 +23,19 @@ import { runScheduler } from './modules/tasks/application/scheduler.js'
 import type { TaskRepository } from './modules/tasks/ports/task-repository.js'
 import type { TurnRepository } from './modules/turns/ports/turn-repository.js'
 import { createApi } from './transport/http/api.js'
+import type { AdminProjects } from './transport/http/admin-projects.js'
+import type { UserAccess } from './transport/http/admin-users.js'
 import type { ManagedAuth } from './transport/http/auth.js'
+import type { createDictionaryApi } from './transport/http/dictionaries.js'
+import type { createWorkDirectoryApi } from './transport/http/work-directories.js'
 import type { FeishuOAuthHttp } from './transport/http/library-feishu-auth.js'
 import { HttpError, json, publicError, success, validateRequestOrigin } from './transport/http/boundary.js'
 import { serveWeb } from './transport/http/static-web.js'
 
 type ServerOptions = {
   store: ConversationRepository & TurnRepository & {
+    adminProjects: AdminProjects
+    listSystemSkillInstallations: ListSystemSkillInstallations
     projectManagement: ProjectRepository
     expertManagement: ExpertRepository
     market: MarketplaceRepository
@@ -40,10 +48,14 @@ type ServerOptions = {
   provider: TurnProvider
   executionUserId?: string
   marketAdminUserIds?: readonly string[]
+  userAccess?: UserAccess
+  dictionaries?: ReturnType<typeof createDictionaryApi>
+  workDirectories?: ReturnType<typeof createWorkDirectoryApi>
   businessDashboardAdminUserIds?: readonly string[]
   expertCapabilities?: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
+  installedSkills?: Pick<SkillInstallSync, 'backfill' | 'recover'>
   managedSkills?: ManagedSkills
   managedPlugins?: ManagedSkills
   allowLibraryExecution?: boolean
@@ -68,11 +80,13 @@ export function createAgentServer(options: ServerOptions) {
     ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins)) : configuredCapabilities
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
   const api = createApi({ store, modelProvider: provider, executionUserId, marketAdminUserIds: options.marketAdminUserIds,
-    businessDashboardAdminUserIds: options.businessDashboardAdminUserIds, publicOrigin,
+    businessDashboardAdminUserIds: options.businessDashboardAdminUserIds, canAccessAdmin: managedAuth?.canAccessAdmin,
+    userAccess: options.userAccess, dictionaries: options.dictionaries, workDirectories: options.workDirectories, publicOrigin,
     expertCapabilities, attachments, library, managedSkills: options.managedSkills, managedPlugins: options.managedPlugins, allowLibraryExecution, feishuOAuth,
     shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
+  let installRecovery: Promise<void> | undefined
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const requestId = randomUUID()
@@ -100,7 +114,8 @@ export function createAgentServer(options: ServerOptions) {
       const actor = await options.identity?.(request)
       if (request.method === 'GET' && url.pathname === '/api/v1/auth/session') {
         return success(response, {
-          mode: 'development', ssoAvailable: false, canLinkSso: false, context: null,
+          mode: 'development', ssoAvailable: false, ssoProviders: [], externalIdentities: [],
+          canLinkSso: false, canUnlinkSso: false, canAccessAdmin: false, context: null,
           user: actor ? { id: actor.userId, displayName: '本地用户' } : null,
           workspaceId: actor?.workspaceId ?? null,
           workspaces: actor ? [{ id: actor.workspaceId, name: '本地工作区' }] : [],
@@ -137,6 +152,7 @@ export function createAgentServer(options: ServerOptions) {
       })
     })
     runner.start()
+    if (options.installedSkills) installRecovery = recoverInstalledSkills(options.installedSkills, shutdown.signal, report)
     scheduler = runScheduler(store.schedules, shutdown.signal, report)
     const bound = server.address() as AddressInfo
     const address = bound.family === 'IPv6' ? `[${bound.address}]` : bound.address
@@ -151,7 +167,7 @@ export function createAgentServer(options: ServerOptions) {
     })
     const deadline = setTimeout(() => server.closeAllConnections(), 2_000)
     try {
-      await Promise.all([stopped, runner.close(), scheduler])
+      await Promise.all([stopped, runner.close(), scheduler, installRecovery])
     } finally {
       clearTimeout(deadline)
       await store.close()

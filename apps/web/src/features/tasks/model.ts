@@ -1,9 +1,8 @@
-import type { ScheduledTask, TaskInput, TaskRun } from '@agent-server/protocol'
-
-const taskPath = /^\/tasks(?:\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?\/?$/
+import { taskPagePath, type ScheduledTask, type TaskInput, type TaskRun } from '@agent-server/protocol'
 
 export function taskRoute(path: string) {
-  return taskPath.exec(path.split('?')[0] ?? '')
+  const parsed = taskPagePath(path.split('?')[0] ?? '')
+  return parsed ?? null
 }
 
 export function taskUrl(id?: string) {

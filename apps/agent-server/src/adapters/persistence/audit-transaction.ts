@@ -6,6 +6,7 @@ import { tokens, type Token } from './audit-sql.js'
 import type { Database, Engine, Transaction } from './database.js'
 
 const tables = new Set(schemaTables.map(table => table.name))
+const utcTimestampTables = new Set(schemaTables.filter(table => table.utcTimestamps).map(table => table.name))
 const parameter = /^\$\d+$/
 
 // Discard bindings for protected fields that were replaced by audit expressions.
@@ -46,12 +47,15 @@ export function prepareAudit(engine: Engine, userId: string, source: string, val
   const table = parts[insert ? 2 : 1]?.text.toLowerCase()
   if ((!insert && verb !== 'UPDATE') || !table || !tables.has(table)) throw new Error('Unsupported audit write')
   validateBindings(parts, values.length)
-  const context = { engine, table, actor: `$${values.length + 1}::text`, now: engine === 'postgres' ? 'statement_timestamp()' : 'now()' }
+  const utcClock = (clock: string) => engine === 'postgres' && utcTimestampTables.has(table)
+    ? `(${clock} AT TIME ZONE 'UTC')` : clock
+  const now = utcClock(engine === 'postgres' ? 'statement_timestamp()' : 'now()')
+  const context = { engine, table, actor: `$${values.length + 1}::text`, now }
   const statement = source.slice(parts[0]!.start, tail?.text === ';' ? tail.start : tail?.end)
   const sql = insert ? auditInsert(statement, context) : statement
   const update = !insert || parts.some((t, i) => !t.depth && t.text.toUpperCase() === 'UPDATE'
     && parts[i - 1]?.text.toUpperCase() === 'DO')
-  const stamped = update ? auditUpdate(sql, { ...context, now: 'clock_timestamp()' }) : sql
+  const stamped = update ? auditUpdate(sql, { ...context, now: utcClock('clock_timestamp()') }) : sql
   return compact(stamped, [...values, userId])
 }
 

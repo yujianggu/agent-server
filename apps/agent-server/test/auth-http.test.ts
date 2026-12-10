@@ -1,24 +1,27 @@
 import { randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { Readable } from 'node:stream'
-import { homeSchema, submissionSchema } from '@agent-server/protocol'
-import { test, expect, type TestContext } from 'vitest'
+import { createMarketItemSchema, createMarketSourceSchema, dataDictionaryDocumentSchema, dataDictionaryImportPreviewSchema, homeSchema, submissionSchema } from '@agent-server/protocol'
+import { test, expect, vi, type TestContext } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { createDatabaseAccounts } from '../src/adapters/persistence/auth-accounts.js'
 import { createDatabaseSessionAuth } from '../src/adapters/persistence/auth-sessions.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import type { TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
-import type { OidcLogin } from '../src/modules/auth/oidc.js'
+import type { BoundExternalIdentity } from '../src/modules/auth/accounts.js'
 import type { AuthenticatedSession, SessionAuth } from '../src/modules/auth/session-auth.js'
-import { createManagedAuth } from '../src/transport/http/auth.js'
+import { createManagedAuth, type ManagedLoginProvider } from '../src/transport/http/auth.js'
+import { workDirectoryListSchema } from '@agent-server/protocol'
+import { createWorkDirectoryApi } from '../src/transport/http/work-directories.js'
+import { createDictionaryApi } from '../src/transport/http/dictionaries.js'
 import { createAgentServer } from '../src/server.js'
 
 const publicOrigin = 'https://agent.example'
 const password = 'example synthetic passphrase'
 
-async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: SessionAuth, provider: TurnProvider = new MockProvider({ delayMs: 5_000 }), restrictExecution = false) {
-  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
+async function fixture(t: TestContext, providers?: ManagedLoginProvider[], sessionOverride?: SessionAuth, provider: TurnProvider = new MockProvider({ delayMs: 5_000 }), restrictExecution = false, isolated = false) {
+  const database = await openDatabase({ databaseUrl: isolated ? undefined : process.env.TEST_DATABASE_URL })
   const accounts = createDatabaseAccounts(database)
   const sessions = sessionOverride ?? createDatabaseSessionAuth(database)
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
@@ -28,8 +31,13 @@ async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: Sessi
   await store.ensureLocalActor(actor)
   const invite = await accounts.createInvite({ email, workspaceId: actor.workspaceId, userId: actor.userId })
   if (!invite) throw new Error('Could not create fixture invitation')
-  const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin, oidc })
-  const app = createAgentServer({ store, provider, executionUserId, managedAuth, publicOrigin, pollMs: 20 })
+  if (providers) await accounts.syncIdentityProviders(providers.map(({ providerCode, displayName, issuer }) => ({
+    providerCode, displayName, issuer, adapterType: 'oidc' as const,
+  })), { disableMissing: false })
+  const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin, providers })
+  const app = createAgentServer({ store, provider, executionUserId, managedAuth, publicOrigin, pollMs: 20,
+    workDirectories: isolated ? createWorkDirectoryApi(database) : undefined,
+    dictionaries: isolated ? createDictionaryApi(database) : undefined })
   t.onTestFinished(() => app.close())
   const origin = await app.start(0)
   function request(path: string, options: RequestInit = {}) {
@@ -59,7 +67,13 @@ async function fixture(t: TestContext, oidc?: OidcLogin, sessionOverride?: Sessi
     const headers = cookie ? await sessionHeaders(cookie) : {}
     return request(path, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Origin: requestOrigin }, body: JSON.stringify(data) })
   }
-  return { email, database, accounts, actor, token: invite.token, request, post, sessionHeaders }
+  return { email, database, accounts, sessions, actor, token: invite.token, request, post, sessionHeaders }
+}
+
+async function lastLogin(database: Awaited<ReturnType<typeof openDatabase>>, userId: string) {
+  const [row] = await database.transaction(tx => tx.rows<{ last_login_at: Date | null }>(
+    'SELECT last_login_at FROM users WHERE user_id = $1', [userId]))
+  return row!.last_login_at
 }
 
 function getCookie(response: Response, name: string) {
@@ -77,20 +91,199 @@ function credential(response: Response) {
 }
 
 test('requires a managed login, establishes a cookie, and refuses cross-origin writes', async t => {
-  const { email, token, actor, request, post, sessionHeaders } = await fixture(t)
+  const { email, token, actor, database, request, post, sessionHeaders } = await fixture(t)
   expect((await request('/home')).status).toBe(401)
   expect((await post('/auth/login', { email, password })).status).toBe(401)
   expect((await post('/auth/invitations/accept', { token, password }, '', 'https://other.example')).status).toBe(403)
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
+  expect(await lastLogin(database, actor.userId)).toBeNull()
   const login = await post('/auth/login', { email, password })
   expect(login.status).toBe(200)
   const cookie = credential(login)
+  const signedInAt = await lastLogin(database, actor.userId)
+  expect(signedInAt).toBeInstanceOf(Date)
   const session = await request('/auth/session', { headers: { Cookie: cookie } })
-  expect(await session.json()).toMatchObject({ data: { user: { id: actor.userId }, workspaceId: actor.workspaceId } })
+  expect(await session.json()).toMatchObject({ data: { user: { id: actor.userId, username: expect.any(String), avatarKey: null, platformRole: 'member' }, workspaceId: actor.workspaceId } })
+  expect((await post('/auth/workspace', { workspaceId: actor.workspaceId }, cookie)).status).toBe(200)
+  expect(await lastLogin(database, actor.userId)).toEqual(signedInAt)
   expect((await request('/home', { headers: await sessionHeaders(cookie) })).status).toBe(200)
   expect((await request('/auth/logout', { method: 'POST', headers: { Cookie: cookie } })).status).toBe(403)
   expect((await post('/auth/logout', {}, cookie)).status).toBe(200)
   expect((await request('/home', { headers: { Cookie: cookie } })).status).toBe(401)
+})
+
+test('restricts the administration workspace to the authenticated administrator account', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } =
+    await fixture(t, undefined, undefined, undefined, false, true)
+  const path = '/admin/skills/sources?kind=skill'
+  expect((await request(path)).status).toBe(401)
+
+  await post('/auth/invitations/accept', { token, password })
+  const memberCookie = credential(await post('/auth/login', { email, password }))
+  const member = await request('/auth/session', { headers: { Cookie: memberCookie } })
+  expect(await member.json()).toMatchObject({ data: { canAccessAdmin: false } })
+  const memberHeaders = await sessionHeaders(memberCookie)
+  expect((await request(path, { headers: { ...memberHeaders, 'X-User-Email': 'yuwujian@lixiang.com' } })).status).toBe(403)
+  expect((await request('/admin/dictionaries', { headers: memberHeaders })).status).toBe(403)
+
+  const administrator = 'yuwujian@lixiang.com'
+  const invite = await accounts.createInvite({ email: administrator, workspaceId: actor.workspaceId })
+  expect((await post('/auth/invitations/accept', { token: invite!.token, password })).status).toBe(200)
+  const adminCookie = credential(await post('/auth/login', { email: administrator, password }))
+  const initial = await (await request('/auth/session', { headers: { Cookie: adminCookie } })).json() as { data: { canAccessAdmin: boolean; user: { id: string } } }
+  expect(initial.data.canAccessAdmin).toBe(false)
+  expect(await accounts.setPlatformRole(initial.data.user.id, 'admin')).toBe(true)
+  const admin = await request('/auth/session', { headers: { Cookie: adminCookie } })
+  expect(await admin.json()).toMatchObject({ data: { canAccessAdmin: true } })
+  const adminHeaders = await sessionHeaders(adminCookie)
+  const sources = await request(path, { headers: adminHeaders })
+  expect(sources.status).toBe(200)
+  expect(await sources.json()).toMatchObject({ data: { sources: [{ kind: 'skill', sourceType: 'official' }] } })
+  expect((await request('/admin/skills/sources?kind=plugin', { headers: adminHeaders })).ok).toBe(false)
+
+  const directories = '/admin/work-directories'
+  const contents = async (response: Response) => workDirectoryListSchema.parse((await response.json() as { data: unknown }).data)
+  expect((await request(directories)).status).toBe(401)
+  expect((await request(directories, { headers: memberHeaders })).status).toBe(403)
+  const emptyList = await contents(await request(directories, { headers: adminHeaders }))
+  expect(emptyList.items).toEqual([])
+  expect(emptyList.types.map(type => type.code)).toContain('skill_repo_dir')
+
+  const dirTypeCode = 'chat_artifact_dir'
+  await post('/admin/dictionaries/sys_server_dir_type/values', { code: dirTypeCode, name: '聊天文件' }, adminCookie)
+  const createDirectory = (type: string, path: string, cookie = adminCookie) =>
+    post(directories, { dirTypeCode: type, directoryPath: path }, cookie)
+  expect((await createDirectory(dirTypeCode, 'records', memberCookie)).status).toBe(403)
+  expect((await createDirectory('not_a_dictionary_value', 'records')).status).toBe(400)
+  const createdRow = await createDirectory(dirTypeCode, 'records')
+  expect(createdRow.status).toBe(201)
+  const [first] = (await contents(createdRow)).items
+  expect(first).toMatchObject({ id: expect.stringMatching(/^[1-9][0-9]*$/), dirTypeCode, directoryPath: 'records' })
+  expect((await createDirectory(dirTypeCode, 'records')).status).toBe(201)
+  const target = directories + '/' + first!.id
+  expect((await request(target, { headers: memberHeaders })).status).toBe(403)
+  expect(await (await request(target, { headers: adminHeaders })).json()).toMatchObject({ data: first })
+  const editDirectory = (type: string, path: string) => request(target, {
+    method: 'PUT', headers: { ...adminHeaders, Origin: publicOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dirTypeCode: type, directoryPath: path }),
+  })
+  expect((await editDirectory('not_a_dictionary_value', 'other')).status).toBe(400)
+  const directoryUpdate = await editDirectory('skill_repo_dir', 'relative/skills')
+  expect(directoryUpdate.status).toBe(200)
+  expect((await contents(directoryUpdate)).items).toContainEqual(expect.objectContaining({ id: first!.id, dirTypeCode: 'skill_repo_dir', directoryPath: 'relative/skills' }))
+  expect((await request(directories + '/9223372036854775808', { headers: adminHeaders })).status).toBe(400)
+  const removed = await request(target, { method: 'DELETE', headers: { ...adminHeaders, Origin: publicOrigin } })
+  expect(removed.status).toBe(200)
+  const remaining = (await contents(removed)).items
+  expect(remaining).toHaveLength(1)
+  expect(remaining[0]).toMatchObject({ dirTypeCode, directoryPath: 'records' })
+  expect(remaining[0]!.id).not.toBe(first!.id)
+  expect((await request(target, { headers: adminHeaders })).status).toBe(404)
+  expect((await editDirectory('skill_repo_dir', 'other')).status).toBe(404)
+
+  const dictionaryPath = '/admin/dictionaries'
+  const created = await post(dictionaryPath, { code: 'SKILL_SETTINGS', name: '技能设置', structure: 'flat' }, adminCookie)
+  expect(created.status).toBe(201)
+  expect((await post(dictionaryPath + '/SKILL_SETTINGS/values', {
+    code: 'page_size', name: '分页大小', valueJson: 24,
+  }, adminCookie)).status).toBe(201)
+  expect((await post(dictionaryPath + '/SKILL_SETTINGS/values', {
+    code: 'private_option', name: '停用选项', enabled: false,
+  }, adminCookie)).status).toBe(201)
+  const publicRead = await request('/dictionaries/SKILL_SETTINGS', { headers: memberHeaders })
+  expect(publicRead.status).toBe(200)
+  expect(await publicRead.json()).toMatchObject({ data: { code: 'SKILL_SETTINGS', values: [{ code: 'page_size', valueJson: 24 }] } })
+  expect((await post(dictionaryPath, { code: 'OTHER', name: '其他', structure: 'flat' }, memberCookie)).status).toBe(403)
+
+  const typePath = dictionaryPath + '/SKILL_SETTINGS'
+  const exported = await request(typePath + '/export', { headers: adminHeaders })
+  const document = dataDictionaryDocumentSchema.parse((await exported.json() as { data: unknown }).data)
+  const changes = { ...document, type: { ...document.type, values: document.type.values.map(value =>
+    value.code === 'page_size' ? { ...value, valueJson: 48 } : value) } }
+  const preview = await post(dictionaryPath + '/import/preview', changes, adminCookie)
+  expect(preview.status).toBe(200)
+  const { updated, revision } = dataDictionaryImportPreviewSchema.parse((await preview.json() as { data: unknown }).data)
+  expect(updated).toBe(1)
+  const imported = await post(dictionaryPath + '/import', { document: changes, revision }, adminCookie)
+  expect(imported.status).toBe(200)
+  expect((await post(dictionaryPath + '/import', { document: changes, revision }, adminCookie)).status).toBe(409)
+  expect((await request(typePath + '/values/private_option', { method: 'DELETE', headers: { ...adminHeaders, Origin: publicOrigin } })).status).toBe(200)
+  const afterImport = await request(typePath, { headers: adminHeaders })
+  expect(await afterImport.json()).toMatchObject({ data: { values: [{ code: 'page_size', valueJson: 48 }] } })
+
+  expect((await request(typePath, { method: 'DELETE', headers: { ...memberHeaders, Origin: publicOrigin } })).status).toBe(403)
+  expect((await request(typePath, { method: 'DELETE', headers: { ...adminHeaders, Origin: 'https://other.example' } })).status).toBe(403)
+  const revisionBefore = afterImport.headers.get('ETag')
+  expect(revisionBefore).toMatch(/^"[a-f0-9]{64}"$/)
+  const update = await request(typePath, {
+    method: 'PATCH', headers: { ...adminHeaders, Origin: publicOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '另一窗口修改' }),
+  })
+  expect(update.status).toBe(200)
+  const remove = (etag: string) => request(typePath, {
+    method: 'DELETE', headers: { ...adminHeaders, Origin: publicOrigin, 'If-Match': etag },
+  })
+  expect((await remove(revisionBefore!)).status).toBe(412)
+  const latest = await request(typePath, { headers: adminHeaders })
+  const deleted = await remove(latest.headers.get('ETag')!)
+  expect(deleted.status).toBe(200)
+  expect(await deleted.json()).toMatchObject({ data: 'SKILL_SETTINGS' })
+  expect((await request('/dictionaries/SKILL_SETTINGS', { headers: memberHeaders })).status).toBe(404)
+})
+
+test('paginates and filters only the current workspace’s skill market cards in the administration area', async t => {
+  const { actor, database, accounts, request, post, sessionHeaders } =
+    await fixture(t, undefined, undefined, undefined, false, true)
+  const email = 'operations@example.test'
+  const invitation = await accounts.createInvite({ email, workspaceId: actor.workspaceId })
+  expect((await post('/auth/invitations/accept', { token: invitation!.token, password })).status).toBe(200)
+  const adminLogin = credential(await post('/auth/login', { email, password }))
+  const session = await (await request('/auth/session', { headers: { Cookie: adminLogin } })).json() as { data: { user: { id: string } } }
+  expect(await accounts.setPlatformRole(session.data.user.id, 'admin')).toBe(true)
+  const headers = await sessionHeaders(adminLogin)
+  const store = new Store(database)
+  const outside = { workspaceId: randomUUID(), userId: randomUUID() }
+  await store.ensureLocalActor(outside)
+  async function addSource(owner: typeof actor, sourceCode: string, kind: 'skill' | 'plugin') {
+    await store.market.createSource(owner, createMarketSourceSchema.parse({
+      sourceCode, kind, name: sourceCode, gitProvider: 'github', repoUrl: 'https://github.com/example/catalog', defaultBranch: 'main',
+    }))
+  }
+  function addCard(owner: typeof actor, sourceCode: string, title: string, extra: object = {}) {
+    return store.market.createItem(owner, createMarketItemSchema.parse({
+      sourceCode, title, kind: 'skill', summary: '市场卡片', repoPath: 'packages/' + randomUUID(), ...extra,
+    }))
+  }
+  await addSource(actor, 'source-one', 'skill')
+  await addSource(actor, 'source-two', 'skill')
+  await addSource(actor, 'plugin-source', 'plugin')
+  await addSource(outside, 'outside-source', 'skill')
+  const first = await addCard(actor, 'source-one', '质量复盘')
+  const second = await addCard(actor, 'source-one', '工程报告', { tags: ['复盘'] })
+  await addCard(actor, 'source-one', '出库复盘', { status: 'published' })
+  await addCard(actor, 'source-two', '预发布复盘')
+  await addCard(actor, 'plugin-source', '插件复盘', { kind: 'plugin' })
+  await addCard(outside, 'outside-source', '其他工作区复盘')
+
+  const path = '/admin/skills/items?kind=skill&limit=1&sourceCode=source-one&status=draft&q=' + encodeURIComponent('复盘')
+  const pageOne = await request(path + '&page=1', { headers })
+  const pageTwo = await request(path + '&page=99', { headers })
+  expect(pageOne.status).toBe(200)
+  expect(pageTwo.status).toBe(200)
+  const one = await pageOne.json() as { data: { total: number; page: number; items: { id: string }[] } }
+  const two = await pageTwo.json() as typeof one
+  expect(one.data).toMatchObject({ total: 2, page: 1, items: [expect.any(Object)] })
+  expect(two.data).toMatchObject({ total: 2, page: 2, items: [expect.any(Object)] })
+  expect(new Set([...one.data.items, ...two.data.items].map(item => item.id))).toEqual(new Set([first.id, second.id]))
+  const all = await request('/admin/skills/items?page=1&limit=20&q=' + encodeURIComponent('复盘'), { headers })
+  expect(await all.json()).toMatchObject({ data: { total: 4, page: 1 } })
+  const empty = await request('/admin/skills/items?page=5&q=no-matching-cards', { headers })
+  expect(await empty.json()).toMatchObject({ data: { total: 0, page: 1, items: [] } })
+  expect((await request(path + '&page=0', { headers })).status).toBe(400)
+  expect((await request('/admin/skills/items?kind=plugin&page=1', { headers })).status).toBe(403)
+  expect((await request('/admin/skills/items?page=1&cursor=abc', { headers })).status).toBe(400)
+  const legacy = await request(path, { headers })
+  expect(await legacy.json()).toMatchObject({ data: { nextCursor: expect.any(String), categories: [] } })
 })
 
 test('publishes the personal project separately and assigns it on the first message', async t => {
@@ -311,7 +504,7 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
   const authorizationUrl = issuer + '/authorize'
   const flowCredential = 'browser-flow-credential'
   let flow: { returnTo: string; linkingSessionId?: string }
-  const { email, actor, token, request, post, database } = await fixture(t, {
+  const { email, actor, token, request, post, database } = await fixture(t, [{ providerCode: 'default', displayName: '企业登录', issuer, legacy: true, login: {
     async begin(returnTo, linkingSessionId) {
       flow = { returnTo, linkingSessionId }
       return { authorizationUrl, flowCredential }
@@ -321,7 +514,7 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
       expect(browserCredential).toBe(flowCredential)
       return { ...flow, issuer, subject, email }
     },
-  })
+  } }])
   expect((await post('/auth/invitations/accept', { token, password })).status).toBe(200)
   async function startSso(returnTo: string) {
     const start = await request('/auth/sso/start?' + new URLSearchParams({ returnTo }))
@@ -331,8 +524,9 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
   const callback = '/auth/sso/callback?code=test&state=test'
   const unbound = await request(callback, { headers: { Cookie: await startSso('//other.example') } })
   expect(flow!.returnTo).toBe('/')
-  expect(unbound.headers.get('location')).toBe('/login?error=sso')
+  expect(unbound.headers.get('location')).toBe('/login?error=sso_unbound')
   const localCookie = credential(await post('/auth/login', { email, password }))
+  const byPassword = await lastLogin(database, actor.userId)
   expect((await post('/auth/sso/link', { password: 'bad' }, localCookie)).status).toBe(401)
   const linking = await post('/auth/sso/link', { password }, localCookie)
   expect(await linking.json()).toMatchObject({ data: { authorizationUrl } })
@@ -342,16 +536,47 @@ test('admits only a bound SSO subject and lets a freshly verified password accou
     'SELECT created_by_user_id, updated_by_user_id FROM external_identities WHERE issuer = $1 AND subject = $2', [issuer, subject],
   ))
   expect(binding).toEqual([{ created_by_user_id: actor.userId, updated_by_user_id: actor.userId }])
+  expect(await lastLogin(database, actor.userId)).toEqual(byPassword)
   const sso = await request(callback, { headers: { Cookie: await startSso('/auto-skill') } })
+  expect((await lastLogin(database, actor.userId))!.getTime()).toBeGreaterThan(byPassword!.getTime())
   expect(sso.headers.get('location')).toBe('/auto-skill')
   const state = await request('/auth/session', { headers: { Cookie: credential(sso) } })
   expect(await state.json()).toMatchObject({ data: { user: { id: actor.userId } } })
   const triggerHistory = '/intent-recognition/trigger-history'
   const redirected = await request(callback, { headers: { Cookie: await startSso(triggerHistory) } })
   expect(redirected.headers.get('location')).toBe(triggerHistory)
+  const expertLink = '/experts/9223372036854775807?tab=bindings'
+  const expert = await request(callback, { headers: { Cookie: await startSso(expertLink) } })
+  expect(expert.headers.get('location')).toBe(expertLink)
   const chatProject = '/chat?project=' + randomUUID()
   const chat = await request(callback, { headers: { Cookie: await startSso(chatProject) } })
   expect(chat.headers.get('location')).toBe(chatProject)
+})
+
+test.for(['inactive account', 'database failure'])('preserves the previous browser session when finalizing the new login fails: %s', async (failure, t) => {
+  const { email, actor, token, request, post, database, accounts, sessions } = await fixture(t)
+  await post('/auth/invitations/accept', { token, password })
+  const originalCookie = credential(await post('/auth/login', { email, password }))
+  const otherEmail = `second+${actor.userId}@example.test`
+  const invite = await accounts.createInvite({ email: otherEmail, workspaceId: actor.workspaceId })
+  const other = await accounts.acceptInvite(invite!.token, password)
+  const issued = vi.spyOn(sessions, 'issue')
+  const record = accounts.recordSuccessfulLogin
+  vi.spyOn(accounts, 'recordSuccessfulLogin').mockImplementationOnce(async (userId, version) => {
+    if (failure === 'database failure') throw new Error('simulated database error')
+    await accounts.setUserActive(userId, false)
+    return record(userId, version)
+  })
+
+  const login = await post('/auth/login', { email: otherEmail, password }, originalCookie)
+  expect(login.status).toBe(failure === 'database failure' ? 500 : 401)
+  expect(login.headers.getSetCookie()).toEqual([])
+  expect(issued).toHaveBeenCalledOnce()
+  const grant = await issued.mock.results[0]!.value
+  expect(await sessions.authenticate(grant.credential)).toBeNull()
+  expect(await lastLogin(database, other!.userId)).toBeNull()
+  const current = await request('/auth/session', { headers: { Cookie: originalCookie } })
+  expect(await current.json()).toMatchObject({ data: { user: { id: actor.userId } } })
 })
 
 test('HTTP and cookie authentication work with a different SessionAuth implementation', async t => {
@@ -378,4 +603,128 @@ test('HTTP and cookie authentication work with a different SessionAuth implement
   expect((await request('/home', { headers: await sessionHeaders(cookie) })).status).toBe(200)
   expect((await post('/auth/logout', {}, cookie)).status).toBe(200)
   expect(stored.size).toBe(0)
+})
+
+test('handles independent third-party accounts and password-confirmed removal in the current session', async t => {
+  function makeProvider(code: string): ManagedLoginProvider {
+    const issuer = 'https://' + code + '.example'
+    let linkingSessionId: string | undefined
+    return { providerCode: code, displayName: code.toUpperCase(), issuer, login: {
+      async begin(_returnTo, sessionId) {
+        linkingSessionId = sessionId
+        return { authorizationUrl: issuer + '/authorize', flowCredential: code }
+      },
+      async complete(url, credential) {
+        expect(credential).toBe(code)
+        return { returnTo: '/', issuer: url.searchParams.get('testIssuer') ?? issuer, subject: '42', linkingSessionId }
+      },
+    } }
+  }
+  const { email, token, request, post, actor } = await fixture(t, ['alpha', 'beta'].map(makeProvider), undefined, undefined, false, true)
+  async function session(cookie = '') {
+    const res = await request('/auth/session', { headers: { Cookie: cookie } })
+    const result = await res.json() as { data: { canUnlinkSso: boolean; externalIdentities: BoundExternalIdentity[] } }
+    return result.data
+  }
+  expect(await session()).toMatchObject({
+    ssoProviders: [{ providerCode: 'alpha', displayName: 'ALPHA' }, { providerCode: 'beta', displayName: 'BETA' }],
+    externalIdentities: [], canUnlinkSso: false,
+  })
+  expect((await request('/auth/sso/start')).status).toBe(404)
+  expect((await request('/auth/sso/unknown/start')).status).toBe(404)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  for (const code of ['alpha', 'beta']) {
+    const callback = '/auth/sso/' + code + '/callback'
+    async function linkCookie() {
+      const linking = await post('/auth/sso/' + code + '/link', { password }, cookie)
+      expect(await linking.json()).toMatchObject({ data: { authorizationUrl: 'https://' + code + '.example/authorize' } })
+      return getCookie(linking, '__Host-agent_oidc_' + code)
+    }
+    expect((await request(callback, { headers: { Cookie: await linkCookie() } })).headers.get('location')).toBe('/login?error=sso_link')
+    const wrongIssuer = await request(callback + '?testIssuer=https://other.example', { headers: { Cookie: cookie + '; ' + await linkCookie() } })
+    expect(wrongIssuer.headers.get('location')).toBe('/login?error=sso')
+    const linked = await request(callback, { headers: { Cookie: cookie + '; ' + await linkCookie() } })
+    expect(linked.headers.get('location')).toBe('/')
+    const start = await request('/auth/sso/' + code + '/start')
+    const login = await request(callback, { headers: { Cookie: getCookie(start, '__Host-agent_oidc_' + code) } })
+    expect(await session(credential(login))).toMatchObject({ user: { id: actor.userId } })
+  }
+  const owner = await session(cookie)
+  expect(owner.canUnlinkSso).toBe(true)
+  expect(owner.externalIdentities).toHaveLength(2)
+  expect(owner.externalIdentities).toEqual(expect.arrayContaining(['alpha', 'beta'].map(providerCode =>
+    expect.objectContaining({ providerCode, displayName: providerCode.toUpperCase(), subject: '42', id: expect.any(String) }))))
+  const { id } = owner.externalIdentities.find(item => item.providerCode === 'alpha')!
+  expect((await post('/auth/sso/unlink', { id, password })).status).toBe(401)
+  expect((await post('/auth/sso/unlink', { id, password: 'incorrect' }, cookie)).status).toBe(401)
+  expect((await post('/auth/sso/unlink', { id, password }, cookie)).status).toBe(200)
+  expect((await session(cookie)).externalIdentities).toEqual([expect.objectContaining({ providerCode: 'beta' })])
+  const start = await request('/auth/sso/alpha/start')
+  const callback = await request('/auth/sso/alpha/callback', { headers: { Cookie: getCookie(start, '__Host-agent_oidc_alpha') } })
+  expect(callback.headers.get('location')).toBe('/login?error=sso_unbound')
+})
+
+test.for(['unbind', 'disable source'])('revokes an unissued browser login after a concurrent %s', async (action, t) => {
+  const issuer = 'https://sso.example'
+  const { actor, accounts, database, sessions, request, post, token } = await fixture(t, [{
+    providerCode: 'enterprise', displayName: '企业登录', issuer, login: {
+      async begin() { return { flowCredential: 'credential', authorizationUrl: issuer + '/authorize' } },
+      async complete() { return { issuer, subject: '42', returnTo: '/' } },
+    },
+  }], undefined, undefined, false, true)
+  await post('/auth/invitations/accept', { token, password })
+  const { userId } = actor
+  const { authVersion } = (await accounts.activeUser(userId))!
+  expect(await accounts.bindExternalIdentity({ userId, authVersion, issuer, subject: '42' })).toBe(true)
+  const originalIssue = sessions.issue
+  let issuedCredential = ''
+  vi.spyOn(sessions, 'issue').mockImplementationOnce(async (...args) => {
+    const grant = await originalIssue(...args)
+    issuedCredential = grant.credential
+    if (action === 'unbind') {
+      const [binding] = await accounts.listExternalIdentities(userId)
+      expect(await accounts.unbindExternalIdentity({ userId, authVersion, id: binding!.id })).toBe(true)
+    } else {
+      await accounts.syncIdentityProviders([])
+    }
+    return grant
+  })
+  const start = await request('/auth/sso/enterprise/start')
+  const callback = await request('/auth/sso/enterprise/callback', {
+    headers: { Cookie: getCookie(start, '__Host-agent_oidc_enterprise') },
+  })
+  expect(callback.headers.get('location')).toBe('/login?error=sso')
+  expect(callback.headers.getSetCookie().some(cookie => cookie.startsWith('__Host-agent_session='))).toBe(false)
+  expect(issuedCredential).not.toBe('')
+  expect(await sessions.authenticate(issuedCredential)).toBeNull()
+  expect(await lastLogin(database, userId)).toBeNull()
+})
+
+test('updates only the current account profile and preserves its login and audit identities', async t => {
+  const { email, token, actor, request, post, sessionHeaders, database } = await fixture(t)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const headers = { ...await sessionHeaders(cookie), Origin: publicOrigin, 'Content-Type': 'application/json' }
+  const save = (body: object, override = {}) => request('/auth/profile', {
+    method: 'PUT', headers: { ...headers, ...override }, body: JSON.stringify(body),
+  })
+  const profile = { displayName: '个人显示名', avatarKey: 'profile/avatar-1.png' }
+  expect((await save(profile, { Cookie: '' })).status).toBe(401)
+  expect((await save(profile, { 'X-Agent-Session-Context': 'stale' })).status).toBe(409)
+  expect((await save({ ...profile, platformRole: 'admin' })).status).toBe(400)
+  expect((await save({ ...profile, userId: 'other' })).status).toBe(400)
+  expect((await save({ ...profile, avatarKey: 'https://example.test/a.png' })).status).toBe(400)
+  expect((await save({ ...profile, avatarKey: '../x' })).status).toBe(400)
+  expect((await save({ ...profile, displayName: 'x'.repeat(256) })).status).toBe(400)
+  const before = await database.transaction(tx => tx.rows('SELECT username, auth_version, platform_role FROM users WHERE user_id = $1', [actor.userId]))
+  expect((await save(profile)).status).toBe(200)
+  const updated = await request('/auth/session', { headers: { Cookie: cookie } })
+  expect(await updated.json()).toMatchObject({ data: { user: { id: actor.userId, ...profile } } })
+  const duplicate = randomUUID()
+  await new Store(database).ensureLocalActor({ workspaceId: actor.workspaceId, userId: duplicate })
+  expect((await save({ ...profile, displayName: duplicate })).status).toBe(409)
+  expect((await save({ ...profile, avatarKey: null })).status).toBe(200)
+  expect(await database.transaction(tx => tx.rows('SELECT username, auth_version, platform_role, avatar_key, updated_by_user_id FROM users WHERE user_id = $1', [actor.userId])))
+    .toEqual([{ ...before[0], avatar_key: null, updated_by_user_id: actor.userId }])
 })

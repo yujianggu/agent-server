@@ -43,7 +43,8 @@ export function prepareSql(engine: Dialect, source: string, values: unknown[] = 
   const ignoreDuplicate = engine === 'mysql' && ignore.test(common)
   const dialectSql = engine === 'sqlite' ? common.replace(lock, '')
     : mysqlUpsert(common.replace(ignore, '').replace(/\bFOR NO KEY UPDATE\b/gi, 'FOR UPDATE')
-      .replace(/\bFOR KEY SHARE\b/gi, 'FOR SHARE'))
+      .replace(/\bFOR KEY SHARE\b/gi, 'FOR SHARE')
+      .replace(/\bCAST\(\s*(\$\d+)\s+AS\s+BIGINT\s*\)/gi, 'CAST($1 AS SIGNED)'))
   const params: Parameter[] = []
   const sql = dialectSql.replace(/\$(\d+)/g, (_match, n: string) => {
     const index = Number(n)
@@ -56,7 +57,7 @@ export function prepareSql(engine: Dialect, source: string, values: unknown[] = 
 
 const booleans = new Set(['active', 'enabled', 'can_read', 'pinned', 'saved', 'has_library_history', 'has_expert_history', 'reviewable'])
 const json = new Set(['payload', 'result', 'expert_resources', 'skill_ids', 'plugin_ids', 'skillIds', 'pluginIds',
-  'space_ids', 'previous_library_inputs', 'file_refs', 'tags'])
+  'space_ids', 'previous_library_inputs', 'file_refs', 'tags', 'sources'])
 
 // Preserve exact 64-bit integers in JSON while keeping small counts and timestamps numeric.
 export function decodeInt64(value: string | bigint): number | string {

@@ -59,7 +59,7 @@ describe('skill directory', () => {
     writeSkillDirectory('one', { installed: [], custom: [] })
     const key = [...storage.keys()][0]!
     storage.set(key, JSON.stringify({
-      installed: [skill.id, 'retired', 'playwright', skill.id, null],
+      installed: [skill.id, 'retired', 'playwright', skill.id, 'skill-creator', 'skill-installer', null],
       custom: [null, { id: 'playwright' }, skill, skill],
     }))
     expect(readSkillDirectory('one')).toEqual({ installed: [skill.id, 'playwright'], custom: [skill] })

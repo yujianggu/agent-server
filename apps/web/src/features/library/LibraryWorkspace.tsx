@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ChevronRight, Database, Ellipsis, FileText, Images, LayoutGrid, LayoutList, Plus, Search, Table2 } from 'lucide-react'
-import type { LibraryItem, LibraryItemType, LibrarySource } from '@agent-server/protocol'
+import { libraryIdSchema, type LibraryItem, type LibraryItemType, type LibrarySource } from '@agent-server/protocol'
 import { InternalLink, type Navigate } from '../../app/navigation'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { useProjectPages, useProjectRequest } from '../projects/queries'
@@ -13,7 +13,7 @@ import { LibrarySpaceSettings } from './LibrarySpaceSettings'
 import { ModelLibraryCreate } from './ModelLibraryCreate'
 import { modelCategories, ModelLibraryEmpty, modelPageCategory } from './ModelLibraryEmpty'
 import { libraryApi, type LibraryQuery } from './api'
-import { libraryFileTypes, libraryRoute, librarySourceUrl, librarySpaceUrl, libraryViewsTitle, type LibraryLocation } from './model'
+import { libraryFileTypes, libraryItemUrl, libraryRoute, librarySourceUrl, librarySpaceUrl, libraryViewsTitle, type LibraryLocation } from './model'
 import type { LibraryDirectory } from './queries'
 
 type Layout = 'list' | 'cards'
@@ -21,6 +21,7 @@ type WorkspaceProps = {
   route: string
   directory: LibraryDirectory
   navigate: Navigate
+  replaceRoute: (current: string, canonical: string) => void
   chat?: ReactNode
   onChat: (item: LibraryItem) => void
 }
@@ -37,7 +38,7 @@ export function LibraryWorkspace(props: WorkspaceProps) {
   return <div className="library-workspace"><LibraryContent key={key} {...props} location={location} layout={layout} setLayout={setLayout} /></div>
 }
 
-function LibraryContent({ route, location, directory, navigate, chat, onChat, layout, setLayout }: WorkspaceProps & {
+function LibraryContent({ route, location, directory, navigate, replaceRoute, chat, onChat, layout, setLayout }: WorkspaceProps & {
   location: LibraryLocation
   layout: Layout
   setLayout: (layout: Layout) => void
@@ -54,11 +55,14 @@ function LibraryContent({ route, location, directory, navigate, chat, onChat, la
   const [creatingSpace, setCreatingSpace] = useState(false)
   const [settings, setSettings] = useState(false)
   const [open, setOpen] = useState<string>()
+  const legacySourceId = sourceId && !libraryIdSchema.safeParse(sourceId).success ? sourceId : undefined
+  const loadSource = useCallback((signal: AbortSignal) => libraryApi.source(legacySourceId!, signal), [legacySourceId])
+  const sourceLookup = useProjectRequest(loadSource, '加载存储空间失败', 0, !!legacySourceId)
   const loadSpace = useCallback((signal: AbortSignal) => libraryApi.space(spaceId!, signal), [spaceId])
   const detail = useProjectRequest(loadSpace, '加载资料空间失败', 0, !!spaceId)
   const scope = detail.data
   const sources = directory.data ?? []
-  const source = sources.find((entry) => entry.id === (sourceId ?? scope?.sourceId))
+  const source = sourceLookup.data ?? sources.find((entry) => entry.id === (sourceId ?? scope?.sourceId))
   const modelSource = sourceId && !spaceId && source?.kind === 'model' ? source : undefined
   const modelCategory = modelSource && modelCategories.find((entry) => entry.type === type)
   const activeLayout = modelSource ? modelLayout : layout
@@ -68,7 +72,7 @@ function LibraryContent({ route, location, directory, navigate, chat, onChat, la
   const load = useCallback((cursor: string | undefined, signal: AbortSignal) => libraryApi.items({
     view, sourceId: sourceId ?? (sourceFilter || undefined), spaceId, q: search || undefined, type, cursor,
   }, signal), [view, sourceId, sourceFilter, spaceId, search, type])
-  const files = useProjectPages(load, '加载资料失败')
+  const files = useProjectPages(load, '加载资料失败', 0, !legacySourceId)
   const items = files.page?.items ?? noItems
   const modelEmpty = !!files.page && !items.length && !files.page.nextCursor
     && !files.loading && !files.error && query.trim() === search
@@ -77,6 +81,16 @@ function LibraryContent({ route, location, directory, navigate, chat, onChat, la
   const title = scope?.name ?? source?.name ?? (scoped ? '资料空间' : libraryViewsTitle[view])
   const callback = new URLSearchParams(route.split('?')[1]).get('feishu')
   const selectedId = open ?? location.itemId
+  const replacePath = useCallback((path: string) => {
+    const queryStart = route.indexOf('?')
+    replaceRoute(route, path + (queryStart < 0 ? '' : route.slice(queryStart)))
+  }, [replaceRoute, route])
+  const replaceItemPath = useCallback((id: string) => replacePath(libraryItemUrl(id)), [replacePath])
+
+  useEffect(() => {
+    if (sourceId && sourceLookup.data && sourceLookup.data.id !== sourceId) replacePath(librarySourceUrl(sourceLookup.data.id))
+    if (spaceId && scope && scope.id !== spaceId) replacePath(librarySpaceUrl(scope.id))
+  }, [sourceId, sourceLookup.data, spaceId, scope, replacePath])
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.trim()), 160)
@@ -109,6 +123,7 @@ function LibraryContent({ route, location, directory, navigate, chat, onChat, la
     {callback === 'linked' && <p className="library-context" role="status">已连接飞书，打开飞书存储空间添加资料。</p>}
     {callback === 'error' && <p className="library-error" role="alert">连接飞书失败，请从飞书存储空间重试。</p>}
     {!spaceId && <ProjectStatus error={directory.error} loading={directory.loading && !directory.data} reload={directory.reload} label="正在加载来源…" />}
+    {legacySourceId && <ProjectStatus error={sourceLookup.error} loading={sourceLookup.loading} reload={sourceLookup.reload} label="正在打开存储空间…" />}
     {spaceId && <ProjectStatus error={detail.error} loading={detail.loading && !scope} reload={detail.reload} label="正在加载资料空间…" />}
     {scope && <LibraryOverview space={scope} items={items} openItem={setOpen} />}
     {(!spaceId || scope) && <section className="library-documents" aria-label="资料列表">
@@ -166,7 +181,7 @@ function LibraryContent({ route, location, directory, navigate, chat, onChat, la
       navigate(librarySpaceUrl(id))
     }} />}
     {selectedId && <LibraryItemDialog id={selectedId} key={selectedId} sources={sources} space={scope}
-      close={closeItem} changed={files.reload} onChat={onChat} />}
+      close={closeItem} changed={files.reload} onChat={onChat} resolved={!open && location.itemId ? replaceItemPath : undefined} />}
   </div>
 }
 

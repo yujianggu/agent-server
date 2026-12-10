@@ -2,7 +2,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
-async function resolvedPath(path: string): Promise<string> {
+export async function resolvedPath(path: string): Promise<string> {
   try {
     return await realpath(path)
   } catch (error) {
@@ -11,15 +11,8 @@ async function resolvedPath(path: string): Promise<string> {
   }
 }
 
-function overlaps(a: string, b: string) {
+export function overlaps(a: string, b: string) {
   return a === b || a.startsWith(join(b, sep)) || b.startsWith(join(a, sep))
-}
-
-export async function validateExecutionStoragePaths(root: string, storagePaths: readonly string[]) {
-  const [physical, storage] = await Promise.all([resolvedPath(root), Promise.all(storagePaths.map(resolvedPath))])
-  if (storage.some(path => overlaps(path, physical))) {
-    throw new Error('AGENT_EXECUTION_ROOT overlaps service storage')
-  }
 }
 
 export async function validateNamedWorkspaceRoot(root: string, namedRoot: string, storagePaths: string[] = []) {

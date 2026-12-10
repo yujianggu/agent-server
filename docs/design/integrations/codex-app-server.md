@@ -27,7 +27,7 @@
 
 ### 回合输入
 
-Agent Server 校验项目成员、专家版本和文件读取权限，将消息和获准的文件摘录转换为 `turn/start.input`。当前适配器把有效专家和受管技能的指引作为本轮输入传入。模型选择通过 `model/list` 校验，并可按回合设置。
+Agent Server 校验项目所有权、专家版本和文件读取权限，将消息和获准的文件摘录转换为 `turn/start.input`。当前适配器把有效专家和受管技能的指引作为本轮输入传入。模型选择通过 `model/list` 校验，并可按回合设置。
 
 当前适配器将业务回合 ID 填入 `clientUserMessageId`，用于断线后关联同一次执行。用户重试会产生新的业务回合 ID。业务请求是否重复提交，由 Agent Server 的请求记录与数据库约束判断。 [任务执行代码](../../../apps/agent-server/src/modules/turns/application/runner.ts)
 

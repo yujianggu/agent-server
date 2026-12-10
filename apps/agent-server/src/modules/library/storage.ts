@@ -3,9 +3,9 @@ import { libraryUploadFormat } from '@agent-server/protocol'
 import { ServiceError } from '../../service-error.js'
 
 export interface LibraryBlobStore {
-  put(versionId: string, bytes: Uint8Array): Promise<void>
-  get(versionId: string): Promise<Uint8Array | undefined>
-  remove(versionId: string): Promise<void>
+  put(blobKey: string, bytes: Uint8Array): Promise<void>
+  get(blobKey: string): Promise<Uint8Array | undefined>
+  remove(blobKey: string): Promise<void>
 }
 
 export function libraryDigest(bytes: Uint8Array) {

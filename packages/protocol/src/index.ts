@@ -1,11 +1,11 @@
 import { z } from 'zod'
-import { idSchema, timestamp, turnStatusSchema } from './primitives.js'
+import { conversationIdSchema, expertIdSchema, idSchema, libraryIdSchema, libraryReferenceSchema, projectIdSchema, reservedDirectoryName, timestamp, turnStatusSchema } from './primitives.js'
 import { modelCatalogSchema, modelIdSchema } from './models.js'
 import { directoryIcons as projectIcons } from './directory-icons.js'
 import { expertSourceSchema } from './experts.js'
 import { managedSkillIdSchema } from './managed-skills.js'
 
-export { idSchema, turnStatusSchema } from './primitives.js'
+export { conversationIdSchema, conversationReferenceSchema, expertIdSchema, idSchema, libraryIdSchema, libraryReferenceSchema, projectIdSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
 
 export * from './library.js'
@@ -14,6 +14,8 @@ export * from './managed-skills.js'
 export * from './experts.js'
 export * from './business-systems.js'
 export * from './business-dashboards.js'
+export * from './data-dictionaries.js'
+export * from './work-directories.js'
 export * from './models.js'
 export * from './directory-icons.js'
 export { projectIcons }
@@ -26,8 +28,13 @@ const providerId = z.literal('codex')
 const messageText = z.string().max(40_000)
   .refine((text) => text.trim().length > 0, '请输入消息')
   .refine((text) => !text.includes('\u0000'), '消息含有无效字符')
-export const fileRefSchema = z.strictObject({ kind: z.enum(['attachment', 'library', 'library-version']), id: idSchema })
+const localFileRef = z.strictObject({ kind: z.enum(['attachment', 'library']), id: idSchema })
+const libraryVersionRef = z.strictObject({ kind: z.literal('library-version'), id: libraryIdSchema })
+export const fileRefSchema = z.discriminatedUnion('kind', [localFileRef, libraryVersionRef])
 const fileRefs = z.array(fileRefSchema).max(4).optional()
+const inputFileRefs = z.array(z.discriminatedUnion('kind', [
+  localFileRef, libraryVersionRef.extend({ id: libraryReferenceSchema }),
+])).max(4).optional()
 export const attachmentSizeLimit = 32 * 1024
 export const attachmentExtensions = ['.txt', '.md', '.csv', '.json', '.log'] as const
 export const uploadAttachmentSchema = z.strictObject({
@@ -40,23 +47,28 @@ export const attachmentSchema = libraryFileSchema.extend({ status: z.literal('re
 export const newConversationSchema = z.strictObject({
   text: messageText,
   providerId,
-  projectId: idSchema.optional(),
-  librarySpaceId: idSchema.optional(),
-  defaultExpertId: idSchema.optional(),
+  projectId: projectIdSchema.optional(),
+  librarySpaceId: libraryReferenceSchema.optional(),
+  defaultExpertId: expertIdSchema.optional(),
   modelId: modelIdSchema.optional(),
   pluginIds: z.array(idSchema).max(20).optional(),
-  fileRefs,
+  fileRefs: inputFileRefs,
 })
 export const continueSchema = z.union([
-  z.strictObject({ text: messageText, expertOverrideId: idSchema.nullable().optional(), modelId: modelIdSchema.optional(), fileRefs }),
+  z.strictObject({ text: messageText, expertOverrideId: expertIdSchema.nullable().optional(), modelId: modelIdSchema.optional(), fileRefs: inputFileRefs }),
   z.strictObject({ retryOfTurnId: idSchema }),
 ])
 export const viewStateSchema = z.strictObject({ pinned: z.boolean().optional(), archived: z.boolean().optional() }).refine(
   (input) => input.pinned !== undefined || input.archived !== undefined,
 )
+export const conversationTitleLimit = 80
+export const renameConversationSchema = z.strictObject({
+  title: z.string().trim().min(1, '请输入聊天标题')
+    .refine((title) => [...title].length <= conversationTitleLimit, `聊天标题最多 ${conversationTitleLimit} 个字符`)
+    .refine((title) => !/[\p{Cc}\p{Cs}]/u.test(title), '聊天标题不能包含控制字符或无效的 Unicode 字符'),
+})
 
-export const projectSchema = z.object({ id: idSchema, name: z.string(), icon: z.string().optional() })
-const reservedDirectoryName = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/iu
+export const projectSchema = z.object({ id: projectIdSchema, name: z.string(), icon: z.string().optional() })
 export const projectNameSchema = z.string()
   .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value), '项目名称不能包含控制字符或无效的 Unicode 字符')
   .trim().normalize('NFC').min(1, '请输入项目名称').max(80, '项目名称最多 80 个字符')
@@ -70,8 +82,7 @@ export const createProjectSchema = z.strictObject({
   icon: z.enum(projectIcons),
 })
 export const projectPinSchema = z.strictObject({ pinned: z.boolean() })
-export const linkProjectFileSchema = z.strictObject({ fileId: idSchema })
-export const addProjectMemberSchema = z.strictObject({ userId: idSchema })
+export const linkProjectFileSchema = z.strictObject({ fileId: libraryReferenceSchema })
 const projectRoleSchema = z.enum(['owner', 'member'])
 export const projectSummarySchema = projectSchema.extend({
   description: z.string(),
@@ -80,24 +91,33 @@ export const projectSummarySchema = projectSchema.extend({
 })
 export const projectsSchema = z.array(projectSummarySchema)
 export const projectDetailSchema = projectSummarySchema.extend({
-  latestDiscussion: z.object({ id: idSchema, title: z.string(), question: z.string() }).nullable(),
+  latestDiscussion: z.object({ id: conversationIdSchema, title: z.string(), question: z.string() }).nullable(),
 })
-export const projectMembersSchema = z.object({
-  members: z.array(z.object({ userId: idSchema, role: projectRoleSchema, isCurrentUser: z.boolean() })),
-  candidates: z.array(z.object({ userId: idSchema })),
+export const adminProjectStatusSchema = z.enum(['active', 'removed', 'all'])
+export const adminProjectSchema = z.object({
+  id: projectIdSchema,
+  name: z.string(),
+  owner: z.object({ displayName: z.string(), username: z.string() }).nullable(),
+  createdAt: timestamp.nullable(),
+  removedAt: timestamp.nullable(),
 })
-export const projectFileSchema = libraryFileSchema.extend({
-  kind: z.literal('catalog').optional(),
-  versionId: idSchema.optional(),
+export const adminProjectsSchema = z.object({ items: z.array(adminProjectSchema), total: z.number().int().nonnegative() })
+export type AdminProject = z.infer<typeof adminProjectSchema>
+export type AdminProjectStatus = z.infer<typeof adminProjectStatusSchema>
+const projectFileDetailsSchema = z.object({
+  name: z.string(),
   canPreview: z.boolean().optional(),
   canUseInChat: z.boolean().optional(),
   sourceUrl: z.url({ protocol: /^https$/ }).optional(),
 })
+const legacyProjectFile = projectFileDetailsSchema.extend({ id: idSchema, kind: z.undefined().optional(), versionId: z.undefined().optional() })
+const catalogProjectFile = projectFileDetailsSchema.extend({ id: libraryIdSchema, kind: z.literal('catalog'), versionId: libraryIdSchema.optional() })
+export const projectFileSchema = z.union([catalogProjectFile, legacyProjectFile])
 export const projectFilesSchema = z.object({
   items: z.array(projectFileSchema), available: z.boolean(), catalogAvailable: z.boolean().optional(), legacyAvailable: z.boolean().optional(),
 })
-export const projectFilePreviewSchema = projectFileSchema.extend({ text: z.string() })
-const namedOption = projectSchema.pick({ id: true, name: true })
+export const projectFilePreviewSchema = z.union([catalogProjectFile.extend({ text: z.string() }), legacyProjectFile.extend({ text: z.string() })])
+const namedOption = z.object({ id: idSchema, name: z.string() })
 export const homeOptionsSchema = z.object({
   ...modelCatalogSchema.partial().shape,
   simulatedExecution: z.boolean().optional(),
@@ -105,20 +125,20 @@ export const homeOptionsSchema = z.object({
   available: z.boolean(),
   personalProject: projectSchema,
   projects: z.array(projectSchema),
-  experts: z.array(namedOption),
+  experts: z.array(namedOption.extend({ id: expertIdSchema })),
   plugins: z.array(namedOption),
   capabilities: z.object({ files: z.boolean(), library: z.boolean(), libraryVersions: z.boolean().optional(), plugins: z.boolean() }),
 })
 export const conversationSchema = z.object({
-  id: idSchema,
+  id: conversationIdSchema,
   title: z.string(),
-  projectId: idSchema,
+  projectId: projectIdSchema,
   projectName: z.string(),
   projectKind: z.enum(['personal', 'project']),
   executionReadOnly: z.literal(true).optional(),
-  librarySpaceId: idSchema.optional(),
+  librarySpaceId: libraryIdSchema.optional(),
   providerId,
-  defaultExpertId: idSchema.nullable(),
+  defaultExpertId: expertIdSchema.nullable(),
   modelId: modelIdSchema.optional(),
   pinned: z.boolean(),
   archived: z.boolean(),
@@ -147,7 +167,7 @@ export const turnSchema = z.object({
   userMessageId: idSchema,
   modelId: modelIdSchema.optional(),
   expert: z.object({
-    id: idSchema, name: z.string(), version: z.number().int().positive(),
+    id: expertIdSchema, name: z.string(), version: z.number().int().positive(),
     // Preserve the original source on historical turns made before workspace-wide access was removed.
     source: expertSourceSchema.or(z.literal('workspace')).optional(),
   }).optional(),
@@ -164,8 +184,8 @@ export const conversationDetailSchema = z.object({
   cursor,
   nextCursor: z.string().nullable(),
 })
-export const submissionSchema = z.object({ conversationId: idSchema, messageId: idSchema, turnId: idSchema })
-const eventFields = { conversationId: idSchema, turnId: idSchema, seq: positiveSequence, occurredAt: timestamp }
+export const submissionSchema = z.object({ conversationId: conversationIdSchema, messageId: idSchema, turnId: idSchema })
+const eventFields = { conversationId: conversationIdSchema, turnId: idSchema, seq: positiveSequence, occurredAt: timestamp }
 const turnPayload = z.object({ turn: turnSchema })
 export const conversationEventSchema = z.discriminatedUnion('type', [
   z.object({ ...eventFields, type: z.literal('turn.queued'), data: turnPayload.extend({ conversationModelId: modelIdSchema.optional() }) }),
@@ -179,7 +199,12 @@ export const conversationEventSchema = z.discriminatedUnion('type', [
 
 export const errorSchema = z.object({
   code: z.string(), message: z.string(), requestId: z.string(), activeTurnId: idSchema.optional(),
-  details: z.object({ importedSkillName: managedSkillIdSchema }).optional(),
+  details: z.object({
+    importedSkillName: managedSkillIdSchema.optional(),
+    workDirectory: z.object({
+      code: z.string(), reason: z.enum(['missing', 'absolute', 'unavailable', 'overlap', 'local_remote']),
+    }).optional(),
+  }).optional(),
 })
 export const responseSchema = <T extends z.ZodType>(data: T) => z.discriminatedUnion('success', [
   z.object({ success: z.literal(true), data }),
@@ -202,7 +227,6 @@ export type ProjectIcon = typeof projectIcons[number]
 export type CreateProjectInput = z.infer<typeof createProjectSchema>
 export type ProjectSummary = z.infer<typeof projectSummarySchema>
 export type ProjectDetail = z.infer<typeof projectDetailSchema>
-export type ProjectMembers = z.infer<typeof projectMembersSchema>
 export type ProjectFile = z.infer<typeof projectFileSchema>
 export type ProjectFilePreview = z.infer<typeof projectFilePreviewSchema>
 export type Home = z.infer<typeof homeSchema>

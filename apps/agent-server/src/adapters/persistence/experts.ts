@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
-  defaultExpertIcon, idSchema, type Expert, type ExpertFolder, type ExpertFolderInput, type ExpertFolderUpdate,
+  defaultExpertIcon, expertIdSchema, type Expert, type ExpertFolder, type ExpertFolderInput, type ExpertFolderUpdate,
   type ExpertInput, type ExpertInstallationInput, type ExpertPublicationInput, type ExpertShareInput, type ExpertUpdate,
 } from '@agent-server/protocol'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
@@ -15,6 +14,7 @@ import { accessExpert, builtinExpert, loadConfiguration, loadExpertHead, require
 import { classifyExpertPublication, expertDisableImpact, expertPublication, expertShares, listExpertMarket, setExpertInstallation,
   setExpertPublication, setExpertShare, validateListedExpertBindings } from './expert-distribution.js'
 import { listExpertMarketTaxonomy } from './expert-market-classification.js'
+import { insertWithIdentity } from './generated-identity.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { checkAccess, requiredRow, StoreError } from './model.js'
 
@@ -35,7 +35,7 @@ function revision(
 async function insertRevision(tx: Transaction, workspaceId: string, id: string, version: number, config: ExpertConfiguration) {
   await tx.rows(`
     INSERT INTO expert_revisions (workspace_id, expert_id, version, name, icon, description, category, instruction, skill_ids, plugin_ids)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    VALUES ($1, CAST($2 AS BIGINT), $3, $4, $5, $6, $7, $8, $9, $10)
   `, [workspaceId, id, version, config.name, config.icon, config.description, config.category, config.instruction, config.skillIds, config.pluginIds])
 }
 
@@ -49,7 +49,7 @@ async function loadProfile(tx: Transaction, actor: Actor, id: string, lock = fal
 }
 
 async function isPinned(tx: Transaction, actor: Actor, id: string) {
-  const rows = await tx.rows('SELECT 1 FROM expert_pins WHERE (workspace_id, user_id, expert_id) = ($1, $2, $3)',
+  const rows = await tx.rows('SELECT 1 FROM expert_pins WHERE (workspace_id, user_id, expert_id) = ($1, $2, CAST($3 AS BIGINT))',
     [actor.workspaceId, actor.userId, id])
   return rows.length > 0
 }
@@ -63,7 +63,6 @@ export async function resolveExpert(tx: Transaction, actor: Actor, id: string, v
   await checkAccess(tx, actor, null)
   const preset = builtinExpert(id)
   if (preset) return version === undefined || version === preset.version ? revision(preset.id, preset.version, preset, 'builtin', 0) : null
-  if (!idSchema.safeParse(id).success) return null
   const head = await loadExpertHead(tx, actor.workspaceId, id, 'FOR SHARE OF expert')
   if (!head?.enabled) return null
   const access = await accessExpert(tx, actor, head.id, version)
@@ -85,9 +84,9 @@ export class ExpertQueries implements ExpertRepository {
       const presets: ExpertProfile[] = builtins.map(({ instruction, ...expert }) => ({
         ...expert, ...assignment, source: 'builtin', installedVersion: null,
       }))
-      const pins = await tx.rows<{ expert_id: string }>(
+      const pins = await tx.rows<{ expert_id: number | string }>(
         'SELECT expert_id FROM expert_pins WHERE workspace_id = $1 AND user_id = $2', [actor.workspaceId, actor.userId])
-      const pinned = new Set(pins.map(({ expert_id }) => expert_id))
+      const pinned = new Set(pins.map(({ expert_id }) => String(expert_id)))
       return [...presets, ...custom]
         .map((expert) => ({ ...expert, pinned: pinned.has(expert.id) }))
     })
@@ -116,17 +115,16 @@ export class ExpertQueries implements ExpertRepository {
         await ensureDefaultExpertCategories(tx, actor.workspaceId)
       }
       const { folderId, category } = await resolveAssignment(tx, actor, input)
-      const id = randomUUID()
       const config = configuration({ ...input, category })
       // InnoDB checks the current-revision foreign key immediately.
-      const inserted = await tx.run(`
-        INSERT INTO experts (workspace_id, expert_id, owner_id, code, version, folder_id) VALUES ($1, $2, $3, $4, $5, $6)
+      const id = await insertWithIdentity(tx, `
+        INSERT INTO experts (workspace_id, owner_id, code, version, folder_id) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT DO NOTHING
-      `, [actor.workspaceId, id, actor.userId, input.code, tx.engine === 'mysql' ? null : 1, folderId])
-      if (!inserted) throw new StoreError('EXPERT_CODE_TAKEN', 409)
+      `, [actor.workspaceId, actor.userId, input.code, tx.engine === 'mysql' ? null : 1, folderId])
+      if (id === null) throw new StoreError('EXPERT_CODE_TAKEN', 409)
       await insertRevision(tx, actor.workspaceId, id, 1, config)
       if (tx.engine === 'mysql') {
-        await tx.rows('UPDATE experts SET version = 1 WHERE workspace_id = $1 AND expert_id = $2', [actor.workspaceId, id])
+        await tx.rows('UPDATE experts SET version = 1 WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)', [actor.workspaceId, id])
       }
       if (identity) await recordRequest(tx, identity, { expertId: id })
       return detail(tx, actor, id)
@@ -144,7 +142,7 @@ export class ExpertQueries implements ExpertRepository {
       }
       const head = await requireExpertOwner(tx, actor, id, true)
       const { folderId, category } = changesAssignment ? await resolveAssignment(tx, actor, patch) : head
-      const current = requiredRow(await loadConfiguration(tx, actor.workspaceId, id, head.version))
+      const current = requiredRow(await loadConfiguration(tx, actor.workspaceId, head.id, head.version))
       const config = {
         name: patch.name ?? current.name,
         icon: patch.icon ?? current.icon,
@@ -164,11 +162,11 @@ export class ExpertQueries implements ExpertRepository {
       if (changed) await insertRevision(tx, actor.workspaceId, head.id, version, { ...config, category })
       if (changed || enabled !== head.enabled || folderId !== head.folderId) await tx.rows(`
         UPDATE experts SET version = $3, enabled = $4, folder_id = $5, availability_generation = $6
-        WHERE workspace_id = $1 AND expert_id = $2
+        WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
       `, [actor.workspaceId, head.id, version, enabled, folderId, generation])
       if (enabled !== head.enabled) await tx.run(`
         INSERT INTO expert_availability_events (workspace_id, expert_id, actor_id, enabled, reason)
-        VALUES ($1, $2, $3, $4, $5)
+        VALUES ($1, CAST($2 AS BIGINT), $3, $4, $5)
       `, [actor.workspaceId, head.id, actor.userId, enabled, reason || null])
       return detail(tx, actor, head.id)
     })
@@ -178,20 +176,22 @@ export class ExpertQueries implements ExpertRepository {
     return this.database.transaction(async (tx) => {
       await checkAccess(tx, actor, null)
       if (builtinExpert(id)) throw new StoreError('FORBIDDEN', 403)
-      const [expert] = await tx.rows<{ id: string; owner_id: string; removed_at: Date | null }>(`
-        SELECT expert_id AS id, owner_id, removed_at FROM experts WHERE workspace_id = $1 AND expert_id = $2 FOR NO KEY UPDATE
+      if (!expertIdSchema.safeParse(id).success) throw new StoreError('NOT_FOUND', 404)
+      const [expert] = await tx.rows<{ owner_id: string; removed_at: Date | null }>(`
+        SELECT owner_id, removed_at FROM experts WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT) FOR NO KEY UPDATE
       `, [actor.workspaceId, id])
       if (!expert || (expert.removed_at && expert.owner_id !== actor.userId)) throw new StoreError('NOT_FOUND', 404)
       if (expert.owner_id !== actor.userId) {
-        if (!await accessExpert(tx, actor, expert.id)) throw new StoreError('NOT_FOUND', 404)
+        if (!await accessExpert(tx, actor, id)) throw new StoreError('NOT_FOUND', 404)
         throw new StoreError('FORBIDDEN', 403)
       }
       if (!expert.removed_at) {
-        await tx.rows('UPDATE experts SET removed_at = clock_timestamp(), folder_id = NULL WHERE workspace_id = $1 AND expert_id = $2',
-          [actor.workspaceId, expert.id])
-        await tx.rows('DELETE FROM expert_pins WHERE workspace_id = $1 AND expert_id = $2', [actor.workspaceId, expert.id])
+        const removedAt = tx.engine === 'postgres' ? "(clock_timestamp() AT TIME ZONE 'UTC')" : 'clock_timestamp()'
+        await tx.rows(`UPDATE experts SET removed_at = ${removedAt}, folder_id = NULL WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)`,
+          [actor.workspaceId, id])
+        await tx.rows('DELETE FROM expert_pins WHERE workspace_id = $1 AND expert_id = CAST($2 AS BIGINT)', [actor.workspaceId, id])
       }
-      return { id: expert.id }
+      return { id }
     })
   }
 
@@ -203,9 +203,9 @@ export class ExpertQueries implements ExpertRepository {
       const expert = await loadProfile(tx, actor, id, true)
       const values = [actor.workspaceId, actor.userId, expert.id]
       if (pinned) {
-        await tx.rows('INSERT INTO expert_pins (workspace_id, user_id, expert_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', values)
+        await tx.rows('INSERT INTO expert_pins (workspace_id, user_id, expert_id) VALUES ($1, $2, CAST($3 AS BIGINT)) ON CONFLICT DO NOTHING', values)
       } else {
-        await tx.rows('DELETE FROM expert_pins WHERE (workspace_id, user_id, expert_id) = ($1, $2, $3)', values)
+        await tx.rows('DELETE FROM expert_pins WHERE (workspace_id, user_id, expert_id) = ($1, $2, CAST($3 AS BIGINT))', values)
       }
       return { ...expert, pinned }
     })

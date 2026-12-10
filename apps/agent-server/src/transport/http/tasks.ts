@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { idSchema, taskInputSchema, taskPatchSchema } from '@agent-server/protocol'
+import { taskInputSchema, taskPatchSchema, taskReferenceSchema } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import type { TaskRepository } from '../../modules/tasks/ports/task-repository.js'
@@ -20,7 +20,7 @@ export function createTaskApi(tasks: TaskRepository, requireExecution: (actor: A
 
     const match = /^\/tasks\/([^/]+)(\/run)?$/.exec(path)
     if (!match) throw new HttpError('NOT_FOUND', 404)
-    const id = parse(idSchema, match[1])
+    const id = parse(taskReferenceSchema, match[1])
     const action = `${method} ${match[2] ?? ''}`
     if (action === 'GET ') return success(response, await tasks.detail(actor, id))
     if (action === 'PATCH ') {

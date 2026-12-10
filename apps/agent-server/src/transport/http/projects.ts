@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { addProjectMemberSchema, createProjectSchema, idSchema, linkProjectFileSchema, projectPinSchema } from '@agent-server/protocol'
+import { createProjectSchema, idSchema, libraryReferenceSchema, linkProjectFileSchema, projectIdSchema, projectPinSchema } from '@agent-server/protocol'
 import type { LibraryItem, ProjectFile } from '@agent-server/protocol'
 import type { AttachmentService, LibrarySource } from '../../modules/attachments/ports/attachment-service.js'
 import type { Actor, ConversationRepository } from '../../modules/conversations/ports/conversation-repository.js'
@@ -68,7 +68,7 @@ export function createProjectApi(
 
     const project = /^\/projects\/([^/]+)(\/.*)?$/.exec(path)
     if (!project) throw new HttpError('NOT_FOUND', 404)
-    const id = parse(idSchema, project[1])
+    const id = parse(projectIdSchema, project[1])
     const action = `${method} ${project[2] ?? ''}`
     if (action === 'GET ') return success(response, await projects.detail(actor, id))
     if (action === 'DELETE ') {
@@ -78,11 +78,6 @@ export function createProjectApi(
     if (action === 'PATCH /pin') {
       const { pinned } = parse(projectPinSchema, await readJson(request))
       return success(response, await projects.pin(actor, id, pinned))
-    }
-    if (action === 'GET /members') return success(response, await projects.members(actor, id))
-    if (action === 'POST /members') {
-      const { userId } = parse(addProjectMemberSchema, await readJson(request))
-      return success(response, await projects.addMember(actor, id, userId))
     }
     if (action === 'GET /files') {
       const sources = await projects.sources(actor, id)
@@ -102,22 +97,23 @@ export function createProjectApi(
         await projects.linkCatalogItem(actor, id, item.id)
         return success(response, projectFile(item))
       }
-      if (library && !attachments?.canBrowseLibrary(actor)) throw new HttpError('NOT_FOUND', 404)
+      if (!idSchema.safeParse(fileId).success || (library && !attachments?.canBrowseLibrary(actor))) throw new HttpError('NOT_FOUND', 404)
       const { name, version } = await libraryFile(actor, fileId)
       await projects.linkSource(actor, id, { name, version })
       return success(response, { id: fileId, name })
     }
     const filePath = /^GET \/files\/([^/]+)$/.exec(action)
     if (filePath) {
-      const fileId = parse(idSchema, filePath[1])
-      if (library && (await projects.catalogItemIds(actor, id, fileId)).length) {
-        const item = await library.item(actor, fileId)
-        const text = item.canPreview && item.versionId ? (await library.preview(actor, fileId, item.versionId)).text : ''
+      const fileId = parse(libraryReferenceSchema, filePath[1])
+      const [catalogId] = library ? await projects.catalogItemIds(actor, id, fileId) : []
+      if (library && catalogId) {
+        const item = await library.item(actor, catalogId)
+        const text = item.canPreview && item.versionId ? (await library.preview(actor, catalogId, item.versionId)).text : ''
         await access.authorize(actor, id)
         return success(response, { ...projectFile(item), text })
       }
       const sources = await projects.sources(actor, id)
-      if (library && !attachments?.canBrowseLibrary(actor)) throw new HttpError('NOT_FOUND', 404)
+      if (!idSchema.safeParse(fileId).success || (library && !attachments?.canBrowseLibrary(actor))) throw new HttpError('NOT_FOUND', 404)
       const { name, text } = await libraryFile(actor, fileId, sources)
       return success(response, { id: fileId, name, text })
     }

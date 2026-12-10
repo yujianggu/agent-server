@@ -3,7 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, ManagedSkillGit } from '../src/modules/managed-skills/git-repository.js'
+import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, ManagedSkillGit, installedSkillPath } from '../src/modules/managed-skills/git-repository.js'
+import { openManagedGit } from '../src/modules/managed-skills/runtime.js'
 
 const draft = 'draft/01'
 const authorPath = 'skills/workspace/author/meeting-notes'
@@ -37,6 +38,69 @@ describe('managed skill Git storage', () => {
   })
 
   afterEach(async () => { await rm(directory, { recursive: true, force: true }) })
+
+  it('materializes immutable installations on a separate orphan branch and prunes only unreferenced directories', async () => {
+    const path = installedSkillPath('ws', 'user-a', 'weekly-report', 'v2')
+    expect(path).toBe('workspaces/ws/users/user-a/weekly-report/v2/weekly-report')
+    const old = installedSkillPath('ws', 'user-a', 'weekly-report', 'v1')
+    const source = { ...sources('ready'), files: [...sources('ready').files, { path: 'bin/run', content: 'Z28=', executable: true }] }
+    const approved = await repository.write(draft, authorPath, null, source, 'Approve')
+    await repository.removeInstalled(path)
+    expect(git('branch', '--list', 'installed')).toBe('')
+    await repository.ensureInstalled(path, approved)
+    expect(git('rev-parse', 'installed:' + path)).toBe(git('rev-parse', draft + ':' + authorPath))
+    const first = git('rev-parse', 'installed')
+    expect(git('rev-list', '--count', 'installed')).toBe('1')
+    await repository.ensureInstalled(path, source)
+    await expect(repository.ensureInstalled(path, sources('different'))).rejects.toBeInstanceOf(GitSkillConflict)
+    expect(git('rev-parse', 'installed')).toBe(first)
+    await repository.ensureInstalled(old, sources('previous'))
+    await repository.removeInstalled(path)
+    expect(git('ls-tree', 'installed:workspaces/ws/users/user-a/weekly-report', '--name-only')).toBe('v1')
+    const removed = git('rev-parse', 'installed')
+    await repository.removeInstalled(path)
+    expect(git('rev-parse', 'installed')).toBe(removed)
+    await repository.removeInstalled(old)
+    expect(git('ls-tree', 'installed')).toBe('')
+  })
+
+  it('retains parallel installations across separate caches, including immutable repository snapshots', async () => {
+    const other = new ManagedSkillGit({ remote, cacheDirectory: join(directory, 'second-cache') })
+    const key = 'repo_62a37a6b-a17b-4dc6-9e87-497641ca3ce3'
+    const repo = installedSkillPath('ws', 'a', key, 'f'.repeat(64))
+    expect(installedSkillPath('ws', 'a', 'repo_' + key.slice(5).toUpperCase(), 'f'.repeat(64))).toBe(repo)
+    const managed = installedSkillPath('ws', 'b', 'test', 'v3')
+    await Promise.all([repository.ensureInstalled(repo, sources('repo')), other.ensureInstalled(managed, sources('managed'))])
+    expect(git('show', 'installed:' + repo + '/SKILL.md')).toBe('repo')
+    expect(git('show', 'installed:' + managed + '/SKILL.md')).toBe('managed')
+    await Promise.all([repository.removeInstalled(repo), other.removeInstalled(managed)])
+    expect(git('ls-tree', 'installed')).toBe('')
+  })
+
+  it('retains large external directory snapshots and their original .gitkeep file contents', async () => {
+    const key = 'repo_62a37a6b-a17b-4dc6-9e87-497641ca3ce3'
+    const path = installedSkillPath('ws', 'member', key, 'f'.repeat(40))
+    const source = {
+      directories: ['examples'],
+      files: [{ path: 'SKILL.md', content: 'Z28=' }, { path: 'examples/.gitkeep', content: 'a2VlcA==' },
+        ...Array.from({ length: 220 }, (_, i) => ({ path: 'examples/' + i, content: '' }))],
+    }
+    await repository.ensureInstalled(path, source)
+    expect(git('show', 'installed:' + path + '/examples/.gitkeep')).toBe('keep')
+    expect(git('ls-tree', '-r', '--name-only', 'installed:' + path).split('\n')).toHaveLength(222)
+  })
+
+  it('rejects non-canonical installed paths and incomplete versions', async () => {
+    const good = installedSkillPath('ws', 'a', 'test', 'v1')
+    await expect(repository.ensureInstalled(good, { files: [], directories: [] })).rejects.toBeInstanceOf(GitSkillInvalid)
+    for (const path of [good + '/..', good.replace('v1', 'v0'), good.replace('workspaces', 'plugins'),
+      good.replace('/users/', '/projects/'), good + '-wrong']) {
+      await expect(repository.removeInstalled(path)).rejects.toBeInstanceOf(GitSkillInvalid)
+    }
+    expect(() => installedSkillPath('ws', 'a', '../test', 'v1')).toThrow()
+    expect(() => installedSkillPath('ws', 'a', 'test', 'f'.repeat(40))).toThrow()
+    expect(git('branch', '--list', 'installed')).toBe('')
+  })
 
   it('round trips a skill, empty directories, binary assets and immutable versions', async () => {
     expect(await repository.read(draft, authorPath)).toEqual({ commit: null, directories: [], files: [] })
@@ -73,6 +137,45 @@ describe('managed skill Git storage', () => {
     const newer = await repository.write(draft, authorPath, draftVersion.commit, sources('next draft'), 'Edit draft')
     expect(newer.commit).not.toBe(draftVersion.commit)
     expect(await repository.read('market', marketPath)).toEqual(publication)
+  })
+
+  it('consolidates legacy drafts, preserves pinned commits and retires old branches', async () => {
+    const shared = await repository.write(draft, authorPath, null, sources('shared'), 'Save shared draft')
+    const formerBranch = 'draft/02'
+    const approved = await repository.write(formerBranch, secondPath, null, sources('approved'), 'Approve old draft')
+    const current = await repository.write(formerBranch, secondPath, approved.commit, sources('current'), 'Edit old draft')
+
+    const other = new ManagedSkillGit({ remote, cacheDirectory: join(directory, 'other-cache') })
+    await Promise.all([repository.consolidateDraftBranches(), other.consolidateDraftBranches()])
+    expect(git('for-each-ref', '--format=%(refname:short)', 'refs/heads/draft/')).toBe(draft)
+    expect(await repository.read(draft, secondPath, approved.commit!)).toEqual(approved)
+    expect(await repository.read(draft, secondPath)).toEqual(current)
+    expect(await repository.read(draft, authorPath)).toEqual(shared)
+    const publication = await repository.publish(draft, secondPath, approved.commit!, 'skills/workspace/review', null, 'Publish approved draft')
+    expect(publication.files).toEqual(approved.files)
+    expect((await repository.archive(draft, secondPath, approved.commit!)).length).toBeGreaterThan(0)
+    const edited = await repository.write(draft, secondPath, current.commit, sources('edited'), 'Edit shared draft')
+    await repository.consolidateDraftBranches()
+    expect(await repository.read(draft, secondPath)).toEqual(edited)
+    expect(await repository.read(draft, secondPath, approved.commit!)).toEqual(approved)
+  })
+
+  it('prepares the shared plugin branch before the first draft read', async () => {
+    const path = 'plugins/workspace/author/weekly-review'
+    const draftFromOldBranch = await repository.write('draft/08', path, null, sources('plugin'), 'Save plugin draft')
+    const runtime = await openManagedGit({ remote, storageDirectory: directory, initializeRemote: false, protectedPaths: [] })
+    expect(await runtime!.read(draft, path, draftFromOldBranch.commit!)).toEqual(draftFromOldBranch)
+    expect(git('for-each-ref', '--format=%(refname:short)', 'refs/heads/draft/')).toBe(draft)
+  })
+
+  it('preserves both branch heads if they contain conflicting drafts', async () => {
+    const shared = await repository.write(draft, authorPath, null, sources('shared'), 'Save shared draft')
+    const formerBranch = 'draft/02'
+    const original = await repository.write(formerBranch, authorPath, null, sources('legacy'), 'Save old draft')
+
+    await expect(repository.consolidateDraftBranches()).rejects.toBeInstanceOf(GitSkillConflict)
+    expect(git('rev-parse', draft)).toBe(shared.commit)
+    expect(git('rev-parse', formerBranch)).toBe(original.commit)
   })
 
   it('rejects out-of-scope and colliding paths before writing', async () => {

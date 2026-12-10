@@ -25,7 +25,7 @@ export function RemoveProjectDialog({ project, close, removed }: {
   }
 
   return <Modal title="移除项目" close={close} dismissible={!busy}>
-    <p className="project-remove-description">「{project.name}」将从所有成员的项目列表中移除。历史聊天将转为只读，成员仍可在各自的个人聊天中查阅。资料原件和服务器文件会保留。</p>
+    <p className="project-remove-description">「{project.name}」将从你的项目列表中移除。历史聊天将转为只读，可在个人聊天中查阅。资料原件和服务器文件会保留。</p>
     {error && <p className="project-mutation-error" role="alert">{error}</p>}
     <div className="modal-footer project-modal-actions">
       <button className="project-button" type="button" disabled={busy} onClick={close}>取消</button>

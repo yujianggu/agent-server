@@ -1,41 +1,47 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
+import { prepareWorkingDirectory } from '../src/adapters/providers/codex/working-directory.js'
 import { indexExistingWorkingDirectories } from '../src/named-directory-startup.js'
 import { validateNamedWorkspaceRoot } from '../src/adapters/providers/codex/named-root.js'
 
-test('startup links only existing directories of active, authorized members', async t => {
+test('startup links only existing directories of active project owners', async t => {
   const db = await openDatabase({})
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-workspaces-')))
   t.onTestFinished(async () => { await db.close(); await rm(root, { recursive: true, force: true }) })
   const store = new Store(db)
   const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const username = 'zhao.min'
   const second = { ...actor, userId: randomUUID() }
-  const project = { id: randomUUID(), name: '交付报告' }
-  const unused = { id: randomUUID(), name: '未使用的项目' }
-  const revoked = { id: randomUUID(), name: '已撤权项目' }
-  const invalid = { id: randomUUID(), name: '非法工作目录' }
-  await store.ensureLocalActor(actor, [project, unused, revoked, invalid])
-  await store.ensureLocalActor(second)
+  const inactiveWorkspace = { ...actor, workspaceId: randomUUID() }
+  const project = { id: '10001', name: '交付报告' }
+  const unused = { id: '10002', name: '未使用的项目' }
+  const revoked = { id: '10003', name: '已撤权项目' }
+  const invalid = { id: '10004', name: '非法工作目录' }
+  const privateProject = { id: '10005', name: '另一位所有者的项目' }
+  await store.ensureLocalActor(actor, [project, unused, invalid])
+  await store.ensureLocalActor(second, [privateProject])
+  await store.ensureLocalActor(inactiveWorkspace, [revoked])
   const personal = await store.personalProject(actor)
   const otherPersonal = await store.personalProject(second)
   await db.transaction(async tx => {
-    await tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', ['赵敏', actor.userId])
-    await tx.run('UPDATE project_memberships SET active = FALSE WHERE project_id = $1', [revoked.id])
-    await tx.run(`INSERT INTO project_memberships (workspace_id, project_id, user_id, role)
-      VALUES ($1, $2, $3, 'member')`, [actor.workspaceId, otherPersonal.id, actor.userId])
+    await tx.run('UPDATE users SET display_name = $1, username = $3 WHERE user_id = $2', ['赵敏', actor.userId, username])
+    await tx.run('UPDATE workspace_memberships SET active = FALSE WHERE workspace_id = $1 AND user_id = $2',
+      [inactiveWorkspace.workspaceId, actor.userId])
   })
-  const userPath = join(root, actor.workspaceId, 'users', actor.userId)
-  const projectPath = (id: string) => join(userPath, 'projects', id)
+  const userPath = join(root, actor.workspaceId, username)
+  const projectPath = (id: string) => join(userPath, id)
   const unscoped = join(userPath, 'personal')
-  for (const path of [unscoped, projectPath(personal.id), projectPath(project.id), projectPath(revoked.id), projectPath(otherPersonal.id),
-    join(dirname(userPath), second.userId, 'projects', otherPersonal.id)]) {
-    await mkdir(path, { mode: 0o700, recursive: true })
+  for (const entry of [personal, project, otherPersonal, privateProject]) {
+    await prepareWorkingDirectory(root, { ...actor, username, projectId: entry.id, projectName: entry.name })
   }
+  await prepareWorkingDirectory(root, { ...inactiveWorkspace, username, projectId: revoked.id, projectName: revoked.name })
+  await mkdir(unscoped, { mode: 0o700 })
+  await prepareWorkingDirectory(root, { ...second, username: second.userId, projectId: otherPersonal.id, projectName: otherPersonal.name })
   await symlink(projectPath(personal.id), projectPath(invalid.id))
   const report = vi.fn()
   const namedRoot = await realpath(await mkdtemp(join(tmpdir(), 'agent-named-')))

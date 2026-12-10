@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  completeHomeWorkItemSchema, createHomeWorkItemSchema, continueSchema, idSchema, newConversationSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
+  completeHomeWorkItemSchema, conversationReferenceSchema, createHomeWorkItemSchema, continueSchema, idSchema, libraryReferenceSchema, newConversationSchema, renameConversationSchema,
+  projectIdSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
   type FileRef,
 } from '@agent-server/protocol'
 import { z } from 'zod'
@@ -9,7 +10,7 @@ import type { HomeWorkItemRepository } from '../../modules/home-work-items/repos
 import type { BusinessDashboardRepository } from '../../modules/business-dashboards/repository.js'
 import type { BusinessSystemRepository } from '../../modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from '../../modules/library/service.js'
-import type { ManagedSkills } from '../../modules/managed-skills/service.js'
+import type { ListSystemSkillInstallations, ManagedSkills } from '../../modules/managed-skills/service.js'
 import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
 import type { ExpertRepository } from '../../modules/experts/ports/expert-repository.js'
 import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
@@ -20,18 +21,24 @@ import type { TurnRepository } from '../../modules/turns/ports/turn-repository.j
 import { availableModels, validateSelectedModel } from '../../modules/turns/application/model-selection.js'
 import type { TurnProvider } from '../../modules/turns/ports/turn-provider.js'
 import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
+import { createAdminProjectApi, type AdminProjects } from './admin-projects.js'
+import { changeUserAccess, type UserAccess } from './admin-users.js'
 import { createEventStream } from './events.js'
 import { createBusinessDashboardApi } from './business-dashboards.js'
 import { createProjectApi } from './projects.js'
 import { createExpertApi } from './experts.js'
 import { createTaskApi } from './tasks.js'
 import { createLibraryApi } from './library.js'
-import { createMarketApi } from './market.js'
+import { createMarketApi, createSkillMarketAdminApi } from './market.js'
 import { createManagedSkillApi } from './managed-skills.js'
+import type { createDictionaryApi } from './dictionaries.js'
+import type { createWorkDirectoryApi } from './work-directories.js'
 import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 
 type RouteContext = {
   store: ConversationRepository & TurnRepository & {
+    adminProjects: AdminProjects
+    listSystemSkillInstallations: ListSystemSkillInstallations
     projectManagement: ProjectRepository
     schedules: TaskRepository
     expertManagement: ExpertRepository
@@ -43,6 +50,10 @@ type RouteContext = {
   modelProvider: Pick<TurnProvider, 'listModels' | 'simulatedExecution'>
   executionUserId?: string
   marketAdminUserIds?: readonly string[]
+  canAccessAdmin?: (userId: string) => Promise<boolean>
+  userAccess?: UserAccess
+  dictionaries?: ReturnType<typeof createDictionaryApi>
+  workDirectories?: ReturnType<typeof createWorkDirectoryApi>
   businessDashboardAdminUserIds?: readonly string[]
   publicOrigin?: string
   expertCapabilities: ExpertCapabilityCatalog
@@ -64,15 +75,17 @@ const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
 export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills, managedPlugins,
-  businessDashboardAdminUserIds, publicOrigin, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
+  businessDashboardAdminUserIds, canAccessAdmin, userAccess, dictionaries, workDirectories, publicOrigin, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
+  const adminProjects = createAdminProjectApi(store.adminProjects)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
   const tasks = createTaskApi(store.schedules, requireExecution)
   const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
   const market = createMarketApi(store.market, marketAdminUserIds)
+  const skillMarketAdmin = createSkillMarketAdminApi(store.market)
   const dashboards = createBusinessDashboardApi(store.businessDashboards, businessDashboardAdminUserIds, publicOrigin)
-  const skills = createManagedSkillApi(managedSkills)
+  const skills = createManagedSkillApi(managedSkills, 'skills', actor => store.listSystemSkillInstallations(actor))
   const plugins = createManagedSkillApi(managedPlugins, 'plugins')
 
   function canExecute(actor: Actor) {
@@ -110,6 +123,38 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     const params = url.searchParams
     const requireActiveSession = async () => {
       if (isSessionActive && !await isSessionActive()) throw new HttpError('AUTH_REQUIRED', 401)
+    }
+    if (path === '/admin' || path.startsWith('/admin/')) {
+      const requireAdmin = async () => {
+        await requireActiveSession()
+        if (!await canAccessAdmin?.(actor.userId)) throw new HttpError('FORBIDDEN', 403)
+      }
+      await requireAdmin()
+      if (path.startsWith('/admin/users/')) {
+        if (!userAccess) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
+        return changeUserAccess(userAccess, actor.userId, path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/projects' || path.startsWith('/admin/projects/')) {
+        return adminProjects(actor, path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/skills' || path.startsWith('/admin/skills/')) {
+        return skillMarketAdmin(actor, path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/work-directories' || path.startsWith('/admin/work-directories/')) {
+        if (!workDirectories) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
+        return workDirectories(path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/dictionaries' || path.startsWith('/admin/dictionaries/')) {
+        if (!dictionaries) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
+        return dictionaries(actor, path, params, request, response, requireAdmin)
+      }
+      throw new HttpError('NOT_FOUND', 404)
+    }
+    if (path.startsWith('/dictionaries/') && request.method === 'GET') {
+      if (!dictionaries) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
+      await store.authorize(actor)
+      await requireActiveSession()
+      return dictionaries(actor, path, params, request, response, requireActiveSession)
     }
     if (path === '/projects' || path.startsWith('/projects/')) return projects(actor, path, request, response)
     if (path === '/tasks' || path.startsWith('/tasks/')) return tasks(actor, path, request, response)
@@ -155,8 +200,8 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     }
     if (route === 'GET /home/options') {
       parse(providerSchema, params.get('providerId') ?? 'codex')
-      const projectId = parse(idSchema.nullable(), params.get('projectId'))
-      const librarySpaceId = parse(idSchema.nullable(), params.get('librarySpaceId'))
+      const projectId = parse(projectIdSchema.nullable(), params.get('projectId'))
+      const librarySpaceId = parse(libraryReferenceSchema.nullable(), params.get('librarySpaceId'))
       await store.authorize(actor, projectId, librarySpaceId)
       const executionAllowed = canExecute(actor)
       const [personalProject, projectOptions, expertOptions, models] = await Promise.all([
@@ -181,8 +226,8 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     if (route === 'GET /conversations' || route === 'GET /conversations/search') {
       const search = route.endsWith('/search')
       const view = parse(viewSchema, search ? 'recent' : params.get('view') ?? 'recent')
-      const projectId = view === 'project' ? parse(idSchema, params.get('projectId')) : undefined
-      const librarySpaceId = view === 'library-space' ? parse(idSchema, params.get('librarySpaceId')) : undefined
+      const projectId = view === 'project' ? parse(projectIdSchema, params.get('projectId')) : undefined
+      const librarySpaceId = view === 'library-space' ? parse(libraryReferenceSchema, params.get('librarySpaceId')) : undefined
       const q = search ? parse(querySchema, params.get('q')) : undefined
       const cursor = parse(listCursorSchema.optional(), params.get('cursor') ?? undefined)
       const limit = boundedInteger(params.get('limit'), 20, 1, 100)
@@ -222,8 +267,26 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
 
     const conversation = /^\/conversations\/([^/]+)(\/[^/]+(?:\/[^/]+\/[^/]+)?)?$/.exec(path)
     if (!conversation) throw new HttpError('NOT_FOUND', 404)
-    const conversationId = parse(idSchema, conversation[1])
+    const reference = parse(conversationReferenceSchema, conversation[1])
     const action = `${request.method} ${conversation[2] ?? ''}`
+    if (action === 'POST /turns') {
+      requireExecution(actor)
+      const key = idempotencyKey(request)
+      const input = parse(continueSchema, await readJson(request))
+      const conversationId = await store.resolveConversationId(actor, reference)
+      const context = await store.libraryContext(actor, conversationId)
+      await prepareLibrarySubmission(actor, context.spaceId, 'text' in input ? input.fileRefs ?? [] : [], context.refs)
+      const modelId = 'text' in input ? input.modelId : undefined
+      const models = modelId ? await availableModels(modelProvider) : undefined
+      if (modelId) await requireActiveSession()
+      const result = await store.submit(actor, key, input, conversationId, async () => {
+        if (!('text' in input)) return
+        validateSelectedModel(modelId, models)
+        await verifyLocalFiles(actor, input.fileRefs)
+      })
+      return success(response, result, 202)
+    }
+    const conversationId = await store.resolveConversationId(actor, reference)
     const authorizeHistory = async () => {
       const context = await store.libraryContext(actor, conversationId)
       await verifyLibraryFiles(actor, context.refs, context.spaceId)
@@ -237,6 +300,15 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
       await authorizeHistory()
       return success(response, detail)
     }
+    if (action === 'PATCH ') {
+      const { title } = parse(renameConversationSchema, await readJson(request))
+      await requireActiveSession()
+      return success(response, await store.renameConversation(actor, conversationId, title))
+    }
+    if (action === 'DELETE ') {
+      await requireActiveSession()
+      return success(response, await store.deleteConversation(actor, conversationId))
+    }
     if (action === 'GET /messages') {
       const before = parse(listCursorSchema.optional(), params.get('before') ?? undefined)
       const limit = boundedInteger(params.get('limit'), 50, 1, 100)
@@ -247,22 +319,6 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     if (action === 'PATCH /view-state') {
       const input = parse(viewStateSchema, await readJson(request))
       return success(response, await store.viewState(actor, conversationId, input))
-    }
-    if (action === 'POST /turns') {
-      requireExecution(actor)
-      const key = idempotencyKey(request)
-      const input = parse(continueSchema, await readJson(request))
-      const context = await store.libraryContext(actor, conversationId)
-      await prepareLibrarySubmission(actor, context.spaceId, 'text' in input ? input.fileRefs ?? [] : [], context.refs)
-      const modelId = 'text' in input ? input.modelId : undefined
-      const models = modelId ? await availableModels(modelProvider) : undefined
-      if (modelId) await requireActiveSession()
-      const result = await store.submit(actor, key, input, conversationId, async () => {
-        if (!('text' in input)) return
-        validateSelectedModel(modelId, models)
-        await verifyLocalFiles(actor, input.fileRefs)
-      })
-      return success(response, result, 202)
     }
     if (action === 'GET /events') return stream(actor, conversationId, url, request, response, isSessionActive, authorizeHistory)
     const feedbackRoute = /^PATCH \/turns\/([^/]+)\/feedback$/.exec(action)

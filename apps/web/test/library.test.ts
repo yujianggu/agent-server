@@ -18,7 +18,9 @@ describe('library workspace', () => {
 
   it('extracts unique item references from markdown', () => {
     const url = libraryItemUrl(fileId)
-    expect(libraryReferenceIds(`[资料](${url})\n\n[再次引用](${url})\n\n[外部](https://example.test${url})`)).toEqual([fileId])
+    const decimal = libraryItemUrl('9007199254740993')
+    expect(libraryReferenceIds(`[资料](${url})\n\n[再次引用](${url})\n\n[新资料](${decimal})\n\n[外部](https://example.test${url})`))
+      .toEqual([fileId, '9007199254740993'])
   })
 
   it('renders accessible item names from the catalog and drops unsafe links and missing titles', () => {

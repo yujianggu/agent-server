@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleUserRound } from 'lucide-react'
 import { advanceSessionRevision, authenticationRequiredEvent, errorText, setSessionContext } from '../../api/client'
+import { AccountMenu, type AccountSection } from './AccountMenu'
 import { AccountDialog, WorkspaceSelection } from './AccountPanel'
 import { AuthPage, LoginPage } from './LoginPage'
 import { GuestWorkspace } from './GuestWorkspace'
-import { isLoginPath, loginUrl, readLoginRoute, type LoginRoute } from './routes'
-import { sessionApi, type SessionInfo } from './session-api'
+import { isLoginPath, loginUrl, readLoginRoute, ssoErrorMessage, type LoginRoute } from './routes'
+import { sessionApi, type AccountProfile, type SessionInfo } from './session-api'
 import './auth.css'
 
 type Check = { phase: 'checking' } | { phase: 'error'; message: string } | { phase: 'ready'; session: SessionInfo }
@@ -20,14 +20,15 @@ function replacePath(path: string) {
   if (pathname + search + hash !== path) window.history.replaceState(window.history.state, '', path)
 }
 
-export function AuthBoundary({ children }: { children: (accountButton: ReactNode, workspaceKey: string) => ReactNode }) {
+export function AuthBoundary({ children }: { children: (accountButton: ReactNode, workspaceKey: string, canAccessAdmin: boolean) => ReactNode }) {
   const [check, setCheck] = useState<Check>({ phase: 'checking' })
   const [route, setRoute] = useState(currentRoute)
-  const [open, setOpen] = useState(false)
+  const [accountSection, setAccountSection] = useState<AccountSection | null>(null)
   const [recheckError, setRecheckError] = useState('')
   const routeRef = useRef(route)
   const sessionRef = useRef<SessionInfo | null>(null)
   const request = useRef<AbortController | null>(null)
+  const accountTrigger = useRef<HTMLButtonElement>(null)
 
   const updateRoute = useCallback((next: LoginRoute) => {
     routeRef.current = next
@@ -76,7 +77,7 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
       if (request.current) return
       const { contextChanged } = (event as CustomEvent<{ contextChanged: boolean }>).detail
       advanceSessionRevision()
-      setOpen(false)
+      setAccountSection(null)
       updateRoute(currentRoute())
       refresh(contextChanged)
     }
@@ -107,7 +108,7 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
   async function logout() {
     await sessionApi.logout()
     advanceSessionRevision()
-    setOpen(false)
+    setAccountSection(null)
     updateRoute({ returnTo: '/', token: null, error: '' })
     replacePath('/login')
     refresh()
@@ -116,7 +117,7 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
   async function selectWorkspace(workspaceId: string) {
     await sessionApi.selectWorkspace(workspaceId)
     advanceSessionRevision()
-    setOpen(false)
+    setAccountSection(null)
     if (sessionRef.current?.workspaceId) {
       updateRoute({ returnTo: '/', token: null, error: '' })
       replacePath('/')
@@ -134,23 +135,44 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
   if (!session.user || route.token) return <GuestWorkspace route={route.returnTo} navigate={path => {
     replacePath(path)
     updateRoute(currentRoute())
-  }}>{close => <LoginPage route={route} canSso={session.ssoAvailable} onLogin={login} onClearToken={clearToken}
+  }}>{close => <LoginPage route={route} providers={session.ssoProviders} onLogin={login} onClearToken={clearToken}
     close={() => { if (session.user && route.token) clearToken(); else close() }} />}</GuestWorkspace>
-  const actions = { session, logout, selectWorkspace }
-  if (!session.workspaceId) return <WorkspaceSelection {...actions} />
+  function onUnbound(id: string) {
+    const current = sessionRef.current
+    if (!current || current.context !== session.context) return
+    const updated = { ...current, externalIdentities: current.externalIdentities.filter(identity => identity.id !== id) }
+    sessionRef.current = updated
+    setCheck({ phase: 'ready', session: updated })
+  }
 
-  const accountButton = session.mode === 'managed' ? <button className="rail-button" type="button" aria-label="账户"
-    title="账户" onClick={() => setOpen(true)}>
-    <CircleUserRound size={22} />
-  </button> : undefined
+  function onProfileSaved(profile: AccountProfile) {
+    const current = sessionRef.current
+    if (!current?.user || current.context !== session.context) return
+    const updated = { ...current, user: { ...current.user, ...profile } }
+    sessionRef.current = updated
+    setCheck({ phase: 'ready', session: updated })
+  }
+
+  const actions = { session, logout, selectWorkspace, onUnbound, onProfileSaved }
+
+  function closeAccountDialog() {
+    setAccountSection(null)
+    requestAnimationFrame(() => accountTrigger.current?.focus({ preventScroll: true }))
+  }
+
+  const accountButton = session.mode === 'managed' ? <AccountMenu user={session.user}
+    workspaceName={session.workspaces.find(workspace => workspace.id === session.workspaceId)?.name}
+    trigger={accountTrigger} openSection={setAccountSection} logout={logout} /> : undefined
   return <div className="auth-app" key={JSON.stringify([session.user.id, session.workspaceId])}>
-    {children(accountButton, JSON.stringify([session.user.id, session.workspaceId]))}
-    {open && <AccountDialog {...actions} close={() => setOpen(false)} />}
+    {session.workspaceId ? <>
+      {children(accountButton, JSON.stringify([session.user.id, session.workspaceId]), session.canAccessAdmin)}
+      {accountSection && <AccountDialog {...actions} section={accountSection} close={closeAccountDialog} />}
+    </> : <WorkspaceSelection {...actions} />}
     {recheckError ? <div className="notice">
       <p role="alert">{recheckError}</p>
       <button className="text-button" type="button" onClick={() => refresh(true)}>重试</button>
     </div> : route.error && <div className="notice">
-      <p role="alert">{route.error === 'sso_link' ? '企业账号绑定失败，请重试。' : '企业 SSO 验证失败，请重试。'}</p>
+      <p role="alert">{ssoErrorMessage(route.error)}</p>
       <button className="text-button" type="button" onClick={() => updateRoute({ ...route, error: '' })}>关闭</button>
     </div>}
   </div>

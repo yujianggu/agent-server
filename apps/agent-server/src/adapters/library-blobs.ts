@@ -10,10 +10,10 @@ function isMissing(error: unknown) {
 }
 
 export function createFilesystemLibraryBlobStore(root: string): LibraryBlobStore {
-  const location = (versionId: string) => join(root, idSchema.parse(versionId))
+  const location = (blobKey: string) => join(root, idSchema.parse(blobKey))
   return {
-    async put(versionId, bytes) {
-      const path = location(versionId)
+    async put(blobKey, bytes) {
+      const path = location(blobKey)
       if (bytes.length > libraryFileSizeLimit) throw new Error('Library blob exceeds the configured limit')
       await mkdir(root, { recursive: true, mode: 0o700 })
       const temporary = join(root, `.${randomUUID()}.upload`)
@@ -26,8 +26,8 @@ export function createFilesystemLibraryBlobStore(root: string): LibraryBlobStore
         })
       }
     },
-    async get(versionId) {
-      const path = location(versionId)
+    async get(blobKey) {
+      const path = location(blobKey)
       try {
         const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
         try {
@@ -50,8 +50,8 @@ export function createFilesystemLibraryBlobStore(root: string): LibraryBlobStore
         throw error
       }
     },
-    async remove(versionId) {
-      await unlink(location(versionId)).catch((error: unknown) => {
+    async remove(blobKey) {
+      await unlink(location(blobKey)).catch((error: unknown) => {
         if (!isMissing(error)) throw error
       })
     },

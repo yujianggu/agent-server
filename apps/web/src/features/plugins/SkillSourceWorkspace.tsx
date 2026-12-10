@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { FileText, Folder, FolderOpen, FolderPlus, Upload } from 'lucide-react'
 import { ApiError } from '../../api/client'
 import { Modal } from '../../app/Modal'
@@ -48,7 +48,6 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, sources, commit, s
   const plugin = kind === 'plugin'
   const noun = plugin ? '插件' : '技能'
   const entryPath = plugin ? pluginEntryPath : skillEntryPath
-  const labelId = useId()
   const upload = useRef<HTMLInputElement>(null)
   const running = useRef(false)
   const mounted = useRef(false)
@@ -184,29 +183,28 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, sources, commit, s
     setPendingImport(undefined)
   }
 
-  return <section className="skill-source-section" aria-labelledby={labelId}>
-    <header className="skill-source-heading">
-      <div><h2 id={labelId}>源文件</h2>{sources.files.length > 0 && <span>{sources.files.length} 个文件</span>}</div>
-      <div className="skill-source-actions">
-        <button type="button" className="skill-source-button solid-button" onClick={() => upload.current?.click()} disabled={!!busy}>
-          <Upload size={16} aria-hidden="true" />{busy === 'import' && !pendingImport ? '正在导入…' : '导入 ZIP'}
-        </button>
-        <input ref={upload} type="file" hidden aria-label={`选择${noun} ZIP 压缩包`} accept=".zip,application/zip" onChange={chooseArchive} disabled={!!busy} />
-        {!sources.files.length && <button type="button" className="skill-source-button" onClick={initialize} disabled={!!busy}>
-          <FolderPlus size={16} aria-hidden="true" />{busy === 'initialize' ? '正在初始化…' : plugin ? '初始化插件' : '初始化 Skill'}
-        </button>}
-      </div>
-    </header>
-    {notice && <p role="status" className="skill-source-notice">{notice}</p>}
-    {error && !pendingImport && <p role="alert" className="skill-source-notice skill-error">{error}</p>}
-    {file ? <SkillSourceBrowser key={importRevision} sources={sources} file={file} disabled={!!busy}
-      autoFocus={focusPath === file.path} draft={drafts.get(file.path)} draftsReady={draftsReady} draftPending={draftPending} draftError={draftError}
-      dirtyPaths={new Set(drafts.keys())} onSelect={path => { setError(''); setFocusPath(undefined); setSelectedPath(path) }}
-      onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
-    {missingFileDrafts.length > 0 && <section className="skill-source-detached-drafts" aria-label="缺少源文件的草稿">
-      <h3>缺少源文件的草稿</h3>
-      {missingFileDrafts.map(draft => <SkillSourceDraftRecovery key={draft.path} draft={draft} />)}
-    </section>}
+  return <>
+    <div className="skill-source-actions skill-source-draft-actions">
+      <button type="button" className="skill-source-button solid-button" onClick={() => upload.current?.click()} disabled={!!busy}>
+        <Upload size={16} aria-hidden="true" />{busy === 'import' && !pendingImport ? '正在导入…' : '导入 ZIP'}
+      </button>
+      <input ref={upload} type="file" hidden aria-label={`选择${noun} ZIP 压缩包`} accept=".zip,application/zip" onChange={chooseArchive} disabled={!!busy} />
+      {!sources.files.length && <button type="button" className="skill-source-button" onClick={initialize} disabled={!!busy}>
+        <FolderPlus size={16} aria-hidden="true" />{busy === 'initialize' ? '正在初始化…' : plugin ? '初始化插件' : '初始化 Skill'}
+      </button>}
+    </div>
+    <div>
+      {notice && <p role="status" className="skill-source-notice">{notice}</p>}
+      {error && !pendingImport && <p role="alert" className="skill-source-notice skill-error">{error}</p>}
+      {file ? <SkillSourceBrowser key={importRevision} sources={sources} file={file} disabled={!!busy}
+        autoFocus={focusPath === file.path} draft={drafts.get(file.path)} draftsReady={draftsReady} draftPending={draftPending} draftError={draftError}
+        dirtyPaths={new Set(drafts.keys())} onSelect={path => { setError(''); setFocusPath(undefined); setSelectedPath(path) }}
+        onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
+      {missingFileDrafts.length > 0 && <section className="skill-source-detached-drafts" aria-label="缺少源文件的草稿">
+        <h3>缺少源文件的草稿</h3>
+        {missingFileDrafts.map(draft => <SkillSourceDraftRecovery key={draft.path} draft={draft} />)}
+      </section>}
+    </div>
     {pendingImport && <Modal title={pendingImport.replacing ? '替换源文件' : '导入源文件'} close={closeDialog} dismissible={!busy}>
       <div className="skill-source-replace">
         {pendingImport.replacing ? <p>将用 <strong>{pendingImport.filename}</strong> 替换当前{noun}的源文件。</p>
@@ -224,5 +222,5 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, sources, commit, s
         </button>
       </footer>
     </Modal>}
-  </section>
+  </>
 }

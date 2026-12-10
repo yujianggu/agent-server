@@ -26,6 +26,7 @@ test('创建、筛选、编辑和暂停任务，并在同一会话查看运行�
 
   await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible()
   const taskUrl = page.url()
+  expect(taskUrl).toMatch(/\/tasks\/[1-9]\d*$/)
   await expect(main(page).getByText('下次运行')).toBeVisible()
   await expect(main(page).getByRole('textbox', { name: '输入消息' })).toBeVisible()
   await main(page).getByRole('button', { name: '运行记录' }).click()
@@ -106,6 +107,25 @@ test('任务列表加载失败时可以重试并显示空状态', async ({ page 
   await expect(main(page).getByRole('alert')).toHaveText('没有找到这项内容')
   await tasks(page).getByRole('link', { name: '任务总览' }).click()
   await expect(main(page).getByRole('heading', { name: '还没有定时任务' })).toBeVisible()
+})
+
+test('通过旧任务链接打开详情后切换到主键链接', async ({ page, request }) => {
+  const name = `旧任务链接 ${randomUUID().slice(0, 8)}`
+  const created = await request.post('/api/v1/tasks', {
+    headers: { 'Idempotency-Key': randomUUID() },
+    data: { name, prompt: '整理工作计划。', frequency: 'daily', startAt: '2040-06-01T09:00:00.000Z', timeZone: 'UTC' },
+  })
+  expect(created.status()).toBe(201)
+  const { data: task } = await created.json()
+  const legacyId = randomUUID()
+  await page.route('**/api/v1/tasks/' + legacyId, async route => {
+    const response = await route.fetch({ url: new URL('/api/v1/tasks/' + task.id, route.request().url()).href })
+    await route.fulfill({ response })
+  })
+
+  await page.goto('/tasks/' + legacyId)
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.id}$`))
+  await expect(main(page).getByRole('heading', { name, exact: true })).toBeVisible()
 })
 
 test('单次任务到期后自动发送，页面无需手动刷新', async ({ page, request }) => {

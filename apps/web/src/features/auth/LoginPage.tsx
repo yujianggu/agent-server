@@ -2,9 +2,9 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Building2, KeyRound } from 'lucide-react'
 import { minimumPasswordLength } from '@agent-server/protocol'
 import { errorText } from '../../api/client'
-import { sessionApi } from './session-api'
+import { sessionApi, type SsoProvider } from './session-api'
 import { Modal } from '../../app/Modal'
-import type { LoginRoute } from './routes'
+import { ssoErrorMessage, type LoginRoute } from './routes'
 
 export function AuthPage({ title, children }: { title: string; children: ReactNode }) {
   return <main className="auth-page">
@@ -16,9 +16,9 @@ export function AuthPage({ title, children }: { title: string; children: ReactNo
   </main>
 }
 
-export function LoginPage({ route, canSso, onLogin, onClearToken, close }: {
+export function LoginPage({ route, providers, onLogin, onClearToken, close }: {
   route: LoginRoute
-  canSso: boolean
+  providers: SsoProvider[]
   onLogin: () => void
   onClearToken: () => void
   close: () => void
@@ -29,7 +29,7 @@ export function LoginPage({ route, canSso, onLogin, onClearToken, close }: {
   const token = route.token
   const invite = token?.mode === 'invite'
   const title = token ? invite ? '设置账号密码' : '重置密码' : '登录 Agent Server'
-  const message = error || (route.error === 'sso' ? '企业 SSO 登录失败，请重试。' : '')
+  const message = error || ssoErrorMessage(route.error)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -57,8 +57,11 @@ export function LoginPage({ route, canSso, onLogin, onClearToken, close }: {
 
   return <Modal title={title} close={close} className="workspace-login" dismissible={!busy}>
     {!token && <p className="login-intro">登录后即可继续工作区中的任务。</p>}
-    {!token && canSso && <>
-      <a className="auth-sso" aria-disabled={busy || undefined} href={busy ? undefined : sessionApi.startSso(route.returnTo)}><Building2 size={18} />企业 SSO 登录</a>
+    {!token && providers.length > 0 && <>
+      <div className="auth-providers">{providers.map(({ providerCode, displayName }) =>
+        <a key={providerCode} className="auth-sso" aria-disabled={busy || undefined}
+          href={busy ? undefined : sessionApi.startSso(route.returnTo, providerCode)}><Building2 size={18} />{displayName} 登录</a>
+      )}</div>
       <div className="login-divider">或使用邮箱</div>
     </>}
     <form key={token?.mode ?? 'login'} className="auth-form" method="post" onSubmit={(event) => void submit(event)}>

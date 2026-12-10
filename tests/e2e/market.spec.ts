@@ -29,6 +29,12 @@ test('插件与技能市场分别显示对应来源并打开仓库位置', async
   }))
   await page.goto('/plugins')
   const main = page.getByRole('main')
+  const sidebar = page.getByRole('complementary', { name: '插件菜单' })
+  const pluginMarket = sidebar.getByRole('button', { name: '插件市场', exact: true })
+  const skillMarket = sidebar.getByRole('button', { name: '技能市场', exact: true })
+  await expect(pluginMarket).toHaveAttribute('aria-current', 'page')
+  await expect(main.getByRole('heading', { level: 1 })).toHaveText('插件市场')
+  await expect(main.getByRole('searchbox', { name: '搜索插件' })).toBeVisible()
   const source = main.getByRole('combobox', { name: '来源', exact: true })
   await source.selectOption({ label: pluginSource.name })
   await expect(source.locator('option').filter({ hasText: skillSource.name })).toHaveCount(0)
@@ -37,8 +43,11 @@ test('插件与技能市场分别显示对应来源并打开仓库位置', async
     .toHaveAttribute('href', 'https://git.example.test/supply/catalog/-/tree/main/plugins/tickets?ref_type=heads')
   await expect(main.getByRole('article', { name: skill })).toHaveCount(0)
 
-  const sidebar = page.getByRole('complementary', { name: '插件菜单' })
-  await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
+  await skillMarket.click()
+  await expect(skillMarket).toHaveAttribute('aria-current', 'page')
+  await expect(pluginMarket).not.toHaveAttribute('aria-current', 'page')
+  await expect(main.getByRole('heading', { level: 1 })).toHaveText('技能市场')
+  await expect(main.getByRole('searchbox', { name: '搜索技能' })).toBeVisible()
   await source.selectOption({ label: skillSource.name })
   await expect(source.locator('option').filter({ hasText: pluginSource.name })).toHaveCount(0)
   await main.getByRole('combobox', { name: '分类', exact: true }).selectOption({ label: category })
@@ -74,8 +83,8 @@ test('维护者可以配置来源、预览草稿、上架卡片和停用来源',
   await main.getByRole('button', { name: '管理市场', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: '来源配置', exact: true }).click()
-  await dialog.getByRole('button', { name: '添加来源', exact: true }).click()
-  await expect(dialog.getByLabel('来源类型')).toHaveValue('插件')
+  await dialog.getByRole('button', { name: '添加仓库来源', exact: true }).click()
+  await expect(dialog.getByLabel('所属市场')).toHaveValue('插件')
   await dialog.getByLabel('来源编码').fill(sourceCode)
   await dialog.getByLabel('来源名称').fill(sourceName)
   await dialog.getByLabel('Git 平台').selectOption('github')
@@ -111,11 +120,11 @@ test('维护者可以配置来源、预览草稿、上架卡片和停用来源',
   await expect(card).toHaveCount(0)
 })
 
-test('AI Coding Skills 展示可安装的发布快照，并保留已安装的版本', async ({ page, request }) => {
+test('官方技能 展示可安装的发布快照，并保留已安装的版本', async ({ page, request }) => {
   const suffix = randomUUID().slice(0, 8)
   const id = `market-review-${suffix}`
   const title = `评审助手 ${suffix}`
-  const category = `评审工具 ${suffix}`
+  const category = '审核'
   const endpoint = `/api/v1/skills/${id}`
   const created = await request.post('/api/v1/skills', { data: { id, name: title, summary: '整理评审意见。' } })
   await expect(created).toBeOK()
@@ -129,21 +138,22 @@ test('AI Coding Skills 展示可安装的发布快照，并保留已安装的版
   } })
   await expect(first).toBeOK()
   const { data: { commit, directories, files } } = await first.json()
-  const versioned = await request.post(`${endpoint}/versions`, { data: {
-    commit, scenario: '使用带待办项的评审纪要试跑', result: '正确提取意见和待办项',
+  const authorInstall = await request.put(`${endpoint}/installation`, { data: {
+    source: 'mine', approval: { commit, scenario: '使用带待办项的评审纪要试跑', result: '正确提取意见和待办项' },
   } })
-  await expect(versioned).toBeOK()
-  const { data: { version } } = await versioned.json()
+  await expect(authorInstall).toBeOK()
+  const { data: { version } } = await authorInstall.json()
+  await expect(await request.delete(`${endpoint}/installation`)).toBeOK()
 
   await page.goto('/plugins')
   const sidebar = page.getByRole('complementary', { name: '插件菜单' })
   await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
   const main = page.getByRole('main')
-  await main.getByRole('combobox', { name: '来源', exact: true }).selectOption({ label: 'AI Coding Skills' })
+  await main.getByRole('combobox', { name: '来源', exact: true }).selectOption({ label: '官方技能' })
   await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)
   await expect(main.getByText('没有符合条件的技能')).toBeVisible()
 
-  const published = await request.put(`${endpoint}/publication`, { data: { version, category, requestId: randomUUID() } })
+  const published = await request.put(`${endpoint}/publication`, { data: { version, categoryId: 'review', requestId: randomUUID() } })
   await expect(published).toBeOK()
   const nextDraft = await request.put(`${endpoint}/sources`, { data: {
     baseCommit: commit, directories,
@@ -167,6 +177,26 @@ test('AI Coding Skills 展示可安装的发布快照，并保留已安装的版
   await page.keyboard.press('Escape')
   await expect(card.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
 
+  const cardStyle = () => card.evaluate(element => {
+    const style = getComputedStyle(element)
+    const grid = getComputedStyle(element.parentElement!)
+    return [style.padding, style.border, style.borderRadius, style.boxShadow, grid.gridTemplateColumns.split(' ').length, grid.gap]
+  })
+  const marketStyle = await cardStyle()
+  for (const view of ['我的技能', '已安装技能']) {
+    await sidebar.getByRole('button', { name: view, exact: true }).click()
+    await expect(card.getByRole('heading', { name: title })).toBeVisible()
+    expect(await cardStyle()).toEqual(marketStyle)
+    await card.getByRole('button', { name: '查看详情', exact: true }).click()
+    if (view === '我的技能') {
+      await expect(main.getByRole('heading', { level: 1, name: title })).toBeVisible()
+      await page.goBack()
+    } else {
+      await expect(detail.getByRole('button', { name: '移除技能' })).toBeVisible()
+      await page.keyboard.press('Escape')
+    }
+  }
+  await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
   const unlisted = await request.delete(`${endpoint}/publication`)
   await expect(unlisted).toBeOK()
   await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)

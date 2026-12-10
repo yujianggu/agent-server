@@ -1,9 +1,10 @@
 [
   {
     "name": "business_dashboard_folders",
+    "utcTimestamps": true,
+    "sqliteAutoincrement": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"folder_id","type":"uuid","nullable":false},
       {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"name","type":"text","nullable":false,"limit":120},
       {"name":"created_at","type":"instant","nullable":false,"precision":3},
@@ -13,18 +14,19 @@
     ],
     "constraints": [
       {"name":"business_dashboard_folders_pkey","kind":"primary","columns":["id"]},
-      {"name":"business_dashboard_folders_key","kind":"unique","columns":["workspace_id","folder_id"]},
+      {"name":"business_dashboard_folders_key","kind":"unique","columns":["workspace_id","id"]},
       {"name":"business_dashboard_folders_workspace_fkey","kind":"foreign","columns":["workspace_id"],"references":{"table":"workspaces","columns":["workspace_id"]}}
     ],
     "indexes": []
   },
   {
     "name": "business_dashboard_reports",
+    "utcTimestamps": true,
+    "sqliteAutoincrement": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"report_id","type":"uuid","nullable":false},
       {"name":"workspace_id","type":"text","nullable":false,"limit":128},
-      {"name":"folder_id","type":"uuid","nullable":false},
+      {"name":"folder_id","type":"bigint","nullable":false},
       {"name":"name","type":"text","nullable":false,"limit":120},
       {"name":"embed_url","type":"text","nullable":false},
       {"name":"created_at","type":"instant","nullable":false,"precision":3},
@@ -34,8 +36,8 @@
     ],
     "constraints": [
       {"name":"business_dashboard_reports_pkey","kind":"primary","columns":["id"]},
-      {"name":"business_dashboard_reports_key","kind":"unique","columns":["workspace_id","report_id"]},
-      {"name":"business_dashboard_reports_folder_fkey","kind":"foreign","columns":["workspace_id","folder_id"],"references":{"table":"business_dashboard_folders","columns":["workspace_id","folder_id"]}}
+      {"name":"business_dashboard_reports_key","kind":"unique","columns":["workspace_id","id"]},
+      {"name":"business_dashboard_reports_folder_fkey","kind":"foreign","columns":["workspace_id","folder_id"],"references":{"table":"business_dashboard_folders","columns":["workspace_id","id"]}}
     ],
     "indexes": [
       {"name":"business_dashboard_reports_folder","unique":false,"columns":["workspace_id","folder_id"]}
@@ -43,11 +45,12 @@
   },
   {
     "name": "business_dashboard_pins",
+    "utcTimestamps": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
       {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"user_id","type":"text","nullable":false,"limit":128},
-      {"name":"report_id","type":"uuid","nullable":false},
+      {"name":"report_id","type":"bigint","nullable":false},
       {"name":"created_at","type":"instant","nullable":false,"precision":3},
       {"name":"updated_at","type":"instant","nullable":false,"precision":3},
       {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
@@ -57,11 +60,37 @@
       {"name":"business_dashboard_pins_pkey","kind":"primary","columns":["id"]},
       {"name":"business_dashboard_pins_key","kind":"unique","columns":["workspace_id","user_id","report_id"]},
       {"name":"business_dashboard_pins_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]},"onDelete":"cascade"},
-      {"name":"business_dashboard_pins_report_fkey","kind":"foreign","columns":["workspace_id","report_id"],"references":{"table":"business_dashboard_reports","columns":["workspace_id","report_id"]},"onDelete":"cascade"}
+      {"name":"business_dashboard_pins_report_fkey","kind":"foreign","columns":["workspace_id","report_id"],"references":{"table":"business_dashboard_reports","columns":["workspace_id","id"]},"onDelete":"cascade"}
     ],
     "indexes": [
       {"name":"business_dashboard_pins_recent","unique":false,"columns":["workspace_id","user_id","created_at DESC","id DESC"]},
       {"name":"business_dashboard_pins_report","unique":false,"columns":["workspace_id","report_id"]}
     ]
+  },
+  {
+    "name": "business_dashboard_legacy_ids",
+    "utcTimestamps": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"resource_type","type":"text","nullable":false,"limit":16},
+      {"name":"legacy_id","type":"text","nullable":false,"limit":36},
+      {"name":"folder_id","type":"bigint","nullable":true},
+      {"name":"report_id","type":"bigint","nullable":true},
+      {"name":"created_at","type":"instant","nullable":true,"precision":3,"default":{"now":true}},
+      {"name":"updated_at","type":"instant","nullable":true,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":true,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":true,"limit":128}
+    ],
+    "constraints": [
+      {"name":"business_dashboard_legacy_ids_pkey","kind":"primary","columns":["id"]},
+      {"name":"business_dashboard_legacy_ids_type_check","kind":"check","expression":"(resource_type = 'folder' AND folder_id IS NOT NULL AND report_id IS NULL) OR (resource_type = 'report' AND folder_id IS NULL AND report_id IS NOT NULL)"},
+      {"name":"business_dashboard_legacy_ids_key","kind":"unique","columns":["workspace_id","resource_type","legacy_id"]},
+      {"name":"business_dashboard_legacy_ids_folder_key","kind":"unique","columns":["workspace_id","folder_id"]},
+      {"name":"business_dashboard_legacy_ids_report_key","kind":"unique","columns":["workspace_id","report_id"]},
+      {"name":"business_dashboard_legacy_ids_folder_fkey","kind":"foreign","columns":["workspace_id","folder_id"],"references":{"table":"business_dashboard_folders","columns":["workspace_id","id"]},"onDelete":"cascade"},
+      {"name":"business_dashboard_legacy_ids_report_fkey","kind":"foreign","columns":["workspace_id","report_id"],"references":{"table":"business_dashboard_reports","columns":["workspace_id","id"]},"onDelete":"cascade"}
+    ],
+    "indexes": []
   }
 ]

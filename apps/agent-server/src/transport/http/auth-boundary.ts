@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
+import { businessDashboardPagePath, isExpertPagePath, isLibraryPagePath, taskPagePath } from '@agent-server/protocol'
 import { HttpError } from './boundary.js'
 
 export const sessionCookie = '__Host-agent_session'
@@ -31,11 +32,12 @@ export function returnPath(value: string | null) {
   if (!value?.startsWith('/') || value.startsWith('//') || value.includes('\\') || value.length > 2048) return '/'
   const url = new URL(value, origin)
   if (url.origin !== origin) return '/'
-  if (/^\/library(?:\/(?:sources|spaces|items)\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (/^\/(?:tasks|experts|business-dashboards)(?:\/[0-9a-f-]{36})?\/?$/.test(url.pathname)) return url.pathname + url.search
+  if (isExpertPagePath(url.pathname) || isLibraryPagePath(url.pathname)
+    || businessDashboardPagePath(url.pathname) || taskPagePath(url.pathname)) return url.pathname + url.search
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(url.pathname)) return url.pathname + url.search
+  if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?$/.test(url.pathname)) return url.pathname + url.search
   if (url.pathname === '/' || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
-    || /^\/projects(?:\/(?:pinned|[0-9a-f-]{36}))?\/?$/.test(url.pathname)) return url.pathname + url.search
+    || /^\/projects(?:\/(?:pinned|[1-9]\d{0,18}))?\/?$/.test(url.pathname)) return url.pathname + url.search
   return '/'
 }
 

@@ -1,6 +1,6 @@
 import { directoryIcons, type DirectoryIcon } from '@agent-server/protocol'
 
-export const skillTabs = ['个人', 'factory-pqcp', '系统', '推荐'] as const
+export const skillTabs = ['个人', 'factory-pqcp', '推荐'] as const
 export type SkillScope = typeof skillTabs[number]
 export interface Skill {
   id: string
@@ -36,10 +36,6 @@ export const skillCatalog: Skill[] = [
     summary: 'Backend architecture, caching, and database optimization' },
   { id: 'coding-standards', name: 'Coding Standards', scope: 'factory-pqcp',
     summary: 'Cross-project conventions for naming and readability' },
-  { id: 'skill-creator', name: 'Skill Creator', scope: '系统',
-    summary: 'Create or update reusable Codex skills' },
-  { id: 'skill-installer', name: 'Skill Installer', scope: '系统',
-    summary: 'Install Codex skills from a catalog or a repository' },
   { id: 'playwright', name: 'Playwright', scope: '推荐', summary: 'Automate real browsers from the terminal' },
 ]
 

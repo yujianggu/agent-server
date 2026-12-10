@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Conversation, Home, Project } from '@agent-server/protocol'
-import { Archive, Clock3, Folder, MessageSquare, PanelLeftClose, PencilLine, Pin, PinOff, Plus, Search } from 'lucide-react'
+import { Archive, Clock3, Folder, MessageSquare, PanelLeftClose, Pencil, PencilLine, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import { projectGlyph, projectLabel } from '../projects/model'
 import { api, errorText } from '../../api/client'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
 import { chatUrl } from '../chat/routes'
+import type { ConversationAction } from './ConversationActionDialog'
 
 export interface SidebarProps {
   home?: Home
@@ -17,9 +18,10 @@ export interface SidebarProps {
   search: () => void
   collapse: () => void
   changeView: (conversation: Conversation, state: { pinned?: boolean; archived?: boolean }) => void
+  openAction: (conversation: Conversation, action: ConversationAction) => void
 }
 
-export function Sidebar({ home, active, revision, newChatActive, navigation, createProject, newProjectChat, search, collapse, changeView }: SidebarProps) {
+export function Sidebar({ home, active, revision, newChatActive, navigation, createProject, newProjectChat, search, collapse, changeView, openAction }: SidebarProps) {
   const [projectsOpen, setProjectsOpen] = useState(true)
   const [personalOpen, setPersonalOpen] = useState(true)
   const [pinnedOpen, setPinnedOpen] = useState(true)
@@ -29,7 +31,8 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, cre
   const projectsId = useId()
   const recentId = useId()
   const row = (conversation: Conversation, showProject = false) => <ConversationRow conversation={conversation}
-    active={active === conversation.id} navigation={navigation} changeView={changeView} showProject={showProject} key={conversation.id} />
+    active={active === conversation.id} navigation={navigation} changeView={changeView} openAction={openAction}
+    showProject={showProject} key={conversation.id} />
   const mixedRow = (conversation: Conversation) => row(conversation, true)
   return <aside className="sidebar home-sidebar" aria-label="聊天菜单">
     <header className="sidebar-header">
@@ -86,7 +89,7 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, cre
           aria-controls={recentId} onClick={() => setRecentOpen((value) => !value)}>
           <Clock3 size={17} aria-hidden="true" />最近聊天
         </button>
-        <div id={recentId} hidden={!recentOpen}>
+        <div className="recent-chat-list" id={recentId} hidden={!recentOpen}>
           {home && <ConversationList initial={{ items: home.recent }} view="recent" revision={revision}
             render={mixedRow} emptyMessage="暂无最近聊天" />}
         </div>
@@ -95,11 +98,12 @@ export function Sidebar({ home, active, revision, newChatActive, navigation, cre
   </aside>
 }
 
-function ConversationRow({ conversation, active, navigation, changeView, showProject }: {
+function ConversationRow({ conversation, active, navigation, changeView, openAction, showProject }: {
   conversation: Conversation
   active: boolean
   navigation: Navigate
   changeView: SidebarProps['changeView']
+  openAction: SidebarProps['openAction']
   showProject: boolean
 }) {
   const projectName = projectLabel(conversation.projectName, conversation.projectKind)
@@ -120,6 +124,10 @@ function ConversationRow({ conversation, active, navigation, changeView, showPro
       </button>
       <button type="button" className="icon-button" title="归档" aria-label="归档"
         onClick={() => changeView(conversation, { archived: true })}><Archive size={15} /></button>
+      <button type="button" className="icon-button" title="重命名" aria-label={`重命名「${conversation.title}」`}
+        onClick={() => openAction(conversation, 'rename')}><Pencil size={15} /></button>
+      <button type="button" className="icon-button chat-danger" title="永久删除" aria-label={`永久删除「${conversation.title}」`}
+        onClick={() => openAction(conversation, 'delete')}><Trash2 size={15} /></button>
     </div>
   </div>
 }

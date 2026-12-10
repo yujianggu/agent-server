@@ -39,7 +39,7 @@ test('accepted model changes update the conversation default and snapshot each a
   await store.finish(third, 'failed', 'PROVIDER_TURN_FAILED')
 
   await database.transaction(async tx => {
-    await tx.rows('UPDATE conversations SET model_id = $2 WHERE conversation_id = $1', [id, 'gpt-5.1'])
+    await tx.rows('UPDATE conversations SET model_id = $2 WHERE id = $1', [id, 'gpt-5.1'])
   })
   assert.deepEqual(await store.submit(actor, 'switch', switchInput, id), switched)
   const retried = await store.submit(actor, 'retry', { retryOfTurnId: inherited.turnId }, id)
@@ -85,7 +85,7 @@ test('reopening keeps previously stored chats and retries without a model select
   assert.equal(detail.conversation.modelId, undefined)
   assert.equal(detail.turns[0]?.modelId, undefined)
   await reopened.transaction(async tx => {
-    await tx.rows('UPDATE conversations SET model_id = $2 WHERE conversation_id = $1', [legacy.conversationId, 'gpt-5.2'])
+    await tx.rows('UPDATE conversations SET model_id = $2 WHERE id = $1', [legacy.conversationId, 'gpt-5.2'])
   })
   const retried = await store.submit(actor, 'retry-legacy', { retryOfTurnId: legacy.turnId }, legacy.conversationId)
   const retry = (await store.claim('worker', 10_000))!

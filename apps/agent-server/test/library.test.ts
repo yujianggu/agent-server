@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'vitest'
+import { createFilesystemLibraryBlobStore } from '../src/adapters/library-blobs.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import type { VendorConnector } from '../src/adapters/library/vendor.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import type { Actor } from '../src/modules/conversations/ports/conversation-repository.js'
 import { createLibraryService, type LibraryBlobStore } from '../src/modules/library/service.js'
+import { libraryDigest } from '../src/modules/library/storage.js'
 import { createAgentServer } from '../src/server.js'
 import { ServiceError } from '../src/service-error.js'
 
@@ -35,7 +41,9 @@ test('a shared space has an isolated overview and versioned uploads with live me
   const sources = await library.sources(owner)
   assert.deepEqual(sources.map(({ kind }) => kind), ['model', 'feishu', 'bos'])
   const model = sources[0]!
+  assert.match(model.id, /^[1-9]\d*$/)
   const space = await library.createSpace(owner, randomUUID(), { sourceId: model.id, name: '质量安全', memberIds: [member.userId] })
+  assert.match(space.id, /^[1-9]\d*$/)
   assert.equal((await library.space(member, space.id)).role, 'member')
   assert.equal((await library.sources(outside)).flatMap(({ spaces }) => spaces).length, 0)
   await assert.rejects(library.space(outside, space.id), { code: 'NOT_FOUND' })
@@ -48,6 +56,9 @@ test('a shared space has an isolated overview and versioned uploads with live me
   const input = { kind: 'upload', sourceId: model.id, spaceId: space.id, name: '巡检报告.md', contentBase64: Buffer.from('隐患清单').toString('base64') } as const
   const file = await library.addItem(owner, key, input)
   assert.ok(file.versionId)
+  assert.match(file.id, /^[1-9]\d*$/)
+  assert.match(file.versionId, /^[1-9]\d*$/)
+  assert.equal(bytes.has(file.versionId), false)
   assert.deepEqual(await library.addItem(owner, key, input), file)
   assert.equal(bytes.size, 1)
   await assert.rejects(library.addItem(owner, key, { ...input, name: '重复提交.md' }), { code: 'IDEMPOTENCY_CONFLICT' })
@@ -66,6 +77,61 @@ test('a shared space has an isolated overview and versioned uploads with live me
   await library.removeMember(owner, space.id, member.userId)
   await assert.rejects(library.resolveVersions(member, [file.versionId], space.id), { code: 'NOT_FOUND' })
   assert.equal((await library.files(member, { view: 'recent' })).items.length, 0)
+})
+
+test.each([
+  ['PGlite', undefined],
+  ...(isBuiltin('node:sqlite') ? [['SQLite', 'sqlite::memory:']] as const : []),
+] as const)('%s preserves legacy access and exact bigint IDs independently of the blob key', async (_engine, databaseUrl) => {
+  const db = await openDatabase({ databaseUrl })
+  const store = new Store(db)
+  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const bystander = { ...actor, userId: randomUUID() }
+  const otherWorkspace = { workspaceId: randomUUID(), userId: randomUUID() }
+  const id = { source: '9007199254740993', space: '9007199254740995', item: '9007199254740997', version: '9007199254740999' }
+  const legacy = { source: randomUUID(), space: randomUUID(), item: randomUUID(), version: randomUUID() }
+  const bytes = Buffer.from('历史附件')
+  const blobRoot = await mkdtemp(join(tmpdir(), 'library-legacy-blob-'))
+  const blobs = createFilesystemLibraryBlobStore(blobRoot)
+  try {
+    await blobs.put(legacy.version, bytes)
+    for (const member of [actor, bystander, otherWorkspace]) await store.ensureLocalActor(member)
+    await db.transaction(async (tx) => {
+      await tx.run(`INSERT INTO library_sources (id, workspace_id, kind)
+        VALUES (CAST($1 AS BIGINT), $2, 'model')`, [id.source, actor.workspaceId])
+      await tx.run(`INSERT INTO library_spaces (id, workspace_id, source_id, name, name_key)
+        VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), '历史空间', '历史空间')`, [id.space, actor.workspaceId, id.source])
+      await tx.run(`INSERT INTO library_space_memberships (workspace_id, space_id, user_id, role)
+        VALUES ($1, CAST($2 AS BIGINT), $3, 'owner')`, [actor.workspaceId, id.space, actor.userId])
+      await tx.run(`INSERT INTO library_items (id, workspace_id, source_id, name, item_type)
+        VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), '资料.md', 'markdown')`, [id.item, actor.workspaceId, id.source])
+      await tx.run(`INSERT INTO library_item_versions (id, workspace_id, item_id, blob_key, name, revision, can_read)
+        VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), $4, '资料.md', $5, true)`,
+      [id.version, actor.workspaceId, id.item, legacy.version, libraryDigest(bytes)])
+      await tx.run(`UPDATE library_items SET version_id = CAST($3 AS BIGINT) WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)`,
+        [actor.workspaceId, id.item, id.version])
+      await tx.run(`INSERT INTO library_space_items (workspace_id, source_id, space_id, item_id)
+        VALUES ($1, CAST($2 AS BIGINT), CAST($3 AS BIGINT), CAST($4 AS BIGINT))`, [actor.workspaceId, id.source, id.space, id.item])
+      for (const kind of ['source', 'space', 'item', 'version'] as const) {
+        await tx.run(`INSERT INTO library_legacy_ids (workspace_id, resource_type, resource_id, legacy_id)
+          VALUES ($1, $2, CAST($3 AS BIGINT), $4)`, [actor.workspaceId, kind, id[kind], legacy[kind]])
+      }
+    })
+    const library = createLibraryService(db, { blobs })
+    assert.equal((await library.source(actor, legacy.source.toUpperCase())).id, id.source)
+    assert.equal((await library.space(actor, legacy.space)).id, id.space)
+    const [item] = (await library.files(actor, { view: 'all', sourceId: legacy.source, spaceId: legacy.space })).items
+    assert.ok(item)
+    assert.deepEqual([item.id, item.sourceId, item.spaceIds, item.versionId], [id.item, id.source, [id.space], id.version])
+    assert.deepEqual(await library.preview(actor, legacy.item, legacy.version), { name: '资料.md', text: '历史附件' })
+    assert.deepEqual(Buffer.from((await library.download(actor, id.item)).bytes), bytes)
+    assert.deepEqual(await library.resolveVersions(actor, [legacy.version, id.version], legacy.space), [{ name: '资料.md', text: '历史附件' }])
+    await assert.rejects(library.item(bystander, legacy.item), { code: 'NOT_FOUND' })
+    await assert.rejects(library.space(otherWorkspace, legacy.space), { code: 'NOT_FOUND' })
+  } finally {
+    await store.close()
+    await rm(blobRoot, { recursive: true, force: true })
+  }
 })
 
 test('revalidates the reader at the source and resolves exact versions after source revisions change', async (t) => {
@@ -174,9 +240,21 @@ test('routes catalog search, attachment downloads and membership changes through
   const sourceId = sources.find(({ kind }) => kind === 'model')!.id
   const space = await data<{ id: string }>(call('/spaces', owner, 'POST', { sourceId, name: '演示', memberIds: [member.userId] }), 201)
   const name = '周报 #A\'.md'
-  const file = await data<{ id: string }>(call('/files', owner, 'POST', {
+  const file = await data<{ id: string; versionId: string }>(call('/files', owner, 'POST', {
     kind: 'upload', sourceId, spaceId: space.id, name, contentBase64: Buffer.from('<script>文本</script>').toString('base64'),
   }), 201)
+  for (const id of [sourceId, space.id, file.id, file.versionId]) assert.match(id, /^[1-9]\d*$/)
+  const old = { source: randomUUID(), space: randomUUID(), item: randomUUID() }
+  await db.transaction(async tx => {
+    for (const [kind, legacy, id] of [
+      ['source', old.source, sourceId], ['space', old.space, space.id], ['item', old.item, file.id],
+    ]) await tx.run(`INSERT INTO library_legacy_ids (workspace_id, resource_type, legacy_id, resource_id)
+      VALUES ($1, $2, $3, CAST($4 AS BIGINT))`, [workspaceId, kind, legacy, id])
+  })
+  assert.equal((await data<{ id: string }>(call(`/sources/${old.source}`, member))).id, sourceId)
+  assert.equal((await data<{ id: string }>(call(`/spaces/${old.space}`, member))).id, space.id)
+  assert.equal((await data<{ id: string }>(call(`/files/${old.item}`, member))).id, file.id)
+  assert.equal(await (await call(`/files/${old.item}/download`, member)).text(), '<script>文本</script>')
   const list = await data<{ items: { id: string }[] }>(call(`/files?view=all&spaceId=${space.id}&type=markdown`, member))
   assert.deepEqual(list.items.map(({ id }) => id), [file.id])
   const downloaded = await call(`/files/${file.id}/download`, member)
@@ -208,12 +286,12 @@ test('routes catalog search, attachment downloads and membership changes through
   const other = await data<{ id: string }>(call('/spaces', owner, 'POST', { sourceId: feishuSource.id, name: '其他存储' }), 201)
   assert.equal((await call(`/files/${file.id}/space`, owner, 'PATCH', { spaceId: other.id, fromSpaceId: space.id })).status, 400)
   assert.equal((await data<{ items: { id: string }[] }>(call(`/files?view=all&spaceId=${space.id}`, member))).items[0]?.id, file.id)
-  const second = await data<{ id: string }>(call('/files', owner, 'POST', {
+  const second = await data<{ id: string; updatedAt: string }>(call('/files', owner, 'POST', {
     kind: 'upload', sourceId, name: '第二份周报.txt', contentBase64: Buffer.from('第二份').toString('base64'),
   }), 201)
   const page = await data<{ items: { id: string }[]; nextCursor: string }>(call('/files?view=mine&q=周报&limit=1'))
   assert.deepEqual(page.items.map(({ id }) => id), [second.id])
-  assert.doesNotMatch(Buffer.from(page.nextCursor, 'base64url').toString(), new RegExp(second.id))
+  assert.equal(Buffer.from(page.nextCursor, 'base64url').includes(`${second.updatedAt}/${second.id}`), false)
   assert.deepEqual((await data<{ items: { id: string }[] }>(call('/files?view=mine&q=周报&limit=1&cursor=' + page.nextCursor))).items.map(({ id }) => id), [file.id])
   assert.equal((await call('/files?view=mine&q=周报&cursor=' + page.nextCursor, member)).status, 400)
   assert.equal((await call('/files?view=all&q=周报&cursor=' + page.nextCursor)).status, 400)
@@ -226,6 +304,7 @@ test('routes catalog search, attachment downloads and membership changes through
   assert.equal((await call(filtered + '&type=markdown' + continuation)).status, 400)
   assert.equal((await call(filtered + '&type=markdown&type=invalid')).status, 400)
   await data(call(`/spaces/${space.id}/members?userId=${member.userId}`, owner, 'DELETE'))
+  assert.equal((await call(`/files/${old.item}`, member)).status, 404)
   assert.equal((await call(`/files/${file.id}`, member)).status, 404)
   assert.equal((await call(`/files/${file.id}/open`, member, 'POST')).status, 404)
   assert.deepEqual(await data(call('/files?view=recent', member)), { items: [], nextCursor: null })

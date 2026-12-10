@@ -1,5 +1,7 @@
 import { z } from 'zod'
-import { idSchema, timestamp, turnStatusSchema } from './primitives.js'
+import { conversationIdSchema, idSchema, taskIdSchema, taskReferenceSchema, timestamp, turnStatusSchema } from './primitives.js'
+
+export { taskIdSchema, taskReferenceSchema } from './primitives.js'
 
 const text = (max: number) => z.string().trim().min(1).max(max).refine((value) => !value.includes('\u0000'))
 const timeZone = z.string().min(1).max(100).refine((value) => {
@@ -29,8 +31,8 @@ export const taskPatchSchema = z.union([
   z.strictObject({ status: z.enum(['enabled', 'paused']) }),
 ])
 export const scheduledTaskSchema = taskInputSchema.extend({
-  id: idSchema,
-  conversationId: idSchema,
+  id: taskIdSchema,
+  conversationId: conversationIdSchema,
   status: z.enum(['enabled', 'paused', 'completed']),
   nextRunAt: timestamp.nullable(),
 })
@@ -42,6 +44,12 @@ export const taskRunSchema = z.object({
 })
 export const tasksSchema = z.array(scheduledTaskSchema)
 export const taskDetailSchema = z.object({ task: scheduledTaskSchema, runs: z.array(taskRunSchema) })
+
+export function taskPagePath(pathname: string) {
+  const match = /^\/tasks(?:\/([^/]+))?\/?$/.exec(pathname)
+  if (!match || (match[1] && !taskReferenceSchema.safeParse(match[1]).success)) return
+  return { taskId: match[1] }
+}
 
 export type TaskInput = z.infer<typeof taskInputSchema>
 export type TaskPatch = z.infer<typeof taskPatchSchema>

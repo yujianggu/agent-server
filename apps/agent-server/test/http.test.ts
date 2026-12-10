@@ -10,7 +10,8 @@ import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAttachmentService } from '../src/adapters/attachments/text-files.js'
 import { ProviderFailure, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
 import type { Actor } from '../src/modules/conversations/ports/conversation-repository.js'
-import { openStore } from '../src/adapters/persistence/index.js'
+import { openDatabase } from '../src/adapters/persistence/database.js'
+import { Store, openStore } from '../src/adapters/persistence/index.js'
 import { createAgentServer } from '../src/server.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from '../src/modules/experts/application/capabilities.js'
 
@@ -18,7 +19,7 @@ const actor = {
   workspaceId: '33b5b680-362e-44f4-ae5c-99d2a0128f14',
   userId: 'fd33df88-c4f3-4343-9e27-c814e258935a',
 }
-const project = { id: 'a7c31f7b-73ab-4ae6-94e6-0b23c70fd024', name: '开发项目' }
+const project = { id: '10001', name: '开发项目' }
 const api = '/api/v1'
 
 interface ServerFixture {
@@ -32,7 +33,8 @@ interface ServerFixture {
 }
 
 async function start(t: TestContext, options: ServerFixture = {}) {
-  const store = await openStore({ dataDir: options.dataDir })
+  const database = await openDatabase({ dataDir: options.dataDir })
+  const store = new Store(database)
   await store.ensureLocalActor(actor, options.projects ?? [project])
   if (options.otherActor) await store.ensureLocalActor(options.otherActor, options.otherProjects)
   const webRoot = await mkdtemp(join(tmpdir(), 'agent-web-'))
@@ -47,7 +49,7 @@ async function start(t: TestContext, options: ServerFixture = {}) {
       if (options.dataDir) await rm(options.dataDir, { recursive: true, force: true })
     }
   })
-  return Object.assign((path: string, init?: RequestInit) => fetch(origin + path, init), { webRoot })
+  return Object.assign((path: string, init?: RequestInit) => fetch(origin + path, init), { database, webRoot })
 }
 
 function submit(body: unknown, key: string): RequestInit {
@@ -69,6 +71,85 @@ async function waitForFinished(get: Awaited<ReturnType<typeof start>>, path: str
   }
   throw new Error('Execution did not finish')
 }
+
+test('serves numeric chat links and resolves legacy links within the owner scope', async t => {
+  const get = await start(t, { otherActor: { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' } })
+  const { conversationId } = await decode<Submission>(await get(api + '/conversations', submit({
+    text: '旧链接测试', providerId: 'codex',
+  }, 'legacy-chat-link')), 201)
+  assert.match(conversationId, /^[1-9]\d*$/)
+
+  const legacyId = 'c2e7f987-5d07-4121-83df-71d00c4ba6b1'
+  await get.database.transaction(tx => tx.run(`
+    INSERT INTO conversation_legacy_ids (workspace_id, legacy_conversation_id, conversation_id) VALUES ($1, $2, $3)
+  `, [actor.workspaceId, legacyId, conversationId]))
+  const canonical = `${api}/conversations/${conversationId}`
+  const legacy = `${api}/conversations/${legacyId}`
+  for (const route of [`/c/${conversationId}`, `/c/${legacyId}`]) assert.equal((await get(route)).status, 200)
+  assert.equal((await get(legacy, { headers: { 'X-Fixture-User': 'other' } })).status, 404)
+  assert.equal((await get(`${api}/conversations/9223372036854775808`)).status, 400)
+  const detail = await waitForFinished(get, legacy)
+  assert.equal(detail.conversation.id, conversationId)
+  const continuation = await decode<Submission>(await get(legacy + '/turns', submit({ text: '沿用旧链接续聊' }, 'legacy-chat-next')), 202)
+  assert.equal(continuation.conversationId, conversationId)
+  assert.deepEqual(await decode<Submission>(await get(canonical + '/turns', submit({ text: '沿用旧链接续聊' }, 'legacy-chat-next')), 202), continuation)
+})
+
+test('only the owner can permanently delete an archived chat through HTTP', async t => {
+  const get = await start(t, { otherActor: { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' }, otherProjects: [{ ...project, id: '10002' }] })
+  const { conversationId } = await decode<Submission>(await get(api + '/conversations', submit({
+    text: '等待永久删除的项目会话', providerId: 'codex', projectId: project.id,
+  }, 'delete-project-chat')), 201)
+  const path = `${api}/conversations/${conversationId}`
+  const search = `${api}/conversations/search?q=${encodeURIComponent('等待永久删除的项目会话')}`
+  await waitForFinished(get, path)
+  assert.equal((await decode<Page<Conversation>>(await get(search))).items[0]?.id, conversationId)
+  assert.equal((await get(path, { method: 'DELETE', headers: { 'X-Fixture-User': 'other' } })).status, 404)
+  assert.equal((await get(path, { method: 'DELETE', headers: { Origin: 'https://other.example' } })).status, 403)
+  const archive = { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"archived":true}' }
+  await decode(await get(path + '/view-state', archive))
+  assert.deepEqual(await decode(await get(path, { method: 'DELETE' })), { id: conversationId })
+  for (const suffix of ['', '/messages', '/events?after=0']) {
+    assert.equal((await get(path + suffix)).status, 404)
+  }
+  assert.equal((await get(path, { method: 'DELETE' })).status, 404)
+  assert.deepEqual((await decode<Page<Conversation>>(await get(search))).items, [])
+})
+
+test('serves administration pages as workspace deep links', async t => {
+  const get = await start(t)
+  for (const path of ['/admin', '/admin/overview', '/admin/skills/overview', '/admin/skills/sources', '/admin/dictionaries', '/admin/work-directories', '/admin/projects']) {
+    const response = await get(path)
+    assert.equal(response.status, 200)
+    assert.match(await response.text(), /Agent Server/)
+  }
+  assert.equal((await get('/admin/unknown')).status, 404)
+  assert.equal((await get(api + '/admin/dictionaries')).status, 403)
+})
+
+test('renames only owned conversations and searches the saved title', async t => {
+  const get = await start(t, { otherActor: { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' }, otherProjects: [{ ...project, id: '10002' }] })
+  const { conversationId } = await decode<Submission>(await get(api + '/conversations', submit({
+    text: '原始聊天标题', providerId: 'codex', projectId: project.id,
+  }, 'rename-chat')), 201)
+  const path = `${api}/conversations/${conversationId}`
+  const original = await waitForFinished(get, path)
+  const rename = (title: string, headers = {}) => get(path, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ title }),
+  })
+  assert.equal((await rename(' ')).status, 400)
+  assert.equal((await rename('字'.repeat(81))).status, 400)
+  assert.equal((await rename('成员改名', { 'X-Fixture-User': 'other' })).status, 404)
+  const updated = await decode<Conversation>(await rename('  新的聊天标题  '))
+  assert.equal(updated.title, '新的聊天标题')
+  assert.equal(updated.updatedAt, original.conversation.updatedAt)
+  const saved = await decode<ConversationDetail>(await get(path))
+  assert.deepEqual(saved.messages, original.messages)
+  assert.equal(saved.conversation.title, updated.title)
+  const search = async (q: string) => decode<Page<Conversation>>(await get(`${api}/conversations/search?q=${encodeURIComponent(q)}`))
+  assert.deepEqual((await search('原始聊天标题')).items, [])
+  assert.deepEqual((await search('新的聊天标题')).items.map(chat => chat.id), [conversationId])
+})
 
 test('records feedback only for visible finished replies and returns it in older pages', async t => {
   let release!: () => void
@@ -191,7 +272,8 @@ test('validates write intent and inputs, and updates all visible conversation gr
     assert.equal(web.status, 200, route)
     assert.match(await web.text(), /Agent Server/)
   }
-  for (const path of ['/library', `/library/spaces/${project.id}`, `/library/sources/${project.id}`, `/library/items/${project.id}`]) {
+  const libraryId = 'c2e7f987-5d07-4121-83df-71d00c4ba6b1'
+  for (const path of ['/library', `/library/spaces/${libraryId}`, `/library/sources/${libraryId}`, `/library/items/${libraryId}`]) {
     assert.equal((await get(path)).status, 200)
   }
   assert.equal((await get('/library/spaces/invalid')).status, 404)
@@ -260,18 +342,19 @@ test('applies authorized attachments and experts and replays an acceptance after
 })
 
 test('dispatches independent chats and continuations with their authenticated owner and saved project', async t => {
-  const member = { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' }
-  const second = { id: '200a18a4-ccd7-41f3-af8e-d193e1c18121', name: '第二个项目' }
+  const otherOwner = { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' }
+  const second = { id: '10002', name: '第二个项目' }
+  const otherProject = { id: '10003', name: project.name }
   const runs: ProviderInput[] = []
   const mock = new MockProvider({ delayMs: 0 })
   const get = await start(t, {
-    projects: [project, second], otherActor: member, otherProjects: [project],
+    projects: [project, second], otherActor: otherOwner, otherProjects: [otherProject],
     provider: { async run(input) { runs.push(input); await mock.run(input) } },
   })
   async function turn(key: string, projectId?: string, conversationId?: string, other = false) {
     const base = api + '/conversations'
     const init = submit(conversationId ? { text: key } : { text: key, providerId: 'codex', projectId }, key)
-    const headers: Record<string, string> = other ? { 'x-fixture-user': 'member' } : {}
+    const headers: Record<string, string> = other ? { 'x-fixture-user': 'other' } : {}
     const result = await decode<Submission>(await get(conversationId ? base + '/' + conversationId + '/turns' : base,
       { ...init, headers: { ...init.headers, ...headers } }), conversationId ? 202 : 201)
     const detail = await waitForFinished(get, base + '/' + result.conversationId, headers)
@@ -282,16 +365,17 @@ test('dispatches independent chats and continuations with their authenticated ow
   await turn('scope-new-chat', project.id)
   await turn('scope-continue', undefined, first.conversationId)
   await turn('scope-second-project', second.id)
-  await turn('scope-other-member', project.id, undefined, true)
+  await turn('scope-other-owner', otherProject.id, undefined, true)
   const { personalProject } = await decode<Home>(await get(api + '/home'))
   await turn('scope-personal')
   const scopes = runs.map(input => input.scope)
+  assert.deepEqual(scopes.map(scope => scope.username), [actor.userId, actor.userId, actor.userId, actor.userId, otherOwner.userId, actor.userId])
   assert.deepEqual(scopes.map(({ workspaceId, userId, projectId }) => ({ workspaceId, userId, projectId })), [
     ...Array.from({ length: 3 }, () => ({ ...actor, projectId: project.id })),
-    { ...actor, projectId: second.id }, { ...member, projectId: project.id }, { ...actor, projectId: personalProject.id },
+    { ...actor, projectId: second.id }, { ...otherOwner, projectId: otherProject.id }, { ...actor, projectId: personalProject.id },
   ])
-  assert.deepEqual(scopes.map(scope => scope.names?.project), [
-    project.name, project.name, project.name, second.name, project.name, personalProject.name,
+  assert.deepEqual(scopes.map(scope => scope.projectName), [
+    project.name, project.name, project.name, second.name, otherProject.name, personalProject.name,
   ])
   assert.deepEqual(runs.map(input => input.threadId), [null, null, 'mock-thread-' + first.turnId, null, null, null])
 })
@@ -328,7 +412,7 @@ test('recovers an already dispatched turn by reading the stored provider mapping
     },
   })
   const detail = await waitForFinished(get, `${api}/conversations/${submission.conversationId}`)
-  const scope = { ...actor, projectId: project.id, names: { user: actor.userId, project: project.name } }
+  const scope = { ...actor, username: actor.userId, projectId: project.id, userDisplayName: actor.userId, projectName: project.name }
   assert.deepEqual(observed, [{ scope, threadId: 'stored-thread-id', providerTurnId: 'stored-turn-id', clientUserMessageId: submission.turnId }])
   assert.equal(sent, 0)
   assert.equal(detail.messages.at(-1)?.text, '恢复到的回复')
@@ -352,6 +436,8 @@ test('manages workspace experts and sends the selected revision for each turn', 
   const fields = { name: '质量工单专家', code: 'quality-ticket', category: '质量安全', instruction: '先收集批次。' }
   const request = submit(fields, 'create-expert')
   const { id } = await decode<{ id: string }>(await get(api + '/experts', request), 201)
+  assert.match(id, /^[1-9]\d*$/)
+  assert.equal((await get(api + '/experts/7b91183a-8210-4ec1-8a57-ab2d59057b37')).status, 400)
   assert.equal((await decode<{ id: string }>(await get(api + '/experts', request), 201)).id, id)
   const duplicate = await get(api + '/experts', submit(fields, 'duplicate-expert'))
   assert.equal(duplicate.status, 409)

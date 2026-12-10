@@ -4,7 +4,7 @@ import { isBuiltin } from 'node:module'
 import { test, type TestContext } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
-import { authorizedVersion, placeLibraryItem, readCatalogPage, recordLibraryUse } from '../src/adapters/persistence/library-catalog.js'
+import { authorizedItem, authorizedVersion, placeLibraryItem, readCatalogPage, recordLibraryUse } from '../src/adapters/persistence/library-catalog.js'
 import { saveLibraryItem, writeLibraryItem } from '../src/adapters/persistence/library-items.js'
 import { createLibrarySpaces } from '../src/adapters/persistence/library-spaces.js'
 
@@ -42,24 +42,26 @@ test('creates expert directories concurrently and preserves public IDs across re
   await experts.remove(owner, expert.id)
 })
 
-test('links stable catalog IDs to projects and spaces across concurrent updates', async (t) => {
+test('links catalog IDs to private projects and shared spaces across concurrent updates', async (t) => {
   const { database, store, owner, member } = await fixture(t)
   const projects = store.projectManagement
   const projectInput = { name: '项目', description: '', icon: 'folder' as const }
   const project = await projects.create(owner, randomUUID(), projectInput)
   await assert.rejects(projects.create(owner, randomUUID(), projectInput), { code: 'PROJECT_NAME_TAKEN' })
-  await projects.addMember(owner, project.id, member.userId)
-  await projects.addMember(owner, project.id, member.userId)
-  assert.equal((await projects.pin(member, project.id, true)).pinned, true)
-  assert.equal((await projects.list(member))[0]?.id, project.id)
-  assert.equal((await projects.detail(member, project.id)).latestDiscussion, null)
+  assert.equal((await projects.pin(owner, project.id, true)).pinned, true)
+  assert.deepEqual(await projects.list(member), [])
+  await assert.rejects(projects.pin(member, project.id, true), { code: 'FORBIDDEN' })
+  await assert.rejects(projects.detail(member, project.id), { code: 'FORBIDDEN' })
 
-  const conversationId = randomUUID()
-  await database.transaction(async tx => {
-    await tx.run(`INSERT INTO conversations (conversation_id, workspace_id, owner_id, project_id, title, provider_id)
-      VALUES ($1, $2, $3, $4, '项目讨论', 'codex')`, [conversationId, owner.workspaceId, owner.userId, project.id])
+  const conversationId = await database.transaction(async tx => {
+    await tx.run(`INSERT INTO conversations (workspace_id, owner_id, project_id, title, provider_id)
+      VALUES ($1, $2, $3, '项目讨论', 'codex')`, [owner.workspaceId, owner.userId, project.id])
+    const [conversation] = await tx.rows('SELECT id FROM conversations WHERE workspace_id = $1 AND project_id = $2',
+      [owner.workspaceId, project.id])
+    assert.ok(conversation)
     await tx.run(`INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body)
-      VALUES ($1, $2, $3, 1, 'user', '项目进展如何？')`, [randomUUID(), owner.workspaceId, conversationId])
+      VALUES ($1, $2, $3, 1, 'user', '项目进展如何？')`, [randomUUID(), owner.workspaceId, conversation.id])
+    return String(conversation.id)
   })
   assert.deepEqual((await projects.detail(owner, project.id)).latestDiscussion, {
     id: conversationId, title: '项目讨论', question: '项目进展如何？',
@@ -68,7 +70,9 @@ test('links stable catalog IDs to projects and spaces across concurrent updates'
   const source = { name: '资料.md', version: '1' }
   await projects.linkSource(owner, project.id, source)
   await projects.linkSource(owner, project.id, { ...source, version: '2' })
-  assert.deepEqual(await projects.sources(member, project.id), [{ ...source, version: '2' }])
+  await assert.rejects(projects.sources(member, project.id), { code: 'FORBIDDEN' })
+  await assert.rejects(projects.linkSource(member, project.id, source), { code: 'FORBIDDEN' })
+  assert.deepEqual(await projects.sources(owner, project.id), [{ ...source, version: '2' }])
 
   const library = createLibrarySpaces(database)
   const sourceId = (await library.sources(owner))[0]!.id
@@ -78,16 +82,18 @@ test('links stable catalog IDs to projects and spaces across concurrent updates'
   await assert.rejects(library.createSpace(owner, randomUUID(), { sourceId, name: 'STRASSE' }), { code: 'LIBRARY_SPACE_NAME_CONFLICT' })
   await library.updateOverview(owner, space.id, { markdown: '介绍', revision: space.overview.revision })
   assert.equal((await library.sources(member))[0]!.spaces[0]?.id, space.id)
-  const itemId = randomUUID()
-  const version = { id: randomUUID(), revision: '1', canRead: true }
-  await database.transaction(async tx => {
-    const resource = { id: itemId, sourceId, remoteKey: '目录/file', name: 'File', type: 'text' as const, version }
-    assert.equal(await writeLibraryItem(tx, owner, resource), itemId)
-    assert.equal(await writeLibraryItem(tx, owner, { ...resource, id: randomUUID(), name: 'New File' }), itemId)
+  const version = { revision: '1', canRead: true }
+  const itemId = await database.transaction(async tx => {
+    const resource = { sourceId, remoteKey: '目录/file', name: 'File', type: 'text' as const, version }
+    const itemId = await writeLibraryItem(tx, owner, resource)
+    assert.match(itemId, /^[1-9]\d*$/)
+    assert.equal(await writeLibraryItem(tx, owner, { ...resource, name: 'New File' }), itemId)
     await saveLibraryItem(tx, owner, itemId)
     await placeLibraryItem(tx, owner, sourceId, space.id, itemId)
     await recordLibraryUse(tx, member, itemId, space.id)
-    const { row } = await authorizedVersion(tx, member, version.id, space.id)
+    const item = await authorizedItem(tx, member, itemId, space.id)
+    assert.ok(item.version_id)
+    const { row } = await authorizedVersion(tx, member, item.version_id, space.id)
     assert.equal(row.id, itemId)
     assert.deepEqual(row.space_ids, [space.id])
     assert.equal(row.remote_key, resource.remoteKey)
@@ -97,16 +103,19 @@ test('links stable catalog IDs to projects and spaces across concurrent updates'
     assert.equal(first?.id, itemId)
     const cursor = { id: itemId, time: first.sort_at.toISOString() }
     assert.deepEqual(await readCatalogPage(tx, member, query, cursor, 5), [])
+    return itemId
   })
   const linked = await Promise.all([1, 2, 3].map(() => database.transaction(tx =>
-    writeLibraryItem(tx, owner, { id: randomUUID(), sourceId, remoteKey: '目录/file', name: 'File', type: 'text', version }),
+    writeLibraryItem(tx, owner, { sourceId, remoteKey: '目录/file', name: 'File', type: 'text', version }),
   )))
   assert.deepEqual(linked, [itemId, itemId, itemId])
   await projects.linkCatalogItem(owner, project.id, itemId)
-  assert.deepEqual(await projects.catalogItemIds(member, project.id), [itemId])
+  assert.deepEqual(await projects.catalogItemIds(owner, project.id), [itemId])
+  await assert.rejects(projects.catalogItemIds(member, project.id), { code: 'FORBIDDEN' })
+  await assert.rejects(projects.linkCatalogItem(member, project.id, itemId), { code: 'FORBIDDEN' })
   await library.removeMember(owner, space.id, member.userId)
   await assert.rejects(library.space(member, space.id), { code: 'NOT_FOUND' })
   await library.archiveSpace(owner, space.id)
   await projects.remove(owner, project.id)
-  assert.deepEqual(await projects.list(member), [])
+  assert.deepEqual(await projects.list(owner), [])
 })

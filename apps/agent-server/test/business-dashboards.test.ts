@@ -38,6 +38,22 @@ const engines = [
   ...(process.env.TEST_DATABASE_URL ? [{ name: 'external', url: process.env.TEST_DATABASE_URL }] : []),
 ]
 
+test.for(engines)('uses decimal primary keys for dashboard folders and reports ($name)', async ({ url }, t) => {
+  const { admin, database, request } = await setup(t, url)
+  const created = await request('/reports', 'POST', { name: '主键报表', embedUrl: 'https://bi.example/report' })
+  expect(created.status).toBe(201)
+  const { data } = await created.json() as { data: { id: string; folderId: string } }
+  expect(data.id).toMatch(/^[1-9]\d*$/)
+  expect(data.folderId).toMatch(/^[1-9]\d*$/)
+  const legacy = randomUUID()
+  await database.transaction(tx => tx.run(`INSERT INTO business_dashboard_legacy_ids (workspace_id, resource_type, legacy_id, report_id)
+    VALUES ($1, 'report', $2, CAST($3 AS BIGINT))`, [admin.workspaceId, legacy, data.id]))
+  expect(await (await request(`/reports/${legacy}`)).json()).toMatchObject({ data: { id: data.id } })
+  expect((await request(`/reports/${legacy}`, 'GET', undefined, 'west')).status).toBe(404)
+  expect(await (await request(`/reports/${legacy}/pin`, 'PUT', { pinned: true })).json()).toMatchObject({ data: { id: data.id, pinned: true } })
+  expect(await (await request()).json()).toMatchObject({ data: { pinnedReportIds: [data.id] } })
+})
+
 test.for(engines)('allows active members to add reports without granting management access ($name)', async ({ url }, t) => {
   const { member, database, request } = await setup(t, url)
   const input = { name: '生产效率', embedUrl: 'https://bi.example/embed/quality' }

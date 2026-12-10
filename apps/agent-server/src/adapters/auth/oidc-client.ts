@@ -27,10 +27,6 @@ const defaultFlowLifetimeSeconds = 600
 const maxLinkingAuthenticationAge = 300
 const randomCredentialPattern = /^[A-Za-z0-9_-]{43}$/
 
-function digest(value: string) {
-  return createHash('sha256').update(value).digest('hex')
-}
-
 function validateHttpsUrl(url: URL): void {
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new OidcLoginError('OIDC_PROVIDER_UNAVAILABLE')
 }
@@ -91,6 +87,10 @@ export function createOidcLogin(database: Database, options: OidcOptions): OidcL
     throw new OidcLoginError('OIDC_PROVIDER_UNAVAILABLE')
   }
 
+  const flowKey = (credential: string) => createHash('sha256').update(JSON.stringify([
+    options.issuerIdentifier ?? issuer.href, options.clientId, redirectUri.href, credential,
+  ])).digest('hex')
+
   let pendingDiscovery: ReturnType<typeof discover> | undefined
   const getConfiguration = () => {
     pendingDiscovery ??= discover({ ...options, issuer }).catch(error => {
@@ -122,7 +122,7 @@ export function createOidcLogin(database: Database, options: OidcOptions): OidcL
         await tx.run(`INSERT INTO auth_oidc_flows
           (credential_digest, state, nonce, code_verifier, return_to, linking_session_id, expires_at)
           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [digest(flowCredential), state, nonce, codeVerifier, safeOidcReturnTo(returnTo), linkingSessionId ?? null, expiresAt])
+        [flowKey(flowCredential), state, nonce, codeVerifier, safeOidcReturnTo(returnTo), linkingSessionId ?? null, expiresAt])
       })
       return { authorizationUrl: authorizationUrl.href, flowCredential }
     },
@@ -130,7 +130,7 @@ export function createOidcLogin(database: Database, options: OidcOptions): OidcL
     async complete(callbackUrl, flowCredential) {
       if (!validCallback(callbackUrl, redirectUri, flowCredential)) throw new OidcLoginError('OIDC_CALLBACK_INVALID')
       const flow = await database.transaction(async tx => {
-        const key = [digest(flowCredential), callbackUrl.searchParams.get('state')]
+        const key = [flowKey(flowCredential), callbackUrl.searchParams.get('state')]
         const [pending] = await tx.rows<OidcFlow>(`
           SELECT state, nonce, code_verifier, return_to, linking_session_id FROM auth_oidc_flows
           WHERE credential_digest = $1 AND state = $2 FOR UPDATE

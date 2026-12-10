@@ -1,36 +1,110 @@
+import type { SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
+import { lockInstallWorkspace } from './skill-install-git-operations.js'
 import { randomUUID } from 'node:crypto'
 import { createMarketItemSchema, idSchema } from '@agent-server/protocol'
 import type {
-  CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItems, MarketKind, MarketSource, UpdateMarketItemInput,
-  UpdateMarketSourceInput,
+  CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItems, MarketKind, MarketSource, RepositoryMarketSource, UpdateMarketItemInput,
+  UpdateMarketSourceInput, SkillMarketItem, SkillMarketItems,
 } from '@agent-server/protocol'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
-import { canonicalRepositoryUrl, marketBrowseUrl } from '../../modules/marketplace/links.js'
-import type { MarketplaceRepository, MarketQuery } from '../../modules/marketplace/marketplace-repository.js'
+import { installationView, marketPublicationView, packageRecords, skillView, type MarketRow } from '../../modules/managed-skills/records.js'
+import { canonicalRepositoryUrl, marketBrowseUrl, repositorySkillDirectory } from '../../modules/marketplace/links.js'
+import type { MarketplaceRepository, MarketQuery, RepositorySkillPackage, SkillCatalogQuery, SkillMarketPageQuery } from '../../modules/marketplace/marketplace-repository.js'
 import type { Database, Transaction } from './database.js'
 import { directoryNameKey } from './directory-names.js'
+import { RepositorySkillInstallationQueries } from './repository-skill-installations.js'
 import { checkAccess, StoreError } from './model.js'
 
-type SourceRow = {
-  source_code: string; kind: MarketKind; name: string; git_provider: MarketSource['gitProvider']; repo_url: string;
-  default_branch: string; enabled: boolean; sort_order: number;
+type SourceFields = {
+  source_code: string; kind: MarketKind; name: string; enabled: boolean; sort_order: number;
 }
+type RepoFields = { git_provider: RepositoryMarketSource['gitProvider']; repo_url: string; default_branch: string }
+type RepositoryRow = SourceFields & RepoFields & { source_type: 'repository' }
+type SourceRow = RepositoryRow | (SourceFields & { source_type: 'official'; git_provider: null; repo_url: null; default_branch: null })
 type ItemRow = {
   item_id: string; source_code: string; kind: MarketItem['kind']; title: string; summary: string; icon_url: string | null;
   author_name: string | null; author_avatar_url: string | null; category: string | null; tags: string[]; repo_path: string;
   repo_path_type: MarketItem['repoPathType']; repo_ref_type: MarketItem['repoRefType']; repo_ref: string | null;
   status: MarketItem['status']; published_at: Date | null;
 }
-type ListedItem = ItemRow & Pick<SourceRow, 'name' | 'git_provider' | 'repo_url' | 'default_branch'> & { sort_time: Date }
+type ListedItem = ItemRow & RepoFields & { name: string }
+type NumberedItemRow = (ListedItem | { item_id: null }) & { total: number | string; page_start: number | string }
 
-const marketJoin = `FROM market_items i JOIN market_sources s
-  ON (i.workspace_id, i.source_code, i.kind) = (s.workspace_id, s.source_code, s.kind)`
-const sourceFields = 'source_code, kind, name, git_provider, repo_url, default_branch, enabled, sort_order'
+const marketSourceMatch = `(i.workspace_id, i.source_code, i.kind) = (s.workspace_id, s.source_code, s.kind) AND i.source_type = 'repository' AND s.source_type = 'repository'`
+const marketJoin = `FROM market_items i JOIN market_sources s ON ${marketSourceMatch}`
+const marketItemPredicate = `i.workspace_id = $1 AND i.kind = $2 AND ($3::text IS NULL OR i.source_code = $3)
+  AND ($4::boolean OR (i.status = 'published' AND s.enabled)) AND ($5::text IS NULL OR i.status = $5)`
+const sourceFields = 'source_code, source_type, kind, name, git_provider, repo_url, default_branch, enabled, sort_order'
 const listedFields = 'i.*, s.name, s.git_provider, s.repo_url, s.default_branch'
 
+function marketTags(engine: Transaction['engine']) {
+  return engine === 'mysql' ? `JSON_TABLE(i.tags, '$[*]' COLUMNS (value VARCHAR(80) PATH '$')) t`
+    : engine === 'sqlite' ? 'json_each(i.tags) t' : 'unnest(i.tags) t(value)'
+}
+
+function marketItemSearch(engine: Transaction['engine']) {
+  return `($6::text IS NULL OR i.category_key = $6)
+    AND ($7::text IS NULL OR strpos(lower(i.title), lower($7)) > 0 OR strpos(lower(i.summary), lower($7)) > 0
+      OR strpos(lower(i.author_name), lower($7)) > 0 OR EXISTS (SELECT 1 FROM ${marketTags(engine)} WHERE strpos(lower(t.value), lower($7)) > 0))`
+}
+
+// Repository rows supply their own metadata. For official rows the pinned release
+// supplies the icon and the current directory records supply the author and classification.
+const skillCatalogJoin = `FROM market_items i JOIN market_sources s
+  ON (i.workspace_id, i.source_code, i.kind, i.source_type) = (s.workspace_id, s.source_code, s.kind, s.source_type)
+  LEFT JOIN managed_skill_market_publications r ON (r.skill_id, r.request_id) = (i.skill_id, i.request_id)
+  LEFT JOIN managed_skill_installable_versions v ON (v.skill_id, v.version_number) = (r.skill_id, r.version_number)
+  LEFT JOIN managed_skills m ON (m.workspace_id, m.skill_id) = (i.workspace_id, i.skill_id)
+  LEFT JOIN users u ON u.user_id = m.owner_user_id
+  LEFT JOIN skill_market_categories c ON c.category_id = r.category_id`
+const catalogCategory = 'COALESCE(c.name, i.category)'
+const catalogCategoryKey = 'COALESCE(c.name_key, i.category_key)'
+const skillCatalogPredicate = `i.workspace_id = $1 AND i.kind = 'skill' AND i.status = 'published' AND s.enabled
+  AND (i.source_type = 'repository' OR (v.skill_id IS NOT NULL AND m.archived_at IS NULL AND c.category_id IS NOT NULL))
+  AND ($2::text IS NULL OR i.source_code = $2)`
+const managedRecords = packageRecords('skill')
+
+type OfficialCatalogRow = Pick<MarketRow, 'skill_id' | 'icon' | 'request_id' | 'version_number' | 'market_commit' | 'category_id'> & {
+  source_type: 'official'; item_id: string; title: string; summary: string; source_code: string; name: string;
+  published_at: Date; release_published_at: Date; owner_name: string; category_name: string;
+}
+type CatalogRow = OfficialCatalogRow | (ListedItem & { source_type: 'repository'; published_at: Date })
+
+function skillCatalogSearch(engine: Transaction['engine']) {
+  return `($3::text IS NULL OR strpos(lower(i.title), lower($3)) > 0 OR strpos(lower(i.summary), lower($3)) > 0
+    OR strpos(lower(COALESCE(u.display_name, i.author_name)), lower($3)) > 0 OR strpos(lower(i.skill_id), lower($3)) > 0
+    OR EXISTS (SELECT 1 FROM ${marketTags(engine)} WHERE strpos(lower(t.value), lower($3)) > 0))`
+}
+
+async function skillCatalogCards(tx: Transaction, actor: Actor, rows: CatalogRow[]): Promise<SkillMarketItem[]> {
+  const skillIds = rows.flatMap(row => row.source_type === 'official' ? [row.skill_id] : [])
+  const installations = new Map((await managedRecords.installedRows(tx, actor, skillIds))
+    .map(row => [row.skill_id, installationView(row)]))
+  return rows.map(row => {
+    if (row.source_type === 'repository') return { sourceType: 'repository', item: item(row, row) }
+    return { sourceType: 'official', id: row.item_id, sourceCode: row.source_code, sourceName: row.name,
+      item: {
+        skill: skillView({ ...row, name: row.title, author_name: row.owner_name }),
+        publication: marketPublicationView({ ...row, category: row.category_name, enabled: true, published_at: row.release_published_at }),
+        installation: installations.get(row.skill_id) ?? null,
+      } }
+  })
+}
+
+function marketItemFilters(actor: Actor, query: MarketQuery, includeHidden: boolean) {
+  const base = [actor.workspaceId, query.kind, query.sourceCode ?? null, includeHidden, query.status ?? null]
+  const category = query.category ? comparableName(query.category) : null
+  return { base, values: [...base, category, query.q ?? null] }
+}
+
+function source(row: RepositoryRow): RepositoryMarketSource
+function source(row: SourceRow): MarketSource
 function source(row: SourceRow): MarketSource {
-  return { sourceCode: row.source_code, kind: row.kind, name: row.name, gitProvider: row.git_provider, repoUrl: row.repo_url,
-    defaultBranch: row.default_branch, enabled: row.enabled, sortOrder: row.sort_order }
+  const fields = { sourceCode: row.source_code, kind: row.kind, name: row.name, enabled: row.enabled, sortOrder: row.sort_order }
+  if (row.source_type === 'official') {
+    return { ...fields, sourceType: 'official', gitProvider: null, repoUrl: null, defaultBranch: null }
+  }
+  return { ...fields, sourceType: 'repository', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: row.default_branch }
 }
 
 function itemFields(row: ItemRow): CreateMarketItemInput {
@@ -42,7 +116,7 @@ function itemFields(row: ItemRow): CreateMarketItemInput {
   }
 }
 
-function item(row: ItemRow, origin: Pick<SourceRow, 'name' | 'repo_url' | 'git_provider' | 'default_branch'>): MarketItem {
+function item(row: ItemRow, origin: RepoFields & { name: string }): MarketItem {
   const fields = itemFields(row)
   return { ...fields, id: row.item_id, sourceName: origin.name, publishedAt: row.published_at?.toISOString() ?? null,
     browseUrl: marketBrowseUrl({ repoUrl: origin.repo_url, gitProvider: origin.git_provider, defaultBranch: origin.default_branch }, fields) }
@@ -77,10 +151,35 @@ async function sourceRow(tx: Transaction, workspaceId: string, code: string, loc
   return row
 }
 
-async function itemSource(tx: Transaction, workspaceId: string, input: CreateMarketItemInput): Promise<SourceRow> {
+async function itemSource(tx: Transaction, workspaceId: string, input: CreateMarketItemInput): Promise<RepositoryRow> {
   const origin = await sourceRow(tx, workspaceId, input.sourceCode, 'read')
   if (origin.kind !== input.kind) throw new StoreError('MARKET_SOURCE_KIND_MISMATCH', 400)
+  if (origin.source_type === 'official') throw new StoreError('MARKET_SOURCE_OFFICIAL', 409)
   return origin
+}
+
+async function publishedSkill(tx: Transaction, workspaceId: string, id: string): Promise<RepositorySkillPackage> {
+  const [row] = await tx.rows<ItemRow>(`SELECT * FROM market_items
+    WHERE workspace_id = $1 AND item_id = $2 AND kind = 'skill' AND source_type = 'repository' AND status = 'published' FOR UPDATE`, [workspaceId, id])
+  if (!row) throw new StoreError('NOT_FOUND', 404)
+  const origin = await sourceRow(tx, workspaceId, row.source_code, 'read')
+  if (origin.kind !== 'skill' || origin.source_type !== 'repository' || !origin.enabled) throw new StoreError('NOT_FOUND', 404)
+  return { item: item(row, origin), source: source(origin) }
+}
+
+async function protectInstalledDirectory(tx: Transaction, workspaceId: string, previous: ItemRow, input: CreateMarketItemInput) {
+  if (previous.kind !== 'skill') return
+  const oldDirectory = repositorySkillDirectory({ repoPath: previous.repo_path, repoPathType: previous.repo_path_type })
+  if (previous.source_code === input.sourceCode && oldDirectory === repositorySkillDirectory(input)) return
+  // Install and refresh take the same market_items row lock before using or creating snapshots.
+  const key = [workspaceId, previous.item_id]
+  const [used] = await tx.rows(`SELECT 1 FROM managed_skill_installations
+    WHERE workspace_id = $1 AND repository_item_id = $2 LIMIT 1`, key)
+  const [pending] = await tx.rows(`SELECT 1 FROM skill_install_git_operations WHERE workspace_id = $1
+    AND skill_key = $2 AND source = 'repository' AND kind = 'install' AND status = 'pending' LIMIT 1`,
+    [workspaceId, 'repo_' + previous.item_id])
+  if (used || pending) throw new StoreError('MARKET_SKILL_DIRECTORY_INSTALLED', 409)
+  await tx.run('DELETE FROM repository_skill_snapshots WHERE workspace_id = $1 AND item_id = $2', key)
 }
 
 function itemValues(input: CreateMarketItemInput) {
@@ -98,7 +197,11 @@ async function write<T>(code: string, operation: () => Promise<T>): Promise<T> {
 }
 
 export class MarketQueries implements MarketplaceRepository {
-  constructor(private readonly database: Database) {}
+  readonly skillInstallations: RepositorySkillInstallationQueries
+
+  constructor(private readonly database: Database, installedSync?: SkillInstallSync) {
+    this.skillInstallations = new RepositorySkillInstallationQueries(database, publishedSkill, installedSync)
+  }
 
   sources(actor: Actor, kind: MarketKind, includeDisabled = false): Promise<MarketSource[]> {
     return this.database.transaction(async tx => {
@@ -113,27 +216,19 @@ export class MarketQueries implements MarketplaceRepository {
 
   items(actor: Actor, query: MarketQuery, includeHidden = false): Promise<MarketItems> {
     const [time, id] = cursorKey(query.cursor)
-    const category = query.category ? comparableName(query.category) : null
+    const { base, values } = marketItemFilters(actor, query, includeHidden)
     return this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
-      const predicate = `i.workspace_id = $1 AND i.kind = $2 AND ($3::text IS NULL OR i.source_code = $3)
-        AND ($4::boolean OR (i.status = 'published' AND s.enabled)) AND ($5::text IS NULL OR i.status = $5)`
-      const base = [actor.workspaceId, query.kind, query.sourceCode ?? null, includeHidden, query.status ?? null]
       const timeOrder = includeHidden ? 'COALESCE(i.published_at, i.created_at)' : 'i.published_at'
-      const search = tx.engine === 'mysql' ? `JSON_TABLE(i.tags, '$[*]' COLUMNS (value VARCHAR(80) PATH '$')) t`
-        : tx.engine === 'sqlite' ? 'json_each(i.tags) t' : 'unnest(i.tags) t(value)'
-      const rows = await tx.rows<ListedItem>(`
+      const rows = await tx.rows<ListedItem & { sort_time: Date }>(`
         SELECT ${listedFields}, ${timeOrder} AS sort_time ${marketJoin}
-        WHERE ${predicate} AND ($6::text IS NULL OR i.category_key = $6)
-          AND ($7::text IS NULL OR strpos(lower(i.title), lower($7)) > 0 OR strpos(lower(i.summary), lower($7)) > 0
-            OR strpos(lower(i.author_name), lower($7)) > 0
-            OR EXISTS (SELECT 1 FROM ${search} WHERE strpos(lower(t.value), lower($7)) > 0))
+        WHERE ${marketItemPredicate} AND ${marketItemSearch(tx.engine)}
           AND ($8::timestamptz IS NULL OR (${timeOrder}, i.item_id) < ($8::timestamptz, $9::uuid))
         ORDER BY sort_time DESC, i.item_id DESC LIMIT $10
-      `, [...base, category, query.q ?? null, time, id, query.limit + 1])
+      `, [...values, time, id, query.limit + 1])
       const categories = await tx.rows<{ category: string }>(`
         SELECT MIN(i.category) AS category ${marketJoin}
-        WHERE ${predicate} AND i.category_key IS NOT NULL
+        WHERE ${marketItemPredicate} AND i.category_key IS NOT NULL
         GROUP BY i.category_key ORDER BY category
       `, base)
       const page = rows.slice(0, query.limit)
@@ -144,13 +239,70 @@ export class MarketQueries implements MarketplaceRepository {
     })
   }
 
-  item(actor: Actor, id: string, includeHidden = false): Promise<MarketItem> {
+  skillCatalog(actor: Actor, query: SkillCatalogQuery): Promise<SkillMarketItems> {
+    const [time, id] = cursorKey(query.cursor)
+    const base = [actor.workspaceId, query.sourceCode ?? null, query.q ?? null]
+    const category = query.category ? comparableName(query.category) : null
+    return this.database.transaction(async tx => {
+      await checkAccess(tx, actor, null)
+      const from = `${skillCatalogJoin} WHERE ${skillCatalogPredicate} AND ${skillCatalogSearch(tx.engine)}`
+      const rows = await tx.rows<CatalogRow>(`
+        SELECT ${listedFields}, u.display_name AS owner_name, v.icon, c.name AS category_name,
+          r.version_number, r.market_commit, r.category_id, r.published_at AS release_published_at
+        ${from} AND ($4::text IS NULL OR ${catalogCategoryKey} = $4)
+          AND ($5::timestamptz IS NULL OR (i.published_at, i.item_id) < ($5::timestamptz, $6::uuid))
+        ORDER BY i.published_at DESC, i.item_id DESC LIMIT $7
+      `, [...base, category, time, id, query.limit + 1])
+      const categories = await tx.rows<{ category: string }>(`SELECT MIN(${catalogCategory}) AS category
+        ${from} AND ${catalogCategoryKey} IS NOT NULL GROUP BY ${catalogCategoryKey} ORDER BY category`, base)
+      const page = rows.slice(0, query.limit)
+      const last = page.at(-1)
+      return { items: await skillCatalogCards(tx, actor, page), categories: categories.map(row => row.category),
+        nextCursor: rows.length > query.limit && last
+          ? Buffer.from(JSON.stringify([last.published_at.toISOString(), last.item_id])).toString('base64url') : null }
+    })
+  }
+
+  skillItemsPage(actor: Actor, query: SkillMarketPageQuery): Promise<MarketItemPage> {
+    const { values } = marketItemFilters(actor, { ...query, kind: 'skill' }, true)
+    const offset = (query.page - 1) * query.limit
+    return this.database.transaction(async tx => {
+      await checkAccess(tx, actor, null)
+      // Rank identifiers only, then load full records for the selected page. The
+      // count, clamped offset and records all come from one statement snapshot.
+      const rows = await tx.rows<NumberedItemRow>(`
+        SELECT ${listedFields}, selected.total, selected.page_start
+        FROM (
+          WITH ranked_items AS (
+            SELECT i.id, ROW_NUMBER() OVER (ORDER BY COALESCE(i.published_at, i.created_at) DESC, i.item_id DESC) AS row_num
+            ${marketJoin} WHERE ${marketItemPredicate} AND ${marketItemSearch(tx.engine)}
+          ), page_bounds AS (
+            SELECT total, CASE WHEN total = 0 THEN 0
+              WHEN $8::bigint < total THEN $8::bigint
+              ELSE (total - 1) - (total - 1) % $9::bigint END AS page_start
+            FROM (SELECT COUNT(*) AS total FROM ranked_items) AS item_count
+          )
+          SELECT ranked_items.id, ranked_items.row_num, page_bounds.total, page_bounds.page_start
+          FROM page_bounds LEFT JOIN ranked_items
+            ON ranked_items.row_num > page_bounds.page_start AND ranked_items.row_num <= page_bounds.page_start + $9::bigint
+        ) AS selected
+        LEFT JOIN market_items i ON i.id = selected.id
+        LEFT JOIN market_sources s ON ${marketSourceMatch}
+        ORDER BY selected.row_num
+      `, [...values, offset, query.limit])
+      const first = rows[0]!
+      return { items: rows.flatMap(row => row.item_id === null ? [] : [item(row, row)]),
+        total: Number(first.total), page: Number(first.page_start) / query.limit + 1 }
+    })
+  }
+
+  item(actor: Actor, id: string, includeHidden = false, requiredKind?: MarketKind): Promise<MarketItem> {
     return this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
       const [row] = await tx.rows<ListedItem>(`
         SELECT ${listedFields} ${marketJoin} WHERE (i.workspace_id, i.item_id) = ($1, $2)
-          AND ($3::boolean OR (i.status = 'published' AND s.enabled))
-      `, [actor.workspaceId, id, includeHidden])
+          AND ($3::boolean OR (i.status = 'published' AND s.enabled)) AND ($4::text IS NULL OR i.kind = $4)
+      `, [actor.workspaceId, id, includeHidden, requiredKind ?? null])
       if (!row) throw new StoreError('NOT_FOUND', 404)
       return item(row, row)
     })
@@ -160,20 +312,24 @@ export class MarketQueries implements MarketplaceRepository {
     return write('MARKET_SOURCE_CONFLICT', () => this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
       await tx.run(`
-        INSERT INTO market_sources (workspace_id, source_code, name, name_key, git_provider, repo_url, default_branch, enabled, sort_order, kind)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        INSERT INTO market_sources (workspace_id, source_code, name, name_key, git_provider, repo_url, default_branch, enabled, sort_order, kind, source_type)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'repository')
       `, [actor.workspaceId, input.sourceCode, input.name, comparableName(input.name), input.gitProvider,
-        canonicalRepositoryUrl(input.gitProvider, input.repoUrl), input.defaultBranch, input.enabled, input.sortOrder, input.kind])
+        canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch), input.defaultBranch, input.enabled, input.sortOrder, input.kind])
       return source(await sourceRow(tx, actor.workspaceId, input.sourceCode, 'read'))
     }))
   }
 
-  updateSource(actor: Actor, code: string, patch: UpdateMarketSourceInput): Promise<MarketSource> {
+  updateSource(actor: Actor, code: string, patch: UpdateMarketSourceInput, requiredKind?: MarketKind): Promise<MarketSource> {
     return write('MARKET_SOURCE_CONFLICT', () => this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
       const previous = await sourceRow(tx, actor.workspaceId, code, 'write')
-      const input = { ...source(previous), ...patch }
-      const url = canonicalRepositoryUrl(input.gitProvider, input.repoUrl)
+      if (requiredKind && previous.kind !== requiredKind) throw new StoreError('NOT_FOUND', 404)
+      if (requiredKind && patch.kind !== undefined && patch.kind !== requiredKind) throw new StoreError('FORBIDDEN', 403)
+      const current = source(previous)
+      if (current.sourceType === 'official') throw new StoreError('MARKET_SOURCE_OFFICIAL', 409)
+      const input = { ...current, ...patch }
+      const url = canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch)
       const kindChanged = input.kind !== previous.kind
       if (kindChanged || url !== previous.repo_url || input.gitProvider !== previous.git_provider) {
         const [claimed] = await tx.rows('SELECT 1 FROM market_items WHERE (workspace_id, source_code) = ($1, $2) LIMIT 1',
@@ -205,18 +361,20 @@ export class MarketQueries implements MarketplaceRepository {
     }))
   }
 
-  updateItem(actor: Actor, id: string, patch: UpdateMarketItemInput): Promise<MarketItem> {
+  updateItem(actor: Actor, id: string, patch: UpdateMarketItemInput, requiredKind?: MarketKind): Promise<MarketItem> {
     return write('MARKET_ITEM_CONFLICT', () => this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
-      const [previous] = await tx.rows<ItemRow>('SELECT * FROM market_items WHERE (workspace_id, item_id) = ($1, $2) FOR UPDATE',
+      await lockInstallWorkspace(tx, actor.workspaceId)
+      const [previous] = await tx.rows<ItemRow>(`SELECT * FROM market_items WHERE (workspace_id, item_id) = ($1, $2) AND source_type = 'repository' FOR UPDATE`,
         [actor.workspaceId, id])
-      if (!previous) throw new StoreError('NOT_FOUND', 404)
+      if (!previous || (requiredKind && previous.kind !== requiredKind)) throw new StoreError('NOT_FOUND', 404)
       const parsed = createMarketItemSchema.safeParse({ ...itemFields(previous), ...patch })
       if (!parsed.success) throw new StoreError('INVALID_INPUT', 400)
       const input = parsed.data
       const publishedAt = previous.published_at ?? (input.status === 'published' ? new Date() : null)
       if ((input.status === 'draft') !== (publishedAt === null)) throw new StoreError('INVALID_INPUT', 400)
       const origin = await itemSource(tx, actor.workspaceId, input)
+      await protectInstalledDirectory(tx, actor.workspaceId, previous, input)
       await tx.run(`
         UPDATE market_items SET source_code = $3, title = $4, summary = $5, icon_url = $6, author_name = $7,
           author_avatar_url = $8, category = $9, category_key = $10, tags = $11, repo_path = $12, repo_path_type = $13,

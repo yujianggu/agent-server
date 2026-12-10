@@ -2,7 +2,9 @@
 .managed-market-details { display: grid; gap: 14px; min-width: 0; }
 .managed-market-details > p { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .managed-market-details h3 { margin-block-end: 8px; font-size: 15px; }
+.managed-market-details .skill-install-location label { display: grid; gap: 6px; max-width: 24rem; }
 .managed-market-actions { flex-wrap: wrap; }
+.market-card-link.market-skill-install { display: inline-grid; min-inline-size: 6.5em; }
 .managed-market-actions .market-card-link:disabled, .managed-market-footer .market-card-link:disabled { opacity: .55; }
 .managed-market-footer { align-items: center; flex-wrap: wrap; }
 .managed-market-footer [role="alert"] { margin-inline-end: auto; }

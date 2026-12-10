@@ -1,13 +1,15 @@
-import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillInstallation, ManagedSkillPublishInput, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView } from '@agent-server/protocol'
+import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillInstallation, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView, SystemSkillInstallation } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
 import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, type GitSkillFiles, type ManagedSkillGit } from './git-repository.js'
-import { managedSkillMarketPath, type ManagedSkillRepository, type OwnedSkill } from './repository.js'
+import { managedSkillMarketPath, type ManagedSkillRepository, type OwnedSkill, type PackagePublishInput } from './repository.js'
 import { prepareManagedSkillImport, validateManagedSkillSource } from './validate-source.js'
+
+export type ListSystemSkillInstallations = (actor: Actor) => Promise<SystemSkillInstallation[]>
 
 export type ManagedSkills = {
   repository: Pick<ManagedSkillRepository, 'owned' | 'create' | 'update' | 'remove' | 'mine' | 'market' | 'catalog' | 'versions' | 'version'
-    | 'createVersion' | 'publication' | 'publish' | 'unlist' | 'installations' | 'installation' | 'install' | 'uninstall'>
+    | 'marketCategories' | 'projectInstallationSource' | 'projectInstallations' | 'createVersion' | 'publication' | 'publish' | 'unlist' | 'installations' | 'installation' | 'install' | 'uninstall'>
   git: Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive'>
   ensureDraftSpace?: (actor: Actor) => Promise<void>
 }
@@ -56,7 +58,17 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
     return read(owned.draftBranch, owned.draftPath, installation.commit, owned.legacyDraftPath)
   }
 
-  async function sources(actor: Actor, id: string, view: ManagedSkillSourcesView, expectedVersion?: number) {
+  async function sources(actor: Actor, id: string, view: ManagedSkillSourcesView, expectedVersion?: number, projectId?: string) {
+    if (projectId !== undefined) {
+      if (view !== 'installed' || policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
+      const pinned = await repository.projectInstallationSource(actor, id, projectId)
+      if (expectedVersion !== undefined && expectedVersion !== pinned.version) throw new ServiceError('NOT_FOUND', 404)
+      const snapshot = await read(pinned.branch, pinned.path, pinned.commit, pinned.legacyPath)
+      // Owner access or the installed version may change while fetching Git.
+      const current = await repository.installation(actor, id, projectId)
+      if (current?.commit !== pinned.commit || current.version !== pinned.version) throw new ServiceError('NOT_FOUND', 404)
+      return snapshot
+    }
     if (view === 'market') {
       const { publication } = await repository.market(actor, id)
       if (expectedVersion !== undefined && expectedVersion !== publication.version) throw new ServiceError(`${errorPrefix}_MARKET_VERSION_CHANGED`, 409)
@@ -97,16 +109,15 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
     return repository.createVersion(actor, id, { ...input, ...metadata })
   }
 
-  async function install(actor: Actor, id: string, input: ManagedSkillInstallInput) {
+  async function install(actor: Actor, id: string, input: ManagedSkillInstallInput, projectId?: string) {
     if ('approval' in input) {
       if (policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
       await prepareDraft(actor)
     }
-    return repository.install(actor, id, input, validateDraft)
+    return repository.install(actor, id, input, validateDraft, projectId)
   }
 
-  async function publish(actor: Actor, id: string, input: ManagedSkillPublishInput) {
-    if ('approval' in input && policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
+  async function publish(actor: Actor, id: string, input: PackagePublishInput) {
     await prepareDraft(actor)
     return repository.publish(actor, id, input, async (owned, version) => {
       const market = await read(marketBranch, owned.marketPath)
@@ -118,7 +129,7 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
         if (!metadata || metadata.packageDigest !== version.packageDigest || metadata.packageVersion !== version.packageVersion) throw unavailable()
       }
       return mirrored.commit
-    }, validateDraft)
+    })
   }
 
   async function trialPackage(actor: Actor, id: string, commit: string) {

@@ -7,6 +7,8 @@ const workspaceId = randomUUID()
 const verifiedPassword = 'correct horse battery staple'
 const resetPassword = 'a separate memorable password'
 const issuer = `https://identity.example.test/${workspaceId}`
+const primary = { providerCode: 'company-' + workspaceId, displayName: 'Company', issuer, adapterType: 'oidc' as const }
+const secondary = { ...primary, providerCode: 'partner-' + workspaceId, displayName: 'Partner', issuer: issuer + '/partner' }
 const address = (name: string) => `${name}+${workspaceId}@example.test`
 
 describe('database accounts', () => {
@@ -56,7 +58,7 @@ describe('database accounts', () => {
     expect(await accounts.acceptInvite(invite!.token, verifiedPassword)).toBeNull()
     expect(await accounts.authenticatePassword(address('ENGINEER'), 'a separate bad password')).toBeNull()
     expect(await accounts.authenticatePassword(address('ENGINEER'), verifiedPassword)).toEqual({ userId: user!.userId, version: 1, authVersion: 1 })
-    expect(await accounts.activeUser(user!.userId)).toEqual({ id: user!.userId, displayName: 'Engineer', authVersion: 1 })
+    expect(await accounts.activeUser(user!.userId)).toEqual({ id: user!.userId, username: 'engineer', avatarKey: null, displayName: 'Engineer', authVersion: 1, platformRole: 'member' })
     expect(await accounts.hasLocalPassword(user!.userId)).toBe(true)
     expect(await accounts.workspaces(user!.userId)).toEqual([{ id: workspaceId, name: 'Engineering' }])
     expect(await accounts.hasWorkspace(user!.userId, randomUUID())).toBe(false)
@@ -106,17 +108,37 @@ describe('database accounts', () => {
     await database.transaction((tx) => tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [userId, 'Existing Member']))
     const invite = await accounts.createInvite({ email: address('existing'), workspaceId, userId })
     expect(await accounts.acceptInvite(invite!.token, verifiedPassword)).toEqual({ userId })
-    expect(await accounts.activeUser(userId)).toEqual({ id: userId, displayName: 'Existing Member', authVersion: 1 })
+    expect(await accounts.activeUser(userId)).toMatchObject({ id: userId, displayName: 'Existing Member', authVersion: 1, platformRole: 'member' })
   })
 
   it('provisions a private personal project when an invitation creates the workspace membership', async () => {
     const { userId } = await onboard(address('personal-project'))
     const rows = await database.transaction(tx => tx.rows(`
-      SELECT p.name, m.role, m.active FROM projects p
-      JOIN project_memberships m ON (m.workspace_id, m.project_id) = (p.workspace_id, p.project_id)
-      WHERE p.workspace_id = $1 AND p.personal_owner_id = $2 AND m.user_id = $2
+      SELECT p.name, p.owner_user_id, w.active FROM projects p
+      JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (p.workspace_id, p.owner_user_id)
+      WHERE p.workspace_id = $1 AND p.personal_owner_id = $2
     `, [workspaceId, userId]))
-    expect(rows).toEqual([{ name: '个人聊天', role: 'owner', active: true }])
+    expect(rows).toEqual([{ name: '个人聊天', owner_user_id: userId, active: true }])
+  })
+
+  it('checks platform authority and preserves one enabled administrator across concurrent changes', async () => {
+    const first = (await onboard(address('first-admin'))).userId
+    const second = (await onboard(address('second-admin'))).userId
+    await expect(accounts.setPlatformRole(first, 'admin', second)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await accounts.setPlatformRole(first, 'admin')).toBe(true)
+    expect(await accounts.isPlatformAdmin(first)).toBe(true)
+    expect(await accounts.setPlatformRole(first, 'member', first)).toBe(false)
+    expect(await accounts.setUserActive(first, false, first)).toBe(false)
+    await expect(accounts.setUserActive(first, true, second)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await accounts.setPlatformRole(second, 'admin', first)).toBe(true)
+    const changes = await Promise.all([
+      accounts.setUserActive(first, false),
+      accounts.setPlatformRole(second, 'member'),
+    ])
+    expect(changes.filter(Boolean)).toHaveLength(1)
+    const admins = await Promise.all([accounts.isPlatformAdmin(first), accounts.isPlatformAdmin(second)])
+    expect(admins.filter(Boolean)).toHaveLength(1)
+    expect(await accounts.setPlatformRole(randomUUID(), 'admin')).toBe(false)
   })
 
   it('rotates a password once, invalidating old password proof and other outstanding reset links', async () => {
@@ -133,6 +155,7 @@ describe('database accounts', () => {
   })
 
   it('requires deliberate OIDC binding and forbids transfer or unauthorized admission', async () => {
+    await accounts.syncIdentityProviders([primary])
     const user = await onboard(address('alice'))
     const other = await onboard(address('bob'))
     const identity = { issuer, subject: address('alice') }
@@ -161,6 +184,67 @@ describe('database accounts', () => {
     expect(await accounts.resolveExternalIdentity(identity)).toEqual({ ...user, authVersion: 3 })
     expect(await accounts.bindExternalIdentity({ ...identity, subject: 'new-subject', userId: user.userId, authVersion: 1 })).toBe(false)
     expect(await accounts.bindExternalIdentity({ ...identity, subject: 'new-subject', userId: user.userId, authVersion: 3 })).toBe(true)
+  })
+
+  it('claims migrated issuers, keeps subjects scoped and allows only an owner to unlink', async () => {
+    const user = await onboard(address('channels'))
+    const other = await onboard(address('channels-other'))
+    const subject = '42'
+    await database.transaction(tx => tx.run(`
+      INSERT INTO auth_identity_providers (provider_code, display_name, issuer, adapter_type, enabled)
+      VALUES ('migrated-42', 'Migrated', $1, 'oidc', false)`, [secondary.issuer]))
+    await accounts.syncIdentityProviders([primary, secondary])
+    for (const provider of [primary, secondary]) {
+      expect(await accounts.bindExternalIdentity({ ...user, issuer: provider.issuer, subject })).toBe(true)
+    }
+    const bindings = await accounts.listExternalIdentities(user.userId)
+    expect(bindings).toEqual([primary, secondary].map(({ providerCode, displayName }) =>
+      ({ providerCode, displayName, subject, id: expect.stringMatching(/^\d+$/) })))
+    const id = bindings[0]!.id
+    expect(await accounts.unbindExternalIdentity({ ...user, authVersion: 1, id: '9999999999999999999' })).toBe(false)
+    expect(await accounts.unbindExternalIdentity({ ...other, authVersion: 1, id })).toBe(false)
+    expect(await accounts.unbindExternalIdentity({ ...user, authVersion: 2, id })).toBe(false)
+    expect(await accounts.unbindExternalIdentity({ ...user, authVersion: 1, id })).toBe(true)
+    expect(await accounts.resolveExternalIdentity({ issuer, subject })).toBeNull()
+    await accounts.syncIdentityProviders([primary])
+    expect(await accounts.resolveExternalIdentity({ issuer: secondary.issuer, subject })).toBeNull()
+    expect(await accounts.bindExternalIdentity({ ...other, issuer: secondary.issuer, subject: '43' })).toBe(false)
+    await accounts.syncIdentityProviders([primary, secondary])
+    await accounts.syncIdentityProviders([primary], { disableMissing: false })
+    expect(await accounts.resolveExternalIdentity({ issuer: secondary.issuer, subject })).toMatchObject(user)
+    await expect(accounts.syncIdentityProviders([{ ...primary, issuer: secondary.issuer }])).rejects.toThrow()
+    await expect(accounts.syncIdentityProviders([{ ...primary, issuer: issuer + '/renamed' }])).rejects.toThrow(/issuer.*cannot change/i)
+    await expect(accounts.syncIdentityProviders([primary, primary])).rejects.toThrow(/duplicate/i)
+  })
+
+  it('retains a login method across unbind, concurrent unbinds and provider removal', async () => {
+    const userId = randomUUID()
+    await database.transaction(tx => tx.run('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [userId, userId]))
+    await accounts.syncIdentityProviders([primary, secondary])
+    for (const provider of [primary, secondary]) {
+      expect(await accounts.bindExternalIdentity({ userId, issuer: provider.issuer, subject: userId })).toBe(true)
+    }
+    const links = await accounts.listExternalIdentities(userId)
+    const removed = await Promise.all(links.map(({ id }) => accounts.unbindExternalIdentity({ userId, authVersion: 1, id })))
+    expect(removed.filter(Boolean)).toHaveLength(1)
+    const [last] = await accounts.listExternalIdentities(userId)
+    expect(await accounts.unbindExternalIdentity({ userId, authVersion: 1, id: last!.id })).toBe(false)
+    await expect(accounts.syncIdentityProviders([])).rejects.toThrow(/restore.*login method/i)
+    const remaining = last!.providerCode === primary.providerCode ? primary : secondary
+    expect(await accounts.resolveExternalIdentity({ issuer: remaining.issuer, subject: userId })).toMatchObject({ userId })
+    await database.transaction(tx => tx.run('DELETE FROM external_identities WHERE user_id = $1', [userId]))
+  })
+
+  it('keeps managed provider settings authoritative when an operator uses stale CLI settings', async () => {
+    await accounts.syncIdentityProviders([primary, secondary])
+    await accounts.syncIdentityProviders([primary])
+    const stale = { ...secondary, displayName: 'Stale local name' }
+    await expect(accounts.syncIdentityProviders([stale], { disableMissing: false })).rejects.toThrow(/service configuration/i)
+    await accounts.syncIdentityProviders([{ ...primary, displayName: 'Stale local name' }], { disableMissing: false })
+    const read = (issuer: string) => database.transaction(tx => tx.rows(
+      'SELECT display_name, enabled FROM auth_identity_providers WHERE issuer = $1', [issuer]))
+    expect(await read(secondary.issuer)).toEqual([{ display_name: secondary.displayName, enabled: false }])
+    expect(await read(primary.issuer)).toEqual([{ display_name: primary.displayName, enabled: true }])
   })
 
   it('rejects an expired grant without creating an account', async () => {

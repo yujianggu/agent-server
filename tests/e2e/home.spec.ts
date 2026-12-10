@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from './fixture'
 
-const conversationPath = /\/c\/[\w-]+$/
+const conversationPath = /\/c\/[1-9]\d*$/
 const send = (page: Page) => page.getByRole('button', { name: '发送', exact: true }).click()
 
 test('首页一级菜单按业务分组排列，分组之间显示分隔线', async ({ page }) => {
@@ -136,6 +136,29 @@ test('停止生成后返回聊天工作区，从聊天搜索重开详情', async
   await expect(page.getByText(text, { exact: true }).last()).toBeVisible()
 })
 
+test('打开历史 UUID 链接后切换到数字聊天地址并继续聊天', async ({ page, request }) => {
+  const text = '历史聊天链接验证'
+  const created = await request.post('/api/v1/conversations', {
+    headers: { 'Idempotency-Key': randomUUID() }, data: { text, providerId: 'codex' },
+  })
+  expect(created.status()).toBe(201)
+  const { conversationId } = (await created.json()).data
+  expect(conversationId).toMatch(/^[1-9]\d*$/)
+  const legacyId = randomUUID()
+  await page.route(`**/api/v1/conversations/${legacyId}`, async route => {
+    const url = route.request().url().replace(legacyId, conversationId)
+    await route.fulfill({ response: await route.fetch({ url }) })
+  })
+  await page.goto('/c/' + legacyId)
+  await expect(page).toHaveURL(new RegExp('/c/' + conversationId + '$'))
+  await expect(page.getByRole('article', { name: '你的消息' })).toContainText(text)
+  await expect(page.getByRole('button', { name: '停止生成', exact: true })).toBeHidden()
+  const followUp = '继续这次历史聊天'
+  await page.getByRole('textbox', { name: '输入消息' }).fill(followUp)
+  await send(page)
+  await expect(page.getByRole('article', { name: 'Codex 回复' }).last()).toContainText(followUp)
+})
+
 test('选择项目和专家，上传资料后置顶或归档会话', async ({ page, request }) => {
   const suffix = randomUUID().slice(0, 8)
   const expertName = `记录摘要 ${suffix}`
@@ -218,11 +241,11 @@ test('从项目目录右侧新建聊天，保留个人草稿并把会话归入�
 
 test('个人聊天只用个人首屏和个人游标加载更早记录', async ({ page }) => {
   const first = {
-    id: randomUUID(), title: '个人聊天首屏', projectId: randomUUID(), projectName: '个人聊天', providerId: 'codex', defaultExpertId: null,
+    id: '9223372036854775807', title: '个人聊天首屏', projectId: '10001', projectName: '个人聊天', providerId: 'codex', defaultExpertId: null,
     projectKind: 'personal', pinned: false, archived: false, updatedAt: '2026-12-03T00:00:00.000Z',
   }
-  const earlier = { ...first, id: randomUUID(), title: '更早的个人聊天', updatedAt: '2026-12-02T00:00:00.000Z' }
-  const project = { ...first, id: randomUUID(), title: '跨项目最近会话示例', projectId: randomUUID(), projectKind: 'project' }
+  const earlier = { ...first, id: '9223372036854775806', title: '更早的个人聊天', updatedAt: '2026-12-02T00:00:00.000Z' }
+  const project = { ...first, id: '9223372036854775805', title: '跨项目最近会话示例', projectId: '10002', projectKind: 'project' }
   const cursor = 'personal-page-two'
   await page.route('**/api/v1/home', async route => {
     const response = await route.fetch()

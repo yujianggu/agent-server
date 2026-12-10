@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { idSchema, timestamp } from './primitives.js'
+import { idSchema, projectIdSchema, timestamp } from './primitives.js'
 
 const invalidText = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\p{Cs}]/u
 const controls = /[\p{Cc}\p{Cs}]/u
@@ -25,6 +25,7 @@ const repoPath = z.string().max(1024).refine(value => {
 })
 
 export const marketKindSchema = z.enum(['plugin', 'skill'])
+export const officialMarketSourceNames = { skill: '官方技能', plugin: '官方插件' } as const
 export const marketSourceCodeSchema = z.string().min(1).max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
 export const marketItemStatusSchema = z.enum(['draft', 'published', 'unlisted'])
 export const marketCategorySchema = singleLine(64)
@@ -47,8 +48,33 @@ export const createMarketSourceSchema = z.strictObject({
 })
 export const updateMarketSourceSchema = z.strictObject(sourceFields).partial()
   .refine(value => Object.keys(value).length > 0)
-export const marketSourceSchema = z.object({ sourceCode: marketSourceCodeSchema, ...sourceFields })
+const registeredSourceFields = { sourceCode: marketSourceCodeSchema, ...sourceFields }
+export const marketSourceSchema = z.discriminatedUnion('sourceType', [
+  z.object({ ...registeredSourceFields, sourceType: z.literal('repository') }),
+  z.object({
+    ...registeredSourceFields,
+    sourceType: z.literal('official'),
+    gitProvider: z.null(),
+    repoUrl: z.null(),
+    defaultBranch: z.null(),
+  }),
+])
 export const marketSourcesSchema = z.object({ sources: z.array(marketSourceSchema), canManage: z.boolean() })
+
+export const repositorySkillInstallationSchema = z.object({
+  itemId: idSchema,
+  sourceCode: marketSourceCodeSchema,
+  sourceName: sourceFields.name,
+  title: singleLine(80),
+  summary: text(500),
+  authorName: singleLine(128).nullable(),
+  commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  installedAt: timestamp,
+  projectId: projectIdSchema.optional(),
+  projectName: z.string().optional(),
+})
+export const repositorySkillInstallationsSchema = z.object({ items: z.array(repositorySkillInstallationSchema) })
+export type RepositorySkillInstallation = z.infer<typeof repositorySkillInstallationSchema>
 
 const itemFields = {
   sourceCode: marketSourceCodeSchema,
@@ -98,13 +124,21 @@ export const marketItemsSchema = z.object({
   nextCursor: z.string().nullable(),
   categories: z.array(z.string()),
 })
+export const marketItemPageSchema = z.object({
+  items: z.array(marketItemSchema),
+  total: z.int().nonnegative(),
+  page: z.int().positive(),
+})
 
 export type MarketKind = z.infer<typeof marketKindSchema>
 export type MarketItemStatus = z.infer<typeof marketItemStatusSchema>
 export type MarketSource = z.infer<typeof marketSourceSchema>
+export type RepositoryMarketSource = Extract<MarketSource, { sourceType: 'repository' }>
+export type OfficialMarketSource = Extract<MarketSource, { sourceType: 'official' }>
 export type MarketSources = z.infer<typeof marketSourcesSchema>
 export type MarketItem = z.infer<typeof marketItemSchema>
 export type MarketItems = z.infer<typeof marketItemsSchema>
+export type MarketItemPage = z.infer<typeof marketItemPageSchema>
 export type CreateMarketSourceInput = z.infer<typeof createMarketSourceSchema>
 export type UpdateMarketSourceInput = z.infer<typeof updateMarketSourceSchema>
 export type CreateMarketItemInput = z.infer<typeof createMarketItemSchema>

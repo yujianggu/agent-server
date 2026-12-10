@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react'
 import { ArrowLeft, ArrowUpRight, ChartColumnIncreasing, ChevronRight, ExternalLink, FolderOpen, PanelLeftOpen, Plus } from 'lucide-react'
-import { businessDashboardDirectorySchema, businessDashboardPinSchema,
+import { businessDashboardDirectorySchema, businessDashboardFolderSchema, businessDashboardPinSchema, dashboardIdSchema,
   type BusinessDashboardDirectory, type BusinessDashboardFolder } from '@agent-server/protocol'
 import { ApiError, currentSessionRevision, errorText, request, write } from '../../api/client'
 import { InternalLink, type Navigate } from '../../app/navigation'
@@ -9,9 +9,13 @@ import { DashboardSidebar } from './DashboardSidebar'
 import { businessDashboardUrl } from './routes'
 import './business-dashboards.css'
 
-export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete, sidebarOpen, expand, collapse, menuRef, reopenRef }: {
+const resolvedReportSchema = businessDashboardFolderSchema.pick({ id: true })
+
+export function BusinessDashboardWorkspace({ route, reportId, navigate, replaceRoute, backAfterDelete, sidebarOpen, expand, collapse, menuRef, reopenRef }: {
+  route: string
   reportId?: string
   navigate: Navigate
+  replaceRoute: (current: string, canonical: string) => void
   backAfterDelete: () => void
   sidebarOpen: boolean
   expand: () => void
@@ -22,6 +26,7 @@ export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete
   const [directory, setDirectory] = useState<BusinessDashboardDirectory>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [linkFailure, setLinkFailure] = useState<{ route: string; message?: string }>()
   const [edit, setEdit] = useState<DashboardEdit>()
   const [pinError, setPinError] = useState('')
   const [pendingPins, setPendingPins] = useState<ReadonlySet<string>>(() => new Set())
@@ -30,6 +35,9 @@ export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete
   const sidebarEditorOpener = useRef<HTMLElement>(null)
   const folder = reportId ? directory?.folders.find(folder => folder.reports.some(report => report.id === reportId)) : undefined
   const report = folder?.reports.find(item => item.id === reportId)
+  const legacyReportId = reportId && !dashboardIdSchema.safeParse(reportId).success ? reportId : undefined
+  const linkResolved = linkFailure?.route === route
+  const loadError = error || (linkResolved ? linkFailure?.message : undefined)
   const reportUrl = report && new URL(report.embedUrl).origin !== window.location.origin ? report.embedUrl : undefined
   const headingText = report?.name ?? '业务看板'
   const canOpenEditor = directory?.canManage || (edit?.type === 'report' && !edit.report)
@@ -52,6 +60,25 @@ export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete
   }, [attempt])
 
   useEffect(() => {
+    if (!legacyReportId) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void request(businessDashboardUrl() + '/reports/' + encodeURIComponent(legacyReportId), resolvedReportSchema, { signal }).then(
+      ({ id }) => {
+        if (signal.aborted) return
+        const queryStart = route.indexOf('?')
+        replaceRoute(route, businessDashboardUrl(id) + (queryStart < 0 ? '' : route.slice(queryStart)))
+      },
+      failure => {
+        if (signal.aborted) return
+        const missing = failure instanceof ApiError && failure.status === 404
+        setLinkFailure({ route, ...(missing ? {} : { message: errorText(failure, '看板链接加载失败。') }) })
+      },
+    )
+    return () => controller.abort()
+  }, [attempt, legacyReportId, replaceRoute, route])
+
+  useEffect(() => {
     sidebarEditorOpener.current = null
     setEdit(undefined)
   }, [reportId])
@@ -69,6 +96,7 @@ export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete
   function reload() {
     directoryRequest.current?.abort()
     setError('')
+    setLinkFailure(undefined)
     setAttempt(value => value + 1)
   }
 
@@ -159,7 +187,7 @@ export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete
         </button>}
       </header>}
 
-      {error && <div className="dashboard-state"><p role="alert">{error}</p>
+      {loadError && <div className="dashboard-state"><p role="alert">{loadError}</p>
         <button className="dashboard-button" type="button" onClick={reload}>重试</button>
       </div>}
       {!directory ? !error && <p className="dashboard-state" role="status">正在加载看板目录…</p>
@@ -167,7 +195,8 @@ export function BusinessDashboardWorkspace({ reportId, navigate, backAfterDelete
           <p className="dashboard-embed-help">若报表未显示或需要登录，请在新标签页打开。</p>
           <iframe key={report.id + reportUrl} className="dashboard-frame" src={reportUrl} title={report.name}
             sandbox="allow-scripts allow-same-origin allow-forms" referrerPolicy="no-referrer" />
-        </> : <p className="dashboard-state" role="status">{report ? '看板嵌入地址不可用。' : '找不到此看板。'}</p>
+        </> : <p className="dashboard-state" role="status">{report ? '看板嵌入地址不可用。'
+          : legacyReportId && !linkResolved ? '正在打开看板…' : '找不到此看板。'}</p>
         : directory.folders.length ? <div className="dashboard-folders">
           {directory.folders.map(item => <section className="dashboard-folder" key={item.id} aria-labelledby={'dashboard-folder-' + item.id}>
             <div className="dashboard-folder-header">

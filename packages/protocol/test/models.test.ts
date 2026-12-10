@@ -17,7 +17,7 @@ describe('chat model protocol', () => {
   it('reads home options with or without a model catalog', () => {
     const options = {
       providerId: 'codex', available: true,
-      personalProject: { id: '5a2f08ae-23da-406e-b924-e01779829b6b', name: '个人聊天' },
+      personalProject: { id: '1', name: '个人聊天' },
       projects: [], experts: [], plugins: [],
       capabilities: { plugins: false, library: false, files: false },
     }

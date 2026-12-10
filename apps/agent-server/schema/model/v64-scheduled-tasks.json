@@ -1,0 +1,64 @@
+[
+  {
+    "name": "scheduled_task_runs",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "task_id","type": "uuid","nullable": false},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "conversation_id","type": "bigint","nullable": false},
+      {"name": "turn_id","type": "uuid","nullable": false},
+      {"name": "trigger","type": "text","nullable": false},
+      {"name": "started_at","type": "instant","nullable": false,"precision": 3},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "scheduled_task_runs_pkey","kind": "primary","columns": ["id"]},
+      {"name": "scheduled_task_runs_business_key","kind": "unique","columns": ["turn_id"]},
+      {"name": "scheduled_task_runs_task_id_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["task_id","workspace_id","conversation_id"],"references": {"table": "scheduled_tasks","columns": ["task_id","workspace_id","conversation_id"]}},
+      {"name": "scheduled_task_runs_trigger_check","kind": "check","expression": "trigger IN ('scheduled', 'manual')"},
+      {"name": "scheduled_task_runs_workspace_id_conversation_id_turn_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id","turn_id"],"references": {"table": "turns","columns": ["workspace_id","conversation_id","turn_id"]}}
+    ],
+    "indexes": [
+      {"name": "scheduled_task_runs_recent","unique": false,"columns": ["task_id","started_at DESC","turn_id DESC"]}
+    ]
+  },
+  {
+    "name": "scheduled_tasks",
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "task_id","type": "uuid","nullable": false},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "owner_id","type": "text","nullable": false,"limit": 128},
+      {"name": "conversation_id","type": "bigint","nullable": false},
+      {"name": "name","type": "text","nullable": false},
+      {"name": "prompt","type": "text","nullable": false},
+      {"name": "frequency","type": "text","nullable": false},
+      {"name": "start_at","type": "instant","nullable": false,"precision": 3},
+      {"name": "time_zone","type": "text","nullable": false},
+      {"name": "status","type": "text","nullable": false},
+      {"name": "next_run_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_at","type": "instant","nullable": false,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "scheduled_tasks_check","kind": "check","expression": "(status = 'enabled') = (next_run_at IS NOT NULL)"},
+      {"name": "scheduled_tasks_business_key","kind": "unique","columns": ["task_id"]},
+      {"name": "scheduled_tasks_conversation_id_key","kind": "unique","columns": ["conversation_id"]},
+      {"name": "scheduled_tasks_frequency_check","kind": "check","expression": "frequency IN ('once', 'daily', 'weekly')"},
+      {"name": "scheduled_tasks_task_id_workspace_id_conversation_id_key","kind": "unique","columns": ["task_id","workspace_id","conversation_id"]},
+      {"name": "scheduled_tasks_pkey","kind": "primary","columns": ["id"]},
+      {"name": "scheduled_tasks_status_check","kind": "check","expression": "status IN ('enabled', 'paused', 'completed')"},
+      {"name": "scheduled_tasks_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","id"]}},
+      {"name": "scheduled_tasks_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
+    ],
+    "indexes": [
+      {"name": "scheduled_tasks_due","unique": false,"columns": ["next_run_at","task_id"],"where": "status = 'enabled'"},
+      {"name": "scheduled_tasks_owner","unique": false,"columns": ["workspace_id","owner_id","created_at DESC","task_id DESC"]}
+    ]
+  }
+]

@@ -16,9 +16,9 @@ const env = {
 }
 const workspaceId = '76655413-8e84-42e2-8d82-2e32f340bd6c'
 const userId = 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1'
-const projectId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
+const projectId = '10001'
 const conversationId = '63e78979-8e88-4f5a-8ea4-eb90e38de871'
-const chat = { scope: { workspaceId, userId, projectId }, conversationId }
+const chat = { scope: { workspaceId, userId, username: 'zhang.san', projectId, projectName: '报告, 归档' }, conversationId }
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { while (cleanups.length) await cleanups.pop()!() })
 
@@ -53,7 +53,11 @@ test('docker mounts exactly the requested workspace and private Codex state; onl
   expect(run.args.join(' ')).not.toContain(config.gatewayToken)
   expect(Object.keys(run.env).sort()).toEqual(['AGENT_CODEX_GATEWAY_TOKEN', 'PATH'])
   expect(run.env.AGENT_CODEX_GATEWAY_TOKEN).toBe(config.gatewayToken)
-  expect(() => dockerCommand(config, '/data/with,comma', '/state/project', [], { uid: 1000, gid: 1000 }, chat)).toThrow()
+  const comma = dockerCommand(config, '/data/with,comma', '/state/with,comma', [], { uid: 1000, gid: 1000 }, chat)
+  expect(comma.args.filter(value => value.startsWith('type=bind,'))).toEqual([
+    'type=bind,"src=/data/with,comma",dst=/workspace,readonly,bind-recursive=disabled',
+    'type=bind,"src=/state/with,comma",dst=/codex-state,bind-recursive=disabled',
+  ])
   expect(() => new ContainerCodexProvider('/data', config, { identity: { uid: 0, gid: 0 } })).toThrow()
   expect(run.args.slice(0, 2)).toEqual(['--host=unix:///var/run/docker.sock', 'run'])
   expect(run.args).toContain('--entrypoint=/usr/bin/timeout')
@@ -64,7 +68,7 @@ test('docker mounts exactly the requested workspace and private Codex state; onl
   expect(run.args).toContain('model_providers.agent_gateway.base_url="https://gateway.example/v1"')
 })
 
-test('two project members start separate containers, preserve their own state on follow-up and close each process', async () => {
+test('two owners of identically named private projects use separate containers and conversation state', async () => {
   const root = await mkdtemp(join(tmpdir(), 'managed-scope-'))
   cleanups.push(() => rm(root, { force: true, recursive: true }))
   const work = join(root, 'work')
@@ -98,14 +102,21 @@ test('two project members start separate containers, preserve their own state on
   const provider = new ContainerCodexProvider(work, config, { start, namedWorkspaceRoot: namedRoot, identity: { uid: 1000, gid: 1000 } })
   cleanups.push(() => provider.close())
   expect(await provider.listModels()).toEqual({ models: [{ id: config.model, name: config.model }], defaultModelId: config.model })
-  const first = { workspaceId, userId, projectId, names: { user: '张三', project: '报告' } }
-  const next = { ...first, userId: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', names: { ...first.names, user: '李四' } }
+  const first = { ...chat.scope, userDisplayName: '张三' }
+  const next = {
+    ...first, userId: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', username: 'li.si', userDisplayName: '李四',
+    projectId: '10002',
+  }
   const invoke = (scope: typeof first, threadId: string | null, chat = conversationId) => provider.run({
     scope, threadId, conversationId: chat, text: 'message', instruction: null, clientUserMessageId: 'attempt',
     signal: new AbortController().signal, beforeDispatch: vi.fn(), bindThread: vi.fn(), bindTurn: vi.fn(), replace: vi.fn(), delta: vi.fn(),
   })
   await Promise.all([invoke(first, null), invoke(next, null)])
-  expect(await realpath(join(namedRoot, '张三', '张三', '报告'))).toBe(await realpath(join(work, workspaceId, 'users', userId, 'projects', projectId)))
+  const scopePath = join(workspaceId, first.username, first.projectId)
+  const workPath = await realpath(work)
+  expect(await realpath(join(namedRoot, '张三', '张三', first.projectName))).toBe(join(workPath, scopePath))
+  expect(await realpath(join(namedRoot, '李四', '李四', next.projectName)))
+    .toBe(join(workPath, workspaceId, next.username, next.projectId))
   await invoke(first, 'thread')
   await invoke(first, null, 'db1bf048-fba4-4bce-8dce-eb6acf789ab8')
   const replace = vi.fn()
@@ -119,6 +130,10 @@ test('two project members start separate containers, preserve their own state on
   expect(mounts[3]![0]).toEqual(mounts[2]![0])
   expect(mounts[3]![1]).not.toEqual(mounts[2]![1])
   expect(mounts[4]).toEqual(mounts[2])
+  expect(mounts[2]).toEqual([
+    `type=bind,src=${join(workPath, scopePath)},dst=/workspace,readonly,bind-recursive=disabled`,
+    `type=bind,src=${join(workPath + '.codex-state', scopePath, 'conversations', conversationId)},dst=/codex-state,bind-recursive=disabled`,
+  ])
   for (const mount of mounts) {
     expect(mount).toHaveLength(2)
     expect(mount[0]).toContain(work)

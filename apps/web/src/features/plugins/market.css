@@ -13,6 +13,28 @@
   font-size: 13px;
 }
 .market-filters select { width: clamp(96px, 18cqw, 170px); padding-block: 7px; border: 0; background: transparent; color: var(--ink); }
+.skill-market-catalog .market-actions { flex-wrap: wrap; max-width: 100%; }
+.skill-market-catalog .market-filters {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(min(96px, 50%), 2fr); gap: 8px;
+  width: min(100%, 244px); min-width: 0; margin: 0;
+}
+.skill-market-catalog .market-filters label { position: relative; min-width: 0; padding: 0; }
+.skill-market-catalog .market-filters label::after {
+  content: ''; position: absolute; inset-inline-end: 13px; top: calc(50% - 4px);
+  width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg); pointer-events: none;
+}
+.skill-market-catalog .market-filters select {
+  appearance: none; width: 100%; min-width: 0; align-self: stretch;
+  padding-inline: 11px 30px; border-radius: inherit; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer;
+}
+.skill-market-catalog .market-filters label[data-active="true"] { color: var(--accent-dark); background: var(--selection); }
+.skill-market-catalog .market-filters label:is(:hover, :focus-within) { border-color: var(--accent); }
+@container (max-width: 570px) {
+  .skill-market-catalog .market-actions { justify-content: flex-start; }
+  .skill-market-catalog .market-header .search-field { flex-basis: 100%; }
+  .skill-market-catalog .market-filters { flex: 1 1 244px; }
+}
 .market-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .market-card {
   display: flex;
@@ -29,6 +51,8 @@
 .market-card-heading { display: flex; align-items: flex-start; gap: 10px; }
 .market-card-heading > div { min-width: 0; }
 .market-card h2 { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.market-card-title { padding: 0; font: inherit; text-align: start; overflow-wrap: anywhere; }
+.market-card-title:hover { text-decoration: underline; }
 .market-card-icon, .market-card-avatar { display: grid; place-items: center; flex: none; overflow: hidden; color: var(--accent-dark); background: #e8f2ec; }
 .market-card-icon { width: 42px; height: 42px; border-radius: 9px; }
 .market-card-avatar { width: 19px; height: 19px; border-radius: 50%; }

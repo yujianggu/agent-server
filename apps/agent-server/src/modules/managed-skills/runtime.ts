@@ -6,17 +6,18 @@ import { promisify } from 'node:util'
 import type { Database } from '../../adapters/persistence/database.js'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ManagedSkillGit } from './git-repository.js'
+import { SkillInstallSync } from './install-sync.js'
 import { ManagedSkillRepository } from './repository.js'
 
 const runCommand = promisify(execFile)
 
-export function managedPackageStorage(dataDir: string, kind: 'skills' | 'plugins', configuredRemote: string | undefined, allowLocal: boolean) {
-  const storageDirectory = dataDir + '.' + kind
+export function managedPackageStorage(dataDir: string, kind: 'skills' | 'plugins', configuredRemote: string | undefined, allowLocal: boolean,
+  storageDirectory = dataDir + '.' + kind) {
   const remote = configuredRemote?.trim() || (allowLocal ? join(storageDirectory, 'remote.git') : undefined)
   if (!remote) return undefined
   const localRemote = isAbsolute(remote) ? remote : /^file:/i.test(remote) ? fileURLToPath(remote) : undefined
   return {
-    storageDirectory, remote, initializeRemote: !configuredRemote?.trim(),
+    storageDirectory, remote, initializeRemote: !configuredRemote?.trim() && storageDirectory === dataDir + '.' + kind,
     protectedPaths: localRemote ? [storageDirectory, localRemote] : [storageDirectory],
   }
 }
@@ -48,13 +49,18 @@ export async function openManagedGit(storage: ReturnType<typeof managedPackageSt
   if (!storage) return undefined
   await mkdir(storage.storageDirectory, { recursive: true, mode: 0o700 })
   if (storage.initializeRemote) await initializeLocalRemote(storage.storageDirectory, storage.remote)
-  return new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, 'cache') })
+  const git = new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, 'cache'), consolidateDrafts: true })
+  void git.prepareSharedDraft().catch(() => {
+    console.error('Shared draft branch migration is incomplete. Accessing a draft will retry the migration.')
+  })
+  return git
 }
 
 export async function createManagedSkills(database: Database, storage: ReturnType<typeof managedPackageStorage>) {
   const git = await openManagedGit(storage)
   if (!git) return undefined
-  const repository = new ManagedSkillRepository(database)
+  const installedSync = new SkillInstallSync(database, git)
+  const repository = new ManagedSkillRepository(database, installedSync)
   const move = git.moveDraftSpace.bind(git)
   // Serve other modules while existing skill spaces are being renamed.
   let migrationComplete = false
@@ -64,7 +70,7 @@ export async function createManagedSkills(database: Database, storage: ReturnTyp
     console.error('Skill draft directory migration is incomplete. Opening a draft will retry its migration.')
   })
   return {
-    repository, git,
+    repository, git, installedSync,
     async ensureDraftSpace(actor: Actor) {
       if (!migrationComplete) await repository.migrateDraftSpaces(move, actor)
     },

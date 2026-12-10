@@ -2,11 +2,11 @@ import { useState, type FormEvent } from 'react'
 import { Box, ExternalLink, Puzzle, UserRound } from 'lucide-react'
 import {
   createMarketItemSchema, createMarketSourceSchema,
-  type CreateMarketItemInput, type CreateMarketSourceInput, type MarketItem, type MarketKind, type MarketSource,
+  type CreateMarketItemInput, type CreateMarketSourceInput, type MarketItem, type MarketKind, type RepositoryMarketSource,
 } from '@agent-server/protocol'
 
 const fieldNames: Record<string, string> = {
-  sourceCode: '来源编码', kind: '来源类型', name: '来源名称', gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支',
+  sourceCode: '来源编码', kind: '所属市场', name: '来源名称', gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支',
   sortOrder: '排序', title: '标题', summary: '简介', iconUrl: '图标地址', authorName: '作者',
   authorAvatarUrl: '作者头像地址', category: '分类', tags: '标签', repoPath: '仓库内路径',
   repoPathType: '路径类型', repoRefType: 'Git 引用类型', repoRef: 'Git 引用',
@@ -21,10 +21,11 @@ function read(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim()
 }
 
-export function MarketSourceForm({ kind, source, busy, close, save }: {
+export function MarketSourceForm({ kind, source, busy, fixedKind, close, save }: {
   kind: MarketKind
-  source?: MarketSource
+  source?: RepositoryMarketSource
   busy: boolean
+  fixedKind?: boolean
   close: () => void
   save: (input: CreateMarketSourceInput) => void
 }) {
@@ -36,7 +37,7 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
     const data = new FormData(event.currentTarget)
     const result = createMarketSourceSchema.safeParse({
       sourceCode: source?.sourceCode ?? read(data, 'sourceCode'), name: read(data, 'name'), gitProvider: read(data, 'gitProvider'),
-      kind: source ? read(data, 'kind') : kind, repoUrl: read(data, 'repoUrl'), defaultBranch: read(data, 'defaultBranch'),
+      kind: source && !fixedKind ? read(data, 'kind') : kind, repoUrl: read(data, 'repoUrl'), defaultBranch: read(data, 'defaultBranch'),
       enabled: data.has('enabled'), sortOrder: Number(read(data, 'sortOrder')),
     })
     if (!result.success) return setError(fieldError(result.error.issues))
@@ -49,7 +50,7 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
       <label>来源编码<input name="sourceCode" maxLength={64} readOnly={!!source} required defaultValue={source?.sourceCode}
         placeholder="enterprise-ai" autoFocus={!source} /></label>
       <label>来源名称<input name="name" maxLength={80} required defaultValue={source?.name} autoFocus={!!source} /></label>
-      <label>来源类型{source ? <select name="kind" defaultValue={source.kind}>
+      <label>所属市场{source && !fixedKind ? <select name="kind" defaultValue={source.kind}>
         <option value="plugin">插件</option><option value="skill">技能</option>
       </select> : <input readOnly value={kind === 'plugin' ? '插件' : '技能'} />}</label>
       <label>Git 平台<select name="gitProvider" aria-label="Git 平台" defaultValue={source?.gitProvider ?? 'github'}>
@@ -122,7 +123,7 @@ function itemValues(kind: MarketKind, form: HTMLFormElement) {
 export function MarketItemForm({ kind, item, sources, busy, close, save }: {
   kind: MarketKind
   item?: MarketItem
-  sources: MarketSource[]
+  sources: RepositoryMarketSource[]
   busy: boolean
   close: () => void
   save: (input: CreateMarketItemInput) => void

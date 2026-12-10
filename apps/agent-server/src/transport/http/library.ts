@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   addLibraryItemSchema, createLibrarySpaceSchema, idSchema, libraryItemTypeSchema, libraryUploadBase64Limit,
-  libraryViewSchema, updateLibraryOverviewSchema,
+  libraryReferenceSchema, libraryViewSchema, updateLibraryOverviewSchema,
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
@@ -11,7 +11,7 @@ import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } f
 const cleanName = z.string().trim().min(1).max(80).refine((value) => !value.includes('\u0000'))
 const renameSchema = z.strictObject({ name: cleanName })
 const memberSchema = z.strictObject({ userId: idSchema })
-const moveSchema = z.strictObject({ spaceId: idSchema.nullable(), fromSpaceId: idSchema.optional() })
+const moveSchema = z.strictObject({ spaceId: libraryReferenceSchema.nullable(), fromSpaceId: libraryReferenceSchema.optional() })
 const cursorSchema = z.string().min(1).max(2_048)
 const querySchema = z.string().trim().max(120)
 const typesSchema = z.array(libraryItemTypeSchema).max(libraryItemTypeSchema.options.length)
@@ -26,8 +26,8 @@ function catalogQuery(params: URLSearchParams): CatalogQuery {
   const cursor = params.get('cursor')
   return {
     view: parse(libraryViewSchema, params.get('view') ?? 'all'),
-    ...(sourceId === null ? {} : { sourceId: parse(idSchema, sourceId) }),
-    ...(spaceId === null ? {} : { spaceId: parse(idSchema, spaceId) }),
+    ...(sourceId === null ? {} : { sourceId: parse(libraryReferenceSchema, sourceId) }),
+    ...(spaceId === null ? {} : { spaceId: parse(libraryReferenceSchema, spaceId) }),
     ...(types.length === 0 ? {} : { type: types.length === 1 ? types[0]! : types }),
     ...(q === null ? {} : { q: parse(querySchema, q) }),
     ...(cursor === null ? {} : { cursor: parse(cursorSchema, cursor) }),
@@ -52,7 +52,7 @@ export function createLibraryApi(library: LibraryService) {
     const params = new URL(request.url ?? path, 'http://local.invalid').searchParams
     const route = `${request.method} ${path}`
     if (route === 'GET /library/sources') return success(response, await library.sources(actor))
-    if (route === 'GET /library/members') return success(response, await library.members(actor, parse(idSchema, params.get('sourceId'))))
+    if (route === 'GET /library/members') return success(response, await library.members(actor, parse(libraryReferenceSchema, params.get('sourceId'))))
     if (route === 'POST /library/spaces') {
       const input = parse(createLibrarySpaceSchema, await readJson(request))
       return success(response, await library.createSpace(actor, idempotencyKey(request), input), 201)
@@ -63,19 +63,20 @@ export function createLibraryApi(library: LibraryService) {
       const input = parse(addLibraryItemSchema, await readJson(request, maxAddItemBodyBytes))
       return success(response, await library.addItem(actor, key, input), 201)
     }
-    const browse = /^GET \/library\/sources\/([^/]+)\/objects$/.exec(route)
+    const browse = /^GET \/library\/sources\/([^/]+)(\/objects)?$/.exec(route)
     if (browse) {
-      const id = parse(idSchema, browse[1])
+      const id = parse(libraryReferenceSchema, browse[1])
+      if (!browse[2]) return success(response, await library.source(actor, id))
       const prefix = parse(prefixSchema.optional(), params.get('prefix') ?? undefined)
       const cursor = parse(cursorSchema.optional(), params.get('cursor') ?? undefined)
       return success(response, await library.objects(actor, id, prefix, cursor))
     }
     const space = /^\/library\/spaces\/([^/]+)(\/overview|\/members)?$/.exec(path)
-    if (space) return spaceRequest(actor, parse(idSchema, space[1]), `${request.method} ${space[2] ?? ''}`, request, response, params)
+    if (space) return spaceRequest(actor, parse(libraryReferenceSchema, space[1]), `${request.method} ${space[2] ?? ''}`, request, response, params)
 
     const file = /^\/library\/files\/([^/]+)(\/preview|\/download|\/space|\/open)?$/.exec(path)
     if (file) {
-      const id = parse(idSchema, file[1])
+      const id = parse(libraryReferenceSchema, file[1])
       const operation = `${request.method} ${file[2] ?? ''}`
       if (operation === 'GET ') return success(response, await library.item(actor, id))
       if (operation === 'GET /preview') return success(response, await library.preview(actor, id))

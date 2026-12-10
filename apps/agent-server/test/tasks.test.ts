@@ -47,7 +47,8 @@ test('manages personal tasks, runs them in their own conversation and retains a 
   const member = { workspaceId, userId: randomUUID() }
   const otherWorkspace = { workspaceId: randomUUID(), userId: owner.userId }
   const root = await mkdtemp(join(tmpdir(), 'agent-tasks-'))
-  const store = await openStore()
+  const database = await openDatabase({})
+  const store = new Store(database)
   const app = createAgentServer({
     store, webRoot: root, pollMs: 20, provider: new MockProvider({ delayMs: 5 }),
     identity: (request) => [owner, member, otherWorkspace].find(
@@ -85,6 +86,7 @@ test('manages personal tasks, runs them in their own conversation and retains a 
   assert.equal((await request('/tasks', { body: { ...input, timeZone: 'Mars/Olympus' }, method: 'POST', key })).status, 400)
   assert.equal((await request('/tasks', { body: { ...input, startAt: '2020-01-01T00:00:00Z', frequency: 'once' }, method: 'POST', key })).status, 400)
   const created = await data<ScheduledTask>(request('/tasks', { body: input, method: 'POST', key }), 201)
+  assert.match(created.id, /^[1-9]\d*$/)
   assert.equal(created.name, '项目日报')
   assert.equal(created.prompt, '整理今日项目进展')
   assert.equal(created.status, 'enabled')
@@ -93,13 +95,20 @@ test('manages personal tasks, runs them in their own conversation and retains a 
   assert.equal((await request('/tasks', { body: { ...input, name: '其他任务' }, method: 'POST', key })).status, 409)
 
   const path = '/tasks/' + created.id
+  const legacyId = randomUUID()
+  await database.transaction(tx => tx.run(`INSERT INTO scheduled_task_legacy_ids (workspace_id, legacy_task_id, task_id)
+    VALUES ($1, $2, CAST($3 AS BIGINT))`, [workspaceId, legacyId, created.id]))
+  const legacyPath = '/tasks/' + legacyId
   assert.equal((await fetch(origin + '/tasks')).status, 200)
   assert.equal((await fetch(origin + path)).status, 200)
+  assert.equal((await fetch(origin + legacyPath)).status, 200)
+  assert.deepEqual(await data<TaskDetail>(request(legacyPath)), { task: created, runs: [] })
   assert.deepEqual(await data(request('/tasks')), [created])
   assert.equal((await request(path, { method: 'DELETE' })).status, 404)
   for (const actor of [member, otherWorkspace]) {
     assert.deepEqual(await data(request('/tasks', { actor })), [])
     assert.equal((await request(path, { actor })).status, 404)
+    assert.equal((await request(legacyPath, { actor })).status, 404)
     assert.equal((await request(path, { actor, method: 'PATCH', body: { status: 'paused' } })).status, 404)
     assert.equal((await request(path + '/run', { actor, method: 'POST', key })).status, 404)
     assert.equal((await request('/conversations/' + created.conversationId, { actor })).status, 404)
@@ -114,12 +123,13 @@ test('manages personal tasks, runs them in their own conversation and retains a 
   const paused = await data<ScheduledTask>(request(path, { method: 'PATCH', body: { status: 'paused' } }))
   assert.equal(paused.status, 'paused')
   assert.equal(paused.nextRunAt, null)
-  const edited = await data<ScheduledTask>(request(path, { method: 'PATCH', body: { ...input, name: '研发日报' } }))
+  const edited = await data<ScheduledTask>(request(legacyPath, { method: 'PATCH', body: { ...input, name: '研发日报' } }))
+  assert.equal(edited.id, created.id)
   assert.equal(edited.status, 'paused')
   assert.equal((await data<ConversationDetail>(request(conversation))).conversation.title, '研发日报')
   const manual = () => data<TaskRun>(request(path + '/run', { method: 'POST', key }), 202)
   assert.equal((await request(path + '/run', { method: 'POST', key, body: { prompt: '覆盖说明' } })).status, 400)
-  const [first, replay] = await Promise.all([manual(), manual()])
+  const [first, replay] = await Promise.all([manual(), data<TaskRun>(request(legacyPath + '/run', { method: 'POST', key }), 202)])
   assert.deepEqual(first, replay)
   assert.equal(first.trigger, 'manual')
   await expect.poll(async () => (await data<TaskDetail>(request(path))).runs[0]?.status).toBe('completed')

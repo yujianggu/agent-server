@@ -1,8 +1,8 @@
 import { isBuiltin } from 'node:module'
 import { expect, test } from 'vitest'
-import { businessDashboardSchemaStatements, schemaVersion, homeWorkItemSchemaStatements, managedPluginSchemaStatements, schemaStatements, schemaTables } from '../schema/index.mjs'
+import { businessDashboardSchemaStatements, homeWorkItemSchemaStatements, managedPluginSchemaStatements, projectSkillSchemaStatements, schemaStatementsV41, schemaTablesV41 } from '../schema/index.mjs'
 import { openDatabase, type Transaction } from '../src/adapters/persistence/database.js'
-import { initialize } from '../src/adapters/persistence/initialize.js'
+import { initializeLegacySchemaToV59 as initialize } from '../src/adapters/persistence/initialize.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
@@ -25,15 +25,15 @@ const engines = [
 test.for(engines)('adds the plugin storage to schema v36 and preserves users ($engine)', async ({ engine, open }, t) => {
   const raw = await open()
   t.onTestFinished(() => raw.close())
-  const pluginStatements = new Set([...managedPluginSchemaStatements(engine), ...homeWorkItemSchemaStatements(engine), ...businessDashboardSchemaStatements(engine)])
+  const pluginStatements = new Set([...managedPluginSchemaStatements(engine), ...homeWorkItemSchemaStatements(engine), ...businessDashboardSchemaStatements(engine), ...projectSkillSchemaStatements(engine)])
   await raw.transaction(tx => tx.exec(`
-    ${schemaStatements(engine).filter(sql => !pluginStatements.has(sql)).join('\n')}
+    ${schemaStatementsV41(engine).filter(sql => !pluginStatements.has(sql)).join('\n')}
     UPDATE schema_migrations SET version = 36;
     INSERT INTO users (user_id, display_name) VALUES ('existing-user', '原有用户');
   `))
   await initialize(raw, engine)
   await initialize(raw, engine)
-  expect(await raw.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
+  expect(await raw.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 59 }])
   expect(await raw.transaction(tx => tx.rows('SELECT user_id FROM users WHERE user_id = $1', ['existing-user'])))
     .toEqual([{ user_id: 'existing-user' }])
   expect(await raw.transaction(tx => tx.rows('SELECT plugin_id FROM managed_plugins'))).toEqual([])
@@ -41,16 +41,19 @@ test.for(engines)('adds the plugin storage to schema v36 and preserves users ($e
 
 test('resumes a MySQL migration after plugin tables, indexes, and some foreign keys have committed', async () => {
   const statements = managedPluginSchemaStatements('mysql')
-  const tables = new Set(schemaTables.map(table => table.name).filter(name => !name.startsWith('managed_plugin') && name !== 'home_work_items' && !name.startsWith('business_dashboard_')))
+  const tables = new Set(schemaTablesV41.map(table => table.name).filter(name => !name.startsWith('managed_plugin') && name !== 'home_work_items' && name !== 'managed_project_skill_installations' && !name.startsWith('business_dashboard_')))
   const indexes = new Set<string>()
   const foreignKeys = new Set<string>()
+  // This DDL simulator models v36–v41; v42 copies records and has separate migration tests.
+  const reachedV41 = new Error('Completed historical MySQL migrations')
   let version = 36
   let interrupted = false
   let applied = 0
   const tx: Transaction = {
     async rows<T extends Record<string, unknown>>(sql: string) {
+      if (version === 41) throw reachedV41
       const rows = sql.includes('GET_LOCK') ? [{ acquired: 1 }]
-        : sql.includes('information_schema.columns') ? schemaTables.filter(table => tables.has(table.name))
+        : sql.includes('information_schema.columns') ? schemaTablesV41.filter(table => tables.has(table.name))
           .flatMap(table => table.columns.map(column => ({
             table_name: table.name, column_name: column.name, is_primary: Number(column.identity ?? false),
             generated_bigint: Number(column.identity ?? false), is_required: 1,
@@ -67,7 +70,8 @@ test('resumes a MySQL migration after plugin tables, indexes, and some foreign k
       return 1
     },
     async exec(sql) {
-      if (sql.includes('RELEASE_LOCK')) return
+      if (sql === 'ROLLBACK' || sql.includes('RELEASE_LOCK')) return
+      if (version === 41) throw reachedV41
       if (!interrupted && sql === statements.at(-1)) {
         interrupted = true
         throw new Error('DDL interrupted')
@@ -84,17 +88,17 @@ test('resumes a MySQL migration after plugin tables, indexes, and some foreign k
   await expect(initialize(database, 'mysql')).rejects.toThrow('DDL interrupted')
   expect(version).toBe(36)
   expect(applied).toBe(statements.length - 1)
-  await initialize(database, 'mysql')
-  expect(version).toBe(schemaVersion)
-  expect(applied).toBe(statements.length + homeWorkItemSchemaStatements('mysql').length + businessDashboardSchemaStatements('mysql').length)
+  await expect(initialize(database, 'mysql')).rejects.toBe(reachedV41)
+  expect(version).toBe(41)
+  expect(applied).toBe(statements.length + homeWorkItemSchemaStatements('mysql').length + businessDashboardSchemaStatements('mysql').length + projectSkillSchemaStatements('mysql').length)
 })
 
 test.for(engines)('scopes plugin identities, version metadata and installations on $engine', async ({ databaseUrl }, t) => {
   const database = await openDatabase({ databaseUrl })
   const store = new Store(database)
   t.onTestFinished(() => store.close())
-  const skills = new ManagedSkillRepository(database, 1)
-  const plugins = new ManagedPluginRepository(database, 1)
+  const skills = new ManagedSkillRepository(database)
+  const plugins = new ManagedPluginRepository(database)
   for (const actor of [author, member, outsider]) await store.ensureLocalActor(actor)
   const skill = await skills.create(author, plugin)
   const owned = await plugins.create(author, plugin)

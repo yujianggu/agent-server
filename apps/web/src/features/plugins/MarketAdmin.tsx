@@ -1,27 +1,20 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Settings2 } from 'lucide-react'
 import {
   marketItemSchema, marketItemsSchema, marketSourceSchema, marketSourcesSchema,
-  type CreateMarketItemInput, type CreateMarketSourceInput, type MarketItem, type MarketItemStatus, type MarketKind, type MarketSource,
+  type CreateMarketItemInput, type CreateMarketSourceInput, type MarketItem, type MarketItemStatus, type MarketKind, type RepositoryMarketSource,
 } from '@agent-server/protocol'
 import { currentSessionRevision, errorText, request, write } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { useProjectPages, useProjectRequest } from '../projects/queries'
+import { MarketAdminCards, marketStatusLabels } from './MarketAdminCards'
 import { MarketAdminPreview, MarketItemForm, MarketSourceForm } from './MarketAdminForms'
+import { MarketAdminSources } from './MarketAdminSources'
 import './market-admin.css'
 
-const sourcesPath = '/market/admin/sources'
-const itemsPath = '/market/admin/items'
-const statusLabels = { draft: '草稿', published: '已上架', unlisted: '已下架' } as const
-type Panel = { type: 'source'; source?: MarketSource } | { type: 'item'; item?: MarketItem } | { type: 'preview'; item: MarketItem }
-
-function sourcePath(sourceCode: string) {
-  return `${sourcesPath}/${encodeURIComponent(sourceCode)}`
-}
-
-function itemPath(id: string) {
-  return `${itemsPath}/${encodeURIComponent(id)}`
-}
+type Panel = { type: 'source'; source?: RepositoryMarketSource } | { type: 'item'; item?: MarketItem } | { type: 'preview'; item: MarketItem }
+type MarketSection = 'items' | 'sources'
+type Presentation = { mode: 'dialog'; close: () => void } | { mode: 'workspace'; section: MarketSection; header: ReactNode }
 
 export function MarketAdmin({ kind, onChanged }: { kind: MarketKind; onChanged: () => void }) {
   const [open, setOpen] = useState(false)
@@ -29,12 +22,18 @@ export function MarketAdmin({ kind, onChanged }: { kind: MarketKind; onChanged: 
     <button type="button" className="market-admin-trigger market-admin-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <Settings2 size={17} aria-hidden="true" />管理市场
     </button>
-    {open && <MarketAdminDialog kind={kind} close={() => setOpen(false)} onChanged={onChanged} />}
+    {open && <MarketAdminContent kind={kind} presentation={{ mode: 'dialog', close: () => setOpen(false) }} onChanged={onChanged} />}
   </>
 }
 
-function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close: () => void; onChanged: () => void }) {
-  const [tab, setTab] = useState<'items' | 'sources'>('items')
+export function MarketAdminWorkspace({ section, header }: { section: MarketSection; header: ReactNode }) {
+  return <MarketAdminContent kind="skill" presentation={{ mode: 'workspace', section, header }} />
+}
+
+function MarketAdminContent({ kind, presentation, onChanged }: {
+  kind: MarketKind; presentation: Presentation; onChanged?: () => void
+}) {
+  const [dialogTab, setTab] = useState<MarketSection>('items')
   const [panel, setPanel] = useState<Panel>()
   const [status, setStatus] = useState<MarketItemStatus | ''>('')
   const [revision, setRevision] = useState(0)
@@ -42,14 +41,19 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
+  const root = presentation.mode === 'workspace' ? '/admin/skills' : '/market/admin'
+  const sourcesPath = root + '/sources'
+  const itemsPath = root + '/items'
+  const section = presentation.mode === 'workspace' ? presentation.section : dialogTab
   const loadSources = useCallback((signal: AbortSignal) => request(sourcesPath + '?' + new URLSearchParams({ kind }),
-    marketSourcesSchema, { signal }), [kind])
+    marketSourcesSchema, { signal }), [kind, sourcesPath])
   const sources = useProjectRequest(loadSources, '加载市场来源失败。', revision)
   const loadItems = useCallback((cursor: string | undefined, signal: AbortSignal) => request(itemsPath + '?' + new URLSearchParams({
     kind, limit: '20', ...(cursor ? { cursor } : {}), ...(status ? { status } : {}),
-  }), marketItemsSchema, { signal }), [kind, status])
-  const cards = useProjectPages(loadItems, '加载市场卡片失败。', revision)
+  }), marketItemsSchema, { signal }), [itemsPath, kind, status])
+  const cards = useProjectPages(loadItems, '加载市场卡片失败。', revision, presentation.mode === 'dialog')
   const availableSources = sources.data?.sources ?? []
+  const repositorySources = availableSources.filter(source => source.sourceType === 'repository')
   const kindLabel = kind === 'plugin' ? '插件' : '技能'
 
   function openPanel(next?: Panel) {
@@ -71,7 +75,7 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
       setPanel(undefined)
       setRevision(value => value + 1)
       setNotice(done)
-      onChanged()
+      onChanged?.()
     } catch (failure) {
       if (session === currentSessionRevision()) setError(errorText(failure, '保存失败，请重试。'))
     } finally {
@@ -80,11 +84,15 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
     }
   }
 
-  function saveSource(input: CreateMarketSourceInput, source?: MarketSource) {
-    const { sourceCode, ...fields } = input
+  const sourcePath = (sourceCode: string) => sourcesPath + '/' + encodeURIComponent(sourceCode)
+  const itemPath = (id: string) => itemsPath + '/' + encodeURIComponent(id)
+
+  function saveSource(input: CreateMarketSourceInput, source?: RepositoryMarketSource) {
+    const { sourceCode, kind: sourceKind, ...fields } = input
+    const editable = presentation.mode === 'dialog' ? { ...fields, kind: sourceKind } : fields
     void change(() => source
-      ? request(sourcePath(source.sourceCode), marketSourceSchema, write(fields, 'PATCH'))
-      : request(sourcesPath, marketSourceSchema, write({ sourceCode, ...fields })), '已保存来源。')
+      ? request(sourcePath(source.sourceCode), marketSourceSchema, write(editable, 'PATCH'))
+      : request(sourcesPath, marketSourceSchema, write({ sourceCode, kind: sourceKind, ...fields })), '已保存来源。')
   }
 
   function saveItem(input: CreateMarketItemInput, item?: MarketItem) {
@@ -94,7 +102,7 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
       : request(itemsPath, marketItemSchema, write({ ...fields, kind: itemKind, status: itemStatus })), '已保存卡片。')
   }
 
-  function toggleSource(source: MarketSource) {
+  function toggleSource(source: RepositoryMarketSource) {
     const enabled = !source.enabled
     void change(() => request(sourcePath(source.sourceCode), marketSourceSchema, write({ enabled }, 'PATCH')),
       enabled ? '已启用来源。' : '已停用来源。')
@@ -106,22 +114,51 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
       next === 'published' ? '已上架卡片。' : '已下架卡片。')
   }
 
-  const heading = panel?.type === 'source' ? (panel.source ? '编辑来源' : '添加来源')
+  function sourceActions(source: RepositoryMarketSource) {
+    const statusAction = source.enabled ? '停用' : '启用'
+    return <div className="market-admin-actions">
+      <button type="button" className="market-admin-button" disabled={busy || sources.loading} aria-label={`编辑 ${source.name}`}
+        onClick={() => openPanel({ type: 'source', source })}>编辑</button>
+      <button type="button" className="market-admin-button" disabled={busy || sources.loading}
+        aria-label={`${statusAction} ${source.name}`} onClick={() => toggleSource(source)}>{statusAction}</button>
+    </div>
+  }
+
+  function itemActions(item: MarketItem, loading: boolean) {
+    const publicationAction = item.status === 'published' ? '下架' : '上架'
+    return <div className="market-admin-actions">
+      <button type="button" className="market-admin-button" aria-label={`编辑 ${item.title}`} disabled={busy || loading || sources.loading}
+        onClick={() => openPanel({ type: 'item', item })}>编辑</button>
+      <button type="button" className="market-admin-button" aria-label={`预览 ${item.title}`} disabled={busy || loading}
+        onClick={() => openPanel({ type: 'preview', item })}>预览</button>
+      <button type="button" className="market-admin-button" disabled={busy || loading} onClick={() => toggleItem(item)}
+        aria-label={`${publicationAction} ${item.title}`}>{publicationAction}</button>
+    </div>
+  }
+
+  const heading = panel?.type === 'source' ? (panel.source ? '编辑仓库来源' : '添加仓库来源')
     : panel?.type === 'item' ? (panel.item ? '编辑卡片' : '新建卡片') : panel?.type === 'preview' ? '预览卡片' : `管理${kindLabel}市场`
 
-  return <Modal title={heading} close={close} dismissible={!busy} className="market-admin-modal">
-    {error && <p className="market-admin-error" role="alert">{error}</p>}
-    {notice && <p className="market-admin-notice" role="status">{notice}</p>}
-    {!panel && <div className="market-admin-tabs" role="group" aria-label="管理内容">
-      <button type="button" className="market-admin-button" aria-pressed={tab === 'items'} disabled={busy}
+  const actionError = error && <p className="market-admin-error" role="alert">{error}</p>
+  const actionNotice = notice && <p className="market-admin-notice" role="status">{notice}</p>
+  const canCreateItem = !busy && !sources.loading && repositorySources.length > 0
+  const itemSourceStatus = <>
+    {sources.error && <p role="alert">{sources.error} <button type="button" className="text-button" onClick={sources.reload}>重试</button></p>}
+    {sources.data && !repositorySources.length && <p className="market-admin-hint">新建仓库卡片前，请先在「来源配置」中添加仓库来源。</p>}
+  </>
+  const directory = <>
+    {presentation.mode === 'dialog' && <div className="market-admin-tabs" role="group" aria-label="管理内容">
+      <button type="button" className="market-admin-button" aria-pressed={section === 'items'} disabled={busy}
         onClick={() => { openPanel(); setTab('items') }}>市场卡片</button>
-      <button type="button" className="market-admin-button" aria-pressed={tab === 'sources'} disabled={busy}
+      <button type="button" className="market-admin-button" aria-pressed={section === 'sources'} disabled={busy}
         onClick={() => { openPanel(); setTab('sources') }}>来源配置</button>
     </div>}
-    {!panel && tab === 'sources' && <section className="market-admin-section" aria-label="来源列表">
+    {section === 'sources' && presentation.mode === 'workspace' && <MarketAdminSources sources={sources} busy={busy}
+      create={() => openPanel({ type: 'source' })} renderActions={sourceActions} />}
+    {section === 'sources' && presentation.mode === 'dialog' && <section className="market-admin-section" aria-label="来源列表">
       <div className="market-admin-toolbar">
-        <p className="market-admin-hint">每个来源对应一个 GitHub 或 GitLab 仓库。</p>
-        <button type="button" className="solid-button" disabled={busy} onClick={() => openPanel({ type: 'source' })}>添加来源</button>
+        <p className="market-admin-hint">官方来源由系统维护，可添加 GitHub 或 GitLab 仓库来源。</p>
+        <button type="button" className="solid-button" disabled={busy} onClick={() => openPanel({ type: 'source' })}>添加仓库来源</button>
       </div>
       {sources.loading && <p role="status">正在加载来源…</p>}
       {sources.error && <p role="alert">{sources.error} <button type="button" className="text-button" onClick={sources.reload}>重试</button></p>}
@@ -129,52 +166,45 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
       {!!availableSources.length && <ul className="market-admin-list">{availableSources.map(source => <li key={source.sourceCode}>
         <div>
           <strong>{source.name}</strong> <code>{source.sourceCode}</code>
-          <p>{source.gitProvider === 'github' ? 'GitHub' : 'GitLab'} · {source.enabled ? '已启用' : '已停用'}</p>
-          <p>{source.repoUrl}</p>
+          {source.sourceType === 'official' ? <p>官方来源 · 只读</p> : <>
+            <p>仓库来源 · {source.gitProvider === 'github' ? 'GitHub' : 'GitLab'} · {source.enabled ? '已启用' : '已停用'}</p>
+            <p>{source.repoUrl}</p>
+          </>}
         </div>
-        <div className="market-admin-actions">
-          <button type="button" className="market-admin-button" disabled={busy || sources.loading} aria-label={`编辑 ${source.name}`}
-            onClick={() => openPanel({ type: 'source', source })}>编辑</button>
-          <button type="button" className="market-admin-button" disabled={busy || sources.loading}
-            aria-label={`${source.enabled ? '停用' : '启用'} ${source.name}`} onClick={() => toggleSource(source)}>{source.enabled ? '停用' : '启用'}</button>
-        </div>
+        {source.sourceType === 'repository' && sourceActions(source)}
       </li>)}</ul>}
     </section>}
-    {!panel && tab === 'items' && <section className="market-admin-section" aria-label="卡片列表">
+    {section === 'items' && presentation.mode === 'workspace' && <MarketAdminCards revision={revision} sources={repositorySources}
+      sourceStatus={itemSourceStatus} busy={busy} canCreate={canCreateItem} create={() => openPanel({ type: 'item' })}
+      preview={item => openPanel({ type: 'preview', item })} renderActions={itemActions} />}
+    {section === 'items' && presentation.mode === 'dialog' && <section className="market-admin-section" aria-label="卡片列表">
       <div className="market-admin-toolbar">
         <label className="market-admin-filter">上架状态<select aria-label="上架状态" value={status} disabled={busy}
           onChange={event => setStatus(event.target.value as MarketItemStatus | '')}>
           <option value="">全部状态</option>
-          {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          {Object.entries(marketStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <button type="button" className="solid-button" disabled={busy || sources.loading || !availableSources.length}
+        <button type="button" className="solid-button" disabled={!canCreateItem}
           onClick={() => openPanel({ type: 'item' })}>新建卡片</button>
       </div>
-      {sources.error && <p role="alert">{sources.error} <button type="button" className="text-button" onClick={sources.reload}>重试</button></p>}
-      {sources.data && !availableSources.length && <p className="market-admin-hint">请先在「来源配置」添加来源。</p>}
+      {itemSourceStatus}
       {cards.loading && <p role="status">正在加载卡片…</p>}
       {cards.error && <p role="alert">{cards.error} <button type="button" className="text-button" onClick={cards.reload}>重试</button></p>}
       {cards.page?.items.length === 0 && <p className="market-admin-hint">暂无符合条件的卡片</p>}
       {!!cards.page?.items.length && <ul className="market-admin-list">{cards.page.items.map(item => <li key={item.id}>
-        <div><strong>{item.title}</strong><p>{item.sourceName} · {statusLabels[item.status]}</p></div>
-        <div className="market-admin-actions">
-          <button type="button" className="market-admin-button" aria-label={`编辑 ${item.title}`} disabled={busy || cards.loading || sources.loading}
-            onClick={() => openPanel({ type: 'item', item })}>编辑</button>
-          <button type="button" className="market-admin-button" aria-label={`预览 ${item.title}`} disabled={busy}
-            onClick={() => openPanel({ type: 'preview', item })}>预览</button>
-          <button type="button" className="market-admin-button" disabled={busy || cards.loading} onClick={() => toggleItem(item)}
-            aria-label={`${item.status === 'published' ? '下架' : '上架'} ${item.title}`}>
-            {item.status === 'published' ? '下架' : '上架'}
-          </button>
-        </div>
+        <div><strong>{item.title}</strong><p>{item.sourceName} · {marketStatusLabels[item.status]}</p></div>
+        {itemActions(item, cards.loading)}
       </li>)}</ul>}
       {cards.moreError && <p className="market-admin-error" role="alert">{cards.moreError}</p>}
       {cards.page?.nextCursor && <button type="button" className="market-admin-button" disabled={busy || cards.loading || cards.moreLoading}
         onClick={() => void cards.loadMore()}>{cards.moreLoading ? '正在加载…' : '加载更多'}</button>}
     </section>}
-    {panel?.type === 'source' && <MarketSourceForm kind={kind} source={panel.source} busy={busy} close={() => openPanel()}
+  </>
+  const editor = <>
+    {panel?.type === 'source' && <MarketSourceForm kind={kind} source={panel.source} busy={busy} fixedKind={presentation.mode === 'workspace'}
+      close={() => openPanel()}
       save={input => saveSource(input, panel.source)} />}
-    {panel?.type === 'item' && <MarketItemForm kind={kind} item={panel.item} sources={availableSources} busy={busy} close={() => openPanel()}
+    {panel?.type === 'item' && <MarketItemForm kind={kind} item={panel.item} sources={repositorySources} busy={busy} close={() => openPanel()}
       save={input => saveItem(input, panel.item)} />}
     {panel?.type === 'preview' && <>
       <MarketAdminPreview item={panel.item} sourceName={panel.item.sourceName} />
@@ -182,5 +212,20 @@ function MarketAdminDialog({ kind, close, onChanged }: { kind: MarketKind; close
         <button type="button" className="market-admin-button" autoFocus onClick={() => openPanel()}>返回列表</button>
       </footer>
     </>}
+  </>
+  if (presentation.mode === 'dialog') return <Modal title={heading} close={presentation.close} dismissible={!busy} className="market-admin-modal">
+    {actionError}
+    {actionNotice}
+    {panel ? editor : directory}
   </Modal>
+  return <section className="admin-market-workspace admin-market-table-workspace">
+    {presentation.header}
+    {!panel && actionError}
+    {actionNotice}
+    {directory}
+    {panel && <Modal title={heading} close={() => openPanel()} dismissible={!busy} className="market-admin-modal">
+      {actionError}
+      {editor}
+    </Modal>}
+  </section>
 }

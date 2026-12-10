@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { CircleHelp } from 'lucide-react'
-import { directoryIcons, managedSkillIdSchema, type DirectoryIcon, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
+import { directoryIcons, managedSkillIdSchema, newManagedSkillIdSchema, type DirectoryIcon, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
 import { errorText } from '../../api/client'
 import { DirectoryIconPicker } from '../../app/DirectoryIconPicker'
 import { Modal } from '../../app/Modal'
@@ -10,7 +10,10 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
   kind?: 'skill' | 'plugin'
 }) {
   const noun = kind === 'plugin' ? '插件' : '技能'
+  const creatingSkill = kind === 'skill' && !initial
   const [error, setError] = useState('')
+  const [idError, setIdError] = useState('')
+  const idField = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
   const [icon, setIcon] = useState<DirectoryIcon>(initial?.icon ?? 'sparkles')
@@ -18,6 +21,13 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
   const nameId = useId()
   const codeId = nameId + '-id'
   const codeHelpId = codeId + '-help'
+  const codeDescription = [idError && codeId + '-error', codeHelpId, creatingSkill && codeId + '-example'].filter(Boolean).join(' ')
+
+  function validateNewSkillId(id: string) {
+    const result = newManagedSkillIdSchema.safeParse(id)
+    setIdError(result.success ? '' : result.error.issues[0]!.message)
+    return result.success
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -26,7 +36,11 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
     const id = initial?.id ?? String(data.get('id') ?? '')
     const name = String(data.get('name') ?? '').trim()
     const summary = String(data.get('summary') ?? '').trim()
-    if (!managedSkillIdSchema.safeParse(id).success) {
+    if (creatingSkill && !validateNewSkillId(id)) {
+      idField.current?.focus()
+      return
+    }
+    if (!creatingSkill && !managedSkillIdSchema.safeParse(id).success) {
       setError(`${noun}代号可使用 1–64 个小写英文字母、数字，或以单个连字符连接。`)
       return
     }
@@ -61,12 +75,20 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
               <CircleHelp size={15} aria-hidden="true" />
             </button>
             <span className="skill-id-tooltip" id={codeHelpId} role="tooltip" hidden={!idHelpOpen}>
-              全平台唯一，创建后固定。例如 meeting-notes。
+              {creatingSkill ? '以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。全平台唯一，创建后固定。'
+                : '全平台唯一，创建后固定。例如 meeting-notes。'}
             </span>
           </span>}
         </div>
-        <input id={codeId} name="id" defaultValue={initial?.id} readOnly={!!initial} required maxLength={64}
-          spellCheck={false} autoCapitalize="none" aria-describedby={codeHelpId} disabled={busy} />
+        <input ref={idField} id={codeId} name="id" defaultValue={initial?.id} readOnly={!!initial} required
+          maxLength={creatingSkill ? undefined : 64}
+          onBlur={creatingSkill ? event => validateNewSkillId(event.currentTarget.value) : undefined}
+          onInvalid={creatingSkill ? event => validateNewSkillId(event.currentTarget.value) : undefined}
+          onChange={idError ? event => validateNewSkillId(event.currentTarget.value) : undefined}
+          spellCheck={false} autoCapitalize="none" aria-invalid={idError ? true : undefined}
+          aria-describedby={codeDescription} disabled={busy} />
+        {creatingSkill && <small id={codeId + '-example'} className="skill-id-example">代号示例 <code>meeting-notes</code></small>}
+        {idError && <small id={codeId + '-error'} className="skill-error" role="alert">{idError}</small>}
       </div>
       {initial && <small id={codeHelpId}>{noun}代号已固定。</small>}
       <label>{noun}说明<textarea name="summary" defaultValue={initial?.summary} required maxLength={500} rows={3} disabled={busy} /></label>

@@ -20,11 +20,15 @@ function hostIdentity(): ProcessIdentity {
 
 type Conversation = Pick<ProviderInput, 'scope' | 'conversationId'>
 
+function mountSource(path: string) {
+  if (!isAbsolute(path) || /["\x00-\x1f\x7f]/.test(path)) throw new Error('Invalid Codex mount path')
+  // Docker parses --mount as CSV. Keep commas in a project name within the source field.
+  const source = 'src=' + path
+  return path.includes(',') ? '"' + source + '"' : source
+}
+
 export function dockerCommand(config: CodexContainerConfig, workspace: string, state: string, codexArgs: string[],
   identity: ProcessIdentity, chat: Conversation) {
-  for (const source of [workspace, state]) {
-    if (!source.startsWith('/') || /[,"\x00-\x1f\x7f]/.test(source)) throw new Error('Invalid Codex mount path')
-  }
   const gateway = {
     name: 'Agent Server', base_url: config.gatewayUrl, wire_api: 'responses', env_key: 'AGENT_CODEX_GATEWAY_TOKEN',
     requires_openai_auth: false, supports_websockets: false,
@@ -38,8 +42,8 @@ export function dockerCommand(config: CodexContainerConfig, workspace: string, s
     '--host=unix:///var/run/docker.sock', 'run', '--name=' + name, '--rm', '--interactive', '--init', '--pull=never', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
     '--user=' + identity.uid + ':' + identity.gid, '--network=' + config.network, '--pids-limit=128', '--memory=1g', '--cpus=1',
     '--tmpfs=/tmp:rw,nosuid,nodev,size=128m,mode=1777', '--workdir=/workspace',
-    '--mount', 'type=bind,src=' + workspace + ',dst=/workspace,readonly,bind-recursive=disabled',
-    '--mount', 'type=bind,src=' + state + ',dst=/codex-state,bind-recursive=disabled',
+    '--mount', 'type=bind,' + mountSource(workspace) + ',dst=/workspace,readonly,bind-recursive=disabled',
+    '--mount', 'type=bind,' + mountSource(state) + ',dst=/codex-state,bind-recursive=disabled',
     '--env', 'HOME=/tmp', '--env', 'CODEX_HOME=/codex-state', '--env', 'AGENT_CODEX_GATEWAY_TOKEN',
     // The deadline also runs when the Docker client or Agent Server disappears.
     '--entrypoint=/usr/bin/timeout', config.image, '--kill-after=10s', '10m', 'codex', ...codexArgs,

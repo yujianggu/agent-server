@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import { directoryIcons } from './directory-icons.js'
-import { idSchema } from './primitives.js'
+import { expertIdSchema, idSchema } from './primitives.js'
+
+export function isExpertPagePath(pathname: string): boolean {
+  const match = /^\/experts(?:\/([^/]+))?\/?$/.exec(pathname)
+  return match !== null && (match[1] === undefined || expertIdSchema.safeParse(match[1]).success)
+}
 
 export const defaultExpertIcon = 'graduation-cap'
 export const expertIcons = [defaultExpertIcon, ...directoryIcons] as const
@@ -49,13 +54,13 @@ export const expertInputSchema = z.strictObject({
 export const expertUpdateSchema = z.strictObject({ ...fields, folderId, enabled: z.boolean() }).partial()
   .refine((value) => Object.values(value).some((field) => field !== undefined), '请选择要更新的字段')
 export const expertPinSchema = z.strictObject({ pinned: z.boolean() })
-export const expertDeleteSchema = z.object({ id: idSchema })
+export const expertDeleteSchema = z.object({ id: expertIdSchema })
 export const expertSourceSchema = z.enum(['builtin', 'owner', 'shared', 'market'])
 
 export const expertSchema = z.object({
   ...fields,
   icon: fields.icon.default(defaultExpertIcon),
-  id: idSchema,
+  id: expertIdSchema,
   code,
   instruction: fields.instruction.optional(),
   enabled: z.boolean(),
@@ -79,7 +84,7 @@ export const expertMarketDomainSchema = expertMarketTaxonomyNodeSchema.extend({
 })
 export const expertMarketTaxonomySchema = z.array(expertMarketDomainSchema)
 export const expertMarketEntrySchema = z.object({
-  id: idSchema, name: fields.name, icon: fields.icon, description: fields.description,
+  id: expertIdSchema, name: fields.name, icon: fields.icon, description: fields.description,
   version, enabled: z.boolean(), author: z.string(), installedVersion: version.nullable(), canManage: z.boolean(),
   classification: expertMarketClassificationSchema.nullable(),
   capabilities: z.object({ skills: z.array(z.string()), plugins: z.array(z.string()) })
@@ -112,6 +117,7 @@ export const expertFolderSchema = z.strictObject({
   name: folderFields.name, icon: folderFields.icon.default('folder'), description: folderFields.description.default(''),
   id: idSchema, canManage: z.boolean(),
 })
+export const expertFolderDeleteSchema = expertFolderSchema.pick({ id: true })
 export const expertFoldersSchema = z.array(expertFolderSchema)
 
 const capabilityOption = z.object({

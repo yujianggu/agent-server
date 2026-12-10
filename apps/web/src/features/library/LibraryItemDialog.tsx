@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Download, ExternalLink, FolderInput, Link2, MessageSquare, ScanText } from 'lucide-react'
 import type { LibraryItem, LibrarySource, LibrarySpace } from '@agent-server/protocol'
 import { api, errorText } from '../../api/client'
@@ -8,17 +8,22 @@ import { useProjectRequest } from '../projects/queries'
 import { libraryApi } from './api'
 import { libraryFileTypes } from './model'
 
-export function LibraryItemDialog({ id, sources, space, close, changed, onChat }: {
+export function LibraryItemDialog({ id, sources, space, close, changed, onChat, resolved }: {
   id: string
   sources: LibrarySource[]
   space?: LibrarySpace
   close: () => void
   changed: () => void
   onChat: (item: LibraryItem) => void
+  resolved?: (id: string) => void
 }) {
   const load = useCallback((signal: AbortSignal) => libraryApi.item(id, signal), [id])
   const request = useProjectRequest(load, '加载资料失败')
   const item = request.data
+  const canonicalId = item?.id
+  useEffect(() => {
+    if (canonicalId && canonicalId !== id) resolved?.(canonicalId)
+  }, [canonicalId, id, resolved])
   const source = sources.find((entry) => entry.id === item?.sourceId)
   return <Modal title={item?.name ?? '资料详情'} close={close}>
     <ProjectStatus error={request.error} loading={request.loading && !item} reload={request.reload} label="正在读取资料…" />

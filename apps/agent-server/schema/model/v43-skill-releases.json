@@ -1,0 +1,26 @@
+[
+  {
+    "name": "managed_skill_releases",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"market_commit","type":"text","nullable":false,"limit":64},
+      {"name":"category","type":"text","nullable":false,"limit":64},
+      {"name":"category_key","type":"text","nullable":false,"byteLimit":256},
+      {"name":"published_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_skill_releases_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_skill_releases_request_key","kind":"unique","columns":["skill_id","request_id"]},
+      {"name":"managed_skill_releases_version_fkey","kind":"foreign","columns":["skill_id","version_number"],"references":{"table":"managed_skill_versions","columns":["skill_id","version_number"]}},
+      {"name":"managed_skill_releases_commit_check","kind":"check","expression":"(char_length(market_commit) = 40 OR char_length(market_commit) = 64)"}
+    ],
+    "indexes": []
+  }
+]

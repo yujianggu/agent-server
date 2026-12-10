@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  expertAvailabilityInputSchema, expertFolderInputSchema, expertFolderUpdateSchema, expertInputSchema,
+  expertAvailabilityInputSchema, expertFolderInputSchema, expertFolderUpdateSchema, expertIdSchema, expertInputSchema,
   expertInstallationInputSchema, expertMarketClassificationInputSchema, expertPinSchema, expertPublicationInputSchema, expertShareInputSchema,
   expertUpdateSchema, idSchema, type ExpertInput, type ExpertMarketEntry,
 } from '@agent-server/protocol'
@@ -54,7 +54,7 @@ export function createExpertApi(
     if (path === '/experts/market/taxonomy' && method === 'GET') return success(response, await experts.marketTaxonomy(actor))
     const marketId = /^\/experts\/market\/([^/]+)$/.exec(path)?.[1]
     if (marketId && method === 'GET') {
-      const [entry] = await marketEntries(actor, parse(idSchema, marketId))
+      const [entry] = await marketEntries(actor, parse(expertIdSchema, marketId))
       if (!entry) throw new HttpError('NOT_FOUND', 404)
       return success(response, entry)
     }
@@ -82,7 +82,7 @@ export function createExpertApi(
     }
     const match = /^\/experts\/([^/]+)(?:\/(pin|shares|publication(?:\/classification)?|installation|disable-impact|availability))?$/.exec(path)
     if (!match) throw new HttpError('NOT_FOUND', 404)
-    const id = parse(idSchema, match[1])
+    const id = parse(expertIdSchema, match[1])
     const action = match[2]
     const verify = (): Promise<ValidateExpertBindings> => prepareValidation(actor)
     switch (`${method} ${action ?? ''}`) {

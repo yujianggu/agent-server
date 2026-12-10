@@ -4,7 +4,7 @@ import { ManagedPackageRepository } from '../managed-skills/repository.js'
 export { managedPluginMarketPath } from '../managed-skills/records.js'
 
 export class ManagedPluginRepository extends ManagedPackageRepository {
-  constructor(database: Database, draftBranches?: number) {
-    super(database, 'plugin', draftBranches)
+  constructor(database: Database) {
+    super(database, 'plugin')
   }
 }

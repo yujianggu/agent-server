@@ -79,7 +79,7 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "seq","type": "integer","nullable": false},
       {"name": "turn_id","type": "uuid","nullable": false},
       {"name": "type","type": "text","nullable": false},
@@ -98,11 +98,32 @@
     "indexes": []
   },
   {
+    "name": "conversation_legacy_ids",
+    "utcTimestamps": true,
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "legacy_conversation_id","type": "text","nullable": false,"limit": 36},
+      {"name": "conversation_id","type": "bigint","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "conversation_legacy_ids_pkey","kind": "primary","columns": ["id"]},
+      {"name": "conversation_legacy_ids_legacy_conversation_id_key","kind": "unique","columns": ["legacy_conversation_id"]},
+      {"name": "conversation_legacy_ids_workspace_id_conversation_id_key","kind": "unique","columns": ["workspace_id","conversation_id"]},
+      {"name": "conversation_legacy_ids_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
     "name": "conversation_user_states",
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "user_id","type": "text","nullable": false,"limit": 128},
       {"name": "pinned_at","type": "instant","nullable": true,"precision": 3},
       {"name": "archived_at","type": "instant","nullable": true,"precision": 3},
@@ -114,7 +135,7 @@
     "constraints": [
       {"name": "conversation_user_states_pkey","kind": "primary","columns": ["id"]},
       {"name": "conversation_user_states_business_key","kind": "unique","columns": ["workspace_id","conversation_id","user_id"]},
-      {"name": "conversation_user_states_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","conversation_id"]}},
+      {"name": "conversation_user_states_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","id"]}},
       {"name": "conversation_user_states_workspace_id_user_id_fkey","kind": "foreign","columns": ["workspace_id","user_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
     ],
     "indexes": [
@@ -123,22 +144,22 @@
   },
   {
     "name": "conversations",
+    "sqliteAutoincrement": true,
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
-      {"name": "conversation_id","type": "uuid","nullable": false},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
       {"name": "owner_id","type": "text","nullable": false,"limit": 128},
-      {"name": "project_id","type": "text","nullable": false,"limit": 128},
-      {"name": "removed_project_id","type": "text","nullable": true,"limit": 128},
+      {"name": "project_id","type": "bigint","nullable": false},
+      {"name": "removed_project_id","type": "bigint","nullable": true},
       {"name": "title","type": "text","nullable": false},
       {"name": "mode","type": "text","nullable": false,"default": "work"},
       {"name": "provider_id","type": "text","nullable": false},
-      {"name": "default_expert_id","type": "text","nullable": true},
+      {"name": "default_expert_id","type": "bigint","nullable": true},
       {"name": "last_activity_at","type": "instant","nullable": false,"precision": 3,"default": {"now": true}},
       {"name": "last_message_seq","type": "integer","nullable": false,"default": 0},
       {"name": "last_event_seq","type": "integer","nullable": false,"default": 0},
       {"name": "events_pruned_through_seq","type": "integer","nullable": false,"default": 0},
-      {"name": "library_space_id","type": "uuid","nullable": true},
+      {"name": "library_space_id","type": "bigint","nullable": true},
       {"name": "model_id","type": "text","nullable": true},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
       {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
@@ -147,20 +168,19 @@
     ],
     "constraints": [
       {"name": "conversations_check","kind": "check","expression": "events_pruned_through_seq >= 0 AND events_pruned_through_seq <= last_event_seq"},
-      {"name": "conversations_business_key","kind": "unique","columns": ["conversation_id"]},
       {"name": "conversations_mode_check","kind": "check","expression": "mode = 'work'"},
       {"name": "conversations_model_id_check","kind": "check","expression": "char_length(model_id) >= 1 AND char_length(model_id) <= 128"},
       {"name": "conversations_pkey","kind": "primary","columns": ["id"]},
       {"name": "conversations_provider_id_check","kind": "check","expression": "provider_id = 'codex'"},
-      {"name": "conversations_workspace_id_conversation_id_key","kind": "unique","columns": ["workspace_id","conversation_id"]},
-      {"name": "conversations_workspace_id_library_space_id_fkey","kind": "foreign","columns": ["workspace_id","library_space_id"],"references": {"table": "library_spaces","columns": ["workspace_id","space_id"]}},
+      {"name": "conversations_workspace_id_id_key","kind": "unique","columns": ["workspace_id","id"]},
+      {"name": "conversations_workspace_id_library_space_id_fkey","kind": "foreign","columns": ["workspace_id","library_space_id"],"references": {"table": "library_spaces","columns": ["workspace_id","id"]}},
       {"name": "conversations_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}},
-      {"name": "conversations_workspace_id_project_id_fkey","kind": "foreign","columns": ["workspace_id","project_id"],"references": {"table": "projects","columns": ["workspace_id","project_id"]}}
+      {"name": "conversations_workspace_id_project_id_fkey","kind": "foreign","columns": ["workspace_id","project_id"],"references": {"table": "projects","columns": ["workspace_id","id"]}}
     ],
     "indexes": [
-      {"name": "conversation_library_space","unique": false,"columns": ["workspace_id","owner_id","library_space_id","last_activity_at DESC","conversation_id DESC"],"where": "library_space_id IS NOT NULL"},
-      {"name": "conversation_project","unique": false,"columns": ["workspace_id","owner_id","project_id","last_activity_at DESC","conversation_id DESC"]},
-      {"name": "conversation_recent","unique": false,"columns": ["workspace_id","owner_id","last_activity_at DESC","conversation_id DESC"]}
+      {"name": "conversation_library_space","unique": false,"columns": ["workspace_id","owner_id","library_space_id","last_activity_at DESC","id DESC"],"where": "library_space_id IS NOT NULL"},
+      {"name": "conversation_project","unique": false,"columns": ["workspace_id","owner_id","project_id","last_activity_at DESC","id DESC"]},
+      {"name": "conversation_recent","unique": false,"columns": ["workspace_id","owner_id","last_activity_at DESC","id DESC"]}
     ]
   },
   {
@@ -168,7 +188,7 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "turn_id","type": "uuid","nullable": false},
       {"name": "state","type": "text","nullable": false,"default": "queued"},
       {"name": "lease_owner","type": "text","nullable": true},
@@ -194,6 +214,7 @@
   },
   {
     "name": "external_identities",
+    "sqliteAutoincrement": true,
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "issuer","type": "text","nullable": false,"byteLimit": 2048},
@@ -207,6 +228,7 @@
     "constraints": [
       {"name": "external_identities_pkey","kind": "primary","columns": ["id"]},
       {"name": "external_identities_business_key","kind": "unique","columns": ["issuer","subject"]},
+      {"name": "external_identities_issuer_fkey","kind": "foreign","columns": ["issuer"],"references": {"table": "auth_identity_providers","columns": ["issuer"]}},
       {"name": "external_identities_user_id_fkey","kind": "foreign","columns": ["user_id"],"references": {"table": "users","columns": ["user_id"]}}
     ],
     "indexes": []
@@ -261,12 +283,12 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "message_id","type": "uuid","nullable": false},
       {"name": "position","type": "integer","nullable": false},
       {"name": "kind","type": "text","nullable": false},
-      {"name": "file_id","type": "uuid","nullable": false},
-      {"name": "library_version_id","type": "uuid","nullable": true},
+      {"name": "file_id","type": "text","nullable": true,"limit": 36},
+      {"name": "library_version_id","type": "bigint","nullable": true},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
       {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
       {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
@@ -274,11 +296,11 @@
     ],
     "constraints": [
       {"name": "message_files_pkey","kind": "primary","columns": ["id"]},
-      {"name": "message_files_kind_check","kind": "check","expression": "(kind IN ('attachment', 'library')) AND library_version_id IS NULL OR kind = 'library-version' AND library_version_id IS NOT NULL AND library_version_id = file_id"},
+      {"name": "message_files_kind_check","kind": "check","expression": "(kind IN ('attachment', 'library') AND file_id IS NOT NULL AND library_version_id IS NULL) OR (kind = 'library-version' AND file_id IS NULL AND library_version_id IS NOT NULL)"},
       {"name": "message_files_business_key","kind": "unique","columns": ["message_id","position"]},
       {"name": "message_files_position_check","kind": "check","expression": "\"position\" >= 0"},
       {"name": "message_files_workspace_id_conversation_id_message_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id","message_id"],"references": {"table": "messages","columns": ["workspace_id","conversation_id","message_id"]}},
-      {"name": "message_files_workspace_id_library_version_id_fkey","kind": "foreign","columns": ["workspace_id","library_version_id"],"references": {"table": "library_item_versions","columns": ["workspace_id","version_id"]}}
+      {"name": "message_files_workspace_id_library_version_id_fkey","kind": "foreign","columns": ["workspace_id","library_version_id"],"references": {"table": "library_item_versions","columns": ["workspace_id","id"]}}
     ],
     "indexes": [
       {"name": "message_library_versions","unique": false,"columns": ["conversation_id","library_version_id"],"where": "library_version_id IS NOT NULL"}
@@ -290,7 +312,7 @@
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "message_id","type": "uuid","nullable": false},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "message_seq","type": "integer","nullable": false},
       {"name": "role","type": "text","nullable": false,"limit": 32},
       {"name": "body","type": "text","nullable": false},
@@ -307,7 +329,7 @@
       {"name": "messages_pkey","kind": "primary","columns": ["id"]},
       {"name": "messages_reply_to_turn_id_key","kind": "unique","columns": ["reply_to_turn_id"]},
       {"name": "messages_role_check","kind": "check","expression": "role IN ('user', 'assistant')"},
-      {"name": "messages_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","conversation_id"]}},
+      {"name": "messages_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","id"]}},
       {"name": "messages_workspace_id_conversation_id_message_id_key","kind": "unique","columns": ["workspace_id","conversation_id","message_id"]},
       {"name": "messages_workspace_id_conversation_id_message_id_role_key","kind": "unique","columns": ["workspace_id","conversation_id","message_id","role"]},
       {"name": "messages_workspace_id_conversation_id_reply_to_turn_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id","reply_to_turn_id"],"references": {"table": "turns","columns": ["workspace_id","conversation_id","turn_id"]}}
@@ -319,7 +341,7 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "provider_id","type": "text","nullable": false,"limit": 32},
       {"name": "runtime_scope_id","type": "text","nullable": false,"limit": 128},
       {"name": "provider_thread_id","type": "text","nullable": false,"limit": 128},
@@ -334,7 +356,7 @@
       {"name": "provider_threads_business_key","kind": "unique","columns": ["conversation_id"]},
       {"name": "provider_threads_provider_id_check","kind": "check","expression": "provider_id = 'codex'"},
       {"name": "provider_threads_provider_id_runtime_scope_id_provider_thre_key","kind": "unique","columns": ["provider_id","runtime_scope_id","provider_thread_id"]},
-      {"name": "provider_threads_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","conversation_id"]}},
+      {"name": "provider_threads_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","id"]}},
       {"name": "provider_threads_workspace_id_conversation_id_key","kind": "unique","columns": ["workspace_id","conversation_id"]}
     ],
     "indexes": []
@@ -344,7 +366,7 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "turn_id","type": "uuid","nullable": false},
       {"name": "provider_turn_id","type": "text","nullable": false,"limit": 128},
       {"name": "observed_at","type": "instant","nullable": false,"precision": 3,"default": {"now": true}},
@@ -363,12 +385,34 @@
     "indexes": []
   },
   {
-    "name": "scheduled_task_runs",
+    "name": "scheduled_task_legacy_ids",
+    "utcTimestamps": true,
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
-      {"name": "task_id","type": "uuid","nullable": false},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "legacy_task_id","type": "text","nullable": false,"limit": 36},
+      {"name": "task_id","type": "bigint","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "scheduled_task_legacy_ids_pkey","kind": "primary","columns": ["id"]},
+      {"name": "scheduled_task_legacy_ids_key","kind": "unique","columns": ["workspace_id","legacy_task_id"]},
+      {"name": "scheduled_task_legacy_ids_workspace_task_key","kind": "unique","columns": ["workspace_id","task_id"]},
+      {"name": "scheduled_task_legacy_ids_workspace_task_fkey","kind": "foreign","columns": ["workspace_id","task_id"],"references": {"table": "scheduled_tasks","columns": ["workspace_id","id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "scheduled_task_runs",
+    "utcTimestamps": true,
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "task_id","type": "bigint","nullable": false},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "turn_id","type": "uuid","nullable": false},
       {"name": "trigger","type": "text","nullable": false},
       {"name": "started_at","type": "instant","nullable": false,"precision": 3},
@@ -380,7 +424,7 @@
     "constraints": [
       {"name": "scheduled_task_runs_pkey","kind": "primary","columns": ["id"]},
       {"name": "scheduled_task_runs_business_key","kind": "unique","columns": ["turn_id"]},
-      {"name": "scheduled_task_runs_task_id_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["task_id","workspace_id","conversation_id"],"references": {"table": "scheduled_tasks","columns": ["task_id","workspace_id","conversation_id"]}},
+      {"name": "scheduled_task_runs_task_id_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["task_id","workspace_id","conversation_id"],"references": {"table": "scheduled_tasks","columns": ["id","workspace_id","conversation_id"]}},
       {"name": "scheduled_task_runs_trigger_check","kind": "check","expression": "trigger IN ('scheduled', 'manual')"},
       {"name": "scheduled_task_runs_workspace_id_conversation_id_turn_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id","turn_id"],"references": {"table": "turns","columns": ["workspace_id","conversation_id","turn_id"]}}
     ],
@@ -390,12 +434,13 @@
   },
   {
     "name": "scheduled_tasks",
+    "utcTimestamps": true,
+    "sqliteAutoincrement": true,
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
-      {"name": "task_id","type": "uuid","nullable": false},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
       {"name": "owner_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "name","type": "text","nullable": false},
       {"name": "prompt","type": "text","nullable": false},
       {"name": "frequency","type": "text","nullable": false},
@@ -410,18 +455,18 @@
     ],
     "constraints": [
       {"name": "scheduled_tasks_check","kind": "check","expression": "(status = 'enabled') = (next_run_at IS NOT NULL)"},
-      {"name": "scheduled_tasks_business_key","kind": "unique","columns": ["task_id"]},
+      {"name": "scheduled_tasks_workspace_id_key","kind": "unique","columns": ["workspace_id","id"]},
       {"name": "scheduled_tasks_conversation_id_key","kind": "unique","columns": ["conversation_id"]},
       {"name": "scheduled_tasks_frequency_check","kind": "check","expression": "frequency IN ('once', 'daily', 'weekly')"},
-      {"name": "scheduled_tasks_task_id_workspace_id_conversation_id_key","kind": "unique","columns": ["task_id","workspace_id","conversation_id"]},
+      {"name": "scheduled_tasks_id_workspace_id_conversation_id_key","kind": "unique","columns": ["id","workspace_id","conversation_id"]},
       {"name": "scheduled_tasks_pkey","kind": "primary","columns": ["id"]},
       {"name": "scheduled_tasks_status_check","kind": "check","expression": "status IN ('enabled', 'paused', 'completed')"},
-      {"name": "scheduled_tasks_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","conversation_id"]}},
+      {"name": "scheduled_tasks_workspace_id_conversation_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id"],"references": {"table": "conversations","columns": ["workspace_id","id"]}},
       {"name": "scheduled_tasks_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
     ],
     "indexes": [
-      {"name": "scheduled_tasks_due","unique": false,"columns": ["next_run_at","task_id"],"where": "status = 'enabled'"},
-      {"name": "scheduled_tasks_owner","unique": false,"columns": ["workspace_id","owner_id","created_at DESC","task_id DESC"]}
+      {"name": "scheduled_tasks_due","unique": false,"columns": ["next_run_at","id"],"where": "status = 'enabled'"},
+      {"name": "scheduled_tasks_owner","unique": false,"columns": ["workspace_id","owner_id","created_at DESC","id DESC"]}
     ]
   },
   {
@@ -445,10 +490,10 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "turn_id","type": "uuid","nullable": false},
       {"name": "position","type": "integer","nullable": false},
-      {"name": "version_id","type": "uuid","nullable": false},
+      {"name": "version_id","type": "bigint","nullable": false},
       {"name": "characters","type": "integer","nullable": false},
       {"name": "digest","type": "text","nullable": false},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
@@ -463,7 +508,7 @@
       {"name": "turn_library_inputs_business_key","kind": "unique","columns": ["turn_id","position"]},
       {"name": "turn_library_inputs_position_check","kind": "check","expression": "\"position\" >= 0"},
       {"name": "turn_library_inputs_workspace_id_conversation_id_turn_id_fkey","kind": "foreign","columns": ["workspace_id","conversation_id","turn_id"],"references": {"table": "turns","columns": ["workspace_id","conversation_id","turn_id"]}},
-      {"name": "turn_library_inputs_workspace_id_version_id_fkey","kind": "foreign","columns": ["workspace_id","version_id"],"references": {"table": "library_item_versions","columns": ["workspace_id","version_id"]}}
+      {"name": "turn_library_inputs_workspace_id_version_id_fkey","kind": "foreign","columns": ["workspace_id","version_id"],"references": {"table": "library_item_versions","columns": ["workspace_id","id"]}}
     ],
     "indexes": []
   },
@@ -473,11 +518,11 @@
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "turn_id","type": "uuid","nullable": false},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "conversation_id","type": "uuid","nullable": false},
+      {"name": "conversation_id","type": "bigint","nullable": false},
       {"name": "user_message_id","type": "uuid","nullable": false},
       {"name": "input_role","type": "text","nullable": false,"limit": 32,"generatedValue": "user"},
       {"name": "retry_of_turn_id","type": "uuid","nullable": true},
-      {"name": "expert_id","type": "text","nullable": true},
+      {"name": "expert_id","type": "bigint","nullable": true},
       {"name": "status","type": "text","nullable": false},
       {"name": "stop_requested_at","type": "instant","nullable": true,"precision": 3},
       {"name": "started_at","type": "instant","nullable": true,"precision": 3},
@@ -521,7 +566,11 @@
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "user_id","type": "text","nullable": false,"limit": 128},
-      {"name": "display_name","type": "text","nullable": false,"default": "", "mysqlLimit": 255},
+      {"name": "username","type": "text","nullable": false,"limit": 64,"default": {"randomUsername": true}},
+      {"name": "display_name","type": "text","nullable": false,"default": "","limit": 255},
+      {"name": "avatar_key","type": "text","nullable": true,"limit": 512},
+      {"name": "platform_role","type": "text","nullable": false,"limit": 16,"default": "member"},
+      {"name": "last_login_at","type": "instant","nullable": true,"precision": 3,"utcTimestamp": true},
       {"name": "active","type": "boolean","nullable": false,"default": true},
       {"name": "auth_version","type": "integer","nullable": false,"default": 1},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
@@ -530,6 +579,9 @@
       {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
     ],
     "constraints": [
+      {"name": "users_username_key","kind": "unique","columns": ["username"]},
+      {"name": "users_username_format","kind": "check","expression": "username REGEXP '^[a-z0-9][a-z0-9._-]{0,63}$'"},
+      {"name": "users_platform_role_check","kind": "check","expression": "platform_role IN ('member', 'admin')"},
       {"name": "users_pkey","kind": "primary","columns": ["id"]},
       {"name": "users_business_key","kind": "unique","columns": ["user_id"]}
     ],

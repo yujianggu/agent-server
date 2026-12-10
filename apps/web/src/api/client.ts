@@ -6,7 +6,6 @@ import {
   errorSchema,
   homeOptionsSchema,
   homeSchema,
-  idSchema,
   libraryFileSchema,
   libraryItemsSchema,
   pageSchema,
@@ -14,6 +13,7 @@ import {
   projectFileSchema,
   projectFilePreviewSchema,
   projectFilesSchema,
+  projectIdSchema,
   projectsSchema,
   projectSummarySchema,
   submissionSchema,
@@ -31,7 +31,7 @@ export const authenticationRequiredEvent = 'agent-authentication-required'
 export const projectChatReadOnlyMessage = '此会话仅供查阅。请新建聊天继续。'
 
 const sessionContextHeader = 'X-Agent-Session-Context'
-const authenticatedActions = new Set(['/auth/logout', '/auth/workspace', '/auth/sso/link'])
+const authenticatedActions = new Set(['/auth/profile', '/auth/logout', '/auth/workspace', '/auth/sso/link', '/auth/sso/unlink'])
 let sessionRevision = 0
 let sessionContext: string | null = null
 
@@ -93,9 +93,9 @@ export async function readError(response: Response) {
   return new ApiError(response.status, 'REQUEST_FAILED', '请求失败，请稍后重试')
 }
 
-export async function request<T>(path: string, schema: Parser<T>, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, schema: Parser<T>, init?: RequestInit, readHeaders?: (headers: Headers) => void): Promise<T> {
   const business = !path.startsWith('/auth/')
-  const boundToSession = business || authenticatedActions.has(path)
+  const boundToSession = business || authenticatedActions.has(path) || /^\/auth\/sso\/[a-zA-Z0-9_-]+\/link$/.test(path)
   const checkAuthentication = boundToSession ? watchAuthentication(init?.signal) : undefined
   const response = await fetch(apiRoot + path, {
     credentials: 'same-origin',
@@ -111,7 +111,9 @@ export async function request<T>(path: string, schema: Parser<T>, init?: Request
   if (typeof body !== 'object' || body === null || !('success' in body) || !body.success || !('data' in body)) {
     throw new ApiError(502, 'INVALID_RESPONSE', '服务返回的数据无法读取')
   }
-  return schema.parse(body.data)
+  const result = schema.parse(body.data)
+  readHeaders?.(response.headers)
+  return result
 }
 
 export function write(body: object, method = 'POST', key?: string): RequestInit {
@@ -121,6 +123,7 @@ export function write(body: object, method = 'POST', key?: string): RequestInit 
 }
 
 const conversationPath = (id: string) => '/conversations/' + encodeURIComponent(id)
+const deletedConversationSchema = conversationSchema.pick({ id: true })
 const projectPath = (id: string) => '/projects/' + encodeURIComponent(id)
 
 export type CreateInput = NewConversationInput
@@ -130,7 +133,7 @@ export const api = {
   home: (signal?: AbortSignal) => request('/home', homeSchema, { signal }),
   projects: (signal?: AbortSignal) => request('/projects', projectsSchema, { signal }),
   project: (id: string, signal?: AbortSignal) => request(projectPath(id), projectDetailSchema, { signal }),
-  removeProject: (id: string) => request(projectPath(id), idSchema, { method: 'DELETE' }),
+  removeProject: (id: string) => request(projectPath(id), projectIdSchema, { method: 'DELETE' }),
   createProject: (input: CreateProjectInput, key: string) =>
     request('/projects', projectSummarySchema, write(input, 'POST', key)),
   pinProject: (id: string, pinned: boolean) =>
@@ -171,6 +174,8 @@ export const api = {
   upload: (name: string, contentBase64: string) =>
     request('/attachments', attachmentSchema, write({ name, contentBase64 })),
   detail: (id: string, signal?: AbortSignal) => request(conversationPath(id), conversationDetailSchema, { signal }),
+  renameConversation: (id: string, title: string) => request(conversationPath(id), conversationSchema, write({ title }, 'PATCH')),
+  deleteConversation: (id: string) => request(conversationPath(id), deletedConversationSchema, { method: 'DELETE' }),
   messages: (id: string, before: string, signal?: AbortSignal) => request(
     conversationPath(id) + '/messages?' + new URLSearchParams({ before }), conversationMessagesPageSchema, { signal },
   ),
@@ -189,6 +194,8 @@ export const api = {
 export function errorText(error: unknown, fallback = '操作失败，请重试'): string {
   if (error instanceof ApiError) {
     const labels: Record<string, string> = {
+      DICTIONARY_VALUE_IN_USE: '已有工作目录使用该字典编码。请先修改或删除引用它的工作目录记录。',
+      WORK_DIRECTORY_TYPE_INVALID: '请选择 sys_server_dir_type 字典中已启用的目录类型。',
       FORBIDDEN: '你无权访问这项内容',
       NOT_FOUND: '没有找到这项内容',
       PROJECT_CHAT_READ_ONLY: projectChatReadOnlyMessage,

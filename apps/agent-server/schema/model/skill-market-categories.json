@@ -1,0 +1,28 @@
+[
+  {
+    "name": "skill_market_categories",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"category_id","type":"text","nullable":false,"limit":128},
+      {"name":"name","type":"text","nullable":false,"limit":64},
+      {"name":"name_key","type":"text","nullable":false,"byteLimit":256},
+      {"name":"sort_order","type":"integer","nullable":false},
+      {"name":"enabled","type":"boolean","nullable":false},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"skill_market_categories_pkey","kind":"primary","columns":["id"]},
+      {"name":"skill_market_categories_code_key","kind":"unique","columns":["category_id"]},
+      {"name":"skill_market_categories_name_key","kind":"unique","columns":["name_key"]},
+      {"name":"skill_market_categories_code_check","kind":"check","expression":"category_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"},
+      {"name":"skill_market_categories_names_check","kind":"check","expression":"char_length(trim(name)) > 0 AND char_length(trim(name_key)) > 0"},
+      {"name":"skill_market_categories_sort_check","kind":"check","expression":"sort_order >= 0"}
+    ],
+    "indexes": [
+      {"name":"skill_market_categories_enabled_order","unique":false,"columns":["enabled","sort_order","category_id"]}
+    ]
+  }
+]

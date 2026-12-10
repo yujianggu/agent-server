@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { libraryIdSchema } from '@agent-server/protocol'
 import type { CatalogQuery, CursorPosition } from '../../adapters/persistence/library-catalog.js'
 import { ServiceError } from '../../service-error.js'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
@@ -7,7 +8,7 @@ const nonceBytes = 12
 const tagBytes = 16
 
 export function catalogCursorScope(actor: Actor, { view, sourceId, spaceId, q, type }: CatalogQuery) {
-  return Buffer.from(JSON.stringify(['library.page.v1', actor.workspaceId, actor.userId, view, sourceId, spaceId, q, type]))
+  return Buffer.from(JSON.stringify(['library.page.v2', actor.workspaceId, actor.userId, view, sourceId, spaceId, q, type]))
 }
 
 export function createCatalogCursors(key: Uint8Array = randomBytes(32)) {
@@ -22,7 +23,8 @@ export function createCatalogCursors(key: Uint8Array = randomBytes(32)) {
         decipher.setAAD(scope)
         decipher.setAuthTag(packed.subarray(nonceBytes, nonceBytes + tagBytes))
         const [time, id] = Buffer.concat([decipher.update(packed.subarray(nonceBytes + tagBytes)), decipher.final()]).toString().split('/')
-        if (time && id) return { time, id }
+        const parsedId = libraryIdSchema.safeParse(id)
+        if (time && parsedId.success) return { time, id: parsedId.data }
       } catch {
         throw new ServiceError('INVALID_CURSOR', 400)
       }

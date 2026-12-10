@@ -1,5 +1,5 @@
 import {
-  expertCapabilitiesSchema, expertDeleteSchema, expertDisableImpactSchema, expertFolderSchema,
+  expertCapabilitiesSchema, expertDeleteSchema, expertDisableImpactSchema, expertFolderDeleteSchema, expertFolderSchema,
   expertFoldersSchema, expertMarketEntrySchema, expertMarketSchema, expertMarketTaxonomySchema, expertPublicationSchema, expertSchema,
   expertsSchema, expertSharesSchema, type ExpertFolderInput, type ExpertFolderUpdate, type ExpertInput,
   type ExpertPublicationInput, type ExpertUpdate,
@@ -36,7 +36,7 @@ export const expertApi = {
   folders: (signal: AbortSignal) => request('/experts/folders', expertFoldersSchema, { signal }),
   createFolder: (input: ExpertFolderInput) => request('/experts/folders', expertFolderSchema, write(input)),
   updateFolder: (id: string, input: ExpertFolderUpdate) => request(folderPath(id), expertFolderSchema, write(input, 'PATCH')),
-  removeFolder: (id: string) => request(folderPath(id), expertDeleteSchema, { method: 'DELETE' }),
+  removeFolder: (id: string) => request(folderPath(id), expertFolderDeleteSchema, { method: 'DELETE' }),
   remove: (id: string) => request(expertPath(id), expertDeleteSchema, { method: 'DELETE' }),
   pin: (id: string, pinned: boolean) => request(expertPath(id) + '/pin', expertSchema, write({ pinned }, 'PATCH')),
   capabilities: (signal: AbortSignal) => request('/experts/capabilities', expertCapabilitiesSchema, { signal }),

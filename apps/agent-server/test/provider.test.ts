@@ -10,7 +10,9 @@ import type { ExecutionScope, ProviderInput } from '../src/modules/turns/ports/t
 const scope = {
   workspaceId: '11111111-1111-4111-8111-111111111111',
   userId: '22222222-2222-4222-8222-222222222222',
-  projectId: '33333333-3333-4333-8333-333333333333',
+  username: 'li.ming',
+  projectId: '3333',
+  projectName: '设备管理',
 }
 const anotherId = '44444444-4444-4444-8444-444444444444'
 const roots: string[] = []
@@ -178,7 +180,7 @@ function setup(first = 'complete', restarted = first, model?: string, isolatedWo
     (_command, args, options) => spawn(
       process.execPath,
       ['-e', server, ++launches === 1 ? first : restarted, ...args],
-      { ...options, env: { ...options.env, DEFAULT_SUBDIRECTORY: join(scope.workspaceId, 'users', scope.userId, 'projects', scope.projectId) } },
+      { ...options, env: { ...options.env, DEFAULT_SUBDIRECTORY: join(scope.workspaceId, scope.username, scope.projectId) } },
     ),
   )
   const provider = new CodexProvider({
@@ -213,42 +215,44 @@ function attempt(overrides: Partial<ProviderInput> = {}) {
 }
 
 describe('Codex App Server provider over stdio', () => {
-  it('uses readable paths for turns and accepts the original UUID directory and previous project names', async () => {
+  it('uses readable paths for turns and accepts the canonical directory and previous display names', async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'named-projects-')))
     roots.push(base)
     const { provider } = setup('named-scopes', 'named-scopes', undefined, undefined, base)
-    const names = { user: '李明', project: '设备管理' }
+    const userDisplayName = '李明'
     try {
-      const legacy = attempt()
-      await provider.run(legacy)
-      const threadId = legacy.bindThread.mock.calls[0]![0]
-      const original = legacy.delta.mock.calls[0]![0]
-      const current = attempt({ scope: { ...scope, names }, threadId })
+      const first = attempt()
+      await provider.run(first)
+      const threadId = first.bindThread.mock.calls[0]![0]
+      const original = first.delta.mock.calls[0]![0]
+      const current = attempt({ scope: { ...scope, userDisplayName }, threadId })
       await provider.run(current)
       const cwd = current.delta.mock.calls[0]![0]
-      expect(cwd).toBe(join(base, names.user, names.user, names.project))
+      expect(cwd).toBe(join(base, userDisplayName, userDisplayName, scope.projectName))
       expect(realpathSync(cwd)).toBe(original)
-      const renamed = attempt({ scope: { ...scope, names: { ...names, project: '资产管理' } }, threadId })
+      const renamed = attempt({ scope: { ...scope, userDisplayName: '李小明' }, threadId })
       await provider.run(renamed)
       const renamedCwd = renamed.delta.mock.calls[0]![0]
-      expect(renamedCwd).toBe(join(base, names.user, names.user, '资产管理'))
+      expect(renamedCwd).toBe(join(base, '李小明', '李小明', scope.projectName))
       expect(realpathSync(renamedCwd)).toBe(original)
-      await expect(provider.run(attempt({ scope: { ...scope, userId: anotherId, names }, threadId })))
+      await expect(provider.run(attempt({ scope: { ...scope, userId: anotherId, username: 'another.user', userDisplayName }, threadId })))
         .rejects.toMatchObject({ code: 'PROVIDER_THREAD_SCOPE_MISMATCH' })
     } finally { await provider.close() }
   })
 
   it('uses a private directory per workspace, user and project across independent chats', async () => {
     const { provider, root } = setup('scopes')
-    const project = (w: string, u: string, p: string) => join(root, w, 'users', u, 'projects', p)
-    const personalId = '55555555-5555-4555-8555-555555555555'
+    const project = (w: string, u: string, p: string) => join(root, w, u, p)
+    const anotherProjectId = '4444'
+    const personalId = '5555'
+    const other = { ...scope, userId: anotherId, username: 'another.user' }
     const cases = [
-      [scope, project(scope.workspaceId, scope.userId, scope.projectId)],
-      [scope, project(scope.workspaceId, scope.userId, scope.projectId)],
-      [{ ...scope, userId: anotherId }, project(scope.workspaceId, anotherId, scope.projectId)],
-      [{ ...scope, projectId: anotherId }, project(scope.workspaceId, scope.userId, anotherId)],
-      [{ ...scope, workspaceId: anotherId }, project(anotherId, scope.userId, scope.projectId)],
-      [{ ...scope, projectId: personalId }, project(scope.workspaceId, scope.userId, personalId)],
+      [scope, project(scope.workspaceId, scope.username, scope.projectId)],
+      [scope, project(scope.workspaceId, scope.username, scope.projectId)],
+      [other, project(scope.workspaceId, other.username, scope.projectId)],
+      [{ ...scope, projectId: anotherProjectId, projectName: '资产管理' }, project(scope.workspaceId, scope.username, anotherProjectId)],
+      [{ ...scope, workspaceId: anotherId }, project(anotherId, scope.username, scope.projectId)],
+      [{ ...scope, projectId: personalId, projectName: '个人聊天' }, project(scope.workspaceId, scope.username, personalId)],
     ] as const
     try {
       const ids = await Promise.all(cases.map(async ([selected, cwd]) => {
@@ -259,7 +263,7 @@ describe('Codex App Server provider over stdio', () => {
         return input.bindThread.mock.calls[0]![0]
       }))
       expect(new Set(ids).size).toBe(cases.length)
-      await expect(provider.run(attempt({ scope: { ...scope, userId: anotherId }, threadId: ids[0] })))
+      await expect(provider.run(attempt({ scope: other, threadId: ids[0] })))
         .rejects.toMatchObject({ code: 'PROVIDER_THREAD_SCOPE_MISMATCH' })
     } finally { await provider.close() }
   })
@@ -300,9 +304,11 @@ describe('Codex App Server provider over stdio', () => {
   it('keeps private Codex state apart for different chats in the same project', async () => {
     const { root } = setup()
     const first = await prepareConversationState(root, scope, anotherId)
-    const second = await prepareConversationState(root, scope, scope.userId)
+    const conversationId = '9007199254740993'
+    const second = await prepareConversationState(root, scope, conversationId)
     expect(first).not.toBe(second)
-    expect(first).toBe(join(root, scope.workspaceId, 'users', scope.userId, 'projects', scope.projectId, 'conversations', anotherId))
+    expect(first).toBe(join(root, scope.workspaceId, scope.username, scope.projectId, 'conversations', anotherId))
+    expect(second).toBe(join(root, scope.workspaceId, scope.username, scope.projectId, 'conversations', conversationId))
     expect(statSync(first).mode & 0o777).toBe(0o700)
     await expect(prepareConversationState(root, scope, '../bad')).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
   })
@@ -317,11 +323,11 @@ describe('Codex App Server provider over stdio', () => {
           .rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
       }
       mkdirSync(join(root, scope.workspaceId), { mode: 0o700 })
-      symlinkSync(external, join(root, scope.workspaceId, 'users'), 'dir')
+      symlinkSync(external, join(root, scope.workspaceId, scope.username), 'dir')
       const input = attempt()
       await expect(provider.run(input)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
       expect(input.beforeDispatch).not.toHaveBeenCalled()
-      expect(() => statSync(join(external, scope.userId))).toThrow()
+      expect(() => statSync(join(external, scope.projectId))).toThrow()
     } finally { await provider.close() }
   })
 

@@ -1,18 +1,20 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pin, PinOff, Save, Share, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pencil, Pin, PinOff, Save, Share, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
 import type { Conversation, ConversationDetail, Message, Project, Turn, TurnFeedback } from '@agent-server/protocol'
 import { projectGlyph, projectLabel } from '../projects/model'
 import { Modal } from '../../app/Modal'
 import { errorText, projectChatReadOnlyMessage } from '../../api/client'
+import type { ConversationAction } from '../conversations/ConversationActionDialog'
 
 const Markdown = lazy(() => import('react-markdown'))
 
-export function ConversationHeader({ conversation, project, expert, view, changeView, notify }: {
+export function ConversationHeader({ conversation, project, expert, view, changeView, openAction, notify }: {
   conversation: Conversation
   project?: Project
   expert?: string
   view: ConversationDetail
   changeView: (state: { pinned?: boolean; archived?: boolean }) => void
+  openAction: (action: ConversationAction) => void
   notify: (text: string) => void
 }) {
   const [info, setInfo] = useState(false)
@@ -36,6 +38,12 @@ export function ConversationHeader({ conversation, project, expert, view, change
     setMenuOpen(false)
     more.current?.focus()
     changeView(state)
+  }
+
+  function open(action: ConversationAction) {
+    setMenuOpen(false)
+    more.current?.focus()
+    openAction(action)
   }
 
   async function share() {
@@ -74,6 +82,8 @@ export function ConversationHeader({ conversation, project, expert, view, change
             {conversation.archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}
             {conversation.archived ? '撤销归档' : '归档'}
           </button>
+          <button type="button" onClick={() => open('rename')}><Pencil size={16} />重命名</button>
+          <button type="button" className="chat-danger" onClick={() => open('delete')}><Trash2 size={16} />永久删除</button>
         </div>}
       </div>
       <button className="icon-button" type="button" aria-label="复制会话文本" title="复制会话文本"

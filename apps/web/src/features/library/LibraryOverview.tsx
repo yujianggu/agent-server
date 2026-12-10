@@ -34,8 +34,8 @@ export function LibraryOverview({ space, items, openItem }: { space: LibrarySpac
     for (let offset = 0; offset < ids.length && !signal.aborted; offset += 5) {
       const group = ids.slice(offset, offset + 5)
       const result = await Promise.allSettled(group.map((id) => libraryApi.item(id, signal)))
-      for (const entry of result) {
-        if (entry.status === 'fulfilled' && entry.value.spaceIds.includes(space.id)) entries.push([entry.value.id, entry.value.name])
+      for (const [index, entry] of result.entries()) {
+        if (entry.status === 'fulfilled' && entry.value.spaceIds.includes(space.id)) entries.push([group[index]!, entry.value.name])
       }
     }
     return Object.fromEntries(entries)

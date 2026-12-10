@@ -56,7 +56,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   })
   for (const actor of Object.values(identities)) await store.ensureLocalActor(actor)
   const origin = await app.start(0)
-  const id = `weekly-review-${randomUUID()}`
+  const id = `2fa-review-${randomUUID()}`
   const path = `/plugins/${id}`
 
   function request(route: string, actor: keyof typeof identities = 'owner', method = 'GET', body?: unknown) {
@@ -110,6 +110,9 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   await data(await request(path + '/publication', 'owner', 'PUT', release))
   assert.equal((await data<{ items: unknown[] }>(await request('/plugins/market', 'stranger'))).items.length, 0)
   await data(await request(path + '/installation', 'member', 'PUT', { source: 'market', version: 1 }))
+  const project = '?projectId=' + randomUUID()
+  assert.equal((await request('/plugins/installations' + project, 'member')).status, 400)
+  assert.equal((await request(path + '/installation' + project, 'member', 'DELETE')).status, 400)
   const capabilities = await data<{ plugins: Array<{ id: string; version: string }> }>(await request('/experts/capabilities', 'member'))
   const capabilityId = `managed-plugin/${id}`
   assert.deepEqual(capabilities.plugins.map(({ id, version }) => [id, version]), [[capabilityId, '1.0.0']])

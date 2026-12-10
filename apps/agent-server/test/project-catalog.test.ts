@@ -5,12 +5,13 @@ import type { AddressInfo } from 'node:net'
 import type { LibraryItem } from '@agent-server/protocol'
 import { test } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
+import { insertWithIdentity } from '../src/adapters/persistence/generated-identity.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import type { Actor } from '../src/modules/conversations/ports/conversation-repository.js'
 import { ServiceError } from '../src/service-error.js'
 import { createProjectApi } from '../src/transport/http/projects.js'
 
-test('links a catalog item across versions and checks each project viewer’s current permissions', async (t) => {
+test('links catalog versions for the project owner and rejects other users with access to the item', async (t) => {
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
   t.onTestFinished(() => store.close())
@@ -20,19 +21,28 @@ test('links a catalog item across versions and checks each project viewer’s cu
   const outsider = { workspaceId, userId: randomUUID() }
   for (const actor of [owner, member, outsider]) await store.ensureLocalActor(actor)
   const project = await store.projectManagement.create(owner, randomUUID(), {
-    name: '质量项目', description: '项目成员与资料权限分别校验', icon: 'folder',
+    name: '质量项目', description: '项目所有权与资料权限分别校验', icon: 'folder',
   })
-  await store.projectManagement.addMember(owner, project.id, member.userId)
-
-  const sourceId = randomUUID()
+  const legacyId = randomUUID()
+  const itemName = '质量巡检.md'
+  const { sourceId, itemId } = await database.transaction(async tx => {
+    const sourceId = await insertWithIdentity(tx, "INSERT INTO library_sources (workspace_id,kind) VALUES ($1,'model')", [workspaceId])
+    assert.ok(sourceId)
+    const itemId = await insertWithIdentity(tx, "INSERT INTO library_items (workspace_id,source_id,name,item_type) VALUES ($1,$2,$3,'markdown')",
+      [workspaceId, sourceId, itemName])
+    assert.ok(itemId)
+    await tx.run(`INSERT INTO library_legacy_ids (workspace_id,resource_type,legacy_id,resource_id)
+      VALUES ($1,'item',$2,$3)`, [workspaceId, legacyId, itemId])
+    return { sourceId, itemId }
+  })
   let item: LibraryItem = {
-    id: randomUUID(), sourceId, type: 'markdown', name: '质量巡检.md', updatedAt: new Date().toISOString(),
-    versionId: randomUUID(), spaceIds: [], canPreview: true, canUseInChat: true,
+    id: itemId, sourceId, type: 'markdown', name: itemName, updatedAt: new Date().toISOString(),
+    versionId: '9007199254740993', spaceIds: [], canPreview: true, canUseInChat: true,
   }
-  const allowed = new Set<string>([owner.userId])
+  const allowed = new Set<string>([owner.userId, member.userId, outsider.userId])
   let detailReads = 0
   async function authorizedItem(actor: Actor, fileId: string) {
-    if (actor.workspaceId !== workspaceId || !allowed.has(actor.userId) || fileId !== item.id) {
+    if (actor.workspaceId !== workspaceId || !allowed.has(actor.userId) || (fileId !== item.id && fileId !== legacyId)) {
       throw new ServiceError('NOT_FOUND', 404)
     }
     return item
@@ -64,9 +74,9 @@ test('links a catalog item across versions and checks each project viewer’s cu
   const read = (actor = owner, fileId?: string) => fetch(files + (fileId ? `/${fileId}` : ''), {
     headers: { 'x-test-actor': actor.userId },
   })
-  const link = (actor = owner) => fetch(files, {
+  const link = (actor = owner, fileId = item.id) => fetch(files, {
     method: 'POST', headers: { 'x-test-actor': actor.userId, 'content-type': 'application/json' },
-    body: JSON.stringify({ fileId: item.id }),
+    body: JSON.stringify({ fileId }),
   })
   async function data(response: Promise<Response>) {
     const result = await response
@@ -79,28 +89,24 @@ test('links a catalog item across versions and checks each project viewer’s cu
   assert.deepEqual(await data(read()), listing())
   assert.equal((await read(owner, item.id)).status, 404)
   assert.equal((await link(outsider)).status, 403)
-  assert.equal((await link(member)).status, 404)
-  await database.transaction(async (tx) => {
-    await tx.rows('INSERT INTO library_sources(workspace_id, source_id, kind) VALUES ($1, $2, $3)', [workspaceId, sourceId, 'model'])
-    await tx.rows(`
-      INSERT INTO library_items(workspace_id, item_id, source_id, name, item_type) VALUES ($1, $2, $3, $4, $5)
-    `, [workspaceId, item.id, sourceId, item.name, item.type])
-  })
-  assert.deepEqual(await data(link()), projected())
+  assert.equal((await link(member)).status, 403)
+  assert.deepEqual(await data(link(owner, legacyId)), projected())
   assert.deepEqual(await data(link()), projected())
   const readsBeforeList = detailReads
   assert.deepEqual(await data(read()), listing([projected()]))
-  assert.deepEqual(await data(read(member)), listing())
+  assert.equal((await read(member)).status, 403)
+  assert.equal((await read(member, item.id)).status, 403)
+  assert.equal((await read(outsider)).status, 403)
   assert.equal(detailReads, readsBeforeList)
-  assert.equal((await read(member, item.id)).status, 404)
 
-  allowed.add(member.userId)
-  item = { ...item, versionId: randomUUID(), name: '新版质量巡检.md' }
-  assert.deepEqual(await data(read(member)), listing([projected()]))
-  assert.deepEqual(await data(read(member, item.id)), { ...projected(), text: `正文 ${item.versionId}` })
-  allowed.delete(member.userId)
-  assert.deepEqual(await data(read(member)), listing())
-  assert.equal((await read(member, item.id)).status, 404)
+  item = { ...item, versionId: '9007199254740994', name: '新版质量巡检.md' }
+  assert.deepEqual(await data(read()), listing([projected()]))
+  assert.deepEqual(await data(read(owner, item.id)), { ...projected(), text: `正文 ${item.versionId}` })
+  assert.deepEqual(await data(read(owner, legacyId)), { ...projected(), text: `正文 ${item.versionId}` })
+  allowed.delete(owner.userId)
+  assert.deepEqual(await data(read()), listing())
+  assert.equal((await read(owner, item.id)).status, 404)
+  allowed.add(owner.userId)
 
   item = { ...item, versionId: null, canPreview: false, canUseInChat: false, sourceUrl: 'https://example.com/table' }
   assert.deepEqual(await data(read(owner, item.id)), {

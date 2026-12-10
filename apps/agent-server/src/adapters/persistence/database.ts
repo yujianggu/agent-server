@@ -16,6 +16,7 @@ export interface Transaction {
 
 export interface Database {
   transaction<T>(query: (tx: Transaction) => Promise<T>): Promise<T>
+  schemaTransaction?<T>(query: (tx: Transaction) => Promise<T>): Promise<T>
   close(): Promise<void>
 }
 

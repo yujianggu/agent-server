@@ -29,9 +29,9 @@ test('attributes concurrent authenticated writes to their own users and later sy
   }))
 
   const recorded = () => database.transaction(tx => tx.rows<{
-    id: string; created_at: Date; updated_at: Date; created_by_user_id: string; updated_by_user_id: string
-  }>(`SELECT expert_id AS id, created_at, updated_at, created_by_user_id, updated_by_user_id
-      FROM experts WHERE workspace_id = $1`, [workspaceId]))
+    id: number | string; created_at: Date; updated_at: Date; created_by_user_id: string; updated_by_user_id: string
+  }>(`SELECT id, created_at, updated_at, created_by_user_id, updated_by_user_id
+      FROM experts WHERE workspace_id = $1`, [workspaceId]).then(rows => rows.map(row => ({ ...row, id: String(row.id) }))))
   const before = await recorded()
   for (const expert of created) {
     expect(before.find(row => row.id === expert.id)).toMatchObject({
@@ -41,7 +41,9 @@ test('attributes concurrent authenticated writes to their own users and later sy
   }
 
   const expert = created[0]!
-  await database.transaction(tx => tx.rows('UPDATE experts SET removed_at = clock_timestamp() WHERE workspace_id = $1 AND expert_id = $2', [workspaceId, expert.id]))
+  await database.transaction(tx => tx.rows(
+    'UPDATE experts SET removed_at = $3 WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)', [workspaceId, expert.id, new Date()],
+  ))
   const after = (await recorded()).find(row => row.id === expert.id)!
   const previous = before.find(row => row.id === expert.id)!
   expect(after.created_at).toEqual(previous.created_at)

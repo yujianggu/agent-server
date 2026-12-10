@@ -21,6 +21,7 @@ test('创建专家后刷新可查，从详情预选专家再发送消息', async
   await dialog.getByLabel('专家指令', { exact: true }).fill(instruction)
   await dialog.getByRole('button', { name: '创建', exact: true }).click()
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/experts\/[1-9]\d*(?:\?|$)/)
   const expertUrl = page.url()
   await page.reload()
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
@@ -69,7 +70,7 @@ test('创建专家后刷新可查，从详情预选专家再发送消息', async
 
 test('在窄屏编辑专家、移除失效绑定并切换停用状态', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const id = randomUUID()
+  const id = '9223372036854775807'
   const base = '/api/v1/experts'
   let expert = {
     id, name, code: 'quality-case', description: '处理质量异常。', category: '质量安全', instruction,

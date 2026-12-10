@@ -32,7 +32,7 @@ test('通过一级菜单创建目录，嵌入外部报表并通过直达链接�
   await page.getByRole('textbox', { name: '目录名称' }).fill('验收质量目录')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   const createReport = page.getByRole('dialog', { name: '新建看板' })
-  await expect(createReport.getByRole('combobox', { name: '所属目录' })).toHaveValue(/^[\da-f-]{36}$/)
+  await expect(createReport.getByRole('combobox', { name: '所属目录' })).toHaveValue(/^\d+$/)
   await expect(createReport.getByRole('textbox', { name: '看板名称' })).toBeEmpty()
   await page.getByRole('textbox', { name: '看板名称' }).fill('合格率趋势')
   const address = page.getByRole('textbox', { name: '嵌入地址' })
@@ -54,7 +54,7 @@ test('通过一级菜单创建目录，嵌入外部报表并通过直达链接�
   await expect(reportLink).toBeHidden()
   await directoryToggle.press('Enter')
   await reportLink.click()
-  await expect(page).toHaveURL(/\/business-dashboards\/[\da-f-]{36}$/)
+  await expect(page).toHaveURL(/\/business-dashboards\/\d+$/)
   await expect(reportLink).toHaveAttribute('aria-current', 'page')
   const frame = main.locator('iframe[title="合格率趋势"]')
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
@@ -162,9 +162,9 @@ test('通过一级菜单创建目录，嵌入外部报表并通过直达链接�
 
 test('窄屏成员可新建看板，报表禁止嵌入时仍可在新标签页访问', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const folderId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
-  const reportId = '4514ad72-bce1-47fb-ada6-ce9c961c63fa'
-  const createdId = '995a333a-4ff5-4d9f-8df1-dac0feacc280'
+  const folderId = '41'
+  const reportId = '42'
+  const createdId = '43'
   const restricted = 'https://bi.example.test/quality/restricted'
   const reports = [{ id: reportId, folderId, name: '受限报表', embedUrl: restricted }]
   let submitted: unknown
@@ -218,8 +218,8 @@ test('窄屏成员可新建看板，报表禁止嵌入时仍可在新标签页�
 })
 
 test('普通成员可以在空工作区直接提交首个看板', async ({ page }) => {
-  const folderId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
-  const report = { id: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', folderId, name: '首个看板', embedUrl }
+  const folderId = '51'
+  const report = { id: '52', folderId, name: '首个看板', embedUrl }
   let submitted: unknown
   await page.route('**/api/v1/business-dashboards/reports', route => {
     submitted = route.request().postDataJSON()
@@ -242,15 +242,31 @@ test('普通成员可以在空工作区直接提交首个看板', async ({ page 
   expect(submitted).toEqual({ name: report.name, embedUrl })
 })
 
+test('legacy 看板深链加载后替换为 canonical decimal URL', async ({ page }) => {
+  const legacyId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
+  await page.route('**/api/v1/business-dashboards/reports/' + legacyId, route => route.fulfill({
+    json: { success: true, data: { id: '72' } },
+  }))
+  await page.route('**/api/v1/business-dashboards', route => route.fulfill({ json: {
+    success: true,
+    data: { canManage: false, folders: [{ id: '71', name: '质量', reports: [
+      { id: '72', folderId: '71', name: '质量月报', embedUrl: 'https://bi.example.test/quality/embedded' },
+    ] }] },
+  } }))
+  await page.goto('/business-dashboards/' + legacyId)
+  await expect(page).toHaveURL(/\/business-dashboards\/72$/)
+  await expect(page.getByRole('heading', { name: '质量月报' })).toBeVisible()
+})
+
 test.describe('触屏业务看板', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
   test('目录和看板的管理按钮可直接触达', async ({ page }) => {
-    const folderId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
+    const folderId = '61'
     await page.route('**/api/v1/business-dashboards', route => route.fulfill({ json: {
       success: true,
       data: { canManage: true, folders: [{ id: folderId, name: '质量', reports: [
-        { id: '4514ad72-bce1-47fb-ada6-ce9c961c63fa', folderId, name: '质量月报', embedUrl },
+        { id: '62', folderId, name: '质量月报', embedUrl },
       ] }] },
     } }))
     await page.goto('/')

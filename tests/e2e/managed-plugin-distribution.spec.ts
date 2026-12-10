@@ -36,7 +36,7 @@ test('市场和项目详情显示实际安装的插件快照', async ({ page, re
   await page.goto('/plugins')
   const main = page.getByRole('main')
   const sidebar = page.getByRole('complementary', { name: '插件菜单' })
-  await main.getByRole('combobox', { name: '来源', exact: true }).selectOption({ label: 'AI Coding Plugins' })
+  await main.getByRole('combobox', { name: '来源', exact: true }).selectOption({ label: '官方插件' })
   await main.getByRole('searchbox', { name: '搜索插件', exact: true }).fill(id)
   const card = main.getByRole('article', { name, exact: true })
   await card.getByRole('button', { name: '查看详情', exact: true }).click()

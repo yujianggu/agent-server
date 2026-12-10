@@ -11,7 +11,7 @@ import { openStore, Store } from '../src/adapters/persistence/index.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAgentServer } from '../src/server.js'
 
-test('manages project membership, personal pins, discussions and source access through the API', async (t) => {
+test('keeps projects, pins, discussions and linked files private through the API', async (t) => {
   const workspaceId = randomUUID()
   const owner = { workspaceId, userId: randomUUID() }
   const member = { workspaceId, userId: randomUUID() }
@@ -19,7 +19,8 @@ test('manages project membership, personal pins, discussions and source access t
   const uninvited = { workspaceId, userId: randomUUID() }
   const actors = new Map<string, typeof owner>([owner, member, outsider, uninvited].map((actor) => [actor.userId, actor]))
   const root = await mkdtemp(join(tmpdir(), 'agent-projects-'))
-  const store = await openStore({ dataDir: join(root, 'db') })
+  const database = await openDatabase({ dataDir: join(root, 'db') })
+  const store = new Store(database)
   const attachments = createAttachmentService({ root: join(root, 'uploads'), libraryRoot: root, libraryWorkspaceId: workspaceId })
   const app = createAgentServer({
     store, provider: new MockProvider(), attachments, webRoot: root,
@@ -61,6 +62,12 @@ test('manages project membership, personal pins, discussions and source access t
   assert.equal((await fetch(origin + '/api/v1/projects')).status, 401)
   const key = randomUUID()
   const created = await data<Project>(write('/projects', input, owner, 'POST', key), 201)
+  assert.match(created.id, /^[1-9]\d*$/)
+  const [record] = await database.transaction(tx => tx.rows<{ id: string }>(
+    'SELECT CAST(id AS TEXT) AS id FROM projects WHERE workspace_id = $1 AND name = $2',
+    [workspaceId, created.name],
+  ))
+  assert.equal(created.id, record?.id)
   assert.deepEqual(await data(write('/projects', input, owner, 'POST', key), 201), created)
   const duplicate = await write('/projects', input)
   assert.equal(duplicate.status, 409)
@@ -69,37 +76,33 @@ test('manages project membership, personal pins, discussions and source access t
   assert.equal((await write('/projects', { ...input, name: '不同请求' }, owner, 'POST', key)).status, 409)
   assert.deepEqual(created, { id: created.id, icon: 'briefcase', name: '质量管理', description: '巡检周报', pinned: false, role: 'owner' })
   const project = '/projects/' + created.id
+  for (const invalidId of [randomUUID(), '0', '01', '9223372036854775808']) {
+    assert.equal((await read('/projects/' + invalidId)).status, 400)
+  }
   assert.equal((await fetch(origin + project + '?tab=files')).status, 200)
   assert.equal((await fetch(origin + '/projects/pinned')).status, 200)
   assert.deepEqual(await data<Project[]>(read('/projects')), [created])
-  assert.deepEqual(await data(read('/projects', member)), [])
   assert.equal((await read(project, outsider)).status, 403)
   assert.equal((await read(project, uninvited)).status, 403)
 
+  assert.deepEqual(await data(read('/projects', member)), [])
+  assert.equal((await read(project, member)).status, 403)
+  assert.equal((await write(project + '/pin', { pinned: true }, member, 'PATCH')).status, 403)
   assert.equal((await data<Project>(write(project + '/pin', { pinned: true }, owner, 'PATCH'))).pinned, true)
   assert.equal((await data<Project[]>(read('/projects')))[0]?.pinned, true)
-  assert.deepEqual(await data(read(project + '/members')), {
-    members: [{ userId: owner.userId, role: 'owner', isCurrentUser: true }],
-    candidates: [member, uninvited].sort((a, b) => a.userId.localeCompare(b.userId)).map(({ userId }) => ({ userId })),
-  })
-  assert.equal((await write(project + '/members', { userId: outsider.userId })).status, 404)
-  await data(write(project + '/members', { userId: member.userId }))
-  await data(write(project + '/members', { userId: member.userId }))
-  assert.equal((await write(project + '/members', { userId: uninvited.userId }, member)).status, 403)
-  assert.deepEqual(await data(read(project + '/members', member)), {
-    members: [
-      { userId: owner.userId, role: 'owner', isCurrentUser: false },
-      { userId: member.userId, role: 'member', isCurrentUser: true },
-    ],
-    candidates: [],
-  })
-  assert.equal((await data<Project>(read(project, member))).pinned, false)
+  assert.equal((await read(project + '/members')).status, 404)
+  assert.equal((await write(project + '/members', { userId: uninvited.userId })).status, 404)
   await data(write(project + '/pin', { pinned: false }, owner, 'PATCH'))
 
   const { projects: homeProjects } = await data<{ projects: Project[] }>(read('/home'))
   assert.equal(homeProjects[0]?.id, created.id)
   const { projects: selectable } = await data<{ projects: Project[] }>(read('/home/options'))
   assert.equal(selectable[0]?.id, created.id)
+  for (const endpoint of ['/home', '/home/options']) {
+    assert.deepEqual((await data<{ projects: Project[] }>(read(endpoint, member))).projects, [])
+  }
+  assert.equal((await read('/home/options?projectId=' + created.id, member)).status, 403)
+  assert.equal((await write('/conversations', { providerId: 'codex', projectId: created.id, text: '成员不能发送' }, member)).status, 403)
   const { conversationId } = await data<{ conversationId: string }>(write('/conversations', {
     providerId: 'codex', projectId: created.id, text: '本周巡检有哪些问题？',
   }), 201)
@@ -107,8 +110,8 @@ test('manages project membership, personal pins, discussions and source access t
   assert.deepEqual((await data<Detail>(read(project))).latestDiscussion, {
     id: conversationId, title: '本周巡检有哪些问题？', question: '本周巡检有哪些问题？',
   })
-  assert.equal((await data<Detail>(read(project, member))).latestDiscussion, null)
-  assert.deepEqual((await data<{ items: unknown[] }>(read('/conversations?view=project&projectId=' + created.id, member))).items, [])
+  assert.equal((await read('/conversations/' + conversationId, member)).status, 404)
+  assert.equal((await read('/conversations?view=project&projectId=' + created.id, member)).status, 403)
   await data(write('/conversations/' + conversationId + '/view-state', { archived: true }, owner, 'PATCH'))
   assert.equal((await data<Detail>(read(project))).latestDiscussion, null)
 
@@ -120,18 +123,16 @@ test('manages project membership, personal pins, discussions and source access t
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(await data(write(project + '/files', { fileId: file.id })), file)
   }
-  const { items: linked } = await data<{ items: FileInfo[] }>(read(project + '/files', member))
-  assert.equal(linked.length, 1)
-  assert.equal(linked[0]?.name, file.name)
-  assert.notEqual(linked[0]?.id, file.id)
-  assert.equal((await read(project + '/files/' + linked[0]!.id, uninvited)).status, 403)
-  assert.equal((await read(project + '/files/' + file.id, member)).status, 404)
-  assert.deepEqual(await data(read(project + '/files/' + linked[0]!.id, member)), {
-    ...linked[0], text: '有访问权限的项目资料',
+  const { items: linked } = await data<{ items: FileInfo[] }>(read(project + '/files'))
+  assert.deepEqual(linked, [file])
+  assert.equal((await read(project + '/files', member)).status, 403)
+  assert.equal((await read(project + '/files/' + file.id, member)).status, 403)
+  assert.deepEqual(await data(read(project + '/files/' + file.id)), {
+    ...file, text: '有访问权限的项目资料',
   })
   await rm(join(root, 'notes.md'))
-  assert.deepEqual(await data(read(project + '/files', member)), { items: [], available: true })
-  assert.equal((await read(project + '/files/' + linked[0]!.id, member)).status, 404)
+  assert.deepEqual(await data(read(project + '/files')), { items: [], available: true })
+  assert.equal((await read(project + '/files/' + file.id)).status, 404)
   await writeFile(join(root, 'notes.md'), '更新后的资料')
   const { items: [replacement] } = await data<{ items: FileInfo[] }>(read('/library/files?q=notes'))
   assert.ok(replacement && replacement.id !== file.id)
@@ -158,9 +159,11 @@ test('reserves directory names per creator across workspaces, including seeds an
   const owner = { workspaceId: randomUUID(), userId: randomUUID() }
   const otherWorkspace = { ...owner, workspaceId: randomUUID() }
   const member = { ...owner, userId: randomUUID() }
-  const seed = { id: randomUUID(), name: 'Seed' }
+  const seed = { id: '10001', name: 'Seed' }
   await store.ensureLocalActor(owner, [seed])
-  await store.ensureLocalActor(member, [seed])
+  await store.ensureLocalActor(member, [{ ...seed, icon: 'folder' }])
+  assert.deepEqual(await store.projects(member), [])
+  assert.deepEqual(await store.projects(owner), [seed])
   await store.ensureLocalActor(otherWorkspace)
   const create = (actor: typeof owner, name: string, key = randomUUID()) =>
     store.projectManagement.create(actor, key, { name, icon: 'folder', description: '测试' })
@@ -189,8 +192,22 @@ test('reserves directory names per creator across workspaces, including seeds an
     }
   }
   // A seed with a different ID cannot claim a name that already belongs to a project.
-  await store.ensureLocalActor(otherWorkspace, [{ ...seed, id: randomUUID(), name: 'SEED' }])
+  await store.ensureLocalActor(otherWorkspace, [{ ...seed, id: '10002', name: 'SEED' }])
   assert.ok(!(await store.projects(otherWorkspace)).some(project => project.name === 'SEED'))
+})
+
+test('keeps generated local seeds removed after the server config is reapplied', async t => {
+  const store = await openStore()
+  t.onTestFinished(() => store.close())
+  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const seed = { name: '启动项目' }
+  await store.ensureLocalActor(actor, [seed])
+  const [project] = await store.projects(actor)
+  assert.ok(project)
+  assert.match(project.id, /^[1-9]\d*$/)
+  await store.projectManagement.remove(actor, project.id)
+  await store.ensureLocalActor(actor, [seed])
+  assert.deepEqual(await store.projects(actor), [])
 })
 
 test('rejects legacy project data without renaming its primary key or rewriting rows', async (t) => {
@@ -217,49 +234,47 @@ test('rejects legacy project data without renaming its primary key or rewriting 
   }
 })
 
-test('only an owner can remove a project, preserving authorized personal chats and releasing its name', async (t) => {
+test('only an owner can remove a project, moving their own chats and releasing its name', async (t) => {
   const database = await openDatabase({})
   const store = new Store(database)
   t.onTestFinished(() => store.close())
   const projects = store.projectManagement
   const owner = { workspaceId: randomUUID(), userId: randomUUID() }
   const member = { ...owner, userId: randomUUID() }
-  const revoked = { ...owner, userId: randomUUID() }
   const stranger = { ...owner, userId: randomUUID() }
-  const seed = { id: randomUUID(), name: '旅行' }
+  const seed = { id: '10001', name: '旅行' }
   await store.ensureLocalActor(owner, [seed])
-  for (const actor of [member, revoked, stranger]) await store.ensureLocalActor(actor)
-  for (const actor of [member, revoked]) await projects.addMember(owner, seed.id, actor.userId)
+  for (const actor of [member, stranger]) await store.ensureLocalActor(actor)
+  const memberChatId = await database.transaction(async tx => {
+    const [conversation] = await tx.rows(`
+      INSERT INTO conversations (workspace_id, project_id, owner_id, title, provider_id)
+      VALUES ($1, $2, $3, '旧成员的会话', 'codex') RETURNING id
+    `, [owner.workspaceId, seed.id, member.userId])
+    assert.ok(conversation)
+    return String(conversation.id)
+  })
   const send = (actor: typeof owner, text: string) =>
     store.submit(actor, randomUUID(), { text, providerId: 'codex', projectId: seed.id })
   const ownerChat = await send(owner, '我的会话')
-  const memberChat = await send(member, '成员会话')
-  const revokedChat = await send(revoked, '已失去权限')
-  await database.transaction(tx => tx.rows(`
-    UPDATE project_memberships SET active = false WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3
-  `, [owner.workspaceId, seed.id, revoked.userId]))
   const forbidden = { code: 'FORBIDDEN' }
+  await assert.rejects(store.detail(member, memberChatId, 10), { code: 'NOT_FOUND' })
   await assert.rejects(projects.remove(member, seed.id), forbidden)
   await assert.rejects(projects.remove(stranger, seed.id), forbidden)
-  await projects.pin(member, seed.id, true)
   await Promise.all([projects.remove(owner, seed.id), projects.remove(owner, seed.id)])
   await store.ensureLocalActor(owner, [seed])
   await store.ensureLocalActor(stranger, [seed])
-  for (const actor of [owner, member, revoked, stranger]) {
+  for (const actor of [owner, member, stranger]) {
     assert.deepEqual(await projects.list(actor), [])
     assert.deepEqual(await store.projects(actor), [])
     await assert.rejects(projects.detail(actor, seed.id), forbidden)
   }
   await assert.rejects(send(member, '新项目会话'), forbidden)
-  await assert.rejects(projects.addMember(owner, seed.id, stranger.userId), forbidden)
   await assert.rejects(projects.remove(stranger, seed.id), forbidden)
-  for (const [actor, chat] of [[owner, ownerChat], [member, memberChat]] as const) {
-    const detail = await store.detail(actor, chat.conversationId, 10)
-    assert.equal(detail.conversation.projectId, (await store.personalProject(actor)).id)
-    assert.equal(detail.messages.length, 1)
-  }
+  const detail = await store.detail(owner, ownerChat.conversationId, 10)
+  assert.equal(detail.conversation.projectId, (await store.personalProject(owner)).id)
+  assert.equal(detail.messages.length, 1)
   await assert.rejects(store.detail(member, ownerChat.conversationId, 10), { code: 'NOT_FOUND' })
-  await assert.rejects(store.detail(revoked, revokedChat.conversationId, 10), { code: 'NOT_FOUND' })
+  for (const actor of [owner, member]) await assert.rejects(store.detail(actor, memberChatId, 10), { code: 'NOT_FOUND' })
   const replacement = await projects.create(owner, randomUUID(), { name: seed.name, description: '重建', icon: 'folder' })
   await projects.remove(owner, seed.id)
   assert.notEqual(replacement.id, seed.id)

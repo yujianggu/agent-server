@@ -1,0 +1,22 @@
+.work-directories-table th code { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.work-directory-path { max-width: 30ch; overflow-wrap: anywhere; }
+.work-directory-actions button { white-space: nowrap; }
+/* Keep row controls in view when paths make the table wider than its scroll region. */
+.work-directories-table thead th:last-child, .work-directories-table .work-directory-action-cell {
+  position: sticky; inset-inline-end: 0; width: 1%; box-shadow: -1px 0 var(--line);
+}
+.work-directories-table thead th:last-child { z-index: 3; }
+.work-directory-action-cell { z-index: 1; background: #fff; }
+.work-directories-table tbody tr:hover .work-directory-action-cell { background: var(--workspace); }
+.work-directory-actions { display: flex; align-items: center; gap: 8px; }
+
+@media (min-width: 1001px) {
+  .work-directories-directory .admin-market-search-fields { grid-template-columns: minmax(240px, 2fr) minmax(160px, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .work-directories-table td.admin-market-table-message:first-child { text-align: start; }
+}
+
+.work-directory-type { width: 100%; min-height: 36px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font: inherit; color: var(--ink); }
+.work-directory-actions .work-directory-delete { color: #953628; }

@@ -1,15 +1,17 @@
 import { expect, test } from 'vitest'
 import {
   businessDashboardCreateReportInputSchema, businessDashboardDirectorySchema, businessDashboardFolderInputSchema, businessDashboardPinInputSchema,
-  businessDashboardPinSchema, businessDashboardReportInputSchema,
+  businessDashboardPinSchema, businessDashboardReportInputSchema, businessDashboardReportSchema,
 } from '../src/business-dashboards.js'
 
 const folderId = 'c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'
+const numericFolderId = '9007199254740993'
 
 test('allows only creation requests to omit the dashboard folder', () => {
   const input = { name: '合格率', embedUrl: 'https://bi.example/embed' }
   expect(businessDashboardCreateReportInputSchema.parse(input)).toEqual(input)
   expect(businessDashboardCreateReportInputSchema.parse({ ...input, folderId })).toEqual({ ...input, folderId })
+  expect(businessDashboardCreateReportInputSchema.parse({ ...input, folderId: numericFolderId })).toEqual({ ...input, folderId: numericFolderId })
   expect(businessDashboardCreateReportInputSchema.safeParse({ ...input, folderId: null }).success).toBe(false)
   expect(businessDashboardCreateReportInputSchema.safeParse({ ...input, extra: true }).success).toBe(false)
   expect(businessDashboardReportInputSchema.safeParse(input).success).toBe(false)
@@ -36,9 +38,17 @@ test('rejects invalid identifiers, unsafe URLs, and unknown input fields', () =>
 
 test('defaults older dashboard directories to no pins and accepts only boolean pin changes', () => {
   expect(businessDashboardDirectorySchema.parse({ canManage: false, folders: [] }).pinnedReportIds).toEqual([])
-  expect(businessDashboardDirectorySchema.parse({ canManage: false, folders: [], pinnedReportIds: [folderId] }).pinnedReportIds).toEqual([folderId])
+  expect(businessDashboardDirectorySchema.parse({ canManage: false, folders: [], pinnedReportIds: [numericFolderId] }).pinnedReportIds).toEqual([numericFolderId])
   expect(businessDashboardPinInputSchema.parse({ pinned: false })).toEqual({ pinned: false })
-  expect(businessDashboardPinSchema.parse({ id: folderId, pinned: true })).toEqual({ id: folderId, pinned: true })
+  expect(businessDashboardPinSchema.parse({ id: numericFolderId, pinned: true })).toEqual({ id: numericFolderId, pinned: true })
   expect(businessDashboardPinInputSchema.safeParse({ pinned: 'true' }).success).toBe(false)
   expect(businessDashboardPinInputSchema.safeParse({ pinned: true, userId: 'other-user' }).success).toBe(false)
+})
+
+test('returns exact signed bigint identities in dashboard responses', () => {
+  const report = { name: '产线趋势', embedUrl: 'https://bi.example/embed', id: '9223372036854775807', folderId: numericFolderId }
+  expect(businessDashboardReportSchema.parse(report)).toEqual(report)
+  expect(businessDashboardReportSchema.safeParse({ ...report, id: '9223372036854775808' }).success).toBe(false)
+  expect(businessDashboardReportSchema.safeParse({ ...report, id: folderId }).success).toBe(false)
+  expect(businessDashboardReportSchema.safeParse({ ...report, folderId }).success).toBe(false)
 })

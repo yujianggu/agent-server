@@ -1,0 +1,38 @@
+[
+  {
+    "name": "managed_skill_installations",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"scope_type","type":"text","nullable":false,"limit":16},
+      {"name":"user_id","type":"text","nullable":true,"limit":128},
+      {"name":"project_id","type":"text","nullable":true,"limit":128},
+      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"source","type":"text","nullable":false,"limit":16},
+      {"name":"source_commit","type":"text","nullable":false,"limit":64},
+      {"name":"release_request_id","type":"text","nullable":true,"limit":128},
+      {"name":"installed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"skill_install_pkey","kind":"primary","columns":["id"]},
+      {"name":"skill_install_user_key","kind":"unique","columns":["workspace_id","user_id","skill_id"]},
+      {"name":"skill_install_project_key","kind":"unique","columns":["workspace_id","project_id","skill_id"]},
+      {"name":"skill_install_scope_check","kind":"check","expression":"(scope_type = 'user' AND user_id IS NOT NULL AND project_id IS NULL) OR (scope_type = 'project' AND user_id IS NULL AND project_id IS NOT NULL)","mysqlTrigger":true},
+      {"name":"skill_install_project_fkey","kind":"foreign","columns":["workspace_id","project_id"],"references":{"table":"projects","columns":["workspace_id","project_id"]},"onDelete":"cascade"},
+      {"name":"skill_install_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]}},
+      {"name":"skill_install_skill_fkey","kind":"foreign","columns":["workspace_id","skill_id"],"references":{"table":"managed_skills","columns":["workspace_id","skill_id"]}},
+      {"name":"skill_install_version_fkey","kind":"foreign","columns":["skill_id","version_number"],"references":{"table":"managed_skill_versions","columns":["skill_id","version_number"]}},
+      {"name":"skill_install_release_fkey","kind":"foreign","columns":["skill_id","release_request_id"],"references":{"table":"managed_skill_releases","columns":["skill_id","request_id"]}},
+      {"name":"skill_install_source_check","kind":"check","expression":"(source = 'mine' AND release_request_id IS NULL) OR (source = 'market' AND release_request_id IS NOT NULL)"},
+      {"name":"skill_install_commit_check","kind":"check","expression":"(char_length(source_commit) = 40 OR char_length(source_commit) = 64)"}
+    ],
+    "indexes": [
+      {"name":"skill_install_skill","unique":false,"columns":["skill_id"]}
+    ]
+  }
+]

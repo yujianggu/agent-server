@@ -143,7 +143,7 @@ async function setup(t: TestContext, options: { flowLifetimeSeconds?: number; di
   t.onTestFinished(() => database.close())
   const settings = { issuer, clientId, clientSecret, redirectUri, flowLifetimeSeconds: options.flowLifetimeSeconds }
   const oidc = createOidcLogin(database, { ...settings, fetch: identityProvider.fetch })
-  return { oidc, identityProvider }
+  return { oidc, identityProvider, database }
 }
 
 const invalidCallback = (error: unknown) => error instanceof OidcLoginError && error.code === 'OIDC_CALLBACK_INVALID'
@@ -209,4 +209,17 @@ test('does not call the identity provider at startup and retries an unsuccessful
   const [first, second] = await Promise.all([oidc.begin('/'), oidc.begin('/')])
   assert.notEqual(first.flowCredential, second.flowCredential)
   assert.equal(identityProvider.discoveries, 2)
+})
+
+test('a different callback cannot claim the original flow even with its state and cookie', async t => {
+  const { oidc, identityProvider, database } = await setup(t)
+  const request = await oidc.begin('/')
+  const callback = await identityProvider.authorize(request.authorizationUrl)
+  const secondUri = new URL('/api/v1/auth/sso/other/callback', redirectUri)
+  const another = createOidcLogin(database, { issuer, clientId, clientSecret, redirectUri: secondUri, fetch: identityProvider.fetch })
+  const wrongCallback = new URL(secondUri)
+  wrongCallback.search = callback.search
+  await assert.rejects(another.complete(wrongCallback, request.flowCredential), invalidCallback)
+  assert.equal(identityProvider.exchanges, 0)
+  assert.equal((await oidc.complete(callback, request.flowCredential)).issuer, issuer.href)
 })

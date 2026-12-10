@@ -22,6 +22,11 @@ function parseEntry(source: GitSkillFiles) {
   }
 }
 
+export function validateRepositorySkillEntry(source: GitSkillFiles) {
+  const { name } = parseEntry(source)
+  if (!name.trim() || name.includes('\0')) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
+}
+
 export function prepareManagedSkillImport(id: string, source: GitSkillFiles, renameFrom?: string): GitSkillFiles {
   const { entry, text, name, nameNode } = parseEntry(source)
   if (name === id) {

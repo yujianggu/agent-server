@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { expertFolderInputSchema, expertFolderSchema, expertInputSchema, expertPinSchema, expertSchema, expertUpdateSchema } from '../src/index.js'
+import {
+  continueSchema, expertFolderInputSchema, expertFolderSchema, expertInputSchema, expertPinSchema, expertSchema,
+  expertUpdateSchema, newConversationSchema,
+} from '../src/index.js'
 
 const base = { name: '质量工单专家', code: 'quality-tickets', instruction: '生成工单草稿' }
 
@@ -22,7 +25,7 @@ describe('expert configuration', () => {
   })
 
   it('validates folder names and preserves the defaults for earlier expert responses', () => {
-    const id = 'a433c800-75c6-4dcd-921d-5315e562cb33'
+    const id = '9223372036854775807'
     const earlier = { ...base, id, description: '', category: '质量安全', skillIds: [], pluginIds: [],
       enabled: true, builtin: false, canManage: true, version: 1 }
     expect(expertSchema.parse(earlier)).toEqual({ ...earlier, icon: 'graduation-cap', pinned: false, folderId: null })
@@ -30,6 +33,17 @@ describe('expert configuration', () => {
     expect(expertFolderInputSchema.safeParse({ name: '部门\n目录' }).success).toBe(false)
     expect(expertUpdateSchema.parse({ folderId: null })).toEqual({ folderId: null })
     expect(expertPinSchema.safeParse({ pinned: true, folderId: id }).success).toBe(false)
+  })
+
+  it('uses exact positive bigint strings for chat expert selection', () => {
+    const id = '9223372036854775807'
+    const input = { text: '整理工单', providerId: 'codex' }
+    expect(newConversationSchema.parse({ ...input, defaultExpertId: id }).defaultExpertId).toBe(id)
+    expect(continueSchema.parse({ text: input.text, expertOverrideId: id })).toEqual({ text: input.text, expertOverrideId: id })
+    for (const invalid of ['a433c800-75c6-4dcd-921d-5315e562cb33', '9223372036854775808', '01', '0', 1]) {
+      expect(newConversationSchema.safeParse({ ...input, defaultExpertId: invalid }).success).toBe(false)
+      expect(continueSchema.safeParse({ text: input.text, expertOverrideId: invalid }).success).toBe(false)
+    }
   })
 
   it('validates category metadata and accepts earlier name-only records', () => {

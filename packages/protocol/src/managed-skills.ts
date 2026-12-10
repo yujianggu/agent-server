@@ -1,11 +1,20 @@
 import { z } from 'zod'
 import { directoryIcons } from './directory-icons.js'
-import { marketCategorySchema } from './market.js'
-import { idSchema, timestamp } from './primitives.js'
+import { marketCategorySchema, marketItemSchema, marketSourceCodeSchema } from './market.js'
+import { idSchema, projectIdSchema, reservedDirectoryName, timestamp } from './primitives.js'
 
 export const managedSkillSourceCode = 'ai-coding-skills'
 export const managedPluginSourceCode = 'ai-coding-plugins'
-export const managedSkillIdSchema = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+// Existing skills and plugins retain the original identifier format.
+export const managedSkillIdSchema = z.string()
+  .min(1, '请输入代号。').max(64, '代号最多可使用 64 个字符。')
+  .regex(/^[a-z0-9-]+$/, '代号只能包含小写英文字母、数字和短横线。')
+  .refine(value => !value.startsWith('-') && !value.endsWith('-') && !value.includes('--'),
+    '短横线只能出现在字母或数字之间，且不能连续。')
+
+export const newManagedSkillIdSchema = managedSkillIdSchema
+  .regex(/^[a-z]/, '技能代号须以小写英文字母开头。')
+  .refine(value => !reservedDirectoryName.test(value), '该代号是系统保留的目录名，请更换。')
 export const managedSkillCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
 export const managedSkillVersionNumberSchema = z.number().int().min(1).max(2_147_483_647)
 export const managedSkillFileBytes = 1024 * 1024
@@ -19,9 +28,11 @@ const metadata = {
   icon: z.enum(directoryIcons).optional(),
 }
 
-export const managedSkillCreateSchema = z.strictObject({ id: managedSkillIdSchema, ...metadata })
+const managedPackageSchema = z.strictObject({ id: managedSkillIdSchema, ...metadata })
+export const managedPluginCreateSchema = managedPackageSchema
+export const managedSkillCreateSchema = managedPackageSchema.extend({ id: newManagedSkillIdSchema })
 export const managedSkillUpdateSchema = z.strictObject(metadata)
-export const managedSkillSchema = managedSkillCreateSchema.extend({ authorName: z.string().optional() })
+export const managedSkillSchema = managedPackageSchema.extend({ authorName: z.string().optional() })
 export const managedSkillIdResponseSchema = z.object({ id: managedSkillIdSchema })
 export const managedSkillListSchema = z.object({ items: z.array(managedSkillSchema) })
 
@@ -36,17 +47,24 @@ const packageMetadata = {
 }
 export const managedSkillVersionSchema = managedSkillApprovalSchema.extend({
   ...metadata, ...packageMetadata, version: managedSkillVersionNumberSchema, createdAt: timestamp,
+  firstInstalledAt: timestamp.optional(),
 })
 export const managedPackageVersionPublishSchema = z.strictObject({
   version: managedSkillVersionNumberSchema, category: marketCategorySchema, requestId: idSchema,
 })
-export const managedSkillPublishSchema = z.union([managedPackageVersionPublishSchema,
-  managedPackageVersionPublishSchema.omit({ version: true }).extend({ approval: managedSkillApprovalSchema })])
+export const skillMarketCategoryIdSchema = z.string().max(128).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+export const skillMarketCategoriesSchema = z.object({
+  items: z.array(z.object({ id: skillMarketCategoryIdSchema, name: marketCategorySchema })),
+})
+export const managedSkillPublishSchema = z.strictObject({
+  version: managedSkillVersionNumberSchema, categoryId: skillMarketCategoryIdSchema, requestId: idSchema,
+})
 export const managedSkillPublicationSchema = z.object({
   ...packageMetadata,
   version: managedSkillVersionNumberSchema,
   commit: managedSkillCommitSchema,
   category: marketCategorySchema,
+  categoryId: skillMarketCategoryIdSchema.optional(),
   status: z.enum(['published', 'unlisted']),
   publishedAt: timestamp,
 })
@@ -57,14 +75,32 @@ export const managedPackageVersionInstallSchema = z.strictObject({
 export const managedSkillInstallSchema = z.union([managedPackageVersionInstallSchema,
   z.strictObject({ source: z.literal('mine'), approval: managedSkillApprovalSchema })])
 export const managedSkillInstallationSchema = managedPackageVersionInstallSchema.extend({
-  ...packageMetadata, skill: managedSkillSchema, commit: managedSkillCommitSchema, installedAt: timestamp,
+  ...packageMetadata, projectId: projectIdSchema.optional(), skill: managedSkillSchema, commit: managedSkillCommitSchema, installedAt: timestamp,
 })
 export const managedSkillInstallationsSchema = z.object({ items: z.array(managedSkillInstallationSchema) })
+export const projectSkillInstallationSchema = managedSkillInstallationSchema.extend({ projectId: projectIdSchema, projectName: z.string() })
+export const projectSkillInstallationsSchema = z.object({ items: z.array(projectSkillInstallationSchema) })
+export const systemSkillInstallationSchema = z.strictObject({
+  scope: z.literal('system'), source: z.literal('system'),
+  skill: managedSkillSchema.pick({ id: true, name: true, summary: true }), installedAt: timestamp,
+})
+export const systemSkillInstallationsSchema = z.object({ items: z.array(systemSkillInstallationSchema) })
 export const managedSkillMarketItemSchema = z.object({
   skill: managedSkillSchema,
   publication: managedSkillPublicationSchema,
   installation: managedSkillInstallationSchema.nullable(),
 })
+export const skillMarketItemSchema = z.discriminatedUnion('sourceType', [
+  z.object({ sourceType: z.literal('repository'), item: marketItemSchema }),
+  z.object({ sourceType: z.literal('official'), id: idSchema, sourceCode: marketSourceCodeSchema,
+    sourceName: z.string(), item: managedSkillMarketItemSchema }),
+])
+export const skillMarketItemsSchema = z.object({
+  items: z.array(skillMarketItemSchema), categories: z.array(marketCategorySchema), nextCursor: z.string().nullable(),
+})
+export type SkillMarketItem = z.infer<typeof skillMarketItemSchema>
+export type SkillMarketItems = z.infer<typeof skillMarketItemsSchema>
+
 export const managedSkillDetailSchema = z.object({
   skill: managedSkillSchema,
   versions: z.array(managedSkillVersionSchema),
@@ -81,11 +117,18 @@ export const managedSkillCatalogSchema = z.object({
 const path = z.string().min(1).max(192)
 const encodedFile = z.string().max(Math.ceil(managedSkillFileBytes / 3) * 4)
   .refine(value => value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value))
+const sourceFile = z.strictObject({ path, content: encodedFile, executable: z.boolean().optional() })
 const files = {
   directories: z.array(path).max(220),
-  files: z.array(z.strictObject({ path, content: encodedFile, executable: z.boolean().optional() })).max(220),
+  files: z.array(sourceFile).max(220),
 }
 
+export const repositorySkillMaxEntries = 1024
+export const repositorySkillSourcesSchema = z.strictObject({
+  commit: managedSkillCommitSchema,
+  directories: z.array(path).max(repositorySkillMaxEntries),
+  files: z.array(sourceFile).max(repositorySkillMaxEntries),
+}).refine(snapshot => snapshot.directories.length + snapshot.files.length <= repositorySkillMaxEntries)
 export const managedSkillSourcesSchema = z.strictObject({ commit: managedSkillCommitSchema.nullable(), ...files })
 export const managedSkillSaveSourcesSchema = z.strictObject({
   baseCommit: managedSkillCommitSchema.nullable(), ...files, operation: z.enum(['import', 'initialize']).optional(),
@@ -99,9 +142,12 @@ export type ManagedSkillUpdateInput = z.infer<typeof managedSkillUpdateSchema>
 export type ManagedSkillApprovalInput = z.infer<typeof managedSkillApprovalSchema>
 export type ManagedSkillVersion = z.infer<typeof managedSkillVersionSchema>
 export type ManagedSkillPublishInput = z.infer<typeof managedSkillPublishSchema>
+export type ManagedPackageVersionPublishInput = z.infer<typeof managedPackageVersionPublishSchema>
 export type ManagedSkillPublication = z.infer<typeof managedSkillPublicationSchema>
 export type ManagedSkillInstallInput = z.infer<typeof managedSkillInstallSchema>
 export type ManagedSkillInstallation = z.infer<typeof managedSkillInstallationSchema>
+export type ProjectSkillInstallation = z.infer<typeof projectSkillInstallationSchema>
+export type SystemSkillInstallation = z.infer<typeof systemSkillInstallationSchema>
 export type ManagedSkillMarketItem = z.infer<typeof managedSkillMarketItemSchema>
 export type ManagedSkillDetail = z.infer<typeof managedSkillDetailSchema>
 export type ManagedSkillCatalog = z.infer<typeof managedSkillCatalogSchema>

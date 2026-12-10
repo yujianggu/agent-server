@@ -6,7 +6,7 @@ import { applyConversationEvent, mergeEarlierTurns, mergeMessages, updateTurnFee
 
 type EarlierPageRequest = { conversationId: string; feedback: Map<string, { seq: number; value: TurnFeedback | null }> }
 
-export function useConversation(id?: string) {
+export function useConversation(id: string | undefined, replaceLegacyId: (reference: string, id: string) => void) {
   const [view, setView] = useState<ConversationDetail | null>(null)
   const [error, setError] = useState('')
   const [connecting, setConnecting] = useState(false)
@@ -33,6 +33,11 @@ export function useConversation(id?: string) {
           if (cursor === undefined) {
             const snapshot = await api.detail(conversationId, signal)
             if (signal.aborted) return
+            if (snapshot.conversation.id !== conversationId) {
+              setView(snapshot)
+              replaceLegacyId(conversationId, snapshot.conversation.id)
+              return
+            }
             cursor = snapshot.cursor
             refreshAfterFailure = false
             setView((previous) => previous?.conversation.id === conversationId
@@ -85,7 +90,7 @@ export function useConversation(id?: string) {
 
     void subscribe(id)
     return () => controller.abort()
-  }, [id, revision])
+  }, [id, replaceLegacyId, revision])
 
   async function loadEarlier() {
     if (!current?.nextCursor || loadingEarlier) return
@@ -121,7 +126,14 @@ export function useConversation(id?: string) {
       ? updateTurnFeedback(previous, turnId, saved.feedback) : previous)
   }
 
-  return { current, error, connecting, loadingEarlier, refresh, loadEarlier, setFeedback }
+  function updateTitle(conversationId: string, title: string | null) {
+    setView((previous) => {
+      if (previous?.conversation.id !== conversationId) return previous
+      return title === null ? null : { ...previous, conversation: { ...previous.conversation, title } }
+    })
+  }
+
+  return { current, error, connecting, loadingEarlier, refresh, loadEarlier, setFeedback, updateTitle }
 }
 
 function pause(ms: number, signal: AbortSignal) {

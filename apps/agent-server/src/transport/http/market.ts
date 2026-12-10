@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   createMarketItemSchema, createMarketSourceSchema, idSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
-  marketSourceCodeSchema, updateMarketItemSchema, updateMarketSourceSchema,
+  marketSourceCodeSchema, projectIdSchema, updateMarketItemSchema, updateMarketSourceSchema, type MarketKind,
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
-import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
+import type { LoadRepositorySkill, MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
+import { fetchRepositorySkill } from '../../modules/marketplace/repository-skill-files.js'
 import { boundedInteger, HttpError, parse, readJson, success } from './boundary.js'
 
 const marketQuery = z.strictObject({
@@ -17,36 +18,115 @@ const marketQuery = z.strictObject({
   cursor: z.string().min(1).max(512).optional(),
 })
 
+const marketAdminRoot = '/market/admin'
+const skillMarketAdminRoot = '/admin/skills'
+
+type MarketAccess = { admins: ReadonlySet<string> } | { skillAdmin: true }
+
 export function createMarketApi(market: MarketplaceRepository, adminUserIds: readonly string[] = []) {
-  const admins = new Set(adminUserIds)
+  return marketApi(market, { admins: new Set(adminUserIds) })
+}
+
+export function createSkillMarketAdminApi(market: MarketplaceRepository) {
+  // The central administration route checks the authenticated administrator before dispatching here.
+  return marketApi(market, { skillAdmin: true })
+}
+
+function marketApi(market: MarketplaceRepository, access: MarketAccess) {
+  const skillAdmin = 'skillAdmin' in access
+  const requiredKind = skillAdmin ? 'skill' : undefined
+  const adminRoot = skillAdmin ? skillMarketAdminRoot : marketAdminRoot
+
+  function checkKind(kind: MarketKind) {
+    if (requiredKind && kind !== requiredKind) throw new HttpError('FORBIDDEN', 403)
+    return kind
+  }
+
   return async (actor: Actor, path: string, params: URLSearchParams, request: IncomingMessage, response: ServerResponse,
     requireActiveSession: () => Promise<void>) => {
-    const admin = path === '/market/admin' || path.startsWith('/market/admin/')
-    const canManage = admins.has(actor.userId)
+    const admin = path === adminRoot || path.startsWith(`${adminRoot}/`)
+    if (skillAdmin && !admin) throw new HttpError('NOT_FOUND', 404)
+    const canManage = skillAdmin || access.admins.has(actor.userId)
     if (admin && !canManage) throw new HttpError('FORBIDDEN', 403)
-    const route = path.slice(admin ? '/market/admin'.length : '/market'.length)
+    const route = path.slice(admin ? adminRoot.length : '/market'.length)
     const method = request.method
 
     if (method === 'GET' && route === '/sources') {
-      const kind = parse(marketKindSchema, params.get('kind'))
+      const kind = checkKind(parse(marketKindSchema, params.get('kind') ?? requiredKind))
       return success(response, { sources: await market.sources(actor, kind, admin), canManage })
     }
+    if (!admin && method === 'GET' && route === '/skills') {
+      const query = parse(marketQuery.omit({ kind: true, status: true }), {
+        sourceCode: params.get('sourceCode') || undefined, category: params.get('category')?.trim() || undefined,
+        q: params.get('q')?.trim() || undefined, cursor: params.get('cursor') ?? undefined,
+      })
+      const result = await market.skillCatalog(actor, { ...query, limit: boundedInteger(params.get('limit'), 24, 1, 100) })
+      await requireActiveSession()
+      return success(response, result)
+    }
     if (method === 'GET' && route === '/items') {
-      const query = parse(marketQuery, { kind: params.get('kind'), sourceCode: params.get('sourceCode') || undefined,
+      const query = parse(marketQuery, { kind: params.get('kind') ?? requiredKind, sourceCode: params.get('sourceCode') || undefined,
         category: params.get('category')?.trim() || undefined, status: admin ? params.get('status') || undefined : undefined,
         q: params.get('q')?.trim() || undefined, cursor: params.get('cursor') ?? undefined })
-      return success(response, await market.items(actor, { ...query, limit: boundedInteger(params.get('limit'), 24, 1, 100) }, admin))
+      checkKind(query.kind)
+      const limit = boundedInteger(params.get('limit'), 24, 1, 100)
+      if (skillAdmin && params.has('page')) {
+        if (query.cursor !== undefined) throw new HttpError('INVALID_INPUT', 400)
+        const page = boundedInteger(params.get('page'), 1, 1, 2_147_483_647)
+        const result = await market.skillItemsPage(actor, { ...query, limit, page })
+        await requireActiveSession()
+        return success(response, result)
+      }
+      return success(response, await market.items(actor, { ...query, limit }, admin))
+    }
+
+    if (!admin && method === 'GET' && route === '/skill-installations') {
+      if (params.size > 1 || [...params.keys()].some(key => key !== 'scope' && key !== 'projectId')) throw new HttpError('INVALID_INPUT', 400)
+      const projectId = parse(projectIdSchema.optional(), params.get('projectId') ?? undefined)
+      const scope = parse(z.enum(['user', 'project']), params.get('scope') ?? (projectId ? 'project' : 'user'))
+      return success(response, { items: await market.skillInstallations.list(actor, scope, projectId) })
+    }
+    const installation = /^\/items\/([^/]+)\/installation(?:\/(sources|refresh))?$/.exec(route)
+    if (!admin && installation) {
+      const id = parse(idSchema, installation[1])
+      if (params.size > 1 || [...params.keys()].some(key => key !== 'projectId')) throw new HttpError('INVALID_INPUT', 400)
+      const projectId = parse(projectIdSchema.optional(), params.get('projectId') ?? undefined)
+      if (method === 'GET' && installation[2] === 'sources') {
+        const files = await market.skillInstallations.sources(actor, id, projectId)
+        await requireActiveSession()
+        return success(response, files)
+      }
+      const refresh = method === 'POST' && installation[2] === 'refresh'
+      if (!refresh && (installation[2] || (method !== 'PUT' && method !== 'DELETE'))) throw new HttpError('NOT_FOUND', 404)
+      if (Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding']) {
+        parse(z.strictObject({}), await readJson(request))
+      }
+      await requireActiveSession()
+      if (method === 'DELETE') {
+        await market.skillInstallations.uninstall(actor, id, projectId)
+        return success(response, { id })
+      }
+      const load: LoadRepositorySkill = async ({ source, item }) => {
+        const files = await fetchRepositorySkill(source, item)
+        await requireActiveSession()
+        return files
+      }
+      const result = refresh ? await market.skillInstallations.refresh(actor, id, projectId, load)
+        : await market.skillInstallations.install(actor, id, projectId, load)
+      return success(response, result)
     }
 
     const item = /^\/items\/([^/]+)$/.exec(route)
-    if (method === 'GET' && item) return success(response, await market.item(actor, parse(idSchema, item[1]), admin))
+    if (method === 'GET' && item) return success(response, await market.item(actor, parse(idSchema, item[1]), admin, requiredKind))
     if (admin && method === 'POST' && route === '/sources') {
       const input = parse(createMarketSourceSchema, await readJson(request))
+      checkKind(input.kind)
       await requireActiveSession()
       return success(response, await market.createSource(actor, input), 201)
     }
     if (admin && method === 'POST' && route === '/items') {
       const input = parse(createMarketItemSchema, await readJson(request))
+      checkKind(input.kind)
       await requireActiveSession()
       return success(response, await market.createItem(actor, input), 201)
     }
@@ -54,14 +134,14 @@ export function createMarketApi(market: MarketplaceRepository, adminUserIds: rea
       const id = parse(idSchema, item[1])
       const input = parse(updateMarketItemSchema, await readJson(request))
       await requireActiveSession()
-      return success(response, await market.updateItem(actor, id, input))
+      return success(response, await market.updateItem(actor, id, input, requiredKind))
     }
     const source = /^\/sources\/([^/]+)$/.exec(route)
     if (admin && method === 'PATCH' && source) {
       const code = parse(marketSourceCodeSchema, source[1])
       const input = parse(updateMarketSourceSchema, await readJson(request))
       await requireActiveSession()
-      return success(response, await market.updateSource(actor, code, input))
+      return success(response, await market.updateSource(actor, code, input, requiredKind))
     }
     throw new HttpError('NOT_FOUND', 404)
   }

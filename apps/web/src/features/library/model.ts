@@ -1,3 +1,5 @@
+import { libraryReferenceSchema } from '@agent-server/protocol'
+
 export type LibraryView = 'all' | 'mine' | 'recent'
 
 export type LibraryLocation = {
@@ -6,8 +8,6 @@ export type LibraryLocation = {
   spaceId?: string
   itemId?: string
 }
-
-const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function isLibraryRoute(route: string) {
   return /^\/library(?:[/?]|$)/.test(route)
@@ -39,7 +39,7 @@ export const libraryItemUrl = (id: string) => `/library/items/${encodeURICompone
 
 export function libraryItemReference(url: string) {
   const match = /^\/library\/items\/([^/?#]+)$/.exec(url)
-  return match && idPattern.test(match[1]!) ? match[1] : undefined
+  return match && libraryReferenceSchema.safeParse(match[1]).success ? match[1] : undefined
 }
 
 export function libraryReferenceIds(markdown: string) {

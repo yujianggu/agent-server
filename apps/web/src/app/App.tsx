@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, MessageCircle, Minus, PanelLeftOpen, Search, X } from 'lucide-react'
 import type { Conversation, Home, HomeOptions, LibraryItem, Message, Project, ProjectFilePreview, ScheduledTask } from '@agent-server/protocol'
 import { api, ApiError, currentSessionRevision, errorText, projectChatReadOnlyMessage } from '../api/client'
+import { AdminWorkspace, adminUrl, isAdminRoute } from '../features/admin/AdminWorkspace'
 import { AuthBoundary } from '../features/auth/AuthBoundary'
 import { BusinessDashboardWorkspace } from '../features/business-dashboards/BusinessDashboardWorkspace'
 import { businessDashboardRoute, businessDashboardUrl } from '../features/business-dashboards/routes'
@@ -15,6 +16,7 @@ import { NewConversation } from '../features/chat/NewConversation'
 import { libraryReplyInput } from '../features/chat/reply-file'
 import { chatUrl, isWorkspaceHome } from '../features/chat/routes'
 import { useConversation } from '../features/chat/useConversation'
+import { ConversationActionDialog, type ConversationAction } from '../features/conversations/ConversationActionDialog'
 import { SearchDialog } from '../features/conversations/SearchDialog'
 import { Sidebar } from '../features/conversations/Sidebar'
 import { LaboratorySidebar, LaboratoryWorkspace } from '../features/laboratory/LaboratoryWorkspace'
@@ -69,10 +71,13 @@ interface Notification {
 }
 
 export function App() {
-  return <AuthBoundary>{(accountButton, workspaceKey) => <WorkspaceApp accountButton={accountButton} workspaceKey={workspaceKey} />}</AuthBoundary>
+  return <AuthBoundary>{(accountButton, workspaceKey, canAccessAdmin) =>
+    <WorkspaceApp accountButton={accountButton} workspaceKey={workspaceKey} canAccessAdmin={canAccessAdmin} />}</AuthBoundary>
 }
 
-function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNode; workspaceKey: string }) {
+function WorkspaceApp({ accountButton, workspaceKey, canAccessAdmin }: {
+  accountButton: ReactNode; workspaceKey: string; canAccessAdmin: boolean
+}) {
   const [route, setRoute] = useState(locationRoute)
   const currentRoute = useRef(route)
   const routeRevision = useRef(0)
@@ -80,6 +85,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const recentTaskRoute = useRef(taskUrl())
   const inHome = isWorkspaceHome(route)
   const inPlugins = /^\/plugins\/?$/.test(route.split('?')[0] ?? '')
+  const inAdmin = isAdminRoute(route)
   const laboratory = laboratoryRoute(route)
   const inProjects = isProjectRoute(route)
   const inBusinessSystems = isBusinessSystemsRoute(route)
@@ -88,17 +94,23 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const inLibrary = isLibraryRoute(route)
   const scheduleRoute = taskRoute(route)
   const inTasks = scheduleRoute !== null
-  const taskId = scheduleRoute?.[1]
+  const taskId = scheduleRoute?.taskId
   const tasks = useTasks(inTasks, taskId)
   const taskDetail = tasks.selected?.data
   const id = taskDetail?.task.conversationId ?? conversationIdFrom(route)
   const scope = id ?? draftScope(route)
+  useEffect(() => {
+    if (!taskId || !taskDetail || taskDetail.task.id === taskId) return
+    const queryStart = route.indexOf('?')
+    navigate(taskUrl(taskDetail.task.id) + (queryStart < 0 ? '' : route.slice(queryStart)), false, 'replace')
+  }, [route, taskDetail, taskId])
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(narrowScreen).matches)
   const [businessSystemsPreviewOpen, setBusinessSystemsPreviewOpen] = useState(false)
   const [businessSystemsFocus, setBusinessSystemsFocus] = useState(0)
   const businessSystemDirectory = useBusinessSystemDirectory(inHome || inBusinessSystems || businessSystemsPreviewOpen, workspaceKey)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [conversationAction, setConversationAction] = useState<{ conversation: Conversation; action: ConversationAction }>()
   const [createProjectAt, setCreateProjectAt] = useState<number>()
   const [projectToRemove, setProjectToRemove] = useState<Project>()
   const [taskEditor, setTaskEditor] = useState<{ task?: ScheduledTask; openedAt: number }>()
@@ -123,13 +135,23 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
   const dashboardMenu = useRef<HTMLElement>(null)
   const workspaceMain = useRef<HTMLElement>(null)
   const projectDirectory = useProjects(inProjects)
-  const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback } = useConversation(id)
+  const replaceCurrentRoute = useCallback((current: string, path: string) => {
+    if (currentRoute.current !== current || current === path) return
+    window.history.replaceState(window.history.state, '', path)
+    currentRoute.current = path
+    setRoute(path)
+  }, [])
+  const replaceLegacyId = useCallback((reference: string, id: string) => {
+    const current = currentRoute.current
+    if (conversationIdFrom(current) === reference) replaceCurrentRoute(current, conversationUrl(id) + window.location.search)
+  }, [replaceCurrentRoute])
+  const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback, updateTitle } = useConversation(id, replaceLegacyId)
   const executionReadOnly = current?.conversation.executionReadOnly === true
   const draft = drafts[scope] ?? initialDraft(scope)
   const projectId = current?.conversation.projectId ?? draft.projectId
   const spaceId = current?.conversation.librarySpaceId ?? draft.librarySpaceId
   const librarySection = inLibrary || !!spaceId
-  const inChat = !inHome && !inBusinessSystems && !dashboards && !inPlugins && !laboratory && !inExperts && !inProjects && !inTasks && !librarySection
+  const inChat = !inHome && !inBusinessSystems && !dashboards && !inPlugins && !inAdmin && !laboratory && !inExperts && !inProjects && !inTasks && !librarySection
   const libraryDirectory = useLibraryDirectory(librarySection)
   const { options, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useOptions(projectId, spaceId, !id)
   const active = current?.activeTurn
@@ -405,6 +427,42 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     }
   }
 
+  function openConversationAction(conversation: Conversation, action: ConversationAction) {
+    setConversationAction({ conversation, action })
+  }
+
+  function conversationChanged(target: Conversation, updated: Conversation | null) {
+    const { id, librarySpaceId } = target
+    const updateList = (items: Conversation[]) => items.flatMap((item) => item.id !== id ? [item]
+      : updated ? [{ ...item, title: updated.title }] : [])
+    setConversationAction(undefined)
+    setHome((previous) => previous && {
+      ...previous, pinned: updateList(previous.pinned), recent: updateList(previous.recent),
+      personal: { ...previous.personal, items: updateList(previous.personal.items) },
+    })
+    updateTitle(id, updated?.title ?? null)
+    reloadHome()
+    if (updated) {
+      if (conversationIdFrom(currentRoute.current) === id) refresh()
+      notify('聊天已重命名')
+      return
+    }
+
+    if (librarySpaceId) {
+      setLastLibraryChats((previous) => Object.fromEntries(Object.entries(previous).filter(([, chat]) => chat !== id)))
+      if (minimizedChatsRef.current[librarySpaceId] === id) minimizeLibraryChat(librarySpaceId, undefined)
+    }
+    setDrafts(({ [id]: _deletedDraft, ...otherDrafts }) => otherDrafts)
+    setPending(({ [id]: _deletedPending, ...otherPending }) => otherPending)
+    setSubmitErrors(({ [id]: _deletedError, ...otherErrors }) => otherErrors)
+    scrollPositions.current.delete(id)
+    if (conversationIdFrom(currentRoute.current) === id) {
+      navigate(librarySpaceId ? librarySpaceUrl(librarySpaceId) : chatUrl(), false, 'replace')
+      requestAnimationFrame(() => composerInput.current?.focus())
+    }
+    notify('聊天已永久删除')
+  }
+
   async function submit(retryOf?: string) {
     if (executionReadOnly || locks.current.has(scope)) return
     const navigationRevision = routeRevision.current
@@ -519,9 +577,12 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       {composer}
     </section>) : undefined
 
-  return <div className={'workspace' + (sidebarOpen && !inHome && !inBusinessSystems ? ' sidebar-open' : '')}>
-    <PrimaryRail section={inHome ? 'home' : inBusinessSystems ? 'business-systems' : dashboards ? 'business-dashboards' : inPlugins ? 'plugins' : laboratory ? 'laboratory' : inExperts ? 'experts' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'chat'}
+  const adminOpen = inAdmin && canAccessAdmin
+  const showSidebar = sidebarOpen && !inHome && !inBusinessSystems && (!inAdmin || adminOpen)
+  return <div className={'workspace' + (showSidebar ? ' sidebar-open' : '') + (adminOpen ? ' admin-shell' : '')}>
+    <PrimaryRail section={inHome ? 'home' : inBusinessSystems ? 'business-systems' : dashboards ? 'business-dashboards' : inPlugins ? 'plugins' : inAdmin ? 'admin' : laboratory ? 'laboratory' : inExperts ? 'experts' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'chat'}
       onLibrary={() => navigate(libraryDirectoryUrl())} onPlugins={() => navigate('/plugins')}
+      onAdmin={canAccessAdmin ? () => navigate(adminUrl()) : undefined}
       navigate={openWorkspacePage} onHome={() => navigate('/')}
       onChat={() => navigate(chatUrl())}
       onExperts={() => navigate(expertUrl())}
@@ -536,11 +597,13 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       draftText={drafts.new?.text} draftUpdatedAt={drafts.new?.textUpdatedAt} /></main>
       : inBusinessSystems ? <BusinessSystemsWorkspace route={route} directory={businessSystemDirectory} navigate={navigate} focusRevision={businessSystemsFocus}
       replaceRoute={(path) => navigate(path, false, 'replace')} />
-      : dashboards ? <BusinessDashboardWorkspace reportId={dashboards.reportId} navigate={navigate} sidebarOpen={sidebarOpen}
+      : dashboards ? <BusinessDashboardWorkspace route={route} reportId={dashboards.reportId} navigate={navigate} replaceRoute={replaceCurrentRoute} sidebarOpen={sidebarOpen}
         expand={openDashboardSidebar} collapse={closeSidebar} menuRef={dashboardMenu} reopenRef={reopen}
         backAfterDelete={() => navigate(businessDashboardUrl(), false, 'replace')} />
       : inPlugins ? <PluginWorkspace workspaceKey={workspaceKey} sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}
         route={route} navigate={navigate} />
+      : inAdmin ? <AdminWorkspace route={route} navigate={navigate} allowed={canAccessAdmin}
+        sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} />
       : inExperts ? <ExpertWorkspace route={route} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)}
         closeSidebar={closeSidebar} navigate={navigate} startChat={startExpertChat} optionsChanged={reloadOptions} /> : <>
     {laboratory
@@ -555,7 +618,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       : <Sidebar home={home} active={id} newChatActive={scope === 'new'} navigation={navigate}
         createProject={openCreateProject} newProjectChat={newProjectChat}
         search={() => setSearchOpen(true)} revision={sidebarRevision} collapse={closeSidebar}
-        changeView={(conversation, state) => void setView(conversation, state)} />}
+        changeView={(conversation, state) => void setView(conversation, state)} openAction={openConversationAction} />}
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={closeSidebar} />}
     <main className="workspace-main" ref={workspaceMain} tabIndex={laboratory || inProjects || inTasks ? -1 : undefined}>
       {!sidebarOpen && <div className="restore-tools">
@@ -569,7 +632,7 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
       {laboratory ? <LaboratoryWorkspace page={laboratory.page} /> : inProjects ? <ProjectWorkspace route={route} navigate={navigate} sidebarOpen={sidebarOpen}
         workspaceKey={workspaceKey} directory={projectDirectory.directory} openProject={openWorkspacePage} openSidebar={openProjectSidebar}
         pin={projectPin} revision={sidebarRevision} startChat={newProjectChat} create={openCreateProject} remove={setProjectToRemove} />
-        : inLibrary ? <LibraryWorkspace route={route} directory={libraryDirectory} navigate={navigate}
+        : inLibrary ? <LibraryWorkspace route={route} directory={libraryDirectory} navigate={navigate} replaceRoute={replaceCurrentRoute}
           chat={spaceChat} onChat={useLibraryItem} />
         : inTasks && !taskDetail ? taskId ? <div className="workspace-message">
           {tasks.selected?.error ? <><p role="alert">{tasks.selected.error}</p>
@@ -581,7 +644,8 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
           <ArrowLeft size={16} />返回资料
         </button>}
         {!inTasks && <ConversationHeader key={'header:' + id} conversation={current.conversation} project={project} expert={expert} view={current}
-          changeView={(state) => void setView(current.conversation, state)} notify={notify} />}
+          changeView={(state) => void setView(current.conversation, state)}
+          openAction={(action) => openConversationAction(current.conversation, action)} notify={notify} />}
         <ConversationFeed key={id} view={current} connecting={connecting} loadingEarlier={loadingEarlier}
           positions={scrollPositions.current} loadEarlier={loadEarlier} notify={notify} retry={(turnId) => void submit(turnId)}
           canRetry={!sending[scope] && !pending[scope] && !!options?.available} modelSelectionEnabled={!inTasks}
@@ -597,7 +661,10 @@ function WorkspaceApp({ accountButton, workspaceKey }: { accountButton: ReactNod
     </>}
     {inChat && homeError && <div className="home-error" role="alert">{homeError} <button className="text-button" type="button"
       onClick={reloadHome}>重试</button></div>}
-    {searchOpen && <SearchDialog close={() => setSearchOpen(false)} navigate={navigate} recent={home?.recent ?? []} />}
+    {searchOpen && <SearchDialog close={() => setSearchOpen(false)} navigate={navigate} recent={home?.recent ?? []} revision={sidebarRevision} />}
+    {conversationAction && <ConversationActionDialog key={`${conversationAction.conversation.id}:${conversationAction.action}`}
+      {...conversationAction} close={() => setConversationAction(undefined)}
+      saved={(updated) => conversationChanged(conversationAction.conversation, updated)} />}
     {inProjects && projectToRemove && <RemoveProjectDialog key={projectToRemove.id} project={projectToRemove}
       close={() => setProjectToRemove(undefined)} removed={projectRemoved} />}
     {createProjectAt !== undefined && <CreateProjectDialog close={() => setCreateProjectAt(undefined)} created={(created) => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Box, Plus, Puzzle } from 'lucide-react'
-import { managedSkillIdSchema, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
+import { managedSkillIdSchema, officialMarketSourceNames, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
 import { ApiError } from '../../api/client'
 import { useProjectRequest } from '../projects/queries'
 import { MarketHeader } from './MarketHeader'
@@ -12,7 +12,8 @@ import { managedPluginsApi } from './managed-plugins-api'
 import { notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
 import { removeSkillSourceDrafts } from './useSkillSourceDrafts'
 import type { Plugin } from './catalog'
-import { SkillRow } from './SkillRow'
+import { directoryIconOptions } from '../../app/directory-icons'
+import { SkillCard } from './SkillCard'
 import './skills.css'
 
 interface WorkspaceProps {
@@ -118,7 +119,8 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
   </div>
 
   return <div className="plugin-page" ref={page}>
-    <MarketHeader title={`我的${noun}`} icon={plugin ? Puzzle : Box} searchLabel={`搜索开发中的${noun}`} query={query} onSearch={setQuery}>
+    <MarketHeader title={`我的${noun}`} description={`已上架的${noun}归入当前工作区的${officialMarketSourceNames[kind]}来源。`}
+      icon={plugin ? Puzzle : Box} searchLabel={`搜索开发中的${noun}`} query={query} onSearch={setQuery}>
       <button type="button" className="plugin-add-trigger" onClick={() => setEditor({})}>
         <Plus size={17} aria-hidden="true" />创建{noun}
       </button>
@@ -126,9 +128,21 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
     {requestError}
     {error && <p role="alert" className="skill-error">{error}</p>}
     <span className="skill-live" role="status">{message}</span>
-    <div className="skills-grid">{visible.map(item => <SkillRow key={item.id} skill={item} kind={kind} inspect={() => inspect(item.id)} />)}</div>
+    <div className={plugin ? 'skills-grid' : 'market-card-grid'}>{visible.map(item => plugin
+      ? <MyPluginRow key={item.id} plugin={item} inspect={() => inspect(item.id)} />
+      : <SkillCard key={item.id} skill={item} inspect={() => inspect(item.id)} />)}</div>
     {!directory.error && !visible.length && <p className="skill-empty">{directory.loading ? `正在读取${noun}…` : term
       ? `没有匹配的${noun}` : `还没有开发中的${noun}`}</p>}
     {editorDialog}
+  </div>
+}
+
+function MyPluginRow({ plugin, inspect }: { plugin: ManagedSkill; inspect: () => void }) {
+  const Icon = plugin.icon ? directoryIconOptions[plugin.icon].icon : Puzzle
+  return <div className="skill-row">
+    <button type="button" className="skill-description" data-skill-id={plugin.id} onClick={inspect}>
+      <Icon className="skill-custom-icon" size={40} aria-hidden="true" />
+      <span><strong>{plugin.name}</strong><small>{plugin.summary}</small></span>
+    </button>
   </div>
 }

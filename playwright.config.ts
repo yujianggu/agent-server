@@ -18,7 +18,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run build && npm start',
+    command: 'npm run build && node tests/e2e/start-server.mjs',
     env: {
       PORT: String(port),
       AGENT_PROVIDER: 'mock',
@@ -28,7 +28,6 @@ export default defineConfig({
       AGENT_BUSINESS_DASHBOARD_ADMIN_USER_IDS: 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1',
       DATABASE_URL: '',
       AGENT_DATA_DIR: join(testRunDirectory, 'db'),
-      AGENT_EXECUTION_ROOT: join(testRunDirectory, 'workspace'),
       AGENT_WEB_ROOT: join(testRunDirectory, 'web'),
       AGENT_LIBRARY_ROOT: join(process.cwd(), 'tests/e2e/fixtures'),
     },

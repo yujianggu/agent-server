@@ -22,12 +22,12 @@ type JobRow = TurnRow & { state: JobState }
 async function activeJob(tx: Transaction, job: Execution) {
   const [scope] = await tx.rows<Pick<ConversationRow, 'project_id' | 'removed_project_id' | 'library_space_id'>>(`
     SELECT project_id, removed_project_id, library_space_id FROM conversations
-    WHERE workspace_id = $1 AND conversation_id = $2 AND owner_id = $3 FOR UPDATE
+    WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT) AND owner_id = $3 FOR UPDATE
   `, [job.workspaceId, job.conversationId, job.userId])
   if (!scope) return
   const [row] = await tx.rows<JobRow>(`
     SELECT ${rowColumns('turns', 't.')}, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.turn_id
-    WHERE (t.turn_id, t.workspace_id, t.conversation_id) = ($1, $2, $3)
+    WHERE (t.turn_id, t.workspace_id, t.conversation_id) = ($1, $2, CAST($3 AS BIGINT))
       AND j.lease_owner = $4 AND j.lease_version = $5 AND j.lease_until > clock_timestamp()
       AND j.state IN ('claimed', 'dispatched') AND t.${activeTurnPredicate}
     FOR UPDATE OF j
@@ -41,14 +41,14 @@ async function authorizeJob(tx: Transaction, job: Execution, state: 'claimed' | 
     throw new StoreError('LEASE_LOST', 409)
   }
   if (row.removed_project_id !== null) throw new StoreError('PROJECT_CHAT_READ_ONLY', 409)
-  if (row.project_id !== job.projectId) throw new StoreError('FORBIDDEN', 403)
-  await checkAccess(tx, job, row.project_id, row.library_space_id)
+  if (String(row.project_id) !== job.projectId) throw new StoreError('FORBIDDEN', 403)
+  await checkAccess(tx, job, job.projectId, row.library_space_id === null ? null : String(row.library_space_id))
   return row
 }
 
 async function resolveTurnExpert(tx: Transaction, job: Execution, row: TurnRow) {
   if (!row.expert_id) return null
-  const expert = await resolveExpert(tx, job, row.expert_id, row.expert_version ?? undefined)
+  const expert = await resolveExpert(tx, job, String(row.expert_id), row.expert_version ?? undefined)
   if (!expert || expert.availabilityGeneration !== (row.expert_availability_generation ?? 0)) {
     throw new StoreError('EXPERT_UNAVAILABLE', 422)
   }
@@ -70,7 +70,7 @@ async function terminal(
     UPDATE execution_jobs SET state = 'closed', closed_at = clock_timestamp(), lease_owner = NULL, lease_until = NULL
     WHERE turn_id = $1
   `, [ids.turnId])
-  await tx.rows('UPDATE conversations SET last_activity_at = clock_timestamp() WHERE conversation_id = $1', [ids.conversationId])
+  await tx.rows('UPDATE conversations SET last_activity_at = clock_timestamp() WHERE id = CAST($1 AS BIGINT)', [ids.conversationId])
   const complete = turn(row)
   await appendEvent(tx, ids, 'turn.finished', { turn: complete })
   return complete
@@ -78,18 +78,20 @@ async function terminal(
 
 type ClaimRow = {
   workspace_id: string
-  conversation_id: string
+  conversation_id: string | number
+  legacy_conversation_id: string | null
   turn_id: string
   status: Turn['status']
   state: JobState
   owner_id: string
-  project_id: string
+  project_id: string | number
+  username: string
   user_name: string
-  project_name: string | null
-  library_space_id: string | null
+  project_name: string
+  library_space_id: string | number | null
   has_library_history: boolean
   has_expert_history: boolean
-  expert_id: string | null
+  expert_id: string | number | null
   model_id: string | null
   expert_resources: ExpertCapabilityRef[] | null
   user_message_id: string
@@ -109,32 +111,33 @@ function leaseDeadline(tx: Transaction): string {
 
 async function previousInputs(tx: Transaction, retryOf: string | null): Promise<LibraryInput[] | undefined> {
   if (!retryOf) return undefined
-  const inputs = await tx.rows<LibraryInput>(`
+  const inputs = await tx.rows<Omit<LibraryInput, 'versionId'> & { versionId: string | number }>(`
     SELECT version_id AS "versionId", characters, digest FROM turn_library_inputs WHERE turn_id = $1 ORDER BY position
   `, [retryOf])
-  return inputs.length ? inputs : undefined
+  return inputs.length ? inputs.map(input => ({ ...input, versionId: String(input.versionId) })) : undefined
 }
 
 async function nextCandidate(tx: Transaction, executionUserId?: string) {
   const [candidate] = await tx.rows<ClaimRow>(`
-    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id,
+    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id, legacy.legacy_conversation_id,
       COALESCE(c.removed_project_id, c.project_id) AS project_id, c.library_space_id,
-      u.display_name AS user_name, project.name AS project_name,
+      u.username, u.display_name AS user_name, project.name AS project_name,
       t.status, t.user_message_id, t.expert_id, t.expert_resources, t.model_id, m.body, p.provider_thread_id, ref.provider_turn_id,
       j.lease_version, t.retry_of_turn_id,
       EXISTS (
         SELECT 1 FROM turns previous JOIN execution_jobs dispatched ON dispatched.turn_id = previous.turn_id
-        WHERE previous.conversation_id = c.conversation_id AND previous.turn_id <> t.turn_id
+        WHERE previous.conversation_id = c.id AND previous.turn_id <> t.turn_id
           AND previous.expert_id IS NOT NULL AND dispatched.dispatch_started_at IS NOT NULL
       ) AS has_expert_history,
-      EXISTS (SELECT 1 FROM message_files f WHERE f.conversation_id = c.conversation_id AND f.library_version_id IS NOT NULL) AS has_library_history
+      EXISTS (SELECT 1 FROM message_files f WHERE f.conversation_id = c.id AND f.library_version_id IS NOT NULL) AS has_library_history
     FROM execution_jobs j
-    JOIN conversations c ON c.conversation_id = j.conversation_id
+    JOIN conversations c ON c.id = j.conversation_id
     JOIN users u ON u.user_id = c.owner_id
-    JOIN projects project ON project.workspace_id = c.workspace_id AND project.project_id = COALESCE(c.removed_project_id, c.project_id)
+    JOIN projects project ON project.workspace_id = c.workspace_id AND project.id = COALESCE(c.removed_project_id, c.project_id)
     JOIN turns t ON t.turn_id = j.turn_id
     JOIN messages m ON m.message_id = t.user_message_id
-    LEFT JOIN provider_threads p ON p.conversation_id = c.conversation_id
+    LEFT JOIN provider_threads p ON p.conversation_id = c.id
+    LEFT JOIN conversation_legacy_ids legacy ON (legacy.workspace_id, legacy.conversation_id) = (c.workspace_id, c.id)
     LEFT JOIN provider_turn_refs ref ON ref.turn_id = t.turn_id
     WHERE ($1::text IS NULL OR c.owner_id = $1) AND (
       (j.state = 'queued' AND t.status IN ('queued', 'running'))
@@ -157,12 +160,14 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
   `, [candidate.turn_id, workerId, leaseMs, candidate.state, candidate.lease_version])
   if (!lease) return null
   const job = {
-    workspaceId: candidate.workspace_id, userId: candidate.owner_id, projectId: candidate.project_id,
-    scopeNames: { user: candidate.user_name, project: candidate.project_name },
-    librarySpaceId: candidate.library_space_id, previousLibraryInputs: await previousInputs(tx, candidate.retry_of_turn_id),
+    workspaceId: candidate.workspace_id, userId: candidate.owner_id, username: candidate.username, projectId: String(candidate.project_id),
+    userDisplayName: candidate.user_name, projectName: candidate.project_name,
+    librarySpaceId: candidate.library_space_id === null ? null : String(candidate.library_space_id),
+    previousLibraryInputs: await previousInputs(tx, candidate.retry_of_turn_id),
     hasLibraryHistory: candidate.has_library_history,
-    conversationId: candidate.conversation_id, turnId: candidate.turn_id, userMessageId: candidate.user_message_id,
-    expertId: candidate.expert_id, hasExpertHistory: candidate.has_expert_history,
+    conversationId: String(candidate.conversation_id), turnId: candidate.turn_id, userMessageId: candidate.user_message_id,
+    ...(candidate.legacy_conversation_id ? { legacyConversationId: candidate.legacy_conversation_id } : {}),
+    expertId: candidate.expert_id === null ? null : String(candidate.expert_id), hasExpertHistory: candidate.has_expert_history,
     ...(candidate.model_id === null ? {} : { modelId: candidate.model_id }),
     expertResources: candidate.expert_resources ?? undefined,
     text: candidate.body, fileRefs: (await messageFiles(tx, [candidate.user_message_id])).get(candidate.user_message_id) ?? [],
@@ -208,7 +213,7 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const expired = await tx.rows<{ turn_id: string }>(`
         SELECT j.turn_id
-        FROM execution_jobs j JOIN conversations c ON c.conversation_id = j.conversation_id
+        FROM execution_jobs j JOIN conversations c ON c.id = j.conversation_id
         WHERE j.state = 'claimed' AND j.lease_until <= clock_timestamp()
           AND ($1::text IS NULL OR c.owner_id = $1)
         ORDER BY j.lease_until, j.turn_id LIMIT 100 FOR UPDATE OF c SKIP LOCKED
@@ -226,17 +231,18 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const row = await authorizeJob(tx, job, 'claimed')
       const threads = await tx.rows(
-        'SELECT 1 FROM provider_threads WHERE workspace_id = $1 AND conversation_id = $2',
+        'SELECT 1 FROM provider_threads WHERE workspace_id = $1 AND conversation_id = CAST($2 AS BIGINT)',
         [job.workspaceId, job.conversationId],
       )
       if (threads.length === 0) throw new StoreError('PROVIDER_THREAD_UNBOUND', 409)
       for (const [position, input] of libraryInputs.entries()) {
-        const { version } = await authorizedVersion(tx, job, input.versionId, row.library_space_id)
+        const { version } = await authorizedVersion(tx, job, input.versionId,
+          row.library_space_id === null ? null : String(row.library_space_id))
         if (!version.can_read) throw new StoreError('ATTACHMENT_NOT_READY', 422)
         await tx.rows(`
           INSERT INTO turn_library_inputs (workspace_id, conversation_id, turn_id, position, version_id, characters, digest)
           VALUES ($1, $2, $3, $4, $5, $6, $7)
-        `, [job.workspaceId, job.conversationId, job.turnId, position, input.versionId, input.characters, input.digest])
+        `, [job.workspaceId, job.conversationId, job.turnId, position, version.id, input.characters, input.digest])
       }
       const expert = await resolveTurnExpert(tx, job, row)
       if (expert) {
@@ -259,13 +265,13 @@ export class ExecutionJobs {
       // authorizeJob already holds the conversation lock. A provider ID may
       // also conflict with a different conversation; never upsert that row.
       const [previous] = await tx.rows<{ provider_thread_id: string }>(`
-        SELECT provider_thread_id FROM provider_threads WHERE conversation_id = $1
+        SELECT provider_thread_id FROM provider_threads WHERE conversation_id = CAST($1 AS BIGINT)
       `, [job.conversationId])
       if (previous?.provider_thread_id === threadId) return
       if (previous) {
         if (previous.provider_thread_id !== previousMockThread) throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
         try {
-          await tx.rows('UPDATE provider_threads SET provider_thread_id = $2 WHERE conversation_id = $1',
+          await tx.rows('UPDATE provider_threads SET provider_thread_id = $2 WHERE conversation_id = CAST($1 AS BIGINT)',
             [job.conversationId, threadId])
         } catch (error) {
           if (error instanceof Error && 'code' in error && error.code === '23505') throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
@@ -309,7 +315,7 @@ export class ExecutionJobs {
       await visibleConversation(tx, actor, id, 'write')
       const [row] = await tx.rows<JobRow>(`
         SELECT ${rowColumns('turns', 't.')}, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.turn_id
-        WHERE t.conversation_id = $1 AND t.turn_id = $2
+        WHERE t.conversation_id = CAST($1 AS BIGINT) AND t.turn_id = $2
       `, [id, turnId])
       if (!row) throw new StoreError('NOT_FOUND', 404)
       if (row.status !== 'queued' && row.status !== 'running') return turn(row)

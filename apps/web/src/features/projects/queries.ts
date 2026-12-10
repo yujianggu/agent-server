@@ -55,9 +55,10 @@ export function useProjectPages<T>(
   load: (cursor: string | undefined, signal: AbortSignal) => Promise<Page<T>>,
   fallback: string,
   revision = 0,
+  enabled = true,
 ) {
   const first = useCallback((signal: AbortSignal) => load(undefined, signal), [load])
-  const result = useProjectRequest(first, fallback, revision)
+  const result = useProjectRequest(first, fallback, revision, enabled)
   const [more, setMore] = useState<{ first: Page<T>; page?: Page<T>; error: string; loading: boolean }>()
   const scope = useRef<AbortController | undefined>(undefined)
 

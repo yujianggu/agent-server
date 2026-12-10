@@ -1,15 +1,12 @@
 import type { ModelCatalog } from '@agent-server/protocol'
 
-export interface ExecutionScopeNames {
-  user: string
-  project: string | null
-}
-
 export interface ExecutionScope {
   workspaceId: string
   userId: string
+  username: string
   projectId: string
-  names?: ExecutionScopeNames
+  projectName: string
+  userDisplayName?: string
 }
 
 export interface ProviderInput {

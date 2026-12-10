@@ -1,7 +1,8 @@
-import type { Expert } from '@agent-server/protocol'
+import { expertIdSchema, type Expert } from '@agent-server/protocol'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { builtinExperts } from '../../modules/experts/builtins.js'
 import type { Transaction } from './database.js'
+import type { IdentityRow } from './generated-identity.js'
 import { StoreError } from './model.js'
 
 export type ExpertConfiguration = Required<Pick<Expert, 'name' | 'icon' | 'description' | 'category' | 'instruction' | 'skillIds' | 'pluginIds'>>
@@ -11,7 +12,7 @@ export type ExpertHead = Pick<Expert, 'id' | 'code' | 'enabled' | 'version' | 'f
 }
 type ExpertSource = NonNullable<Expert['source']>
 type ExpertAccess = { source: ExpertSource; version: number }
-type ProfileRow = Omit<Expert, 'pinned' | 'builtin' | 'canManage' | 'instruction' | 'skillIds' | 'pluginIds'> & {
+type ProfileRow = Omit<Expert, 'id' | 'pinned' | 'builtin' | 'canManage' | 'instruction' | 'skillIds' | 'pluginIds'> & IdentityRow & {
   instruction: string | null
   skillIds: string[] | null
   pluginIds: string[] | null
@@ -25,22 +26,23 @@ export function builtinExpert(id: string) {
 export async function loadExpertHead(
   tx: Transaction, workspaceId: string, id: string,
   lock: '' | 'FOR SHARE OF expert' | 'FOR NO KEY UPDATE OF expert' = '',
-) {
-  const [head] = await tx.rows<ExpertHead>(`
-    SELECT expert.expert_id AS id, expert.code, expert.enabled, expert.version, expert.owner_id,
+): Promise<ExpertHead | undefined> {
+  if (!expertIdSchema.safeParse(id).success) return undefined
+  const [head] = await tx.rows<Omit<ExpertHead, 'id'> & IdentityRow>(`
+    SELECT expert.id, expert.code, expert.enabled, expert.version, expert.owner_id,
       expert.availability_generation,
       expert.folder_id AS "folderId", COALESCE(folder.name, '') AS category
     FROM experts expert
     LEFT JOIN expert_folders folder ON (folder.workspace_id, folder.folder_id) = (expert.workspace_id, expert.folder_id)
-    WHERE expert.workspace_id = $1 AND expert.expert_id = $2 AND expert.removed_at IS NULL ${lock}
+    WHERE expert.workspace_id = $1 AND expert.id = CAST($2 AS BIGINT) AND expert.removed_at IS NULL ${lock}
   `, [workspaceId, id])
-  return head
+  return head && { ...head, id: String(head.id) }
 }
 
 export function loadConfiguration(tx: Transaction, workspaceId: string, id: string, version: number) {
   return tx.rows<ExpertConfiguration>(`
     SELECT name, icon, description, category, instruction, skill_ids AS "skillIds", plugin_ids AS "pluginIds"
-    FROM expert_revisions WHERE workspace_id = $1 AND expert_id = $2 AND version = $3
+    FROM expert_revisions WHERE workspace_id = $1 AND expert_id = CAST($2 AS BIGINT) AND version = $3
   `, [workspaceId, id, version])
 }
 
@@ -54,12 +56,12 @@ const visible = `expert.owner_id = $2 OR direct_share.user_id IS NOT NULL OR ins
 function accessJoins(exactVersion = false) {
   return `
     LEFT JOIN expert_shares direct_share
-      ON (direct_share.workspace_id, direct_share.expert_id, direct_share.user_id) = (expert.workspace_id, expert.expert_id, $2)
+      ON (direct_share.workspace_id, direct_share.expert_id, direct_share.user_id) = (expert.workspace_id, expert.id, $2)
     LEFT JOIN expert_market_installs installation
-      ON (installation.workspace_id, installation.expert_id, installation.user_id) = (expert.workspace_id, expert.expert_id, $2)
+      ON (installation.workspace_id, installation.expert_id, installation.user_id) = (expert.workspace_id, expert.id, $2)
       AND installation.version = (
         SELECT MAX(installed.version) FROM expert_market_installs installed
-        WHERE (installed.workspace_id, installed.expert_id, installed.user_id) = (expert.workspace_id, expert.expert_id, $2)
+        WHERE (installed.workspace_id, installed.expert_id, installed.user_id) = (expert.workspace_id, expert.id, $2)
         ${exactVersion ? 'AND installed.version = $4' : ''}
       )
   `
@@ -72,7 +74,7 @@ export async function accessExpert(tx: Transaction, actor: Actor, id: string, ve
   const [access] = await tx.rows<ExpertAccess>(`
     SELECT ${source} AS source, ${revision} AS version FROM experts expert
     ${accessJoins(version !== undefined)}
-    WHERE expert.workspace_id = $1 AND expert.expert_id = $3 AND expert.removed_at IS NULL AND (${visible})
+    WHERE expert.workspace_id = $1 AND expert.id = CAST($3 AS BIGINT) AND expert.removed_at IS NULL AND (${visible})
   `, version === undefined ? values : [...values, version])
   return access ? { ...access, version: version ?? access.version } : undefined
 }
@@ -89,9 +91,10 @@ export async function requireExpertOwner(tx: Transaction, actor: Actor, id: stri
 }
 
 export async function visibleExpertProfiles(tx: Transaction, actor: Actor, id?: string): Promise<ExpertProfile[]> {
+  if (id !== undefined && !expertIdSchema.safeParse(id).success) return []
   const values = [actor.workspaceId, actor.userId]
   const profiles = await tx.rows<ProfileRow>(`
-    SELECT expert.expert_id AS id, expert.code, expert.enabled, expert.folder_id AS "folderId",
+    SELECT expert.id, expert.code, expert.enabled, expert.folder_id AS "folderId",
       COALESCE(folder.name, '') AS category, config.name, config.icon, config.description, config.version,
       CASE WHEN expert.owner_id = $2 THEN config.skill_ids ELSE NULL END AS "skillIds",
       CASE WHEN expert.owner_id = $2 THEN config.plugin_ids ELSE NULL END AS "pluginIds",
@@ -99,17 +102,17 @@ export async function visibleExpertProfiles(tx: Transaction, actor: Actor, id?: 
       installation.version AS "installedVersion", ${source} AS source
     FROM experts expert
     ${accessJoins()}
-    JOIN expert_revisions config ON (config.workspace_id, config.expert_id) = (expert.workspace_id, expert.expert_id)
+    JOIN expert_revisions config ON (config.workspace_id, config.expert_id) = (expert.workspace_id, expert.id)
       AND config.version = ${revision}
     LEFT JOIN expert_folders folder ON (folder.workspace_id, folder.folder_id) = (expert.workspace_id, expert.folder_id)
     WHERE expert.workspace_id = $1 AND expert.removed_at IS NULL AND (${visible})
-      ${id === undefined ? '' : 'AND expert.expert_id = $3'}
+      ${id === undefined ? '' : 'AND expert.id = CAST($3 AS BIGINT)'}
     ORDER BY expert.code
   `, id === undefined ? values : [...values, id])
-  return profiles.map(({ instruction, skillIds, pluginIds, ...profile }) => {
+  return profiles.map(({ id, instruction, skillIds, pluginIds, ...profile }) => {
     const canManage = profile.source === 'owner'
     return {
-      ...profile, builtin: false, canManage,
+      ...profile, id: String(id), builtin: false, canManage,
       skillIds: skillIds ?? [],
       pluginIds: pluginIds ?? [],
       ...(instruction === null ? {} : { instruction }),

@@ -1,6 +1,6 @@
 import {
-  libraryItemSchema, libraryItemsSchema, libraryMembersSchema, libraryObjectsSchema, libraryPreviewSchema,
-  librarySourcesSchema, librarySpaceSchema,
+  libraryIdSchema, libraryItemSchema, libraryItemsSchema, libraryMembersSchema, libraryObjectsSchema, libraryPreviewSchema,
+  librarySourceSchema, librarySourcesSchema, librarySpaceSchema,
   type AddLibraryItemInput, type CreateLibrarySpaceInput, type LibraryItem, type LibraryView, type UpdateLibraryOverviewInput,
 } from '@agent-server/protocol'
 import { ApiError, apiRoot, readError, request, sessionHeaders, watchAuthentication, write } from '../../api/client'
@@ -44,12 +44,14 @@ const feishuRedirect = { parse(value: unknown) {
 } }
 
 const resourceId = { parse(value: unknown) {
-  if (typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string') return value.id
+  const parsed = libraryIdSchema.safeParse(typeof value === 'object' && value !== null && 'id' in value ? value.id : undefined)
+  if (parsed.success) return parsed.data
   throw new ApiError(502, 'INVALID_RESPONSE', '无法读取资料空间状态')
 } }
 
 export const libraryApi = {
   sources: (signal?: AbortSignal) => request('/library/sources', librarySourcesSchema, { signal }),
+  source: (id: string, signal?: AbortSignal) => request(sourcePath(id), librarySourceSchema, { signal }),
   members: (sourceId: string, signal?: AbortSignal) => request('/library/members' + queryString({ sourceId }), libraryMembersSchema, { signal }),
   space: (id: string, signal?: AbortSignal) => request(spacePath(id), librarySpaceSchema, { signal }),
   create: (input: CreateLibrarySpaceInput, key?: string) => request('/library/spaces', librarySpaceSchema, write(input, 'POST', key)),

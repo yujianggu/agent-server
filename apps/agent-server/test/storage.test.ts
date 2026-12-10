@@ -11,7 +11,7 @@ import { createRunner } from '../src/modules/turns/application/runner.js'
 
 const actor = { workspaceId: 'workspace', userId: 'owner' }
 const other = { workspaceId: 'workspace', userId: 'other' }
-const project = { id: '3395c649-a2bb-4be2-8274-6984827c1dbd', name: 'Agent Server' }
+const project = { id: '10001', name: 'Agent Server' }
 const newConversation = { text: '测试回合', providerId: 'codex' as const, projectId: project.id }
 
 function matchesCode(code: string) {
@@ -36,7 +36,6 @@ test('creates one private default project per user and workspace and reuses it f
   const input = { text: '个人会话', providerId: 'codex' as const }
   await assert.rejects(store.submit(other, 'foreign', { ...input, projectId: personal.id }), matchesCode('FORBIDDEN'))
   await assert.rejects(store.submit(anotherWorkspace, 'foreign', { ...input, projectId: personal.id }), matchesCode('FORBIDDEN'))
-  await assert.rejects(store.projectManagement.addMember(actor, personal.id, other.userId), matchesCode('FORBIDDEN'))
   await assert.rejects(store.projectManagement.remove(actor, personal.id), matchesCode('FORBIDDEN'))
 
   const sameName = await store.projectManagement.create(actor, 'same-name', {
@@ -53,19 +52,17 @@ test('creates one private default project per user and workspace and reuses it f
   const jobs = await Promise.all(submitted.concat(explicit).map(() => store.claim('worker', 10_000)))
   assert.equal(jobs.filter(job => job?.projectId === personal.id).length, 2)
   const defaults = await database.transaction(tx => tx.rows(
-    'SELECT project_id FROM projects WHERE workspace_id = $1 AND personal_owner_id = $2',
+    'SELECT id FROM projects WHERE workspace_id = $1 AND personal_owner_id = $2',
     [actor.workspaceId, actor.userId],
   ))
-  assert.deepEqual(defaults, [{ project_id: personal.id }])
+  assert.deepEqual(defaults.map(({ id }) => String(id)), [personal.id])
 })
 
 test('claimed jobs carry the conversation owner and project across submission, continuation and removal', async t => {
   const store = await openStore()
   t.onTestFinished(() => store.close())
-  await store.ensureLocalActor(actor, [project])
-  await store.ensureLocalActor(other)
-  await store.projectManagement.addMember(actor, project.id, other.userId)
-  const chat = await store.submit(other, 'member-chat', newConversation)
+  await store.ensureLocalActor(other, [project])
+  const chat = await store.submit(other, 'owner-chat', newConversation)
   const first = (await store.claim('worker', 10_000))!
   assert.equal(first.projectId, project.id)
   assert.equal(first.workspaceId, other.workspaceId)
@@ -73,8 +70,8 @@ test('claimed jobs carry the conversation owner and project across submission, c
   const personal = await store.personalProject(other)
   await assert.rejects(store.authorizeExecution({ ...first, projectId: personal.id }), matchesCode('FORBIDDEN'))
   await store.finish(first, 'completed')
-  await store.submit(other, 'member-next', { text: '继续' }, chat.conversationId)
-  await store.projectManagement.remove(actor, project.id)
+  await store.submit(other, 'owner-next', { text: '继续' }, chat.conversationId)
+  await store.projectManagement.remove(other, project.id)
   const queued = (await store.claim('worker', 10_000))!
   assert.equal(queued.projectId, project.id)
   await assert.rejects(store.authorizeExecution(queued), matchesCode('PROJECT_CHAT_READ_ONLY'))
@@ -101,7 +98,7 @@ test('submissions are atomic and idempotent, even across concurrent requests', a
     matchesCode('TURN_ACTIVE')(error) && (error as StoreError).activeTurnId === first.turnId)
 })
 
-test('only owner and authorized project member can access a conversation and its views', async (t) => {
+test('only the owner can access a project conversation and its views', async (t) => {
   const store = await openStore({})
   t.onTestFinished(() => store.close())
   await store.ensureLocalActor(actor, [project])
@@ -151,7 +148,7 @@ test('personal pages filter in storage and include conversations detached from a
   await database.transaction(async tx => {
     const ordered = [earlier, latest, archived, foreign, ...projectChats]
     for (const [position, { conversationId }] of ordered.entries()) {
-      await tx.rows('UPDATE conversations SET last_activity_at = $2 WHERE conversation_id = $1',
+      await tx.rows('UPDATE conversations SET last_activity_at = $2 WHERE id = $1',
         [conversationId, new Date(Date.UTC(2025, 0, position + 1)).toISOString()])
     }
   })
@@ -358,21 +355,20 @@ test('removed project chats remain readable and cannot dispatch or continue in a
   await assert.rejects(store.submit(actor, 'retry', { retryOfTurnId: submitted.turnId }, submitted.conversationId), matchesCode('PROJECT_CHAT_READ_ONLY'))
 })
 
-test('revocation after claim blocks dispatch and closes access to replay', async (t) => {
+test('a workspace member who no longer owns the project cannot dispatch or replay an existing claimed turn', async (t) => {
   const database = await openDatabase({})
   const store = new Store(database)
   t.onTestFinished(() => store.close())
-  await store.ensureLocalActor(other, [project])
-  await store.ensureLocalActor(actor)
-  await store.projectManagement.addMember(other, project.id, actor.userId)
+  await store.ensureLocalActor(actor, [project])
+  await store.ensureLocalActor(other)
   const first = await store.submit(actor, 'first', newConversation)
   const job = (await store.claim('worker', 10_000))!
   await store.bindThread(job, 'bound-thread')
-  await database.transaction((tx) => tx.rows(`
-    UPDATE project_memberships SET active = false
-    WHERE workspace_id = $1 AND user_id = $2 AND project_id = $3
-  `, [actor.workspaceId, actor.userId, project.id]))
+  await database.transaction(tx => tx.run(`UPDATE projects SET owner_user_id = $3
+    WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)`, [actor.workspaceId, project.id, other.userId]))
+  await assert.rejects(store.authorizeExecution(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
+  await assert.rejects(store.submit(actor, 'continue', { text: '继续' }, first.conversationId), matchesCode('NOT_FOUND'))
   await store.projectManagement.remove(other, project.id)
   await assert.rejects(store.authorizeExecution(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
@@ -401,7 +397,7 @@ test('replay rejects cursors behind the retained event watermark and accepts the
   const first = await store.submit(actor, 'first', newConversation)
   await database.transaction(async (tx) => {
     await tx.rows('DELETE FROM conversation_events WHERE conversation_id = $1 AND seq <= 1', [first.conversationId])
-    await tx.rows('UPDATE conversations SET events_pruned_through_seq = 1 WHERE conversation_id = $1', [first.conversationId])
+    await tx.rows('UPDATE conversations SET events_pruned_through_seq = 1 WHERE id = $1', [first.conversationId])
   })
   await assert.rejects(store.events(actor, first.conversationId, 0), matchesCode('CURSOR_EXPIRED'))
   await assert.rejects(store.events(actor, first.conversationId, 3), matchesCode('INVALID_CURSOR'))

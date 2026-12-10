@@ -1,25 +1,46 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Download, Package } from 'lucide-react'
-import type { ManagedSkillVersion } from '@agent-server/protocol'
-import { errorText } from '../../api/client'
+import { officialMarketSourceNames, type ManagedSkillVersion } from '@agent-server/protocol'
+import { ApiError, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
+import { ProjectStatus } from '../projects/ProjectStatus'
+import { useProjectRequest } from '../projects/queries'
 import { managedPluginsApi, packageVersionLabel } from './managed-plugins-api'
 import { managedSkillsApi } from './managed-skills-api'
+import { SkillInstallationTarget } from './SkillInstallationTarget'
 
 export type SkillAction = 'version' | 'install' | 'publish' | 'unlist' | 'delete'
 
-export function SkillVersionActionDialog({ action, id, name, commit, versions, selectedVersion, category, publicationLabel,
-  close, onDone, remove, kind = 'skill' }: {
+export function SkillVersionActionDialog({ action, id, name, commit, versions, selectedVersion, category, categoryId, publicationLabel,
+  close, onDone, remove, personalInstalledVersion, kind = 'skill' }: {
   action: SkillAction; id: string; name: string; commit: string | null
-  versions: ManagedSkillVersion[]; selectedVersion?: number; category?: string; publicationLabel: string
-  close: () => void; onDone: () => void; remove: () => Promise<void>
+  versions: ManagedSkillVersion[]; selectedVersion?: number; category?: string; categoryId?: string; publicationLabel: string
+  personalInstalledVersion?: number
+  close: () => void; onDone: (notice?: string) => void; remove: () => Promise<void>
   kind?: 'skill' | 'plugin'
 }) {
   const plugin = kind === 'plugin'
   const installing = action === 'install'
+  const publishingSkill = action === 'publish' && !plugin
+  const categories = useProjectRequest(managedSkillsApi.marketCategories, '无法读取技能市场分类。', 0, publishingSkill)
+  const [chosenCategoryId, setChosenCategoryId] = useState(categoryId)
+  const availableCategories = categories.data?.items ?? []
+  const selectedCategory = availableCategories.find(item => item.id === chosenCategoryId)
+  const categoryRequired = publishingSkill && (categories.loading || !selectedCategory)
   const noun = plugin ? '插件' : '技能'
   const downloadName = installing ? '技能文件包' : '试跑包'
   const api = plugin ? managedPluginsApi : managedSkillsApi
+  const [project, setProject] = useState<{ id: string; name: string }>()
+  const projectId = project?.id
+  const loadInstallation = useCallback(async (signal: AbortSignal) => {
+    const detail = await managedSkillsApi.detail(id, signal, projectId)
+    return detail.installation
+  }, [id, projectId])
+  const projectInstall = useProjectRequest(loadInstallation, '无法读取此项目的技能安装记录。', 0, !!projectId)
+  const projectNotReady = !!projectId && (projectInstall.loading || projectInstall.data === undefined)
+  const installedVersion = projectId ? projectInstall.data?.version : personalInstalledVersion
+  const locationName = project ? '该项目' : '当前账号'
+  const installationStatus = installedVersion ? `${locationName}已安装 v${installedVersion}。` : `${locationName}尚未安装。`
   const [pending, setPending] = useState<'download' | 'submit'>()
   const busy = pending !== undefined
   const [error, setError] = useState('')
@@ -28,10 +49,11 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
   const [confirmed, setConfirmed] = useState(false)
   const [trial, setTrial] = useState({ scenario: '', result: '' })
   const distributes = installing || action === 'publish'
-  const offersDraft = !plugin && distributes && !!commit
+  const offersDraft = !plugin && installing && !!commit
   const [selection, setSelection] = useState(() => versions.some(item => item.version === selectedVersion)
     ? String(selectedVersion) : offersDraft ? 'draft' : String(versions[0]?.version ?? ''))
   const selected = versions.find(item => String(item.version) === selection)
+  const alreadyInstalled = installing && !plugin && !!selected && selected.version === installedVersion
   const needsTrial = action === 'version' || (offersDraft && selection === 'draft')
   const choosesVersion = distributes && (plugin || versions.length + Number(offersDraft) > 1)
   const approvalReady = !!commit && confirmed && !!trial.scenario.trim() && !!trial.result.trim()
@@ -61,7 +83,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sending.current) return
+    if (sending.current || alreadyInstalled || projectNotReady || categoryRequired) return
     const form = new FormData(event.currentTarget)
     sending.current = true
     setPending('submit')
@@ -76,26 +98,42 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
         if (!selected) throw new Error('请选择可用版本。')
         return { version: selected.version }
       }
+      function requestIdFor(version: number, category: string) {
+        const key = JSON.stringify([version, category])
+        if (publication.current?.key !== key) publication.current = { key, requestId: crypto.randomUUID() }
+        return publication.current.requestId
+      }
       switch (action) {
         case 'version':
           await api.makeVersion(id, readApproval())
           break
         case 'install':
-          await api.install(id, { source: 'mine', ...distributionTarget() })
+          await api.install(id, { source: 'mine', ...distributionTarget() }, projectId)
           break
         case 'publish': {
-          const categoryName = String(form.get('category') ?? '').trim()
-          const target = distributionTarget()
-          const key = JSON.stringify([target, categoryName])
-          if (publication.current?.key !== key) publication.current = { key, requestId: crypto.randomUUID() }
-          await api.publish(id, { category: categoryName, ...target, requestId: publication.current.requestId })
+          if (!selected) throw new Error('请选择可用版本。')
+          const version = selected.version
+          if (plugin) {
+            const category = String(form.get('category') ?? '').trim()
+            await managedPluginsApi.publish(id, { version, category, requestId: requestIdFor(version, category) })
+          } else {
+            if (!selectedCategory) throw new Error('请选择分类。')
+            const categoryId = selectedCategory.id
+            await managedSkillsApi.publish(id, { version, categoryId, requestId: requestIdFor(version, categoryId) })
+          }
           break
         }
         case 'unlist': await api.unlist(id); break
         case 'delete': await remove(); break
       }
-      onDone()
-    } catch (failure) { setError(errorText(failure, `${labels.title}失败，请重试。`)) }
+      onDone(installing && project ? `已将「${name}」安装到项目「${project.name}」。` : undefined)
+    } catch (failure) {
+      if (publishingSkill && failure instanceof ApiError && failure.code === 'SKILL_MARKET_CATEGORY_UNAVAILABLE') {
+        setChosenCategoryId(undefined)
+        categories.reload()
+      }
+      setError(errorText(failure, `${labels.title}失败，请重试。`))
+    }
     finally { sending.current = false; setPending(undefined) }
   }
 
@@ -104,8 +142,20 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       {installing && <div className="skill-install-target">
         <span className="skill-install-icon"><Package size={19} aria-hidden="true" /></span>
         <div><strong>{name}</strong>
-          {needsTrial ? <p>确认安装后，草稿将生成版本并加入「已安装技能」。</p>
+          {needsTrial ? <p>确认安装后，草稿将生成新版本号并加入「已安装技能」。</p>
             : !choosesVersion && selected && <p>安装版本 {packageVersionLabel(selected)}</p>}
+        </div>
+      </div>}
+      {installing && !plugin && <div className="skill-install-location">
+        <SkillInstallationTarget projectId={project?.id} disabled={busy} onChange={(id, name) => {
+          setProject(id ? { id, name } : undefined)
+          setError('')
+        }} />
+        <div className="skill-install-location-note">
+          <p>仅当前账号可管理此安装。</p>
+          {project && projectInstall.error
+            ? <ProjectStatus error={projectInstall.error} loading={false} label="" reload={projectInstall.reload} />
+            : <p role="status">{project && projectInstall.loading ? '正在读取此项目的安装记录…' : installationStatus}</p>}
         </div>
       </div>}
       {choosesVersion && <label>{plugin ? '可用版本' : '源文件版本'}
@@ -121,7 +171,6 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       </label>}
       {!installing && !plugin && distributes && selected && !choosesVersion && <p>源文件版本：{packageVersionLabel(selected)}</p>}
       {needsTrial && <>
-        {action === 'publish' && offersDraft && <p>确认后将为已保存的草稿创建版本，并上架到技能市场。</p>}
         <div className="skill-trial-download">
           {installing ? <div className="skill-install-trial-description">
             <div><strong>本地试跑</strong><code title="草稿提交">{commit?.slice(0, 12)}</code></div>
@@ -145,8 +194,21 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
           <span>{installing ? '我已在本地试跑并确认通过' : '我确认该版本试跑通过'}</span></label>
       </>}
       {action === 'publish' && <>
-        <label>分类<input name="category" maxLength={64} required defaultValue={category} disabled={busy} /></label>
-        <p>发布到当前工作区的 {plugin ? 'AI Coding Plugins' : 'AI Coding Skills'} 来源。</p>
+        {plugin ? <label>分类<input name="category" maxLength={64} required defaultValue={category} disabled={busy} /></label> : <>
+          <label>分类<select name="categoryId" value={selectedCategory?.id ?? ''} required
+            disabled={busy || categories.loading || !availableCategories.length} onChange={event => {
+              setChosenCategoryId(event.currentTarget.value)
+              setError('')
+            }}>
+            <option value="" disabled>{categories.loading ? '正在加载分类…'
+              : categories.data && !availableCategories.length ? '暂无可用分类' : '请选择分类'}</option>
+            {availableCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select></label>
+          {categories.error && <ProjectStatus error={categories.error} reload={categories.reload} loading={false} label="" />}
+          {categories.data && !categories.loading && category && !selectedCategory && !availableCategories.some(item => item.id === categoryId) &&
+            <p>原分类「{category}」已停用，请选择新的分类。</p>}
+        </>}
+        <p>上架后，此{noun}将归入当前工作区的{officialMarketSourceNames[kind]}来源。</p>
       </>}
       {action === 'unlist' && <p>下架「{name}」后，已有安装仍可使用原版本。</p>}
       {action === 'delete' && <p>确认删除「{name}」？</p>}
@@ -154,8 +216,8 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       <footer className="modal-footer">
         <button type="button" onClick={close} disabled={busy}>取消</button>
         <button type="submit" className={`solid-button${action === 'delete' ? ' skill-delete-confirm' : ''}`}
-          disabled={busy || (needsTrial && !approvalReady) || (distributes && !needsTrial && !selected)}>
-          {installing && pending === 'submit' ? '正在安装…' : labels.complete}</button>
+          disabled={busy || categoryRequired || projectNotReady || alreadyInstalled || (needsTrial && !approvalReady) || (distributes && !needsTrial && !selected)}>
+          {alreadyInstalled ? `已安装 v${selected.version}` : installing && pending === 'submit' ? '正在安装…' : labels.complete}</button>
       </footer>
     </form>
   </Modal>

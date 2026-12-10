@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
@@ -35,6 +36,10 @@ test('manages workspace experts while enforcing member permissions', async (t) =
   const revoked = async () => { throw new StoreError('EXPERT_CAPABILITY_UNAVAILABLE', 422) }
   await assert.rejects(experts.create(owner, input, 'create', revoked), matchesCode('EXPERT_CAPABILITY_UNAVAILABLE'))
   const created = await experts.create(owner, input, 'create')
+  const [stored] = await database.transaction(tx => tx.rows<{ id: number | string }>(
+    'SELECT id FROM experts WHERE workspace_id = $1 AND code = $2', [owner.workspaceId, input.code],
+  ))
+  assert.equal(created.id, String(stored?.id))
   assert.deepEqual(await experts.create(owner, input, 'create', revoked), created)
   await assert.rejects(experts.create(owner, { ...input, name: '另一位专家' }, 'create'), matchesCode('IDEMPOTENCY_CONFLICT'))
   assert.equal(created.version, 1)
@@ -60,6 +65,40 @@ test('manages workspace experts while enforcing member permissions', async (t) =
   })
   await assert.rejects(experts.list(member), matchesCode('FORBIDDEN'))
   await assert.rejects(experts.resolve(member, created.id), matchesCode('FORBIDDEN'))
+})
+
+const databases = [
+  { name: 'PGlite', databaseUrl: undefined },
+  ...(isBuiltin('node:sqlite') ? [{ name: 'SQLite', databaseUrl: 'sqlite::memory:' }] : []),
+]
+
+test.for(databases)('$name keeps expert references exact above the safe integer limit', async ({ databaseUrl }, t) => {
+  const database = await openDatabase({ databaseUrl })
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(owner)
+  await store.ensureLocalActor(member)
+  const experts = store.expertManagement
+  const ids = ['9007199254740992', '9007199254740993'] as const
+  await database.transaction(async tx => {
+    for (const id of ids) {
+      await tx.run(`INSERT INTO experts (id, workspace_id, owner_id, code, version)
+        VALUES (CAST($1 AS BIGINT), $2, $3, $4, 1)`, [id, owner.workspaceId, owner.userId, `expert-${id}`])
+      await tx.run(`INSERT INTO expert_revisions (workspace_id, expert_id, version, name, description, category, instruction, skill_ids, plugin_ids)
+        VALUES ($1, CAST($2 AS BIGINT), 1, $3, '', '', $3, $4, $4)`, [owner.workspaceId, id, id, []])
+    }
+  })
+
+  const [first, second] = ids
+  await experts.pin(owner, second, true)
+  assert.deepEqual((await experts.list(owner)).map(({ id, name, pinned }) => [id, name, pinned]), [
+    [first, first, false], [second, second, true],
+  ])
+  await experts.setPublication(owner, second, { listed: true, categoryId: 'quality-safety-planning' })
+  assert.equal((await experts.listMarket(member, second))[0]?.id, second)
+  await experts.setInstallation(member, second, { installed: true })
+  assert.equal((await experts.resolve(member, second))?.id, second)
+  assert.equal(await experts.resolve(member, first), null)
 })
 
 test('keeps immutable revisions, handles repeated updates, and checks current enabled state', async (t) => {

@@ -29,14 +29,17 @@ function identifier(value) {
 }
 
 function literal(value) {
+  if (value?.randomUsername) return "('user_' || lower(hex(randomblob(16))))"
   if (typeof value === 'string') return `'${value.replaceAll("'", "''")}'`
   if (typeof value === 'boolean') return value ? '1' : '0'
   return String(value)
 }
 
 function condition(expression, names) {
-  const sql = ['skill_id', 'plugin_id'].reduce(packageIdCheck,
-    expression.replace(codePattern, codeCheck).replace(sourceCodePattern, sourceCodeCheck))
+  const username = "username REGEXP '^[a-z0-9][a-z0-9._-]{0,63}$'"
+  const validUsername = "(username GLOB '[a-z0-9]*' AND username NOT GLOB '*[^a-z0-9._-]*' AND instr(username, char(0)) = 0)"
+  const sql = ['skill_id', 'plugin_id', 'category_id'].reduce(packageIdCheck,
+    expression.replace(username, validUsername).replace(codePattern, codeCheck).replace(sourceCodePattern, sourceCodeCheck))
   // Keep string literals and already quoted identifiers separate from names and functions.
   return sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][a-z_0-9]*/gi, (token) => {
     if (token.toLowerCase() === 'char_length') return 'length'
@@ -55,9 +58,9 @@ function fieldChecks(column, name) {
   return checks.map((check) => ` CHECK (${name} IS NULL OR (${check}))`).join('')
 }
 
-function renderColumn(column) {
+function renderColumn(column, autoincrement) {
   const name = identifier(column.name)
-  if (column.identity) return `${name} INTEGER PRIMARY KEY`
+  if (column.identity) return `${name} INTEGER PRIMARY KEY${autoincrement ? ' AUTOINCREMENT' : ''}`
   const parts = [name, sqliteTypes[column.type]]
   if (column.generatedValue !== undefined) parts.push(`GENERATED ALWAYS AS (${literal(column.generatedValue)}) STORED`)
   if (!column.nullable) parts.push('NOT NULL')
@@ -88,7 +91,7 @@ function renderTable(table) {
   const constraints = table.columns.some(({ identity }) => identity)
     ? table.constraints.filter(({ kind }) => kind !== 'primary')
     : table.constraints
-  const fields = [...table.columns.map(renderColumn), ...constraints.map((constraint) => renderConstraint(constraint, names))]
+  const fields = [...table.columns.map(column => renderColumn(column, table.sqliteAutoincrement)), ...constraints.map((constraint) => renderConstraint(constraint, names))]
   return `CREATE TABLE ${identifier(table.name)} (\n  ${fields.join(',\n  ')}\n) STRICT;`
 }
 

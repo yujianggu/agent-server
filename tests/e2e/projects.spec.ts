@@ -3,7 +3,7 @@ import type { ConversationDetail, Expert } from '@agent-server/protocol'
 import { expect, test, type Page } from './fixture'
 import { mockEmptyManagedPluginInstallations, seedInstalledDirectory } from './plugin-fixture'
 
-const projectPath = /\/projects\/[\w-]+$/
+const projectPath = /\/projects\/[1-9]\d*$/
 const conversationPath = /\/c\/[\w-]+$/
 const menu = (page: Page) => page.getByRole('complementary', { name: '项目菜单' })
 const main = (page: Page) => page.getByRole('main')
@@ -129,11 +129,11 @@ test('项目详情显示当前账号安装的插件和专家，专家列表加�
   await mockEmptyManagedPluginInstallations(page)
 
   const installed: Expert = {
-    id: randomUUID(), code: 'market-installed', name: '已安装的巡检专家', icon: 'graduation-cap',
+    id: '1201', code: 'market-installed', name: '已安装的巡检专家', icon: 'graduation-cap',
     description: '检查巡检记录', category: '', skillIds: [], pluginIds: [], enabled: false,
     builtin: false, pinned: false, canManage: false, folderId: null, version: 2, installedVersion: 1, source: 'shared',
   }
-  const own: Expert = { ...installed, id: randomUUID(), code: 'own-expert', name: '自建专家', installedVersion: null, source: 'owner', canManage: true }
+  const own: Expert = { ...installed, id: '1202', code: 'own-expert', name: '自建专家', installedVersion: null, source: 'owner', canManage: true }
   const url = await createProject(page, `查看安装 ${randomUUID().slice(0, 8)}`, '查看账号安装记录')
   await page.goto(url + '?tab=plugins')
   const plugins = main(page).getByRole('region', { name: '当前账号已安装的插件' })
@@ -162,6 +162,7 @@ test('创建者取消移除可保留项目，确认移除后可重建同名项�
   const projectLink = directory.getByRole('link', { name, exact: true })
 
   await remove.click()
+  await expect(dialog).toContainText(`「${name}」将从你的项目列表中移除。`)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(page).toHaveURL(originalUrl)
@@ -424,7 +425,7 @@ test('从聊天新建项目，在侧栏就地置顶和取消置顶，项目详�
   const pinLeft = await pin.evaluate(button => button.getBoundingClientRect().left)
   expect(removeRight).toBeLessThanOrEqual(pinLeft)
   await expect(main(page).getByRole('button', { name: '置顶项目', exact: true })).toBeVisible()
-  const projectReads = /\/api\/v1\/projects(?:\/[a-f0-9-]{36})?$/
+  const projectReads = /\/api\/v1\/projects(?:\/[1-9]\d*)?$/
   await page.route(projectReads, (route) => route.fulfill({ status: 503 }))
   await pin.click()
   await expect(shortcut).toBeVisible()
@@ -622,4 +623,7 @@ test('项目关联资料空间条目并按选中的版本发送提问', async ({
   expect((await sent).postDataJSON()).toMatchObject({ text: question, fileRefs: [{ kind: 'library-version', id: versionId }] })
   await expect(page).toHaveURL(conversationPath)
   await expect(page.getByRole('article', { name: '你的消息' })).toContainText('已附加 1 个文件')
+  const reply = page.getByRole('article', { name: 'Codex 回复' })
+  await expect(reply).toContainText(text)
+  await expect(reply).toContainText('这是本地模拟回复')
 })

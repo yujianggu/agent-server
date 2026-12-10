@@ -1,4 +1,4 @@
-import type { Conversation, ConversationEvent, FileRef, Message, Turn } from '@agent-server/protocol'
+import { conversationIdSchema, idSchema, type Conversation, type ConversationEvent, type FileRef, type Message, type Turn } from '@agent-server/protocol'
 import type { Transaction } from './database.js'
 import { authorizeSpace } from './library-access.js'
 
@@ -11,18 +11,18 @@ import type { Execution } from '../../modules/turns/ports/turn-repository.js'
 export type { Execution }
 
 export type ConversationRow = {
-  conversation_id: string
+  id: string | number
   workspace_id: string
   owner_id: string
-  project_id: string
+  project_id: string | number
   project_name: string
   project_kind: Conversation['projectKind']
-  removed_project_id: string | null
-  library_space_id: string | null
+  removed_project_id: string | number | null
+  library_space_id: string | number | null
   title: string
   provider_id: 'codex'
   model_id: string | null
-  default_expert_id: string | null
+  default_expert_id: string | number | null
   last_activity_at: Date
   last_event_seq: number
   events_pruned_through_seq: number
@@ -44,7 +44,7 @@ export type TurnRow = {
   turn_id: string
   user_message_id: string
   model_id: string | null
-  expert_id?: string | null
+  expert_id?: string | number | null
   expert_name?: string | null
   expert_version?: number | null
   expert_access_source?: NonNullable<Turn['expert']>['source'] | null
@@ -57,16 +57,16 @@ export type TurnRow = {
 
 export function conversation(row: ConversationRow): Conversation {
   return {
-    id: row.conversation_id,
+    id: String(row.id),
     title: row.title,
-    projectId: row.project_id,
+    projectId: String(row.project_id),
     projectName: row.project_name,
     projectKind: row.project_kind,
     ...(row.removed_project_id !== null ? { executionReadOnly: true } : {}),
-    ...(row.library_space_id ? { librarySpaceId: row.library_space_id } : {}),
+    ...(row.library_space_id === null ? {} : { librarySpaceId: String(row.library_space_id) }),
     providerId: row.provider_id,
     ...(row.model_id === null ? {} : { modelId: row.model_id }),
-    defaultExpertId: row.default_expert_id,
+    defaultExpertId: row.default_expert_id === null ? null : String(row.default_expert_id),
     pinned: row.pinned_at !== null,
     archived: row.archived_at !== null,
     updatedAt: row.last_activity_at.toISOString(),
@@ -92,7 +92,7 @@ export function turn(row: TurnRow): Turn {
     ...(row.model_id === null ? {} : { modelId: row.model_id }),
     ...(row.expert_id && row.expert_name && row.expert_version
       ? { expert: {
-        id: row.expert_id, name: row.expert_name, version: row.expert_version,
+        id: String(row.expert_id), name: row.expert_name, version: row.expert_version,
         ...(row.expert_access_source ? { source: row.expert_access_source } : {}),
       } } : {}),
     status: row.status,
@@ -110,7 +110,7 @@ export function requiredRow<T>(rows: T[]): T {
   return row
 }
 
-// Keep the generated bigint out of protocol objects and JavaScript number conversions.
+// Keep the lookup key and projected fields aligned for portable writes.
 const businessRows = {
   messages: {
     key: 'message_id', fields: ['role', 'body', 'reply_to_turn_id', 'message_seq', 'created_at'],
@@ -120,7 +120,7 @@ const businessRows = {
       'expert_availability_generation', 'status', 'feedback', 'error_code', 'execution_outcome'],
   },
   scheduled_tasks: {
-    key: 'task_id', fields: ['workspace_id', 'owner_id', 'conversation_id', 'name', 'prompt', 'frequency',
+    key: 'id', fields: ['workspace_id', 'owner_id', 'conversation_id', 'name', 'prompt', 'frequency',
       'time_zone', 'start_at', 'status', 'next_run_at'],
   },
 } as const
@@ -130,25 +130,29 @@ export function rowColumns(table: keyof typeof businessRows, prefix: '' | 'm.' |
   return [key, ...fields].map(field => prefix + field).join(', ')
 }
 
-// MySQL has no RETURNING, so read the saved row by its unique business key in the same transaction.
+// MySQL has no RETURNING, so read the saved row by its unique key in the same transaction.
 export async function writeByBusinessId<T extends Record<string, unknown>>(
   tx: Transaction, table: keyof typeof businessRows, sql: string, values: [string, ...unknown[]],
 ): Promise<T> {
   const columns = rowColumns(table)
   if (tx.engine !== 'mysql') return requiredRow(await tx.rows<T>(`${sql} RETURNING ${columns}`, values))
   await tx.run(sql, values)
-  return requiredRow(await tx.rows<T>(`SELECT ${columns} FROM ${table} WHERE ${businessRows[table].key} = $1`, [values[0]]))
+  const key = businessRows[table].key
+  const parameter = key === 'id' ? 'CAST($1 AS BIGINT)' : '$1'
+  return requiredRow(await tx.rows<T>(`SELECT ${columns} FROM ${table} WHERE ${key} = ${parameter}`, [values[0]]))
 }
 
 export async function messageFiles(tx: Transaction, messageIds: string[]): Promise<Map<string, FileRef[]>> {
   const refs = new Map<string, FileRef[]>()
   if (!messageIds.length) return refs
   const keys = messageIds.map((_, i) => `$${i + 1}`).join(', ')
-  const rows = await tx.rows<{ message_id: string; file_id: string; kind: FileRef['kind'] }>(`
-    SELECT message_id, kind, file_id FROM message_files WHERE message_id IN (${keys}) ORDER BY position
+  const rows = await tx.rows<{ message_id: string; file_id: string | null; library_version_id: string | number | null; kind: FileRef['kind'] }>(`
+    SELECT message_id, kind, file_id, library_version_id FROM message_files WHERE message_id IN (${keys}) ORDER BY position
   `, messageIds)
-  for (const { message_id, file_id, kind } of rows) {
-    refs.set(message_id, [...(refs.get(message_id) ?? []), { kind, id: file_id }])
+  for (const { message_id, file_id, library_version_id, kind } of rows) {
+    const id = kind === 'library-version' ? library_version_id : file_id
+    if (id === null) throw new Error('Expected stored message file reference')
+    refs.set(message_id, [...(refs.get(message_id) ?? []), { kind, id: String(id) }])
   }
   return refs
 }
@@ -160,28 +164,36 @@ export const visiblePredicate = `
       WHERE w.workspace_id = c.workspace_id AND w.user_id = c.owner_id AND w.active
   )
   AND project.removed_at IS NULL
-  AND (project.personal_owner_id IS NULL OR project.personal_owner_id = c.owner_id)
-  AND EXISTS (
-    SELECT 1 FROM project_memberships p
-      WHERE p.workspace_id = c.workspace_id AND p.project_id = c.project_id AND p.user_id = c.owner_id AND p.active
-  )
+  AND project.owner_user_id = c.owner_id
   AND (c.library_space_id IS NULL OR EXISTS (
     SELECT 1 FROM library_space_memberships membership
-    JOIN library_spaces space ON (space.workspace_id, space.space_id) = (membership.workspace_id, membership.space_id)
-    WHERE space.workspace_id = c.workspace_id AND space.space_id = c.library_space_id AND space.archived_at IS NULL
+    JOIN library_spaces space ON (space.workspace_id, space.id) = (membership.workspace_id, membership.space_id)
+    WHERE space.workspace_id = c.workspace_id AND space.id = c.library_space_id AND space.archived_at IS NULL
       AND membership.user_id = c.owner_id AND membership.active
   ))
 `
 
-export const conversationColumns = `c.conversation_id, c.workspace_id, c.owner_id, c.project_id, project.name AS project_name, c.removed_project_id,
+export const conversationColumns = `c.id, c.workspace_id, c.owner_id, c.project_id, project.name AS project_name, c.removed_project_id,
   CASE WHEN project.personal_owner_id IS NULL THEN 'project' ELSE 'personal' END AS project_kind,
   c.library_space_id, c.title, c.provider_id, c.model_id, c.default_expert_id, c.last_activity_at,
   c.last_event_seq, c.events_pruned_through_seq, s.pinned_at, s.archived_at`
 export const conversationJoins = `
-  JOIN projects project ON (project.workspace_id, project.project_id) = (c.workspace_id, c.project_id)
+  JOIN projects project ON (project.workspace_id, project.id) = (c.workspace_id, c.project_id)
   LEFT JOIN conversation_user_states s
-    ON (s.workspace_id, s.conversation_id, s.user_id) = (c.workspace_id, c.conversation_id, c.owner_id)
+    ON (s.workspace_id, s.conversation_id, s.user_id) = (c.workspace_id, c.id, c.owner_id)
 `
+
+export async function resolveConversationReference(tx: Transaction, actor: Actor, reference: string): Promise<string> {
+  if (conversationIdSchema.safeParse(reference).success) return reference
+  if (!idSchema.safeParse(reference).success) throw new StoreError('NOT_FOUND', 404)
+  const [row] = await tx.rows<{ id: string | number }>(`
+    SELECT c.id FROM conversations c ${conversationJoins}
+    JOIN conversation_legacy_ids legacy ON (legacy.workspace_id, legacy.conversation_id) = (c.workspace_id, c.id)
+    WHERE ${visiblePredicate} AND legacy.legacy_conversation_id = $3
+  `, [actor.workspaceId, actor.userId, reference.toLowerCase()])
+  if (!row) throw new StoreError('NOT_FOUND', 404)
+  return String(row.id)
+}
 
 export async function visibleConversation(
   tx: Transaction,
@@ -193,17 +205,17 @@ export async function visibleConversation(
   const [row] = await tx.rows<ConversationRow>(`
     SELECT ${conversationColumns}
     FROM conversations c ${conversationJoins}
-    WHERE ${visiblePredicate} AND c.conversation_id = $3
+    WHERE ${visiblePredicate} AND c.id = CAST($3 AS BIGINT)
     ${rowLock}
   `, [actor.workspaceId, actor.userId, id])
   if (!row) throw new StoreError('NOT_FOUND', 404)
   return row
 }
 
-// New bindings take this lock before membership checks. Existing chats already hold a conversation row lock.
-export async function lockActiveProject(tx: Transaction, workspaceId: string, id: string): Promise<void> {
-  const rows = await tx.rows('SELECT 1 FROM projects WHERE workspace_id = $1 AND project_id = $2 AND removed_at IS NULL FOR SHARE',
-    [workspaceId, id])
+// New bindings lock the owned project. Existing chats already hold a conversation row lock.
+export async function lockActiveProject(tx: Transaction, actor: Actor, id: string): Promise<void> {
+  const rows = await tx.rows(`SELECT 1 FROM projects WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
+    AND owner_user_id = $3 AND removed_at IS NULL FOR SHARE`, [actor.workspaceId, id, actor.userId])
   if (!rows.length) throw new StoreError('FORBIDDEN', 403)
 }
 
@@ -215,12 +227,10 @@ export async function checkAccess(tx: Transaction, actor: Actor, projectId: stri
   `, [actor.workspaceId, actor.userId])
   if (member.length === 0) throw new StoreError('FORBIDDEN', 403)
   if (projectId !== null) {
+    // Callers can already hold a conversation lock. Removal locks the project first.
     const project = await tx.rows(`
-      SELECT 1 FROM project_memberships m
-      JOIN projects p ON (p.workspace_id, p.project_id) = (m.workspace_id, m.project_id)
-      WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.project_id = $3 AND m.active AND p.removed_at IS NULL
-        AND (p.personal_owner_id IS NULL OR p.personal_owner_id = m.user_id)
-      FOR SHARE OF m
+      SELECT 1 FROM projects
+      WHERE workspace_id = $1 AND owner_user_id = $2 AND id = CAST($3 AS BIGINT) AND removed_at IS NULL
     `, [actor.workspaceId, actor.userId, projectId])
     if (project.length === 0) throw new StoreError('FORBIDDEN', 403)
   }
@@ -254,7 +264,7 @@ async function incrementSequence(
   tx: Transaction, workspaceId: string, conversationId: string, column: 'last_message_seq' | 'last_event_seq',
 ): Promise<number> {
   const values = [workspaceId, conversationId]
-  const where = 'WHERE workspace_id = $1 AND conversation_id = $2'
+  const where = 'WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)'
   const update = `UPDATE conversations SET ${column} = ${column} + 1 ${where}`
   if (tx.engine === 'mysql') await tx.rows(update, values)
   const read = tx.engine === 'mysql'

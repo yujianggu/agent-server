@@ -1,0 +1,54 @@
+[
+  {
+    "name": "data_dictionary_types",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"code","type":"text","nullable":false,"byteLimit":64},
+      {"name":"name","type":"text","nullable":false,"limit":100},
+      {"name":"structure","type":"text","nullable":false,"limit":16},
+      {"name":"description","type":"text","nullable":true,"limit":1000},
+      {"name":"enabled","type":"boolean","nullable":false,"default":true},
+      {"name":"icon","type":"text","nullable":true,"limit":32},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"data_dictionary_types_pkey","kind":"primary","columns":["id"]},
+      {"name":"data_dictionary_types_code_key","kind":"unique","columns":["code"]},
+      {"name":"data_dictionary_types_structure_check","kind":"check","expression":"structure IN ('flat', 'two_level')"},
+      {"name":"data_dictionary_types_name_check","kind":"check","expression":"char_length(trim(name)) > 0 AND char_length(code) > 0"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "data_dictionary_values",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"type_id","type":"bigint","nullable":false},
+      {"name":"parent_id","type":"bigint","nullable":true},
+      {"name":"code","type":"text","nullable":false,"byteLimit":64},
+      {"name":"name","type":"text","nullable":false,"limit":100},
+      {"name":"value_json","type":"json","nullable":true},
+      {"name":"sort_order","type":"integer","nullable":false,"default":0},
+      {"name":"enabled","type":"boolean","nullable":false,"default":true},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"data_dictionary_values_pkey","kind":"primary","columns":["id"]},
+      {"name":"data_dictionary_values_code_key","kind":"unique","columns":["type_id","code"]},
+      {"name":"data_dictionary_values_type_id_key","kind":"unique","columns":["type_id","id"]},
+      {"name":"data_dictionary_values_type_fkey","kind":"foreign","columns":["type_id"],"references":{"table":"data_dictionary_types","columns":["id"]}},
+      {"name":"data_dictionary_values_parent_fkey","kind":"foreign","columns":["type_id","parent_id"],"references":{"table":"data_dictionary_values","columns":["type_id","id"]}},
+      {"name":"data_dictionary_values_name_check","kind":"check","expression":"char_length(trim(name)) > 0 AND char_length(code) > 0"},
+      {"name":"data_dictionary_values_sort_check","kind":"check","expression":"sort_order >= 0"}
+    ],
+    "indexes": [
+      {"name":"data_dictionary_values_parent_order","unique":false,"columns":["type_id","parent_id","sort_order","id"]}
+    ]
+  }
+]

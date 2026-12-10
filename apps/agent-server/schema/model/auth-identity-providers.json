@@ -1,0 +1,24 @@
+[
+  {
+    "name": "auth_identity_providers",
+    "utcTimestamps": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"provider_code","type":"text","nullable":false,"limit":64},
+      {"name":"display_name","type":"text","nullable":false,"limit":255},
+      {"name":"adapter_type","type":"text","nullable":false,"limit":64},
+      {"name":"issuer","type":"text","nullable":false,"byteLimit":2048},
+      {"name":"enabled","type":"boolean","nullable":false,"default":false},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"auth_identity_providers_pkey","kind":"primary","columns":["id"]},
+      {"name":"auth_identity_providers_code_key","kind":"unique","columns":["provider_code"]},
+      {"name":"auth_identity_providers_issuer_key","kind":"unique","columns":["issuer"]}
+    ],
+    "indexes": []
+  }
+]

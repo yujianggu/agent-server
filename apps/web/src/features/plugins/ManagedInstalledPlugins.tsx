@@ -1,12 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
 import { Puzzle } from 'lucide-react'
-import type { ManagedSkillInstallation } from '@agent-server/protocol'
+import { officialMarketSourceNames, type ManagedSkillInstallation } from '@agent-server/protocol'
 import { currentSessionRevision, errorText } from '../../api/client'
 import { directoryIconOptions } from '../../app/directory-icons'
 import { Modal } from '../../app/Modal'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { useProjectRequest } from '../projects/queries'
-import { ManagedPackageSources, managedMarketSources, useManagedPackageSources } from './ManagedMarketSkill'
+import { ManagedPackageSources, useManagedPackageSources } from './ManagedMarketSkill'
 import { notifyManagedPluginsChanged, useManagedPluginUpdates } from './managed-plugin-events'
 import { managedPluginsApi, packageVersionLabel } from './managed-plugins-api'
 
@@ -53,7 +53,7 @@ export function ManagedInstalledPluginDetails({ installation, workspaceKey, clos
       <p>{skill.summary}</p>
       <ul className="market-card-labels" aria-label="来源和版本">
         <li>{skill.id}</li>
-        <li>{source === 'mine' ? '我的插件' : managedMarketSources.plugin.name}</li>
+        <li>{officialMarketSourceNames.plugin}来源</li><li>{source === 'mine' ? '作者版本' : '市场版本'}</li>
         <li>已安装 {packageVersionLabel(installation)}</li>
       </ul>
       <ManagedPackageSources sources={sources} kind="plugin" label="正在读取已安装版本…" />

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, PencilLine, Puzzle, Search, Settings, Store } from 'lucide-react'
+import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, PencilLine, Plus, Puzzle, Search, Settings, Store } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { catalog, searchPlugins, type Plugin } from './catalog'
 import { installedPlugins, pluginDirectoryKey, readDirectory, type CustomPlugin, type Directory } from './local-directory'
@@ -212,10 +212,22 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
               <Icon size={17} aria-hidden="true" />{title}
             </button>
             <div id={controls} className="plugin-side-links" hidden={!expanded}>
-              {items.map(item => <button key={item.id} className="sidebar-item" type="button"
-                aria-current={view === item.id ? 'page' : undefined} onClick={() => openView(item.id)}>
-                <item.icon size={17} aria-hidden="true" />{item.title}
-              </button>)}
+              {items.map(item => {
+                const isMySkills = item.id === 'develop-skills'
+                const selected = view === item.id
+                const entry = <button key={item.id} className={isMySkills ? 'sidebar-row-link' : 'sidebar-item'} type="button"
+                  aria-current={selected ? 'page' : undefined} onClick={() => openView(item.id)}>
+                  <item.icon size={17} aria-hidden="true" />{item.title}
+                </button>
+                if (!isMySkills) return entry
+                return <div key={item.id} className={'sidebar-row my-skills-row' + (selected ? ' selected' : '')}>
+                  {entry}
+                  <button className="icon-button sidebar-create-action" type="button" aria-label="新建技能" title="新建技能"
+                    aria-haspopup="dialog" onClick={() => openView('develop-skills', 'dialog')}>
+                    <Plus size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              })}
             </div>
           </section>
         })}

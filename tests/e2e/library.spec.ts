@@ -1,6 +1,44 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from './fixture'
 
+test('旧资料链接打开后使用数字地址并保留原有资料和链接', async ({ page, request }) => {
+  const { data: sources } = await (await request.get('/api/v1/library/sources')).json() as { data: { kind: string; id: string }[] }
+  const sourceId = sources.find(({ kind }) => kind === 'model')!.id
+  const name = `旧空间 ${randomUUID().slice(0, 8)}`
+  const headers = () => ({ 'Idempotency-Key': randomUUID() })
+  const created = await request.post('/api/v1/library/spaces', { headers: headers(), data: { sourceId, name } })
+  await expect(created).toBeOK()
+  const { data: space } = await created.json() as { data: { id: string; overview: { revision: number } } }
+  const itemName = `旧资料 ${randomUUID().slice(0, 8)}.md`
+  const added = await request.post('/api/v1/library/files', { headers: headers(), data: {
+    kind: 'upload', sourceId, spaceId: space.id, name: itemName, contentBase64: Buffer.from('可读取的旧内容').toString('base64'),
+  } })
+  await expect(added).toBeOK()
+  const { data: item } = await added.json() as { data: { id: string; versionId: string } }
+  for (const id of [sourceId, space.id, item.id, item.versionId]) expect(id).toMatch(/^[1-9]\d*$/)
+  const old = { source: randomUUID(), space: randomUUID(), item: randomUUID() }
+  for (const [resource, oldId, id] of [
+    ['sources', old.source, sourceId], ['spaces', old.space, space.id], ['files', old.item, item.id],
+  ]) await page.route(`**/api/v1/library/${resource}/${oldId}`, async (route) => {
+    await route.fulfill({ response: await request.get(`/api/v1/library/${resource}/${id}`) })
+  })
+  const overview = await request.patch(`/api/v1/library/spaces/${space.id}/overview`, { data: {
+    markdown: `[资料](/library/items/${old.item})`, revision: space.overview.revision,
+  } })
+  await expect(overview).toBeOK()
+
+  await page.goto(`/library/sources/${old.source}?view=mine`)
+  await expect(page).toHaveURL(`/library/sources/${sourceId}?view=mine`)
+  await page.goto(`/library/spaces/${old.space}`)
+  await expect(page).toHaveURL(`/library/spaces/${space.id}`)
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await page.getByRole('region', { name: '概览' }).getByRole('link', { name: itemName }).click()
+  await expect(page.getByRole('dialog', { name: itemName })).toBeVisible()
+  await page.goto(`/library/items/${old.item}`)
+  await expect(page).toHaveURL(`/library/items/${item.id}`)
+  await expect(page.getByRole('dialog', { name: itemName })).toBeVisible()
+})
+
 test('模型存储空间支持按类型浏览、搜索、切换视图和创建', async ({ page, request }) => {
   const suffix = randomUUID().slice(0, 8)
   const markdown = `报告 ${suffix}.md`

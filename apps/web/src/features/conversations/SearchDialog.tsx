@@ -6,10 +6,11 @@ import { Modal } from '../../app/Modal'
 import { conversationUrl, InternalLink, type Navigate } from '../../app/navigation'
 import { projectLabel } from '../projects/model'
 
-export function SearchDialog({ close, navigate, recent }: {
+export function SearchDialog({ close, navigate, recent, revision }: {
   close: () => void
   navigate: Navigate
   recent: Conversation[]
+  revision: number
 }) {
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<Conversation[]>([])
@@ -43,7 +44,7 @@ export function SearchDialog({ close, navigate, recent }: {
       })
     }, 200)
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [term, retry])
+  }, [term, retry, revision])
 
   async function loadMore() {
     if (!cursor || resolvedQuery !== term) return

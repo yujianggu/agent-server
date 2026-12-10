@@ -1,6 +1,11 @@
 import { z } from 'zod'
+import { idSchema, libraryIdSchema, libraryReferenceSchema } from './primitives.js'
 
-const id = z.uuid()
+export function isLibraryPagePath(pathname: string): boolean {
+  const match = /^\/library(?:\/(?:sources|spaces|items)\/([^/]+))?\/?$/.exec(pathname)
+  return !!match && (!match[1] || libraryReferenceSchema.safeParse(match[1]).success)
+}
+
 const cleanText = (maximum: number) => z.string().trim().min(1).max(maximum)
   .refine((value) => !value.includes('\u0000'))
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -48,8 +53,8 @@ export function libraryUploadFormat(name: string) {
 
 export const libraryViewSchema = z.enum(['all', 'mine', 'recent'])
 export const librarySpaceSummarySchema = z.object({
-  id,
-  sourceId: id,
+  id: libraryIdSchema,
+  sourceId: libraryIdSchema,
   name: z.string(),
   role: z.enum(['owner', 'member']),
 })
@@ -57,42 +62,42 @@ export const librarySpaceSchema = librarySpaceSummarySchema.extend({
   overview: z.object({ markdown: z.string(), revision }),
 })
 export const librarySourceSchema = z.object({
-  id,
+  id: libraryIdSchema,
   kind: librarySourceKindSchema,
   name: z.string(),
   spaces: z.array(librarySpaceSummarySchema),
 })
 export const librarySourcesSchema = z.array(librarySourceSchema)
 export const libraryItemSchema = z.object({
-  id,
-  sourceId: id,
+  id: libraryIdSchema,
+  sourceId: libraryIdSchema,
   name: z.string(),
   type: libraryItemTypeSchema,
   updatedAt: timestamp,
-  versionId: id.nullable(),
-  spaceIds: z.array(id),
+  versionId: libraryIdSchema.nullable(),
+  spaceIds: z.array(libraryIdSchema),
   canPreview: z.boolean(),
   canUseInChat: z.boolean(),
   sourceUrl: httpsUrl.optional(),
 }).refine((item) => !item.canUseInChat || item.versionId !== null)
 export const libraryItemsSchema = z.object({ items: z.array(libraryItemSchema), nextCursor: z.string().nullable() })
 export const libraryPreviewSchema = z.object({ name: z.string(), text: z.string() })
-export const libraryMembersSchema = z.array(z.object({ id, displayName: z.string() }))
+export const libraryMembersSchema = z.array(z.object({ id: idSchema, displayName: z.string() }))
 export const libraryObjectsSchema = z.object({
   items: z.array(z.object({ key: z.string(), name: z.string(), type: libraryItemTypeSchema })),
   nextCursor: z.string().nullable(),
 })
 
 export const createLibrarySpaceSchema = z.strictObject({
-  sourceId: id,
+  sourceId: libraryReferenceSchema,
   name: cleanText(80),
-  memberIds: z.array(id).max(50).optional(),
+  memberIds: z.array(idSchema).max(50).optional(),
 })
 export const updateLibraryOverviewSchema = z.strictObject({
   markdown: z.string().max(16_000).refine((value) => !value.includes('\u0000')),
   revision,
 })
-const placement = { sourceId: id, spaceId: id.optional() }
+const placement = { sourceId: libraryReferenceSchema, spaceId: libraryReferenceSchema.optional() }
 export const addLibraryItemSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('upload'), ...placement, name: cleanText(180),
