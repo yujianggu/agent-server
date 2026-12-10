@@ -1,3 +1,5 @@
+import { ServiceError } from '../../service-error.js'
+import { repositorySkillKey, resolveMarketItemId } from '../../adapters/persistence/market-item-identity.js'
 import type { Transaction } from '../../adapters/persistence/database.js'
 import { projectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
 import type { GitOperation, GitOperationInput } from '../../adapters/persistence/skill-install-git-operations.js'
@@ -8,7 +10,7 @@ export type InstallPin = { source: GitOperation['source']; commit: string; versi
   requestId?: string | null; draftPath?: string; legacyDraftPath?: string }
 export type EffectiveRow = {
   id: number | string; workspace_id: string; user_id: string | null; project_id: number | string | null; skill_id: string | null;
-  repository_item_id: string | null; version_number: number | null; source: InstallPin['source']; source_commit: string;
+  repository_item_id: number | string | null; version_number: number | null; source: InstallPin['source']; source_commit: string;
   release_request_id: string | null
 }
 
@@ -17,8 +19,8 @@ export function scopeFields(location: InstallLocation): Pick<GitOperationInput, 
   return { workspaceId, ownerUserId, skillKey, scopeType: projectId ? 'project' : 'user', scopeId: projectId ?? ownerUserId }
 }
 
-export function effectiveKey(row: EffectiveRow) {
-  return row.skill_id ?? 'repo_' + row.repository_item_id
+export async function effectiveKey(tx: Transaction, row: EffectiveRow) {
+  return row.skill_id ?? repositorySkillKey(tx, row.workspace_id, String(row.repository_item_id))
 }
 
 export function pinPath(location: InstallLocation, pin: Pick<InstallPin, 'version' | 'commit'>) {
@@ -30,16 +32,19 @@ export function storedPath(location: InstallLocation, row: EffectiveRow) {
   return pinPath(location, { version: row.version_number, commit: row.source_commit })
 }
 
-function skillColumn(key: string) {
-  return key.startsWith('repo_') ? { name: 'repository_item_id', value: key.slice(5) } : { name: 'skill_id', value: key }
+async function skillColumn(tx: Transaction, workspaceId: string, key: string) {
+  if (!key.startsWith('repo_')) return { name: 'skill_id', value: key, repository: false }
+  const value = await resolveMarketItemId(tx, workspaceId, key.slice(5))
+  return { name: 'repository_item_id', value, repository: true }
 }
 
 export async function effective(tx: Transaction, location: InstallLocation) {
-  const column = skillColumn(location.skillKey)
+  const column = await skillColumn(tx, location.workspaceId, location.skillKey)
+  if (!column.value) return undefined
   const scope = location.projectId ? 'project_id' : 'user_id'
   const parameter = location.projectId ? 'CAST($2 AS BIGINT)' : '$2'
   const [row] = await tx.rows<EffectiveRow>(`SELECT * FROM managed_skill_installations
-    WHERE workspace_id = $1 AND ${scope} = ${parameter} AND ${column.name} = $3`,
+    WHERE workspace_id = $1 AND ${scope} = ${parameter} AND ${column.name} = ${column.repository ? 'CAST($3 AS BIGINT)' : '$3'}`,
     [location.workspaceId, location.projectId ?? location.ownerUserId, column.value])
   return row
 }
@@ -47,9 +52,10 @@ export async function effective(tx: Transaction, location: InstallLocation) {
 export async function pathReference(tx: Transaction, op: GitOperation, path: string): Promise<EffectiveRow | 'pending' | undefined> {
   const [pending] = await tx.rows(`SELECT 1 FROM skill_install_git_operations
     WHERE workspace_id = $1 AND target_path = $2 AND kind = 'install' AND status = 'pending' LIMIT 1`, [op.workspaceId, path])
-  const column = skillColumn(op.skillKey)
+  const column = await skillColumn(tx, op.workspaceId, op.skillKey)
+  if (!column.value) return pending ? 'pending' : undefined
   const rows = await tx.rows<EffectiveRow>(`SELECT * FROM managed_skill_installations
-    WHERE workspace_id = $1 AND ${column.name} = $2 AND (user_id = $3 OR project_id IS NOT NULL)`,
+    WHERE workspace_id = $1 AND ${column.name} = ${column.repository ? 'CAST($2 AS BIGINT)' : '$2'} AND (user_id = $3 OR project_id IS NOT NULL)`,
     [op.workspaceId, column.value, op.ownerUserId])
   for (const row of rows) {
     const owner = row.user_id ?? await projectSkillStorageOwner(tx, op.workspaceId, String(row.project_id))
@@ -66,18 +72,21 @@ export function samePin(current: EffectiveRow | undefined, op: GitOperation) {
 export async function activate(tx: Transaction, op: GitOperation, current: EffectiveRow | undefined) {
   if (samePin(current, op)) return
   const repository = op.source === 'repository'
+  const now = tx.engine === 'postgres' ? "(now() AT TIME ZONE 'UTC')" : 'now()'
   if (current) {
     // Refreshing an external source keeps the original installation date.
-    const stamp = repository ? '' : ', installed_at = now()'
+    const stamp = repository ? '' : ', installed_at = ' + now
     await tx.run(`UPDATE managed_skill_installations SET version_number=$2, source=$3, source_commit=$4,
-      release_request_id=$5${stamp} WHERE id=$1`, [current.id, op.versionNumber, op.source, op.sourceCommit, op.releaseRequestId])
+      release_request_id=$5${stamp} WHERE id=CAST($1 AS BIGINT)`,
+    [String(current.id), op.versionNumber, op.source, op.sourceCommit, op.releaseRequestId])
   } else {
+    const itemId = repository ? await resolveMarketItemId(tx, op.workspaceId, op.skillKey.slice(5)) : null
+    if (repository && !itemId) throw new ServiceError('MARKET_ITEM_CHANGED', 409)
     await tx.run(`INSERT INTO managed_skill_installations
       (workspace_id,scope_type,user_id,project_id,skill_id,repository_item_id,version_number,source,source_commit,release_request_id,installed_at)
-      VALUES ($1,$2,$3,CAST($4 AS BIGINT),$5,$6,$7,$8,$9,$10,now())`, [op.workspaceId, op.scopeType,
+      VALUES ($1,$2,$3,CAST($4 AS BIGINT),$5,CAST($6 AS BIGINT),$7,$8,$9,$10,${now})`, [op.workspaceId, op.scopeType,
       op.scopeType === 'user' ? op.scopeId : null, op.scopeType === 'project' ? op.scopeId : null,
-      repository ? null : op.skillKey, repository ? op.skillKey.slice(5) : null,
-      op.versionNumber, op.source, op.sourceCommit, op.releaseRequestId])
+      repository ? null : op.skillKey, itemId, op.versionNumber, op.source, op.sourceCommit, op.releaseRequestId])
   }
   if (!repository) {
     await tx.run(`UPDATE managed_skill_installable_versions SET first_installed_at=now()

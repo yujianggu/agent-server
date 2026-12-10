@@ -71,10 +71,11 @@
   },
   {
     "name": "expert_folders",
+    "utcTimestamps": true,
+    "sqliteAutoincrement": true,
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "folder_id","type": "uuid","nullable": false},
       {"name": "owner_id","type": "text","nullable": true,"limit": 128},
       {"name": "name","type": "text","nullable": false},
       {"name": "name_key","type": "text","nullable": false,"limit": 256},
@@ -90,13 +91,34 @@
       {"name": "expert_folders_pkey","kind": "primary","columns": ["id"]},
       {"name": "expert_folders_default_kind_check","kind": "check","expression": "default_kind IN ('engineering', 'quality')"},
       {"name": "expert_folders_name_check","kind": "check","expression": "char_length(name) >= 1 AND char_length(name) <= 80"},
-      {"name": "expert_folders_business_key","kind": "unique","columns": ["workspace_id","folder_id"]},
+      {"name": "expert_folders_workspace_id_id_key","kind": "unique","columns": ["workspace_id","id"]},
       {"name": "expert_folders_workspace_id_name_key_key","kind": "unique","columns": ["workspace_id","name_key"]},
       {"name": "expert_folders_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
     ],
     "indexes": [
       {"name": "expert_category_default_kind","unique": true,"columns": ["workspace_id","default_kind"],"where": "default_kind IS NOT NULL"}
     ]
+  },
+  {
+    "name": "expert_folder_legacy_ids",
+    "utcTimestamps": true,
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "legacy_id","type": "text","nullable": false,"limit": 36},
+      {"name": "folder_id","type": "bigint","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "expert_folder_legacy_ids_pkey","kind": "primary","columns": ["id"]},
+      {"name": "expert_folder_legacy_ids_uuid_key","kind": "unique","columns": ["workspace_id","legacy_id"]},
+      {"name": "expert_folder_legacy_ids_folder_key","kind": "unique","columns": ["workspace_id","folder_id"]},
+      {"name": "expert_folder_legacy_ids_folder_fkey","kind": "foreign","columns": ["workspace_id","folder_id"],"references": {"table": "expert_folders","columns": ["workspace_id","id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
   },
   {
     "name": "expert_pins",
@@ -157,7 +179,7 @@
       {"name": "enabled","type": "boolean","nullable": false,"default": true},
       {"name": "availability_generation","type": "integer","nullable": false,"default": 0},
       {"name": "version","type": "integer","nullable": false},
-      {"name": "folder_id","type": "uuid","nullable": true},
+      {"name": "folder_id","type": "bigint","nullable": true},
       {"name": "removed_at","type": "instant","nullable": true,"precision": 3},
       {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
       {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
@@ -169,7 +191,7 @@
       {"name": "experts_code_check","kind": "check","expression": "char_length(code) >= 2 AND char_length(code) <= 48 AND code REGEXP '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$'"},
       {"name": "experts_workspace_id_id_key","kind": "unique","columns": ["workspace_id","id"]},
       {"name": "experts_version_check","kind": "check","expression": "version > 0"},
-      {"name": "experts_workspace_id_folder_id_fkey","kind": "foreign","columns": ["workspace_id","folder_id"],"references": {"table": "expert_folders","columns": ["workspace_id","folder_id"]}},
+      {"name": "experts_workspace_id_folder_id_fkey","kind": "foreign","columns": ["workspace_id","folder_id"],"references": {"table": "expert_folders","columns": ["workspace_id","id"]}},
       {"name": "experts_workspace_id_id_version_fkey","kind": "foreign","columns": ["workspace_id","id","version"],"references": {"table": "expert_revisions","columns": ["workspace_id","expert_id","version"]},"deferred": true},
       {"name": "experts_workspace_id_owner_id_fkey","kind": "foreign","columns": ["workspace_id","owner_id"],"references": {"table": "workspace_memberships","columns": ["workspace_id","user_id"]}}
     ],

@@ -1,9 +1,10 @@
 [
   {
     "name": "home_work_items",
+    "utcTimestamps": true,
+    "sqliteAutoincrement": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"work_item_id","type":"uuid","nullable":false},
       {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"user_id","type":"text","nullable":false,"limit":128},
       {"name":"kind","type":"text","nullable":false,"limit":16},
@@ -22,7 +23,7 @@
     ],
     "constraints": [
       {"name":"home_work_items_pkey","kind":"primary","columns":["id"]},
-      {"name":"home_work_items_item_key","kind":"unique","columns":["work_item_id"]},
+      {"name":"home_work_items_owner_key","kind":"unique","columns":["workspace_id","user_id","id"]},
       {"name":"home_work_items_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]}},
       {"name":"home_work_items_kind_check","kind":"check","expression":"kind IN ('issue','work-order','verification')"},
       {"name":"home_work_items_task_check","kind":"check","expression":"due_date IS NULL OR task IS NOT NULL"},
@@ -31,5 +32,27 @@
     "indexes": [
       {"name":"home_work_items_recent","unique":false,"columns":["workspace_id","user_id","updated_at DESC","id DESC"]}
     ]
+  },
+  {
+    "name": "home_work_item_legacy_ids",
+    "utcTimestamps": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"user_id","type":"text","nullable":false,"limit":128},
+      {"name":"legacy_id","type":"text","nullable":false,"limit":36},
+      {"name":"work_item_id","type":"bigint","nullable":false},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"home_work_item_legacy_ids_pkey","kind":"primary","columns":["id"]},
+      {"name":"home_work_item_legacy_ids_key","kind":"unique","columns":["workspace_id","user_id","legacy_id"]},
+      {"name":"home_work_item_legacy_ids_work_item_key","kind":"unique","columns":["workspace_id","user_id","work_item_id"]},
+      {"name":"home_work_item_legacy_ids_work_item_fkey","kind":"foreign","columns":["workspace_id","user_id","work_item_id"],"references":{"table":"home_work_items","columns":["workspace_id","user_id","id"]},"onDelete":"cascade"}
+    ],
+    "indexes": []
   }
 ]

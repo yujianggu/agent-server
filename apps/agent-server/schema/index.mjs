@@ -10,7 +10,10 @@ function model(name) {
 const v59ProjectTables = new Map(model('v59-project-tables').map(table => [table.name, table]))
 const v60ProjectTables = new Map(model('v60-project-tables').map(table => [table.name, table]))
 const v61ConversationTables = new Map(model('v61-conversation-tables').map(table => [table.name, table]))
-const currentManagedSkillTables = model('managed-skills')
+const v65IdentityTables = new Map(model('v65-record-identities').map(table => [table.name, table]))
+const v65Table = table => v65IdentityTables.get(table.name) ?? table
+const canonicalManagedSkillTables = model('managed-skills')
+const currentManagedSkillTables = canonicalManagedSkillTables.map(v65Table)
 const managedSkillTables = currentManagedSkillTables.map(table => v59ProjectTables.get(table.name) ?? table)
 const skillInstallGitOperationsV64 = model('v64-skill-install-git-operations')
 const skillInstallGitOperations = model('skill-install-git-operations')
@@ -33,7 +36,8 @@ const managedSkillTablesV48 = managedSkillTablesV49.map(table => table.name === 
   : table)
 const managedSkillTablesV46 = managedSkillTablesV48.map(table => table.name === 'managed_skill_versions'
   ? { ...table, columns: table.columns.filter(column => column.name !== 'first_installed_at') } : table)
-const repositorySnapshots = model('repository-skill-snapshots')
+const canonicalRepositorySnapshots = model('repository-skill-snapshots')
+const repositorySnapshots = canonicalRepositorySnapshots.map(v65Table)
 const [v45SkillInstallations] = model('v45-skill-installations')
 const categoryTables = model('skill-market-categories')
 const [v43SkillReleases] = model('v43-skill-releases')
@@ -46,10 +50,17 @@ const managedSkillTablesV43 = managedSkillTablesV45.map(table => table === skill
 const managedSkillTablesV41 = managedSkillTablesV43.map(table => table === v45SkillInstallations ? v41UserInstallations : table)
 const managedPluginTables = model('managed-plugins')
 const dataDictionaryTables = model('data-dictionaries')
-const homeWorkItemTables = model('home-work-items')
+const canonicalHomeWorkItemTables = model('home-work-items')
+const homeWorkItemTables = [v65IdentityTables.get('home_work_items')]
 const businessDashboardTablesV64 = model('v64-business-dashboards')
 const businessDashboardTables = model('business-dashboards')
-const currentBaseTables = ['core', 'catalog', 'market'].flatMap(model)
+const canonicalBaseTables = ['core', 'catalog', 'market'].flatMap(model)
+const recordAliases = new Map([
+  ['home_work_items', 'home_work_item_legacy_ids'],
+  ['expert_folders', 'expert_folder_legacy_ids'],
+  ['market_items', 'market_item_legacy_ids'],
+])
+const currentBaseTables = canonicalBaseTables.filter(table => ![...recordAliases.values()].includes(table.name)).map(v65Table)
 const v63LibraryTables = new Map(model('v63-library-tables').map(table => [table.name, table]))
 const v64ScheduledTaskTables = new Map(model('v64-scheduled-tasks').map(table => [table.name, table]))
 const libraryLegacyIds = currentBaseTables.find(table => table.name === 'library_legacy_ids')
@@ -118,12 +129,19 @@ export const schemaTablesV63 = schemaTablesV62.map(table => currentExpertTables.
 export const schemaTablesV64 = schemaTablesV63.flatMap(table => table.name === 'library_sources'
   ? [libraryLegacyIds, currentLibraryTables.get(table.name)]
   : [currentLibraryTables.get(table.name) ?? table])
-export const schemaTables = schemaTablesV64.flatMap(table => {
+export const schemaTablesV65 = schemaTablesV64.flatMap(table => {
   const current = workspaceRecordsByName.get(table.name) ?? table
   const additional = workspaceRecordAdditions.get(table.name)
   return additional ? [current, additional] : [current]
 })
-export const schemaVersion = 65
+const canonicalIdentityTables = new Map([...canonicalBaseTables, ...canonicalManagedSkillTables,
+  ...canonicalRepositorySnapshots, ...canonicalHomeWorkItemTables].map(table => [table.name, table]))
+export const schemaTables = schemaTablesV65.flatMap(table => {
+  const current = v65IdentityTables.has(table.name) ? canonicalIdentityTables.get(table.name) : table
+  const alias = canonicalIdentityTables.get(recordAliases.get(table.name))
+  return alias ? [current, alias] : [current]
+})
+export const schemaVersion = 66
 
 export const systemSkills = [
   { id: 'skill-creator', name: 'Skill Creator', summary: 'Create or update reusable Codex skills' },
@@ -306,6 +324,10 @@ export function workDirectorySeedStatements(engine) {
 
 export function schemaStatements(engine) {
   return seededSkillSchema(engine, schemaTables, schemaVersion, [...workDirectorySeedStatements(engine), projectRootDirectorySeedStatement(engine)])
+}
+
+export function schemaStatementsV65(engine) {
+  return seededSkillSchema(engine, schemaTablesV65, 65, [...workDirectorySeedStatements(engine), projectRootDirectorySeedStatement(engine)])
 }
 
 export function schemaStatementsV64(engine) {

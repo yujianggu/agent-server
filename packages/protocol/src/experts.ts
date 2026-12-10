@@ -31,7 +31,9 @@ const fields = {
   skillIds: bindingIds,
   pluginIds: bindingIds,
 }
-const folderId = idSchema.nullable()
+export const expertFolderIdSchema = expertIdSchema
+export const expertFolderReferenceSchema = expertFolderIdSchema.or(idSchema)
+const folderReference = expertFolderReferenceSchema.nullable()
 const version = z.number().int().positive()
 const memberId = z.string().min(1).max(128).refine(value => !/[\p{Cc}\p{Cs}]/u.test(value))
 const folderFields = {
@@ -46,12 +48,12 @@ export const expertInputSchema = z.strictObject({
   code,
   description: fields.description.optional(),
   category: fields.category.optional(),
-  folderId: folderId.optional(),
+  folderId: folderReference.optional(),
   instruction: fields.instruction,
   skillIds: fields.skillIds.optional(),
   pluginIds: fields.pluginIds.optional(),
 })
-export const expertUpdateSchema = z.strictObject({ ...fields, folderId, enabled: z.boolean() }).partial()
+export const expertUpdateSchema = z.strictObject({ ...fields, folderId: folderReference, enabled: z.boolean() }).partial()
   .refine((value) => Object.values(value).some((field) => field !== undefined), '请选择要更新的字段')
 export const expertPinSchema = z.strictObject({ pinned: z.boolean() })
 export const expertDeleteSchema = z.object({ id: expertIdSchema })
@@ -65,7 +67,7 @@ export const expertSchema = z.object({
   instruction: fields.instruction.optional(),
   enabled: z.boolean(),
   pinned: z.boolean().default(false),
-  folderId: folderId.default(null),
+  folderId: expertFolderIdSchema.nullable().default(null),
   builtin: z.boolean(),
   canManage: z.boolean(),
   version,
@@ -115,7 +117,7 @@ export const expertFolderUpdateSchema = z.strictObject(folderFields).partial()
   .refine(value => Object.values(value).some(field => field !== undefined), '请选择要更新的字段')
 export const expertFolderSchema = z.strictObject({
   name: folderFields.name, icon: folderFields.icon.default('folder'), description: folderFields.description.default(''),
-  id: idSchema, canManage: z.boolean(),
+  id: expertFolderIdSchema, canManage: z.boolean(),
 })
 export const expertFolderDeleteSchema = expertFolderSchema.pick({ id: true })
 export const expertFoldersSchema = z.array(expertFolderSchema)

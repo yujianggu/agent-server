@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
 import { test, type TestContext } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { MarketQueries } from '../src/adapters/persistence/market.js'
+import { seedOpenAiSkills } from '../src/adapters/persistence/seed-openai-skills.js'
 import { ManagedPluginRepository } from '../src/modules/managed-plugins/repository.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
@@ -62,12 +63,78 @@ function item(sourceCode: string, repoPath: string, extras: object = {}) {
   return { sourceCode, kind: 'skill', title: '质量报告', summary: '生成质量报告。', repoPath, ...extras }
 }
 
+test('seeding retains canonical card identities when an administrator changes the source path', async t => {
+  const { owner, database } = await start(t)
+  const market = new MarketQueries(database)
+  const first = await seedOpenAiSkills(database, owner.workspaceId)
+  assert.ok(first.inserted > 1)
+  const { items } = await market.items(owner, { kind: 'skill', sourceCode: first.sourceCode, limit: 2 })
+  const [card, migrated] = items
+  assert.ok(card && migrated)
+  // Recreate the v65 lookup key for one card that predated seed origin paths.
+  const hash = createHash('sha256').update(JSON.stringify([
+    owner.workspaceId, 'https://github.com/openai/skills/tree/main/skills', migrated.repoPath,
+  ])).digest()
+  hash[6] = (hash[6]! & 0x0f) | 0x80
+  hash[8] = (hash[8]! & 0x3f) | 0x80
+  const hex = hash.subarray(0, 16).toString('hex')
+  const legacyId = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+  await database.transaction(async tx => {
+    await tx.run('UPDATE market_items SET openai_seed_path = NULL WHERE id = CAST($1 AS BIGINT)', [migrated.id])
+    await tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
+      VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, legacyId, migrated.id])
+  })
+  for (const entry of items) {
+    await market.updateItem(owner, entry.id, { repoPath: 'retargeted/' + entry.id })
+  }
+  const second = await seedOpenAiSkills(database, owner.workspaceId)
+  assert.equal(second.inserted, 0)
+  assert.equal(second.existing, first.inserted)
+})
+
+test('a saved UUID cursor retains its ordering across cards with the same publish time', async t => {
+  const { owner, database, request } = await start(t)
+  const code = `cursor-${randomUUID()}`
+  await data(await request('/admin/sources', 'owner', 'POST', source(code, '分页来源')), 201)
+  const timestamp = new Date('2026-11-02T07:30:00.123Z')
+  const references = ['f1000000-0000-4000-8000-000000000001', '01000000-0000-4000-8000-000000000002',
+    '61000000-0000-4000-8000-000000000003']
+  const cards: MarketItem[] = []
+  for (const [index, reference] of references.entries()) {
+    const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST',
+      item(code, `path-${index}`, { status: 'published' })), 201)
+    cards.push(card)
+    await database.transaction(async tx => {
+      await tx.run('UPDATE market_items SET published_at = $2 WHERE id = CAST($1 AS BIGINT)', [card.id, timestamp])
+      await tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
+        VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, reference, card.id])
+    })
+  }
+  const cursor = Buffer.from(JSON.stringify([timestamp.toISOString(), references[0]])).toString('base64url')
+  const route = `/items?kind=skill&sourceCode=${code}&limit=1&cursor=`
+  const second = await data<MarketPage>(await request(route + cursor))
+  assert.deepEqual(second.items.map(card => card.id), [cards[2]!.id])
+  assert.ok(second.nextCursor)
+  const third = await data<MarketPage>(await request(route + second.nextCursor))
+  assert.deepEqual(third.items.map(card => card.id), [cards[1]!.id])
+  assert.equal(third.nextCursor, null)
+})
+
 test('repository scopes admin item reads and locked writes to an explicit market kind', async t => {
   const { owner, database, request } = await start(t)
   const market = new MarketQueries(database)
   const code = `plugin-scope-${randomUUID()}`
   await data(await request('/admin/sources', 'owner', 'POST', source(code, '插件来源', 'github', 'plugin')), 201)
   const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'sample', { kind: 'plugin' })), 201)
+  const [stored] = await database.transaction(tx => tx.rows<{ id: string | number }>(
+    'SELECT id FROM market_items WHERE workspace_id = $1 AND source_code = $2', [owner.workspaceId, code]))
+  assert.equal(card.id, String(stored?.id))
+  const legacy = randomUUID()
+  await database.transaction(tx => tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
+    VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, legacy, card.id]))
+  assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy.toUpperCase()}`))).id, card.id)
+  await error(await request(`/admin/items/${legacy}`, 'other'), 404, 'NOT_FOUND')
+  assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy}`, 'owner', 'PATCH', { summary: 'Updated' }))).id, card.id)
 
   await assert.rejects(market.item(owner, card.id, true, 'skill'), { code: 'NOT_FOUND' })
   await assert.rejects(market.updateItem(owner, card.id, { title: '被拒绝' }, 'skill'), { code: 'NOT_FOUND' })

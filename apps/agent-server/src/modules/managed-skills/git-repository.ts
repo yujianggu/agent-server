@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { zipSync, type Zippable } from 'fflate'
-import { idSchema, repositorySkillMaxEntries } from '@agent-server/protocol'
+import { marketItemReferenceSchema, repositorySkillMaxEntries } from '@agent-server/protocol'
 import { pathPart } from './git-path-part.js'
 import { sharedDraftBranch } from './draft-branch.js'
 
@@ -128,7 +128,7 @@ function installedSegments(path: string) {
     || !workspace || !componentPattern.test(workspace) || !user || !componentPattern.test(user)
     || !key || key !== directory || !version) throw new GitSkillInvalid()
   const valid = key.startsWith('repo_')
-    ? key === key.toLowerCase() && idSchema.safeParse(key.slice(5)).success && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(version)
+    ? key === key.toLowerCase() && marketItemReferenceSchema.safeParse(key.slice(5)).success && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(version)
     : skillIdPattern.test(key) && /^v[1-9][0-9]{0,9}$/.test(version) && Number(version.slice(1)) <= 2147483647
   if (!valid) throw new GitSkillInvalid()
   return parts

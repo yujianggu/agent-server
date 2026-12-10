@@ -35,18 +35,27 @@ test('persists personal work, isolates actors, validates input and records compl
   const envelope = z.object({ success: z.literal(true), data: homeWorkItemSchema })
   const { data: item } = envelope.parse(await created.json())
   expect(item).toMatchObject({ ...input, title: input.title.trim(), completedAt: null, completionNote: null })
+  const [row] = await database.transaction(tx => tx.rows<{ id: string | number }>(
+    'SELECT id FROM home_work_items WHERE workspace_id = $1 AND user_id = $2', [owner.workspaceId, owner.userId]))
+  expect(item.id).toBe(String(row?.id))
+  const legacyId = randomUUID()
+  await database.transaction(tx => tx.run(`INSERT INTO home_work_item_legacy_ids
+    (workspace_id, user_id, legacy_id, work_item_id) VALUES ($1, $2, $3, CAST($4 AS BIGINT))`,
+  [owner.workspaceId, owner.userId, legacyId, item.id]))
   expect(await (await call('owner', input, undefined, key)).json()).toMatchObject({ data: item })
   expect((await call('owner', { ...input, title: '不同事项' }, undefined, key)).status).toBe(409)
   for (const actor of ['colleague', 'other']) {
     expect(await (await call(actor)).json()).toMatchObject({ data: { items: [] } })
     expect((await call(actor, { note: '完成' }, item.id)).status).toBe(404)
+    expect((await call(actor, { note: '完成' }, legacyId)).status).toBe(404)
   }
   for (const bad of [{ kind: 'unknown' }, { summary: 'a\0b' }, { title: ' ' }, { dueDate: '2026-02-31' }, { task: undefined }, { userId: actors.other.userId }]) {
     expect((await call('owner', { ...input, ...bad })).status).toBe(400)
   }
   expect((await call('owner', { note: ' ' }, item.id)).status).toBe(400)
   expect((await call('owner', { note: 'a\0b' }, item.id)).status).toBe(400)
-  const finished = await call('owner', { note: ' 已复核 ' }, item.id)
+  expect((await call('owner', { note: '完成' }, '9223372036854775808')).status).toBe(400)
+  const finished = await call('owner', { note: ' 已复核 ' }, legacyId.toUpperCase())
   expect(finished.status).toBe(200)
   const { data: completed } = envelope.parse(await finished.json())
   expect(completed).toMatchObject({ id: item.id, task: input.task, completionNote: '已复核', completedAt: expect.any(String) })

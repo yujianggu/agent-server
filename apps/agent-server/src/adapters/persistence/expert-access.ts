@@ -12,7 +12,8 @@ export type ExpertHead = Pick<Expert, 'id' | 'code' | 'enabled' | 'version' | 'f
 }
 type ExpertSource = NonNullable<Expert['source']>
 type ExpertAccess = { source: ExpertSource; version: number }
-type ProfileRow = Omit<Expert, 'id' | 'pinned' | 'builtin' | 'canManage' | 'instruction' | 'skillIds' | 'pluginIds'> & IdentityRow & {
+type FolderReferenceRow = { folderId: IdentityRow['id'] | null }
+type ProfileRow = Omit<Expert, 'id' | 'pinned' | 'builtin' | 'canManage' | 'instruction' | 'skillIds' | 'pluginIds' | 'folderId'> & IdentityRow & FolderReferenceRow & {
   instruction: string | null
   skillIds: string[] | null
   pluginIds: string[] | null
@@ -28,15 +29,15 @@ export async function loadExpertHead(
   lock: '' | 'FOR SHARE OF expert' | 'FOR NO KEY UPDATE OF expert' = '',
 ): Promise<ExpertHead | undefined> {
   if (!expertIdSchema.safeParse(id).success) return undefined
-  const [head] = await tx.rows<Omit<ExpertHead, 'id'> & IdentityRow>(`
+  const [head] = await tx.rows<Omit<ExpertHead, 'id' | 'folderId'> & IdentityRow & FolderReferenceRow>(`
     SELECT expert.id, expert.code, expert.enabled, expert.version, expert.owner_id,
       expert.availability_generation,
       expert.folder_id AS "folderId", COALESCE(folder.name, '') AS category
     FROM experts expert
-    LEFT JOIN expert_folders folder ON (folder.workspace_id, folder.folder_id) = (expert.workspace_id, expert.folder_id)
+    LEFT JOIN expert_folders folder ON (folder.workspace_id, folder.id) = (expert.workspace_id, expert.folder_id)
     WHERE expert.workspace_id = $1 AND expert.id = CAST($2 AS BIGINT) AND expert.removed_at IS NULL ${lock}
   `, [workspaceId, id])
-  return head && { ...head, id: String(head.id) }
+  return head && { ...head, id: String(head.id), folderId: head.folderId === null ? null : String(head.folderId) }
 }
 
 export function loadConfiguration(tx: Transaction, workspaceId: string, id: string, version: number) {
@@ -104,15 +105,15 @@ export async function visibleExpertProfiles(tx: Transaction, actor: Actor, id?: 
     ${accessJoins()}
     JOIN expert_revisions config ON (config.workspace_id, config.expert_id) = (expert.workspace_id, expert.id)
       AND config.version = ${revision}
-    LEFT JOIN expert_folders folder ON (folder.workspace_id, folder.folder_id) = (expert.workspace_id, expert.folder_id)
+    LEFT JOIN expert_folders folder ON (folder.workspace_id, folder.id) = (expert.workspace_id, expert.folder_id)
     WHERE expert.workspace_id = $1 AND expert.removed_at IS NULL AND (${visible})
       ${id === undefined ? '' : 'AND expert.id = CAST($3 AS BIGINT)'}
     ORDER BY expert.code
   `, id === undefined ? values : [...values, id])
-  return profiles.map(({ id, instruction, skillIds, pluginIds, ...profile }) => {
+  return profiles.map(({ id, folderId, instruction, skillIds, pluginIds, ...profile }) => {
     const canManage = profile.source === 'owner'
     return {
-      ...profile, id: String(id), builtin: false, canManage,
+      ...profile, id: String(id), folderId: folderId === null ? null : String(folderId), builtin: false, canManage,
       skillIds: skillIds ?? [],
       pluginIds: pluginIds ?? [],
       ...(instruction === null ? {} : { instruction }),

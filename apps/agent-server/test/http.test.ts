@@ -632,6 +632,8 @@ test('manages shared business categories through the expert API', async t => {
   assert.equal((await get(path + '/folders', submit({ name: '  ' }, 'invalid-folder'))).status, 400)
   const metadata = { icon: 'shield', description: '汇总质检记录。' }
   const folder = await decode<Folder>(await get(path + '/folders', submit({ name: '质检专家', ...metadata }, 'create-folder')), 201)
+  assert.match(folder.id, /^[1-9]\d*$/)
+  assert.deepEqual(await decode<Folder>(await get(path + '/folders/' + folder.id)), folder)
   assert.deepEqual({ icon: folder.icon, description: folder.description }, metadata)
   assert.equal(folder.canManage, true)
   const expert = await decode<ExpertLocation>(await get(path, submit({

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  completeHomeWorkItemSchema, conversationReferenceSchema, createHomeWorkItemSchema, continueSchema, idSchema, libraryReferenceSchema, newConversationSchema, renameConversationSchema,
+  completeHomeWorkItemSchema, conversationReferenceSchema, createHomeWorkItemSchema, continueSchema, homeWorkItemReferenceSchema, idSchema, libraryReferenceSchema, newConversationSchema, renameConversationSchema,
   projectIdSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
   type FileRef,
 } from '@agent-server/protocol'
@@ -182,7 +182,7 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
     }
     const completeItem = /^\/home\/work-items\/([^/]+)\/complete$/.exec(path)
     if (request.method === 'POST' && completeItem) {
-      const id = parse(z.uuid(), completeItem[1])
+      const id = parse(homeWorkItemReferenceSchema, completeItem[1])
       const { note } = parse(completeHomeWorkItemSchema, await readJson(request))
       await requireActiveSession()
       return success(response, await store.workItems.complete(actor, id, note))

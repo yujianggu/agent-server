@@ -4,6 +4,19 @@ import { expect, test } from './fixture'
 const name = '质量工单专家'
 const instruction = '整理异常事实，并按要求输出工单草稿。'
 
+test('通过旧专家目录链接打开原目录并替换为主键链接', async ({ page, request }) => {
+  const legacy = randomUUID()
+  const label = `历史分类 ${legacy.slice(0, 8)}`
+  const response = await request.post('/api/v1/experts/folders', { data: { name: label } })
+  expect(response.status()).toBe(201)
+  const payload = await response.json()
+  expect(payload.data.id).toMatch(/^[1-9]\d*$/)
+  await page.route(`**/api/v1/experts/folders/${legacy}`, route => route.fulfill({ json: payload }))
+  await page.goto(`/experts?folder=${legacy}`)
+  await expect(page.getByRole('main').getByRole('heading', { name: label, exact: true })).toBeVisible()
+  await expect(page).toHaveURL(`/experts?folder=${payload.data.id}`)
+})
+
 test('创建专家后刷新可查，从详情预选专家再发送消息', async ({ page }) => {
   const code = `quality-${randomUUID().slice(0, 8)}`
   await page.goto('/')

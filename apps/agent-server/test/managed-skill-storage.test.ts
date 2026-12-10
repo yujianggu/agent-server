@@ -94,8 +94,8 @@ test('moves legacy author paths after Git succeeds and keeps the original path f
 for (const engine of ['pglite', 'sqlite'] as const) {
   test(`preserves released snapshots and installations across updates and unlisting on ${engine}`, async t => {
     const { database, store, skills } = await fixture(engine === 'sqlite' ? 'sqlite::memory:' : undefined)
-    const officialCards = () => database.transaction(tx => tx.rows<{ item_id: string; title: string; request_id: string; status: string }>(
-      `SELECT i.item_id, i.title, i.request_id, i.status FROM market_items i
+    const officialCards = () => database.transaction(tx => tx.rows<{ id: string | number; title: string; request_id: string; status: string }>(
+      `SELECT i.id, i.title, i.request_id, i.status FROM market_items i
        JOIN market_sources s ON (s.workspace_id, s.source_code) = (i.workspace_id, i.source_code)
        WHERE i.source_type = 'official' AND s.source_type = 'official' AND i.kind = 'skill'
          AND i.workspace_id = $1 AND i.skill_id = $2 AND i.repo_path IS NULL AND i.repo_path_type IS NULL`,
@@ -117,7 +117,7 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     const firstCards = await officialCards()
     const [card] = firstCards
     assert.ok(card)
-    assert.deepEqual(firstCards, [{ item_id: card.item_id, title: input.name, request_id: 'release1', status: 'published' }])
+    assert.deepEqual(firstCards, [{ id: card.id, title: input.name, request_id: 'release1', status: 'published' }])
     await skills.publish(author, input.id, { ...release1, requestId: 'release1-again' })
     assert.deepEqual(await officialCards(), firstCards)
     assert.equal((await skills.market(member, input.id)).skill.name, input.name)
@@ -138,7 +138,7 @@ for (const engine of ['pglite', 'sqlite'] as const) {
       async () => { throw new Error('mirror failed') }), /mirror failed/)
     assert.equal((await skills.market(member, input.id)).publication.version, 1)
     await skills.publish(author, input.id, release2)
-    const updatedCard = { item_id: card.item_id, title: '会议纪要新版', request_id: 'release2', status: 'published' }
+    const updatedCard = { id: card.id, title: '会议纪要新版', request_id: 'release2', status: 'published' }
     assert.deepEqual(await officialCards(), [updatedCard])
     assert.equal((await skills.market(member, input.id)).skill.name, '会议纪要新版')
     assert.equal((await skills.installation(member, input.id))?.commit, marketOne)

@@ -1,4 +1,5 @@
 import { repositorySkillSourcesSchema } from '@agent-server/protocol'
+import { resolveMarketItemId } from '../../adapters/persistence/market-item-identity.js'
 import type { Transaction } from '../../adapters/persistence/database.js'
 import type { GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
 import { ServiceError } from '../../service-error.js'
@@ -14,8 +15,11 @@ export async function sourceStillPublished(tx: Transaction, op: GitOperation) {
       AND owner_user_id=$3 AND archived_at IS NULL FOR SHARE`, [op.workspaceId, op.skillKey, op.ownerUserId])
     return owned.length > 0
   }
-  const target = op.source === 'market' ? 'i.skill_id=$2 AND i.request_id=$3' : 'i.item_id=$2'
-  const args = op.source === 'market' ? [op.workspaceId, op.skillKey, op.releaseRequestId] : [op.workspaceId, op.skillKey.slice(5)]
+  const itemId = op.source === 'repository' ? await resolveMarketItemId(tx, op.workspaceId, op.skillKey.slice(5)) : undefined
+  if (op.source === 'repository' && !itemId) return false
+  const target = op.source === 'market' ? 'i.skill_id=$2 AND i.request_id=$3'
+    : "i.id=CAST($2 AS BIGINT) AND i.source_type='repository'"
+  const args = op.source === 'market' ? [op.workspaceId, op.skillKey, op.releaseRequestId] : [op.workspaceId, itemId]
   const rows = await tx.rows(`SELECT i.id FROM market_items i JOIN market_sources s ON
     (s.workspace_id,s.source_code,s.kind,s.source_type)=(i.workspace_id,i.source_code,i.kind,i.source_type)
     WHERE i.workspace_id=$1 AND ${target} AND i.kind='skill' AND i.status='published' AND s.enabled FOR SHARE`, args)
@@ -25,8 +29,10 @@ export async function sourceStillPublished(tx: Transaction, op: GitOperation) {
 export async function readInstallFiles(tx: Transaction, op: GitOperation, git: InstalledProjectionGit): Promise<GitSkillFiles> {
   if (!op.sourceCommit) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
   if (op.source === 'repository') {
+    const itemId = await resolveMarketItemId(tx, op.workspaceId, op.skillKey.slice(5))
+    if (!itemId) throw new ServiceError('MARKET_ITEM_CHANGED', 409)
     const [snapshot] = await tx.rows<{ sources: unknown }>(`SELECT sources FROM repository_skill_snapshots
-      WHERE workspace_id=$1 AND item_id=$2 AND commit_sha=$3 FOR SHARE`, [op.workspaceId, op.skillKey.slice(5), op.sourceCommit])
+      WHERE workspace_id=$1 AND item_id=CAST($2 AS BIGINT) AND commit_sha=$3 FOR SHARE`, [op.workspaceId, itemId, op.sourceCommit])
     if (snapshot === undefined) throw new ServiceError('MARKET_ITEM_CHANGED', 409)
     const files = repositorySkillSourcesSchema.safeParse(snapshot.sources)
     if (!files.success || files.data.commit !== op.sourceCommit) throw new ServiceError('SKILL_SOURCE_INVALID', 422)

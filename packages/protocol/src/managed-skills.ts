@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { directoryIcons } from './directory-icons.js'
-import { marketCategorySchema, marketItemSchema, marketSourceCodeSchema } from './market.js'
+import { marketItemIdSchema, marketCategorySchema, marketItemSchema, marketSourceCodeSchema } from './market.js'
 import { idSchema, projectIdSchema, reservedDirectoryName, timestamp } from './primitives.js'
 
 export const managedSkillSourceCode = 'ai-coding-skills'
@@ -92,7 +92,7 @@ export const managedSkillMarketItemSchema = z.object({
 })
 export const skillMarketItemSchema = z.discriminatedUnion('sourceType', [
   z.object({ sourceType: z.literal('repository'), item: marketItemSchema }),
-  z.object({ sourceType: z.literal('official'), id: idSchema, sourceCode: marketSourceCodeSchema,
+  z.object({ sourceType: z.literal('official'), id: marketItemIdSchema, sourceCode: marketSourceCodeSchema,
     sourceName: z.string(), item: managedSkillMarketItemSchema }),
 ])
 export const skillMarketItemsSchema = z.object({

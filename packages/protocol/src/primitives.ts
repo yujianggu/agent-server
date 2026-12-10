@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 export const idSchema = z.uuid()
-const bigintIdSchema = z.string().regex(/^[1-9]\d{0,18}$/)
+export const bigintIdSchema = z.string().regex(/^[1-9]\d{0,18}$/)
   .refine(id => id.length < 19 || id <= '9223372036854775807')
 export const projectIdSchema = bigintIdSchema
 export const expertIdSchema = bigintIdSchema

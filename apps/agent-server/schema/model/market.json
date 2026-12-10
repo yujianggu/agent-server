@@ -40,10 +40,11 @@
   },
   {
     "name": "market_items",
+    "sqliteAutoincrement": true,
+    "utcTimestamps": true,
     "columns": [
       {"name": "id","type": "bigint","nullable": false,"identity": true},
       {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "item_id","type": "uuid","nullable": false},
       {"name": "source_code","type": "text","nullable": false,"limit": 64},
       {"name": "kind","type": "text","nullable": false,"limit": 16},
       {"name": "source_type","type": "text","nullable": false,"limit": 16,"default": "repository"},
@@ -60,6 +61,7 @@
       {"name": "repo_path","type": "text","nullable": true,"byteLimit": 1024,"default": ""},
       {"name": "repo_path_type","type": "text","nullable": true,"limit": 16,"default": "directory"},
       {"name": "repo_ref_type","type": "text","nullable": true,"limit": 16},
+      {"name": "openai_seed_path","type": "text","nullable": true,"byteLimit": 1024},
       {"name": "repo_ref","type": "text","nullable": true,"limit": 255},
       {"name": "status","type": "text","nullable": false,"limit": 16,"default": "draft"},
       {"name": "published_at","type": "instant","nullable": true,"precision": 3},
@@ -70,7 +72,8 @@
     ],
     "constraints": [
       {"name": "market_items_pkey","kind": "primary","columns": ["id"]},
-      {"name": "market_items_business_key","kind": "unique","columns": ["workspace_id","item_id"]},
+      {"name": "market_items_workspace_id_key","kind": "unique","columns": ["workspace_id","id"]},
+      {"name": "market_items_openai_seed_path_key","kind": "unique","columns": ["workspace_id","openai_seed_path"]},
       {"name": "market_items_repo_path_key","kind": "unique","columns": ["workspace_id","source_code","kind","repo_path"]},
       {"name": "market_items_typed_source_fkey","kind": "foreign","columns": ["workspace_id","source_code","kind","source_type"],"references": {"table": "market_sources","columns": ["workspace_id","source_code","kind","source_type"]}},
       {"name": "market_items_official_skill_key","kind": "unique","columns": ["workspace_id","skill_id"]},
@@ -84,9 +87,31 @@
       {"name": "market_items_status_check","kind": "check","expression": "status IN ('draft', 'published', 'unlisted') AND (status = 'draft') = (published_at IS NULL)"}
     ],
     "indexes": [
-      {"name": "market_item_list","unique": false,"columns": ["workspace_id","kind","status","published_at DESC","item_id DESC"]},
-      {"name": "market_item_source_list","unique": false,"columns": ["workspace_id","source_code","kind","status","published_at DESC","item_id DESC"]},
-      {"name": "market_item_category_list","unique": false,"columns": ["workspace_id","kind","status","category_key","published_at DESC","item_id DESC"]}
+      {"name": "market_item_list","unique": false,"columns": ["workspace_id","kind","status","published_at DESC","id DESC"]},
+      {"name": "market_item_source_list","unique": false,"columns": ["workspace_id","source_code","kind","status","published_at DESC","id DESC"]},
+      {"name": "market_item_category_list","unique": false,"columns": ["workspace_id","kind","status","category_key","published_at DESC","id DESC"]}
     ]
+  },
+  {
+    "name": "market_item_legacy_ids",
+    "sqliteAutoincrement": true,
+    "utcTimestamps": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
+      {"name":"legacy_id","type":"text","nullable":false,"limit":36},
+      {"name":"item_id","type":"bigint","nullable":false},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"market_item_legacy_ids_pkey","kind":"primary","columns":["id"]},
+      {"name":"market_item_legacy_id_key","kind":"unique","columns":["workspace_id","legacy_id"]},
+      {"name":"market_item_legacy_item_key","kind":"unique","columns":["workspace_id","item_id"]},
+      {"name":"market_item_legacy_item_fkey","kind":"foreign","columns":["workspace_id","item_id"],"references":{"table":"market_items","columns":["workspace_id","id"]},"onDelete":"cascade"}
+    ],
+    "indexes": []
   }
 ]

@@ -1,4 +1,4 @@
-import { repositorySkillSourcesSchema, marketItemSchema, marketItemsSchema, skillMarketItemsSchema, marketSourcesSchema, repositorySkillInstallationSchema,
+import { repositorySkillSourcesSchema, marketItemReferenceSchema, marketItemSchema, marketItemsSchema, skillMarketItemsSchema, marketSourcesSchema, repositorySkillInstallationSchema,
   repositorySkillInstallationsSchema, type MarketKind } from '@agent-server/protocol'
 import { request } from '../../api/client'
 
@@ -17,7 +17,7 @@ function marketParams(filters: MarketFilters) {
   return params
 }
 
-const removedItem = marketItemSchema.pick({ id: true })
+const removedItem = marketItemSchema.pick({ id: true }).extend({ id: marketItemReferenceSchema })
 function installationPath(itemId: string, projectId?: string, action?: 'refresh' | 'sources') {
   const path = '/market/items/' + encodeURIComponent(itemId) + '/installation' + (action ? '/' + action : '')
   return projectId ? path + '?' + new URLSearchParams({ projectId }) : path

@@ -495,7 +495,6 @@ CREATE TABLE `expert_category_initializations` (
 CREATE TABLE `expert_folders` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `workspace_id` VARCHAR(128) NOT NULL,
-  `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `owner_id` VARCHAR(128),
   `name` LONGTEXT NOT NULL,
   `name_key` VARCHAR(256) NOT NULL,
@@ -510,8 +509,22 @@ CREATE TABLE `expert_folders` (
   PRIMARY KEY (`id`),
   CONSTRAINT `expert_folders_default_kind_check` CHECK (`default_kind` IN ('engineering', 'quality')),
   CONSTRAINT `expert_folders_name_check` CHECK (char_length(`name`) >= 1 AND char_length(`name`) <= 80),
-  CONSTRAINT `expert_folders_business_key` UNIQUE (`workspace_id`, `folder_id`),
+  CONSTRAINT `expert_folders_workspace_id_id_key` UNIQUE (`workspace_id`, `id`),
   CONSTRAINT `expert_folders_workspace_id_name_key_key` UNIQUE (`workspace_id`, `name_key`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `expert_folder_legacy_ids` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `legacy_id` VARCHAR(36) NOT NULL,
+  `folder_id` BIGINT NOT NULL,
+  `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
+  `updated_at` DATETIME(3),
+  `created_by_user_id` VARCHAR(128),
+  `updated_by_user_id` VARCHAR(128),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `expert_folder_legacy_ids_uuid_key` UNIQUE (`workspace_id`, `legacy_id`),
+  CONSTRAINT `expert_folder_legacy_ids_folder_key` UNIQUE (`workspace_id`, `folder_id`)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE `expert_pins` (
@@ -557,7 +570,7 @@ CREATE TABLE `experts` (
   `enabled` BOOLEAN NOT NULL DEFAULT TRUE CHECK (`enabled` IN (0, 1)),
   `availability_generation` INT NOT NULL DEFAULT 0,
   `version` INT,
-  `folder_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `folder_id` BIGINT,
   `removed_at` DATETIME(3),
   `created_at` DATETIME(3) DEFAULT (UTC_TIMESTAMP(3)),
   `updated_at` DATETIME(3),
@@ -950,7 +963,6 @@ CREATE TABLE `market_sources` (
 CREATE TABLE `market_items` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `workspace_id` VARCHAR(128) NOT NULL,
-  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `source_code` VARCHAR(64) NOT NULL,
   `kind` VARCHAR(16) NOT NULL,
   `source_type` VARCHAR(16) NOT NULL DEFAULT 'repository',
@@ -967,6 +979,7 @@ CREATE TABLE `market_items` (
   `repo_path` VARBINARY(1024) DEFAULT '',
   `repo_path_type` VARCHAR(16) DEFAULT 'directory',
   `repo_ref_type` VARCHAR(16),
+  `openai_seed_path` VARBINARY(1024),
   `repo_ref` VARCHAR(255),
   `status` VARCHAR(16) NOT NULL DEFAULT 'draft',
   `published_at` DATETIME(3),
@@ -975,7 +988,8 @@ CREATE TABLE `market_items` (
   `created_by_user_id` VARCHAR(128) NOT NULL,
   `updated_by_user_id` VARCHAR(128) NOT NULL,
   PRIMARY KEY (`id`),
-  CONSTRAINT `market_items_business_key` UNIQUE (`workspace_id`, `item_id`),
+  CONSTRAINT `market_items_workspace_id_key` UNIQUE (`workspace_id`, `id`),
+  CONSTRAINT `market_items_openai_seed_path_key` UNIQUE (`workspace_id`, `openai_seed_path`),
   CONSTRAINT `market_items_repo_path_key` UNIQUE (`workspace_id`, `source_code`, `kind`, `repo_path`),
   CONSTRAINT `market_items_official_skill_key` UNIQUE (`workspace_id`, `skill_id`),
   CONSTRAINT `market_items_source_shape_check` CHECK ((`source_type` = 'repository' AND `skill_id` IS NULL AND `request_id` IS NULL AND `repo_path` IS NOT NULL AND `repo_path_type` IS NOT NULL) OR (`source_type` = 'official' AND `kind` = 'skill' AND `skill_id` IS NOT NULL AND `request_id` IS NOT NULL AND `repo_path` IS NULL AND `repo_path_type` IS NULL AND `repo_ref_type` IS NULL AND `repo_ref` IS NULL AND `status` IN ('published','unlisted'))),
@@ -986,10 +1000,24 @@ CREATE TABLE `market_items` (
   CONSTRAINT `market_items_status_check` CHECK (`status` IN ('draft', 'published', 'unlisted') AND (`status` = 'draft') = (`published_at` IS NULL))
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE `market_item_legacy_ids` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `legacy_id` VARCHAR(36) NOT NULL,
+  `item_id` BIGINT NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `market_item_legacy_id_key` UNIQUE (`workspace_id`, `legacy_id`),
+  CONSTRAINT `market_item_legacy_item_key` UNIQUE (`workspace_id`, `item_id`)
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 CREATE TABLE `repository_skill_snapshots` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `workspace_id` VARCHAR(128) NOT NULL,
-  `item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `item_id` BIGINT NOT NULL,
   `commit_sha` VARCHAR(64) NOT NULL,
   `source_code` VARCHAR(64) NOT NULL,
   `source_name` VARCHAR(80) NOT NULL,
@@ -1107,7 +1135,7 @@ CREATE TABLE `managed_skill_installations` (
   `user_id` VARCHAR(128),
   `project_id` BIGINT,
   `skill_id` VARCHAR(64),
-  `repository_item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  `repository_item_id` BIGINT,
   `version_number` INT,
   `source` VARCHAR(16) NOT NULL,
   `source_commit` VARCHAR(64),
@@ -1228,7 +1256,6 @@ CREATE TABLE `managed_plugin_installations` (
 
 CREATE TABLE `home_work_items` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
-  `work_item_id` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   `workspace_id` VARCHAR(128) NOT NULL,
   `user_id` VARCHAR(128) NOT NULL,
   `kind` VARCHAR(16) NOT NULL,
@@ -1245,10 +1272,25 @@ CREATE TABLE `home_work_items` (
   `created_by_user_id` VARCHAR(128) NOT NULL,
   `updated_by_user_id` VARCHAR(128) NOT NULL,
   PRIMARY KEY (`id`),
-  CONSTRAINT `home_work_items_item_key` UNIQUE (`work_item_id`),
+  CONSTRAINT `home_work_items_owner_key` UNIQUE (`workspace_id`, `user_id`, `id`),
   CONSTRAINT `home_work_items_kind_check` CHECK (`kind` IN ('issue','work-order','verification')),
   CONSTRAINT `home_work_items_task_check` CHECK (`due_date` IS NULL OR `task` IS NOT NULL),
   CONSTRAINT `home_work_items_completion_check` CHECK ((`completed_at` IS NULL AND `completion_note` IS NULL) OR (`completed_at` IS NOT NULL AND `completion_note` IS NOT NULL AND `task` IS NOT NULL))
+) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE `home_work_item_legacy_ids` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `workspace_id` VARCHAR(128) NOT NULL,
+  `user_id` VARCHAR(128) NOT NULL,
+  `legacy_id` VARCHAR(36) NOT NULL,
+  `work_item_id` BIGINT NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  `created_by_user_id` VARCHAR(128) NOT NULL,
+  `updated_by_user_id` VARCHAR(128) NOT NULL,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `home_work_item_legacy_ids_key` UNIQUE (`workspace_id`, `user_id`, `legacy_id`),
+  CONSTRAINT `home_work_item_legacy_ids_work_item_key` UNIQUE (`workspace_id`, `user_id`, `work_item_id`)
 ) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE `business_dashboard_folders` (
@@ -1458,11 +1500,11 @@ CREATE UNIQUE INDEX `market_source_official_kind` ON `market_sources` (`workspac
 
 CREATE INDEX `market_source_list` ON `market_sources` (`workspace_id`, `enabled`, `sort_order`, `source_code`);
 
-CREATE INDEX `market_item_list` ON `market_items` (`workspace_id`, `kind`, `status`, `published_at` DESC, `item_id` DESC);
+CREATE INDEX `market_item_list` ON `market_items` (`workspace_id`, `kind`, `status`, `published_at` DESC, `id` DESC);
 
-CREATE INDEX `market_item_source_list` ON `market_items` (`workspace_id`, `source_code`, `kind`, `status`, `published_at` DESC, `item_id` DESC);
+CREATE INDEX `market_item_source_list` ON `market_items` (`workspace_id`, `source_code`, `kind`, `status`, `published_at` DESC, `id` DESC);
 
-CREATE INDEX `market_item_category_list` ON `market_items` (`workspace_id`, `kind`, `status`, `category_key`, `published_at` DESC, `item_id` DESC);
+CREATE INDEX `market_item_category_list` ON `market_items` (`workspace_id`, `kind`, `status`, `category_key`, `published_at` DESC, `id` DESC);
 
 CREATE INDEX `skill_market_categories_enabled_order` ON `skill_market_categories` (`enabled`, `sort_order`, `category_id`);
 
@@ -1568,11 +1610,13 @@ ALTER TABLE `expert_category_initializations` ADD CONSTRAINT `expert_category_in
 
 ALTER TABLE `expert_folders` ADD CONSTRAINT `expert_folders_workspace_id_owner_id_fkey` FOREIGN KEY (`workspace_id`, `owner_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
 
+ALTER TABLE `expert_folder_legacy_ids` ADD CONSTRAINT `expert_folder_legacy_ids_folder_fkey` FOREIGN KEY (`workspace_id`, `folder_id`) REFERENCES `expert_folders` (`workspace_id`, `id`) ON DELETE CASCADE;
+
 ALTER TABLE `expert_pins` ADD CONSTRAINT `expert_pins_workspace_id_user_id_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`) ON DELETE CASCADE;
 
 ALTER TABLE `expert_revisions` ADD CONSTRAINT `expert_revisions_workspace_id_expert_id_fkey` FOREIGN KEY (`workspace_id`, `expert_id`) REFERENCES `experts` (`workspace_id`, `id`);
 
-ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_folder_id_fkey` FOREIGN KEY (`workspace_id`, `folder_id`) REFERENCES `expert_folders` (`workspace_id`, `folder_id`);
+ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_folder_id_fkey` FOREIGN KEY (`workspace_id`, `folder_id`) REFERENCES `expert_folders` (`workspace_id`, `id`);
 
 ALTER TABLE `experts` ADD CONSTRAINT `experts_workspace_id_id_version_fkey` FOREIGN KEY (`workspace_id`, `id`, `version`) REFERENCES `expert_revisions` (`workspace_id`, `expert_id`, `version`);
 
@@ -1656,7 +1700,9 @@ ALTER TABLE `market_items` ADD CONSTRAINT `market_items_skill_fkey` FOREIGN KEY 
 
 ALTER TABLE `market_items` ADD CONSTRAINT `market_items_publication_fkey` FOREIGN KEY (`skill_id`, `request_id`) REFERENCES `managed_skill_market_publications` (`skill_id`, `request_id`);
 
-ALTER TABLE `repository_skill_snapshots` ADD CONSTRAINT `repo_skill_snapshot_item_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `market_items` (`workspace_id`, `item_id`);
+ALTER TABLE `market_item_legacy_ids` ADD CONSTRAINT `market_item_legacy_item_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `market_items` (`workspace_id`, `id`) ON DELETE CASCADE;
+
+ALTER TABLE `repository_skill_snapshots` ADD CONSTRAINT `repo_skill_snapshot_item_fkey` FOREIGN KEY (`workspace_id`, `item_id`) REFERENCES `market_items` (`workspace_id`, `id`);
 
 ALTER TABLE `managed_skill_spaces` ADD CONSTRAINT `managed_skill_spaces_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
 
@@ -1699,6 +1745,8 @@ ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_instal
 ALTER TABLE `managed_plugin_installations` ADD CONSTRAINT `managed_plugin_installations_release_fkey` FOREIGN KEY (`plugin_id`, `release_request_id`) REFERENCES `managed_plugin_releases` (`plugin_id`, `request_id`);
 
 ALTER TABLE `home_work_items` ADD CONSTRAINT `home_work_items_member_fkey` FOREIGN KEY (`workspace_id`, `user_id`) REFERENCES `workspace_memberships` (`workspace_id`, `user_id`);
+
+ALTER TABLE `home_work_item_legacy_ids` ADD CONSTRAINT `home_work_item_legacy_ids_work_item_fkey` FOREIGN KEY (`workspace_id`, `user_id`, `work_item_id`) REFERENCES `home_work_items` (`workspace_id`, `user_id`, `id`) ON DELETE CASCADE;
 
 ALTER TABLE `business_dashboard_folders` ADD CONSTRAINT `business_dashboard_folders_workspace_fkey` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`workspace_id`);
 
@@ -1837,4 +1885,4 @@ SELECT t.id, 'project-root-dir', '项目根目录', 30, UTC_TIMESTAMP(3), UTC_TI
 WHERE t.code = 'sys_server_dir_type' AND NOT EXISTS (SELECT 1 FROM data_dictionary_values v WHERE v.type_id = t.id AND v.code = 'project-root-dir');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (65, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');
+    VALUES (66, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 'system', 'system');

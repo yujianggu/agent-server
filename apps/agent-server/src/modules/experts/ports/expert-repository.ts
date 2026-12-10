@@ -30,6 +30,7 @@ export interface ExpertRepository {
   setInstallation(actor: Actor, id: string, input: ExpertInstallationInput, validateBindings?: ValidateExpertBindings): Promise<{ id: string }>
   disableImpact(actor: Actor, id: string): Promise<ExpertDisableImpact>
   listFolders(actor: Actor): Promise<ExpertFolder[]>
+  detailFolder(actor: Actor, reference: string): Promise<ExpertFolder>
   createFolder(actor: Actor, input: ExpertFolderInput): Promise<ExpertFolder>
   renameFolder(actor: Actor, id: string, input: ExpertFolderUpdate): Promise<ExpertFolder>
   removeFolder(actor: Actor, id: string): Promise<{ id: string }>

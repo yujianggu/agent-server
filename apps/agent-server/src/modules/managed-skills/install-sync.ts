@@ -28,7 +28,7 @@ function publicFailure(error: unknown) {
 /** Persist a tombstone even when the only earlier install is still fetching or awaiting Git. */
 async function planSkillRemoval(tx: Transaction, location: InstallLocation): Promise<string> {
   const current = await effective(tx, location)
-  if (current) await tx.run('DELETE FROM managed_skill_installations WHERE id=$1', [current.id])
+  if (current) await tx.run('DELETE FROM managed_skill_installations WHERE id=CAST($1 AS BIGINT)', [String(current.id)])
   return insertGitOperation(tx, { ...scopeFields(location), kind: 'remove',
     source: current?.source ?? (location.skillKey.startsWith('repo_') ? 'repository' : 'mine'),
     versionNumber: null, sourceCommit: null, releaseRequestId: null, oldPath: current ? storedPath(location, current) : null,
@@ -44,7 +44,7 @@ export async function planProjectSkillRemoval(tx: Transaction, workspaceId: stri
   if (owner) {
     const current = await tx.rows<EffectiveRow>('SELECT * FROM managed_skill_installations WHERE workspace_id=$1 AND project_id=CAST($2 AS BIGINT)',
       [workspaceId, projectId])
-    for (const row of current) targets.set(effectiveKey(row), owner)
+    for (const row of current) targets.set(await effectiveKey(tx, row), owner)
   }
   const operations = []
   for (const [skillKey, ownerUserId] of targets) operations.push(await planSkillRemoval(tx, { workspaceId, projectId, skillKey, ownerUserId }))
@@ -180,7 +180,7 @@ export class SkillInstallSync {
     let cursor: string | number = 0
     for (;;) {
       const rows = await this.database.transaction(tx => tx.rows<EffectiveRow>(`SELECT * FROM managed_skill_installations
-        WHERE scope_type <> 'system' AND id > $1 ORDER BY id LIMIT 128`, [cursor]))
+        WHERE scope_type <> 'system' AND id > CAST($1 AS BIGINT) ORDER BY id LIMIT 128`, [cursor]))
       if (!rows.length) return counts
       for (const row of rows) {
         const result = await this.database.transaction(async tx => {
@@ -188,7 +188,7 @@ export class SkillInstallSync {
           const projectId = row.project_id === null ? undefined : String(row.project_id)
           const ownerUserId = projectId ? await projectSkillStorageOwner(tx, row.workspace_id, projectId) : row.user_id
           if (!ownerUserId) return 'unresolved'
-          const location = { workspaceId: row.workspace_id, ownerUserId, skillKey: effectiveKey(row), projectId }
+          const location = { workspaceId: row.workspace_id, ownerUserId, skillKey: await effectiveKey(tx, row), projectId }
           const current = await effective(tx, location)
           if (!current || current.id !== row.id) return 'skipped'
           const latest = await latestGitOperationId(tx, scopeFields(location))

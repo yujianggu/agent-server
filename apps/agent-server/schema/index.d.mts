@@ -3,12 +3,14 @@ export const schemaTables: readonly {
   name: string
   utcTimestamps?: boolean
   sqliteAutoincrement?: boolean
-  columns: readonly { name: string; type: string; identity?: boolean; byteLimit?: number; precision?: number; generatedValue?: string }[]
+  columns: readonly { name: string; type: string; identity?: boolean; byteLimit?: number; precision?: number; utcTimestamp?: boolean; generatedValue?: string }[]
   constraints: readonly { name: string; kind: string; columns?: readonly string[]; references?: { table: string; columns: readonly string[] } }[]
   indexes: readonly { name: string; unique: boolean; columns: readonly string[]; where?: string }[]
 }[]
 export const systemSkills: readonly { id: string; name: string; summary: string }[]
 export const skillTableRenamesV50: readonly (readonly [string, string])[]
+export const schemaTablesV65: typeof schemaTables
+export function schemaStatementsV65(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
 export const schemaTablesV64: typeof schemaTables
 export function schemaStatementsV64(engine: 'postgres' | 'mysql' | 'sqlite'): string[]
 export function businessDashboardIdentitySchemaStatements(engine: 'postgres' | 'mysql' | 'sqlite', tables?: typeof schemaTables): string[]

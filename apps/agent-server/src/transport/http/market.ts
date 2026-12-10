@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  createMarketItemSchema, createMarketSourceSchema, idSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
+  createMarketItemSchema, createMarketSourceSchema, marketItemReferenceSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
   marketSourceCodeSchema, projectIdSchema, updateMarketItemSchema, updateMarketSourceSchema, type MarketKind,
 } from '@agent-server/protocol'
 import { z } from 'zod'
@@ -88,7 +88,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     }
     const installation = /^\/items\/([^/]+)\/installation(?:\/(sources|refresh))?$/.exec(route)
     if (!admin && installation) {
-      const id = parse(idSchema, installation[1])
+      const id = parse(marketItemReferenceSchema, installation[1])
       if (params.size > 1 || [...params.keys()].some(key => key !== 'projectId')) throw new HttpError('INVALID_INPUT', 400)
       const projectId = parse(projectIdSchema.optional(), params.get('projectId') ?? undefined)
       if (method === 'GET' && installation[2] === 'sources') {
@@ -103,8 +103,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       }
       await requireActiveSession()
       if (method === 'DELETE') {
-        await market.skillInstallations.uninstall(actor, id, projectId)
-        return success(response, { id })
+        return success(response, { id: await market.skillInstallations.uninstall(actor, id, projectId) })
       }
       const load: LoadRepositorySkill = async ({ source, item }) => {
         const files = await fetchRepositorySkill(source, item)
@@ -117,7 +116,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     }
 
     const item = /^\/items\/([^/]+)$/.exec(route)
-    if (method === 'GET' && item) return success(response, await market.item(actor, parse(idSchema, item[1]), admin, requiredKind))
+    if (method === 'GET' && item) return success(response, await market.item(actor, parse(marketItemReferenceSchema, item[1]), admin, requiredKind))
     if (admin && method === 'POST' && route === '/sources') {
       const input = parse(createMarketSourceSchema, await readJson(request))
       checkKind(input.kind)
@@ -131,7 +130,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       return success(response, await market.createItem(actor, input), 201)
     }
     if (admin && method === 'PATCH' && item) {
-      const id = parse(idSchema, item[1])
+      const id = parse(marketItemReferenceSchema, item[1])
       const input = parse(updateMarketItemSchema, await readJson(request))
       await requireActiveSession()
       return success(response, await market.updateItem(actor, id, input, requiredKind))

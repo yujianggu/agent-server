@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  expertAvailabilityInputSchema, expertFolderInputSchema, expertFolderUpdateSchema, expertIdSchema, expertInputSchema,
+  expertAvailabilityInputSchema, expertFolderInputSchema, expertFolderReferenceSchema, expertFolderUpdateSchema, expertIdSchema, expertInputSchema,
   expertInstallationInputSchema, expertMarketClassificationInputSchema, expertPinSchema, expertPublicationInputSchema, expertShareInputSchema,
-  expertUpdateSchema, idSchema, type ExpertInput, type ExpertMarketEntry,
+  expertUpdateSchema, type ExpertInput, type ExpertMarketEntry,
 } from '@agent-server/protocol'
 import type { Actor, ConversationRepository } from '../../modules/conversations/ports/conversation-repository.js'
 import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
@@ -74,9 +74,10 @@ export function createExpertApi(
       return success(response, await experts.createFolder(actor, input), 201)
     }
     const folderId = /^\/experts\/folders\/([^/]+)$/.exec(path)?.[1]
-    if (folderId && method === 'DELETE') return success(response, await experts.removeFolder(actor, parse(idSchema, folderId)))
+    if (folderId && method === 'GET') return success(response, await experts.detailFolder(actor, parse(expertFolderReferenceSchema, folderId)))
+    if (folderId && method === 'DELETE') return success(response, await experts.removeFolder(actor, parse(expertFolderReferenceSchema, folderId)))
     if (folderId && method === 'PATCH') {
-      const id = parse(idSchema, folderId)
+      const id = parse(expertFolderReferenceSchema, folderId)
       const input = parse(expertFolderUpdateSchema, await readJson(request))
       return success(response, await experts.renameFolder(actor, id, input))
     }

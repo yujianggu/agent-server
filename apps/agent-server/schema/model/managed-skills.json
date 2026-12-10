@@ -105,6 +105,7 @@
   },
   {
     "name": "managed_skill_installations",
+    "utcTimestamps": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
       {"name":"workspace_id","type":"text","nullable":true,"limit":128},
@@ -112,7 +113,7 @@
       {"name":"user_id","type":"text","nullable":true,"limit":128},
       {"name":"project_id","type":"bigint","nullable":true},
       {"name":"skill_id","type":"text","nullable":true,"limit":64},
-      {"name":"repository_item_id","type":"uuid","nullable":true},
+      {"name":"repository_item_id","type":"bigint","nullable":true},
       {"name":"version_number","type":"integer","nullable":true},
       {"name":"source","type":"text","nullable":false,"limit":16},
       {"name":"source_commit","type":"text","nullable":true,"limit":64},

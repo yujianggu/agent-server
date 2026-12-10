@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
 import { expertIdentitySchemaStatements, renderDatabaseSchema, schemaStatements, schemaStatementsV59,
-  schemaTables, schemaTablesV61, schemaTablesV62, schemaTablesV63, workspaceRecordIdentitySchemaStatements } from './index.mjs'
+  schemaTables, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV65, workspaceRecordIdentitySchemaStatements } from './index.mjs'
 
 const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_by_user_id']
 const tables = schemaTables.map(({ name }) => name).sort()
@@ -178,6 +178,30 @@ test('v65 workspace records store UTC milliseconds in portable PostgreSQL timest
   }
 })
 
+test('v66 identifies work items, expert folders and market items by their generated bigint keys', () => {
+  const model = name => schemaTables.find(table => table.name === name)
+  for (const [name, removed, aliases] of [
+    ['home_work_items', 'work_item_id', 'home_work_item_legacy_ids'],
+    ['expert_folders', 'folder_id', 'expert_folder_legacy_ids'],
+    ['market_items', 'item_id', 'market_item_legacy_ids'],
+  ]) {
+    equal(model(name).columns.some(column => column.name === removed), false)
+    equal(model(name).sqliteAutoincrement, true)
+    equal(schemaTablesV65.find(table => table.name === name).columns.find(column => column.name === removed).type, 'uuid')
+    const mapping = model(aliases).constraints.find(key => key.references?.table === name)
+    equal(mapping.references.columns.at(-1), 'id')
+    equal(mapping.onDelete, 'cascade')
+  }
+  for (const [name, column] of [['experts', 'folder_id'], ['repository_skill_snapshots', 'item_id'],
+    ['managed_skill_installations', 'repository_item_id']]) {
+    equal(model(name).columns.find(field => field.name === column).type, 'bigint')
+  }
+  const changed = new Set(['home_work_items', 'home_work_item_legacy_ids', 'expert_folders', 'expert_folder_legacy_ids',
+    'experts', 'market_items', 'market_item_legacy_ids', 'repository_skill_snapshots', 'managed_skill_installations'])
+  doesNotMatch(workspaceRecordIdentitySchemaStatements('postgres', schemaTables.filter(table => changed.has(table.name))).join('\n'),
+    /TIMESTAMPTZ|WITH TIME ZONE/i)
+})
+
 const seed = `
 INSERT INTO workspaces (workspace_id) VALUES ('first'), ('second');
 INSERT INTO users (user_id, display_name) VALUES ('member', '市场成员');
@@ -186,8 +210,8 @@ INSERT INTO business_system_categories (workspace_id, category_id, name)
 VALUES ('first', 'delivery', '交付'), ('second', 'delivery', '交付');
 `
 
-test('PostgreSQL schema creates 76 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 76)
+test('PostgreSQL schema creates 79 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 79)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -216,7 +240,7 @@ test('PostgreSQL schema creates 76 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 76 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 79 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,
@@ -350,9 +374,6 @@ test('v59 schema fixtures retain text project identifiers and their original for
   match(mysql, /FOREIGN KEY \(`workspace_id`, `project_id`\) REFERENCES `projects` \(`workspace_id`, `project_id`\)/)
 })
 
-const firstMarketItem = '1a529d00-0000-4000-8000-000000000001'
-const secondMarketItem = '1a529d00-0000-4000-8000-000000000002'
-
 function marketFixtures(engine) {
   const time = engine === 'postgres' ? "'2026-12-07T00:00:00Z'" : '1796601600000'
   const tags = engine === 'postgres' ? "'{}'" : "'[]'"
@@ -360,16 +381,16 @@ function marketFixtures(engine) {
       created_at, updated_at, created_by_user_id, updated_by_user_id)
     VALUES ('first', 'supply-quality', 'skill', '供应质量', '供应质量', 'gitlab', 'https://git.example/market/catalog', 'main',
       ${time}, ${time}, 'system', 'system');
-    INSERT INTO market_items (workspace_id, item_id, source_code, kind, title, summary, tags, repo_path,
+    INSERT INTO market_items (workspace_id, source_code, kind, title, summary, tags, repo_path,
       created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES ('first', '${firstMarketItem}', 'supply-quality', 'skill', '检验', '检验指南', ${tags}, 'skills/Check',
+    VALUES ('first', 'supply-quality', 'skill', '检验', '检验指南', ${tags}, 'skills/Check',
       ${time}, ${time}, 'system', 'system'),
-      ('first', '${secondMarketItem}', 'supply-quality', 'skill', '检验', '检验指南', ${tags}, 'skills/check',
+      ('first', 'supply-quality', 'skill', '检验', '检验指南', ${tags}, 'skills/check',
       ${time}, ${time}, 'system', 'system');`
 }
 
 const marketConstraintCases = [
-  ["UPDATE market_items SET repo_path = 'skills/Check' WHERE item_id = '" + secondMarketItem + "'", '23505', /UNIQUE constraint failed/],
+  ["UPDATE market_items SET repo_path = 'skills/Check' WHERE repo_path = 'skills/check'", '23505', /UNIQUE constraint failed/],
   ["UPDATE market_items SET workspace_id = 'second'", '23503', /FOREIGN KEY constraint failed/],
   ["DELETE FROM market_sources WHERE source_code = 'supply-quality'", '23503', /FOREIGN KEY constraint failed/],
   ["INSERT INTO market_sources (workspace_id, source_code, name, name_key, git_provider, repo_url, default_branch, created_at, updated_at, created_by_user_id, updated_by_user_id) SELECT 'second', source_code, name, name_key, git_provider, repo_url, default_branch, created_at, updated_at, created_by_user_id, updated_by_user_id FROM market_sources", '23505', /UNIQUE constraint failed/],

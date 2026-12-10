@@ -34,6 +34,7 @@ export const expertApi = {
   availability: (id: string, enabled: boolean, reason?: string) => request(expertPath(id) + '/availability', expertSchema,
     write({ enabled, reason }, 'PATCH')),
   folders: (signal: AbortSignal) => request('/experts/folders', expertFoldersSchema, { signal }),
+  folder: (reference: string, signal: AbortSignal) => request(folderPath(reference), expertFolderSchema, { signal }),
   createFolder: (input: ExpertFolderInput) => request('/experts/folders', expertFolderSchema, write(input)),
   updateFolder: (id: string, input: ExpertFolderUpdate) => request(folderPath(id), expertFolderSchema, write(input, 'PATCH')),
   removeFolder: (id: string) => request(folderPath(id), expertFolderDeleteSchema, { method: 'DELETE' }),

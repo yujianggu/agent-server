@@ -537,9 +537,8 @@ CREATE TABLE "expert_category_initializations" (
 ) STRICT;
 
 CREATE TABLE "expert_folders" (
-  "id" INTEGER PRIMARY KEY,
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
-  "folder_id" TEXT NOT NULL,
   "owner_id" TEXT CHECK ("owner_id" IS NULL OR (length("owner_id") <= 128)),
   "name" TEXT NOT NULL,
   "name_key" TEXT NOT NULL CHECK ("name_key" IS NULL OR (length("name_key") <= 256)),
@@ -553,9 +552,24 @@ CREATE TABLE "expert_folders" (
   "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
   CONSTRAINT "expert_folders_default_kind_check" CHECK ("default_kind" IN ('engineering', 'quality')),
   CONSTRAINT "expert_folders_name_check" CHECK (length("name") >= 1 AND length("name") <= 80),
-  CONSTRAINT "expert_folders_business_key" UNIQUE ("workspace_id", "folder_id"),
+  CONSTRAINT "expert_folders_workspace_id_id_key" UNIQUE ("workspace_id", "id"),
   CONSTRAINT "expert_folders_workspace_id_name_key_key" UNIQUE ("workspace_id", "name_key"),
   CONSTRAINT "expert_folders_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
+) STRICT;
+
+CREATE TABLE "expert_folder_legacy_ids" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "legacy_id" TEXT NOT NULL CHECK ("legacy_id" IS NULL OR (length("legacy_id") <= 36)),
+  "folder_id" INTEGER NOT NULL,
+  "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+          + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
+  "updated_at" INTEGER,
+  "created_by_user_id" TEXT CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "expert_folder_legacy_ids_uuid_key" UNIQUE ("workspace_id", "legacy_id"),
+  CONSTRAINT "expert_folder_legacy_ids_folder_key" UNIQUE ("workspace_id", "folder_id"),
+  CONSTRAINT "expert_folder_legacy_ids_folder_fkey" FOREIGN KEY ("workspace_id", "folder_id") REFERENCES "expert_folders" ("workspace_id", "id") ON DELETE CASCADE
 ) STRICT;
 
 CREATE TABLE "expert_pins" (
@@ -602,7 +616,7 @@ CREATE TABLE "experts" (
   "enabled" INTEGER NOT NULL DEFAULT 1 CHECK ("enabled" IS NULL OR ("enabled" IN (0, 1))),
   "availability_generation" INTEGER NOT NULL DEFAULT 0,
   "version" INTEGER NOT NULL,
-  "folder_id" TEXT,
+  "folder_id" INTEGER,
   "removed_at" INTEGER,
   "created_at" INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)),
@@ -613,7 +627,7 @@ CREATE TABLE "experts" (
         AND "code" NOT GLOB '*[-_][-_]*' AND "code" NOT GLOB '*[-_]' AND instr("code", char(0)) = 0)),
   CONSTRAINT "experts_workspace_id_id_key" UNIQUE ("workspace_id", "id"),
   CONSTRAINT "experts_version_check" CHECK ("version" > 0),
-  CONSTRAINT "experts_workspace_id_folder_id_fkey" FOREIGN KEY ("workspace_id", "folder_id") REFERENCES "expert_folders" ("workspace_id", "folder_id"),
+  CONSTRAINT "experts_workspace_id_folder_id_fkey" FOREIGN KEY ("workspace_id", "folder_id") REFERENCES "expert_folders" ("workspace_id", "id"),
   CONSTRAINT "experts_workspace_id_id_version_fkey" FOREIGN KEY ("workspace_id", "id", "version") REFERENCES "expert_revisions" ("workspace_id", "expert_id", "version") DEFERRABLE INITIALLY DEFERRED,
   CONSTRAINT "experts_workspace_id_owner_id_fkey" FOREIGN KEY ("workspace_id", "owner_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id")
 ) STRICT;
@@ -1032,9 +1046,8 @@ CREATE TABLE "market_sources" (
 ) STRICT;
 
 CREATE TABLE "market_items" (
-  "id" INTEGER PRIMARY KEY,
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
-  "item_id" TEXT NOT NULL,
   "source_code" TEXT NOT NULL CHECK ("source_code" IS NULL OR (length("source_code") <= 64)),
   "kind" TEXT NOT NULL CHECK ("kind" IS NULL OR (length("kind") <= 16)),
   "source_type" TEXT NOT NULL DEFAULT 'repository' CHECK ("source_type" IS NULL OR (length("source_type") <= 16)),
@@ -1051,6 +1064,7 @@ CREATE TABLE "market_items" (
   "repo_path" TEXT DEFAULT '' CHECK ("repo_path" IS NULL OR (length(CAST("repo_path" AS BLOB)) <= 1024)),
   "repo_path_type" TEXT DEFAULT 'directory' CHECK ("repo_path_type" IS NULL OR (length("repo_path_type") <= 16)),
   "repo_ref_type" TEXT CHECK ("repo_ref_type" IS NULL OR (length("repo_ref_type") <= 16)),
+  "openai_seed_path" TEXT CHECK ("openai_seed_path" IS NULL OR (length(CAST("openai_seed_path" AS BLOB)) <= 1024)),
   "repo_ref" TEXT CHECK ("repo_ref" IS NULL OR (length("repo_ref") <= 255)),
   "status" TEXT NOT NULL DEFAULT 'draft' CHECK ("status" IS NULL OR (length("status") <= 16)),
   "published_at" INTEGER,
@@ -1058,7 +1072,8 @@ CREATE TABLE "market_items" (
   "updated_at" INTEGER NOT NULL,
   "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
   "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
-  CONSTRAINT "market_items_business_key" UNIQUE ("workspace_id", "item_id"),
+  CONSTRAINT "market_items_workspace_id_key" UNIQUE ("workspace_id", "id"),
+  CONSTRAINT "market_items_openai_seed_path_key" UNIQUE ("workspace_id", "openai_seed_path"),
   CONSTRAINT "market_items_repo_path_key" UNIQUE ("workspace_id", "source_code", "kind", "repo_path"),
   CONSTRAINT "market_items_typed_source_fkey" FOREIGN KEY ("workspace_id", "source_code", "kind", "source_type") REFERENCES "market_sources" ("workspace_id", "source_code", "kind", "source_type"),
   CONSTRAINT "market_items_official_skill_key" UNIQUE ("workspace_id", "skill_id"),
@@ -1072,10 +1087,24 @@ CREATE TABLE "market_items" (
   CONSTRAINT "market_items_status_check" CHECK ("status" IN ('draft', 'published', 'unlisted') AND ("status" = 'draft') = ("published_at" IS NULL))
 ) STRICT;
 
+CREATE TABLE "market_item_legacy_ids" (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "legacy_id" TEXT NOT NULL CHECK ("legacy_id" IS NULL OR (length("legacy_id") <= 36)),
+  "item_id" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "market_item_legacy_id_key" UNIQUE ("workspace_id", "legacy_id"),
+  CONSTRAINT "market_item_legacy_item_key" UNIQUE ("workspace_id", "item_id"),
+  CONSTRAINT "market_item_legacy_item_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "market_items" ("workspace_id", "id") ON DELETE CASCADE
+) STRICT;
+
 CREATE TABLE "repository_skill_snapshots" (
   "id" INTEGER PRIMARY KEY,
   "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
-  "item_id" TEXT NOT NULL,
+  "item_id" INTEGER NOT NULL,
   "commit_sha" TEXT NOT NULL CHECK ("commit_sha" IS NULL OR (length("commit_sha") <= 64)),
   "source_code" TEXT NOT NULL CHECK ("source_code" IS NULL OR (length("source_code") <= 64)),
   "source_name" TEXT NOT NULL CHECK ("source_name" IS NULL OR (length("source_name") <= 80)),
@@ -1089,7 +1118,7 @@ CREATE TABLE "repository_skill_snapshots" (
   "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
   CONSTRAINT "repo_skill_snapshot_revision_key" UNIQUE ("workspace_id", "item_id", "commit_sha"),
   CONSTRAINT "repo_skill_snapshot_commit_check" CHECK (length("commit_sha") IN (40, 64)),
-  CONSTRAINT "repo_skill_snapshot_item_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "market_items" ("workspace_id", "item_id")
+  CONSTRAINT "repo_skill_snapshot_item_fkey" FOREIGN KEY ("workspace_id", "item_id") REFERENCES "market_items" ("workspace_id", "id")
 ) STRICT;
 
 CREATE TABLE "skill_market_categories" (
@@ -1195,7 +1224,7 @@ CREATE TABLE "managed_skill_installations" (
   "user_id" TEXT CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
   "project_id" INTEGER,
   "skill_id" TEXT CHECK ("skill_id" IS NULL OR (length("skill_id") <= 64)),
-  "repository_item_id" TEXT,
+  "repository_item_id" INTEGER,
   "version_number" INTEGER,
   "source" TEXT NOT NULL CHECK ("source" IS NULL OR (length("source") <= 16)),
   "source_commit" TEXT CHECK ("source_commit" IS NULL OR (length("source_commit") <= 64)),
@@ -1325,8 +1354,7 @@ CREATE TABLE "managed_plugin_installations" (
 ) STRICT;
 
 CREATE TABLE "home_work_items" (
-  "id" INTEGER PRIMARY KEY,
-  "work_item_id" TEXT NOT NULL,
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
   "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
   "kind" TEXT NOT NULL CHECK ("kind" IS NULL OR (length("kind") <= 16)),
@@ -1342,11 +1370,26 @@ CREATE TABLE "home_work_items" (
   "updated_at" INTEGER NOT NULL,
   "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
   "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
-  CONSTRAINT "home_work_items_item_key" UNIQUE ("work_item_id"),
+  CONSTRAINT "home_work_items_owner_key" UNIQUE ("workspace_id", "user_id", "id"),
   CONSTRAINT "home_work_items_member_fkey" FOREIGN KEY ("workspace_id", "user_id") REFERENCES "workspace_memberships" ("workspace_id", "user_id"),
   CONSTRAINT "home_work_items_kind_check" CHECK ("kind" IN ('issue','work-order','verification')),
   CONSTRAINT "home_work_items_task_check" CHECK ("due_date" IS NULL OR "task" IS NOT NULL),
   CONSTRAINT "home_work_items_completion_check" CHECK (("completed_at" IS NULL AND "completion_note" IS NULL) OR ("completed_at" IS NOT NULL AND "completion_note" IS NOT NULL AND "task" IS NOT NULL))
+) STRICT;
+
+CREATE TABLE "home_work_item_legacy_ids" (
+  "id" INTEGER PRIMARY KEY,
+  "workspace_id" TEXT NOT NULL CHECK ("workspace_id" IS NULL OR (length("workspace_id") <= 128)),
+  "user_id" TEXT NOT NULL CHECK ("user_id" IS NULL OR (length("user_id") <= 128)),
+  "legacy_id" TEXT NOT NULL CHECK ("legacy_id" IS NULL OR (length("legacy_id") <= 36)),
+  "work_item_id" INTEGER NOT NULL,
+  "created_at" INTEGER NOT NULL,
+  "updated_at" INTEGER NOT NULL,
+  "created_by_user_id" TEXT NOT NULL CHECK ("created_by_user_id" IS NULL OR (length("created_by_user_id") <= 128)),
+  "updated_by_user_id" TEXT NOT NULL CHECK ("updated_by_user_id" IS NULL OR (length("updated_by_user_id") <= 128)),
+  CONSTRAINT "home_work_item_legacy_ids_key" UNIQUE ("workspace_id", "user_id", "legacy_id"),
+  CONSTRAINT "home_work_item_legacy_ids_work_item_key" UNIQUE ("workspace_id", "user_id", "work_item_id"),
+  CONSTRAINT "home_work_item_legacy_ids_work_item_fkey" FOREIGN KEY ("workspace_id", "user_id", "work_item_id") REFERENCES "home_work_items" ("workspace_id", "user_id", "id") ON DELETE CASCADE
 ) STRICT;
 
 CREATE TABLE "business_dashboard_folders" (
@@ -1556,11 +1599,11 @@ CREATE UNIQUE INDEX "market_source_official_kind" ON "market_sources" ("workspac
 
 CREATE INDEX "market_source_list" ON "market_sources" ("workspace_id", "enabled", "sort_order", "source_code");
 
-CREATE INDEX "market_item_list" ON "market_items" ("workspace_id", "kind", "status", "published_at" DESC, "item_id" DESC);
+CREATE INDEX "market_item_list" ON "market_items" ("workspace_id", "kind", "status", "published_at" DESC, "id" DESC);
 
-CREATE INDEX "market_item_source_list" ON "market_items" ("workspace_id", "source_code", "kind", "status", "published_at" DESC, "item_id" DESC);
+CREATE INDEX "market_item_source_list" ON "market_items" ("workspace_id", "source_code", "kind", "status", "published_at" DESC, "id" DESC);
 
-CREATE INDEX "market_item_category_list" ON "market_items" ("workspace_id", "kind", "status", "category_key", "published_at" DESC, "item_id" DESC);
+CREATE INDEX "market_item_category_list" ON "market_items" ("workspace_id", "kind", "status", "category_key", "published_at" DESC, "id" DESC);
 
 CREATE INDEX "skill_market_categories_enabled_order" ON "skill_market_categories" ("enabled", "sort_order", "category_id");
 
@@ -1747,7 +1790,7 @@ SELECT t.id, 'project-root-dir', '项目根目录', 30, (CAST(strftime('%s', 'no
 WHERE t.code = 'sys_server_dir_type' AND NOT EXISTS (SELECT 1 FROM data_dictionary_values v WHERE v.type_id = t.id AND v.code = 'project-root-dir');
 
 INSERT INTO schema_migrations (version, created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES (65, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
+    VALUES (66, (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), (CAST(strftime('%s', 'now') AS INTEGER) * 1000
           + CAST(substr(strftime('%f', 'now'), 4, 3) AS INTEGER)), 'system', 'system');
 

@@ -180,14 +180,14 @@ test('切换项目遇到读取错误时保留市场分页，重试后恢复安�
   })
   const repository = {
     sourceType: 'repository', item: {
-      id: randomUUID(), kind: 'skill', sourceCode: 'examples', sourceName: '示例仓库', title: '第一页仓库技能',
+      id: '9007199254740997', kind: 'skill', sourceCode: 'examples', sourceName: '示例仓库', title: '第一页仓库技能',
       summary: '安装到项目', category: '协作', tags: [], status: 'published', publishedAt: '2026-01-01T00:00:00Z',
       authorName: null, authorAvatarUrl: null, iconUrl: null, browseUrl: 'https://github.com/example/catalog',
       repoPath: '', repoPathType: 'directory', repoRefType: null, repoRef: null,
     },
   }
   const official = {
-    sourceType: 'official', id: randomUUID(), sourceCode: 'official', sourceName: '官方技能', item: {
+    sourceType: 'official', id: '9007199254740999', sourceCode: 'official', sourceName: '官方技能', item: {
       skill: { id: 'second-skill', name: '第二页技能', summary: '项目安装示例' }, installation: null,
       publication: { commit: 'a'.repeat(40), version: 2, category: '协作', categoryId: 'collaboration',
         status: 'published', publishedAt: '2026-01-01T00:00:00Z' },

@@ -47,8 +47,13 @@ describe('expert configuration', () => {
   })
 
   it('validates category metadata and accepts earlier name-only records', () => {
-    const earlier = { id: 'a433c800-75c6-4dcd-921d-5315e562cb33', name: '巡检', canManage: true }
+    const earlier = { id: '9223372036854775807', name: '巡检', canManage: true }
+    const legacy = 'a433c800-75c6-4dcd-921d-5315e562cb33'
     expect(expertFolderSchema.parse(earlier)).toEqual({ ...earlier, icon: 'folder', description: '' })
+    expect(expertFolderSchema.safeParse({ ...earlier, id: legacy }).success).toBe(false)
+    expect(expertInputSchema.parse({ ...base, folderId: legacy }).folderId).toBe(legacy)
+    expect(expertUpdateSchema.parse({ folderId: earlier.id }).folderId).toBe(earlier.id)
+    expect(expertUpdateSchema.safeParse({ folderId: '9223372036854775808' }).success).toBe(false)
     expect(expertFolderInputSchema.parse({ name: earlier.name, icon: 'shield', description: ' 汇总巡检结果。 ' }))
       .toEqual({ name: earlier.name, icon: 'shield', description: '汇总巡检结果。' })
     expect(expertFolderInputSchema.safeParse({ name: earlier.name, icon: 'invalid' }).success).toBe(false)

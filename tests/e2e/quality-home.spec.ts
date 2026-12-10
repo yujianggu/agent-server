@@ -209,6 +209,7 @@ test('另一个页面已完成待办时保留当前记录并刷新待办列表',
   })
   expect(item.status()).toBe(201)
   const { data: { id } } = await item.json()
+  expect(id).toMatch(/^[1-9]\d*$/)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   const pending = page.getByRole('region', { name: '待我处理' })
@@ -234,7 +235,7 @@ test('另一个页面已完成待办时保留当前记录并刷新待办列表',
 
 test('待办逐批展开，在中途和末页都可收起', async ({ page }) => {
   const items = Array.from({ length: 11 }, (_, index) => ({
-    id: randomUUID(), kind: 'verification', title: '测试批次 ' + (index + 1), task: '复核检验记录',
+    id: String(index + 1), kind: 'verification', title: '测试批次 ' + (index + 1), task: '复核检验记录',
     summary: null, source: null, reference: null, dueDate: null, completedAt: null, completionNote: null,
     updatedAt: '2026-12-08T00:00:00.000Z',
   }))

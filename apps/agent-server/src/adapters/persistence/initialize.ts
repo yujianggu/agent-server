@@ -1,7 +1,7 @@
 import { businessDashboardPinSchemaStatements, businessDashboardSchemaStatements, dataDictionarySchemaStatements, homeWorkItemSchemaStatements, managedPluginSchemaStatements,
   managedSkillSchemaStatements, projectSkillSchemaStatements, schemaStatements, schemaTables, schemaTablesV41, schemaTablesV42,
   schemaTablesV43, schemaTablesV44, schemaTablesV45, schemaTablesV46, schemaTablesV47, schemaTablesV49, schemaTablesV50, schemaTablesV51, schemaTablesV52, schemaTablesV53, schemaTablesV56, schemaTablesV57, schemaTablesV59, workDirectorySchemaStatements, workDirectorySeedStatements, projectRootDirectorySeedStatement, skillInstallGitSchemaStatements, repositorySnapshotSchemaStatements, schemaVersion, skillMarketCategorySchemaStatements, skillTableRenamesV50 } from '../../../schema/index.mjs'
-import { schemaTablesV60, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV64 } from '../../../schema/index.mjs'
+import { schemaTablesV60, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV64, schemaTablesV65 } from '../../../schema/index.mjs'
 import type { Database, Engine, Transaction } from './database.js'
 import { ensureSystemSkillInstallations, migrateInstallationTable } from './migrate-system-skill-installations.js'
 import { migrateSkillInstallations } from './migrate-skill-installations.js'
@@ -18,17 +18,21 @@ import { migrateLibraryIds } from './migrate-library-ids.js'
 import { migrateDashboardIds } from './migrate-dashboard-ids.js'
 import { migrateScheduledTaskIds } from './migrate-scheduled-task-ids.js'
 import { migrateSkillInstallGitOperationIds } from './migrate-skill-install-git-operation-ids.js'
+import { migrateV66RecordIds } from './migrate-v66-record-ids.js'
 import { ensureAllOfficialMarketSources } from './official-market-sources.js'
 
 const numericReferenceColumns = new Set(['project_id', 'removed_project_id', 'conversation_id', 'expert_id', 'default_expert_id',
   'source_id', 'space_id', 'item_id', 'version_id', 'library_space_id', 'library_version_id', 'resource_id',
-  'folder_id', 'report_id', 'task_id'])
+  'folder_id', 'report_id', 'task_id', 'work_item_id', 'repository_item_id'])
 const obsoleteLibraryIds = new Map([
   ['library_sources', 'source_id'], ['library_spaces', 'space_id'], ['library_items', 'item_id'], ['library_item_versions', 'version_id'],
 ])
 const obsoleteWorkspaceRecordIds = new Map([
   ['business_dashboard_folders', 'folder_id'], ['business_dashboard_reports', 'report_id'],
   ['scheduled_tasks', 'task_id'], ['skill_install_git_operations', 'operation_id'],
+])
+const obsoleteV66RecordIds = new Map([
+  ['home_work_items', 'work_item_id'], ['expert_folders', 'folder_id'], ['market_items', 'item_id'],
 ])
 
 type Field = {
@@ -89,29 +93,33 @@ function verifyInstalled(fields: Field[], tables = schemaTablesV59): void {
       }
     }
   }
-  if ([schemaTables, schemaTablesV60, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV64].includes(tables)
+  if ([schemaTables, schemaTablesV60, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV64, schemaTablesV65].includes(tables)
       && fields.some(field => field.table_name === 'projects' && field.column_name === 'project_id')) {
     incompatible('unexpected projects.project_id')
   }
-  if ([schemaTables, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV64].includes(tables)) {
+  if ([schemaTables, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV64, schemaTablesV65].includes(tables)) {
     if (fields.some(field => field.table_name === 'project_memberships')) incompatible('unexpected project_memberships')
     const owner = fields.find(field => field.table_name === 'projects' && field.column_name === 'owner_user_id')
     if (Number(owner?.is_required) !== 1) incompatible('expected required projects.owner_user_id')
   }
-  if ([schemaTables, schemaTablesV62, schemaTablesV63, schemaTablesV64].includes(tables)
+  if ([schemaTables, schemaTablesV62, schemaTablesV63, schemaTablesV64, schemaTablesV65].includes(tables)
       && fields.some(field => field.table_name === 'conversations' && field.column_name === 'conversation_id')) {
     incompatible('unexpected conversations.conversation_id')
   }
-  if ([schemaTables, schemaTablesV63, schemaTablesV64].includes(tables)
+  if ([schemaTables, schemaTablesV63, schemaTablesV64, schemaTablesV65].includes(tables)
       && fields.some(field => field.table_name === 'experts' && field.column_name === 'expert_id')) {
     incompatible('unexpected experts.expert_id')
   }
-  if (tables === schemaTables || tables === schemaTablesV64) {
+  if ([schemaTables, schemaTablesV64, schemaTablesV65].includes(tables)) {
     const obsolete = fields.find(field => field.column_name === obsoleteLibraryIds.get(field.table_name))
     if (obsolete) incompatible(`unexpected ${obsolete.table_name}.${obsolete.column_name}`)
   }
-  if (tables === schemaTables) {
+  if (tables === schemaTables || tables === schemaTablesV65) {
     const obsolete = fields.find(field => field.column_name === obsoleteWorkspaceRecordIds.get(field.table_name))
+    if (obsolete) incompatible(`unexpected ${obsolete.table_name}.${obsolete.column_name}`)
+  }
+  if (tables === schemaTables) {
+    const obsolete = fields.find(field => field.column_name === obsoleteV66RecordIds.get(field.table_name))
     if (obsolete) incompatible(`unexpected ${obsolete.table_name}.${obsolete.column_name}`)
   }
   const project = fields.find(field => field.table_name === 'conversations' && field.column_name === 'project_id')
@@ -479,15 +487,24 @@ async function prepare(tx: Transaction, engine: Engine): Promise<void> {
           ...(!gitLegacy ? ['skill_install_git_operations'] : []),
         ])
         verifyInstalled(fields, [...schemaTablesV64.filter(table => !canonical.has(table.name)),
-          ...schemaTables.filter(table => canonical.has(table.name))])
+          ...schemaTablesV65.filter(table => canonical.has(table.name))])
       } else verifyInstalled(fields, schemaTablesV64)
       await migrateDashboardIds(tx, engine, dashboardLegacy)
       await migrateScheduledTaskIds(tx, engine, taskLegacy)
       await migrateSkillInstallGitOperationIds(tx, engine, gitLegacy)
       fields = await tx.rows<Field>(inventoryQuery(engine))
-      verifyInstalled(fields, schemaTables)
+      verifyInstalled(fields, schemaTablesV65)
       await advanceVersion(tx, 64, 65)
       version = 65
+    }
+    if (version === 65) {
+      const legacySchema = fields.some(field => field.column_name === obsoleteV66RecordIds.get(field.table_name))
+      verifyInstalled(fields, engine === 'mysql' && !legacySchema ? schemaTables : schemaTablesV65)
+      await migrateV66RecordIds(tx, legacySchema)
+      fields = await tx.rows<Field>(inventoryQuery(engine))
+      verifyInstalled(fields, schemaTables)
+      await advanceVersion(tx, 65, 66)
+      version = 66
     }
     if (version !== schemaVersion) incompatible(`expected schema version ${schemaVersion}`)
     verifyInstalled(fields, schemaTables)

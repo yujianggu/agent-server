@@ -3,7 +3,7 @@ import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
-import { schemaStatementsV63 } from '../schema/index.mjs'
+import { schemaStatementsV63, schemaVersion } from '../schema/index.mjs'
 import { createFilesystemLibraryBlobStore } from '../src/adapters/library-blobs.js'
 import { auditDatabase } from '../src/adapters/persistence/audit-transaction.js'
 import type { Database, Engine, Transaction } from '../src/adapters/persistence/database.js'
@@ -156,7 +156,7 @@ test.each(engines)('migrates %s v63 library keys and preserves native files, cha
   await initialize(db, engine)
   await initialize(db, engine)
   await db.transaction(async tx => {
-    expect(await tx.rows('SELECT version FROM schema_migrations')).toEqual([{ version: 65 }])
+    expect(await tx.rows('SELECT version FROM schema_migrations')).toEqual([{ version: schemaVersion }])
     expect(await tx.rows(`SELECT id, created_at, created_by_user_id FROM library_sources WHERE workspace_id = 'workspace'`))
       .toEqual([{ id: sourceId, created_at: recordedAt, created_by_user_id: 'owner' }])
     expect(await tx.rows(`SELECT id, item_id, blob_key FROM library_item_versions ORDER BY id`))

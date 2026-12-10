@@ -3,7 +3,6 @@ import type {
   ManagedSkillInstallation, ManagedSkillMarketItem, ManagedSkillPublication, ManagedSkillPublishInput, ManagedSkillUpdateInput,
   ManagedSkillVersion, ProjectSkillInstallation,
 } from '@agent-server/protocol'
-import { randomUUID } from 'node:crypto'
 import { lockInstallWorkspace } from '../../adapters/persistence/skill-install-git-operations.js'
 import { requireProjectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
 import type { SkillInstallSync } from './install-sync.js'
@@ -53,15 +52,15 @@ async function publishOfficialCard(tx: Transaction, skill: SkillRow, version: In
     skill.author_name, category.name, category.key, publishedAt]
   if (exists) {
     await tx.run(`UPDATE market_items SET request_id = $3, title = $4, summary = $5, author_name = substr($6::text, 1, 128),
-      category = $7, category_key = $8, published_at = $9::timestamptz, status = 'published'
+      category = $7, category_key = $8, published_at = $9, status = 'published'
       WHERE workspace_id = $1 AND skill_id = $2 AND source_type = 'official'`, fields)
     return
   }
   await tx.run(`INSERT INTO market_items (workspace_id, skill_id, request_id, title, summary, author_name,
-    category, category_key, published_at, item_id, tags, source_code, source_type, kind, status, repo_path, repo_path_type)
-    VALUES ($1, $2, $3, $4, $5, substr($6::text, 1, 128), $7, $8, $9::timestamptz, $10, $11,
+    category, category_key, published_at, tags, source_code, source_type, kind, status, repo_path, repo_path_type)
+    VALUES ($1, $2, $3, $4, $5, substr($6::text, 1, 128), $7, $8, $9, $10,
       (SELECT source_code FROM market_sources WHERE workspace_id = $1 AND kind = 'skill' AND source_type = 'official'),
-      'official', 'skill', 'published', NULL, NULL)`, [...fields, randomUUID(), []])
+      'official', 'skill', 'published', NULL, NULL)`, [...fields, []])
 }
 
 export class ManagedPackageRepository {
@@ -380,14 +379,16 @@ export class ManagedPackageRepository {
       }
       if (existing?.version_number === version.version_number) return installationView(existing)
       const keys = [actor.workspaceId, target.value, id, version.version_number, input.source, commit, listingState?.request_id ?? null]
+      const scoped = this.kind === 'skill'
+      const now = scoped && tx.engine === 'postgres' ? "(now() AT TIME ZONE 'UTC')" : 'now()'
       if (existing) {
         await tx.run(`UPDATE ${this.tables.installations} SET version_number = $4, source = $5, source_commit = $6,
-          release_request_id = $7, installed_at = now() WHERE workspace_id = $1 AND ${target.column} = ${target.parameter} AND ${this.tables.id} = $3`, keys)
+          release_request_id = $7, installed_at = ${now} WHERE workspace_id = $1
+          AND ${target.column} = ${target.parameter} AND ${this.tables.id} = $3`, keys)
       } else {
-        const scoped = this.kind === 'skill'
         await tx.run(`INSERT INTO ${this.tables.installations} (workspace_id, ${target.column}, ${this.tables.id}, version_number,
           source, source_commit, release_request_id, installed_at${scoped ? ', scope_type' : ''})
-          VALUES ($1, ${target.parameter}, $3, $4, $5, $6, $7, now()${scoped ? ', $8' : ''})`, scoped ? [...keys, target.scope] : keys)
+          VALUES ($1, ${target.parameter}, $3, $4, $5, $6, $7, ${now}${scoped ? ', $8' : ''})`, scoped ? [...keys, target.scope] : keys)
       }
       const [installed] = await this.records.installedRows(tx, actor, [id], projectId)
       if (!installed) throw new Error('Managed package installation could not be read after writing')

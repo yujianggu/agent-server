@@ -118,7 +118,7 @@ export class ExpertQueries implements ExpertRepository {
       const config = configuration({ ...input, category })
       // InnoDB checks the current-revision foreign key immediately.
       const id = await insertWithIdentity(tx, `
-        INSERT INTO experts (workspace_id, owner_id, code, version, folder_id) VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO experts (workspace_id, owner_id, code, version, folder_id) VALUES ($1, $2, $3, $4, CAST($5 AS BIGINT))
         ON CONFLICT DO NOTHING
       `, [actor.workspaceId, actor.userId, input.code, tx.engine === 'mysql' ? null : 1, folderId])
       if (id === null) throw new StoreError('EXPERT_CODE_TAKEN', 409)
@@ -161,7 +161,7 @@ export class ExpertQueries implements ExpertRepository {
       if (restoring && validateBindings) await validateListedExpertBindings(tx, actor.workspaceId, head.id, version, validateBindings)
       if (changed) await insertRevision(tx, actor.workspaceId, head.id, version, { ...config, category })
       if (changed || enabled !== head.enabled || folderId !== head.folderId) await tx.rows(`
-        UPDATE experts SET version = $3, enabled = $4, folder_id = $5, availability_generation = $6
+        UPDATE experts SET version = $3, enabled = $4, folder_id = CAST($5 AS BIGINT), availability_generation = $6
         WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
       `, [actor.workspaceId, head.id, version, enabled, folderId, generation])
       if (enabled !== head.enabled) await tx.run(`
@@ -252,9 +252,16 @@ export class ExpertQueries implements ExpertRepository {
       await checkAccess(tx, actor, null)
       await ensureDefaultExpertCategories(tx, actor.workspaceId)
       const folders = await tx.rows<FolderRow>(`
-        SELECT folder_id AS id, name, owner_id, icon, description FROM expert_folders WHERE workspace_id = $1 ORDER BY name_key
+        SELECT id, name, owner_id, icon, description FROM expert_folders WHERE workspace_id = $1 ORDER BY name_key
       `, [actor.workspaceId])
       return folders.map((folder) => presentFolder(actor, folder))
+    })
+  }
+
+  detailFolder(actor: Actor, reference: string): Promise<ExpertFolder> {
+    return this.database.transaction(async tx => {
+      await checkAccess(tx, actor, null)
+      return presentFolder(actor, await loadFolder(tx, actor.workspaceId, reference))
     })
   }
 
@@ -285,9 +292,9 @@ export class ExpertQueries implements ExpertRepository {
       await lockExpertCategories(tx, actor.workspaceId)
       const folder = presentFolder(actor, await loadFolder(tx, actor.workspaceId, id))
       if (!folder.canManage) throw new StoreError('FORBIDDEN', 403)
-      await tx.rows('UPDATE experts SET folder_id = NULL WHERE workspace_id = $1 AND folder_id = $2',
+      await tx.rows('UPDATE experts SET folder_id = NULL WHERE workspace_id = $1 AND folder_id = CAST($2 AS BIGINT)',
         [actor.workspaceId, folder.id])
-      await tx.rows('DELETE FROM expert_folders WHERE workspace_id = $1 AND folder_id = $2', [actor.workspaceId, folder.id])
+      await tx.rows('DELETE FROM expert_folders WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)', [actor.workspaceId, folder.id])
       return { id: folder.id }
     })
   }

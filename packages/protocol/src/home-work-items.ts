@@ -1,5 +1,8 @@
 import { z } from 'zod'
+import { bigintIdSchema, idSchema } from './primitives.js'
 
+export const homeWorkItemIdSchema = bigintIdSchema
+export const homeWorkItemReferenceSchema = homeWorkItemIdSchema.or(idSchema)
 const text = (limit: number) => z.string().trim().min(1).max(limit).refine(value => !value.includes('\0'), '内容含无效字符。')
 const fields = {
   kind: z.enum(['issue', 'work-order', 'verification']),
@@ -16,7 +19,7 @@ export const createHomeWorkItemSchema = z.strictObject(fields)
 export const completeHomeWorkItemSchema = z.strictObject({ note: text(2000) })
 export const homeWorkItemSchema = z.object({
   ...fields,
-  id: z.uuid(),
+  id: homeWorkItemIdSchema,
   summary: fields.summary.nullable(), source: fields.source.nullable(), reference: fields.reference.nullable(),
   task: fields.task.nullable(), dueDate: fields.dueDate.nullable(),
   completedAt: z.iso.datetime().nullable(), completionNote: z.string().nullable(), updatedAt: z.iso.datetime(),

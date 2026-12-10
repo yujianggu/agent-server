@@ -26,7 +26,7 @@ export interface RepositorySkillInstallations {
   install(actor: Actor, id: string, projectId: string | undefined, load: LoadRepositorySkill): Promise<RepositorySkillInstallation>
   refresh(actor: Actor, id: string, projectId: string | undefined, load: LoadRepositorySkill): Promise<RepositorySkillInstallation>
   sources(actor: Actor, id: string, projectId?: string): Promise<ManagedSkillSources>
-  uninstall(actor: Actor, id: string, projectId?: string): Promise<void>
+  uninstall(actor: Actor, id: string, projectId?: string): Promise<string>
 }
 
 export interface MarketplaceRepository {

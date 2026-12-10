@@ -207,6 +207,7 @@ test('organizes experts in persistent workspace business categories', async (t) 
   const experts = store.expertManagement
 
   const folder = await experts.createFolder(owner, { name: 'Café' })
+  assert.match(folder.id, /^[1-9]\d*$/)
   const empty = await experts.createFolder(member, { name: '待使用' })
   const external = await experts.createFolder(outsider, { name: 'Café' })
   assert.deepEqual((await experts.listFolders(member)).filter(({ id }) => id === folder.id || id === empty.id),
@@ -236,6 +237,31 @@ test('organizes experts in persistent workspace business categories', async (t) 
   store = await openStore({ dataDir })
   assert.equal((await store.expertManagement.list(owner)).find(({ id }) => id === moved.id)?.folderId, empty.id)
   assert.ok((await store.expertManagement.listFolders(owner)).some(({ id, name }) => id === folder.id && name === '常用专家'))
+})
+
+test('resolves a legacy expert folder only in its workspace and returns the primary key', async (t) => {
+  const database = await openDatabase({})
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(owner)
+  await store.ensureLocalActor(member)
+  await store.ensureLocalActor(outsider)
+  const experts = store.expertManagement
+  const folder = await experts.createFolder(owner, { name: '历史目录' })
+  const legacy = 'fdfe15cb-d215-4f16-a27e-8f63f021fff1'
+  await database.transaction(tx => tx.run(`INSERT INTO expert_folder_legacy_ids (workspace_id, legacy_id, folder_id)
+    VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, legacy, folder.id]))
+
+  assert.deepEqual(await experts.detailFolder(owner, legacy.toUpperCase()), folder)
+  await assert.rejects(experts.detailFolder(outsider, legacy), matchesCode('NOT_FOUND'))
+  await assert.rejects(experts.renameFolder(member, legacy, { name: '无权修改' }), matchesCode('FORBIDDEN'))
+  const created = await experts.create(owner, { ...input, folderId: legacy }, 'legacy-folder')
+  assert.equal(created.folderId, folder.id)
+  assert.deepEqual(await experts.create(owner, { ...input, folderId: legacy }, 'legacy-folder'), created)
+  assert.equal((await experts.renameFolder(owner, legacy, { name: '常用目录' })).id, folder.id)
+  assert.deepEqual(await experts.removeFolder(owner, legacy), { id: folder.id })
+  await assert.rejects(experts.detailFolder(owner, legacy), matchesCode('NOT_FOUND'))
+  assert.equal((await experts.detail(owner, created.id)).folderId, null)
 })
 
 test('seeds defaults once and deletes categories and experts without dropping history', async (t) => {

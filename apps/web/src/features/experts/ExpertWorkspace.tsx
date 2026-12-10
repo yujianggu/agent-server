@@ -3,7 +3,7 @@ import {
   Archive, ArrowLeft, CirclePause, CirclePlay, Ellipsis, FolderPlus, PackageMinus,
   PanelLeftOpen, PencilLine, Plus, Search, Share2, Store, Trash2,
 } from 'lucide-react'
-import type { Expert, ExpertCapabilities, ExpertFolder } from '@agent-server/protocol'
+import { idSchema, type Expert, type ExpertCapabilities, type ExpertFolder } from '@agent-server/protocol'
 import { currentSessionRevision, errorText } from '../../api/client'
 import { directoryGlyph, expertGlyph } from '../../app/directory-icons'
 import { InternalLink, type Navigate } from '../../app/navigation'
@@ -30,17 +30,22 @@ const activeUrl = () => window.location.pathname + window.location.search
 type EditorSession = { route: string; expert?: Expert; folderId?: string | null }
 type ManagementDialog = { route: string; expert: Expert; kind: 'share' | 'publication' | 'delist' | 'disable' | 'uninstall' }
 
-export function ExpertWorkspace({ route, sidebarOpen, openSidebar, closeSidebar, navigate, startChat, optionsChanged }: {
+export function ExpertWorkspace({ route, sidebarOpen, openSidebar, closeSidebar, navigate, replaceCurrentRoute, startChat, optionsChanged }: {
   route: string
   sidebarOpen: boolean
   openSidebar: () => void
   closeSidebar: () => void
   navigate: Navigate
+  replaceCurrentRoute: (current: string, path: string) => void
   startChat: (id: string) => void
   optionsChanged: () => void
 }) {
   const selection = readExpertRoute(route)
   const { id, folderId, pinned, market, tab } = selection
+  const isLegacyFolder = folderId !== null && idSchema.safeParse(folderId).success
+  const legacyFolder = useExpertRequest(isLegacyFolder,
+    folderId ?? '', expertApi.folder, '业务分类加载失败。')
+  const canonicalFolderId = legacyFolder.data?.id
   const assignedFolderId = folderId === defaultExpertFolder.id ? null : folderId
   const [search, setSearch] = useState('')
   const [marketFilters, setMarketFilters] = useState<ExpertMarketFilters>({ domainId: null, search: '' })
@@ -88,6 +93,13 @@ export function ExpertWorkspace({ route, sidebarOpen, openSidebar, closeSidebar,
   const results = directory.data?.filter(expert =>
     (pinned ? expert.pinned : viewingAll ? Boolean(query) : expert.folderId === assignedFolderId)
     && [expert.name, expert.code].some(value => value.toLowerCase().includes(query)))
+
+  useEffect(() => {
+    if (!folderId || !canonicalFolderId || folderId === canonicalFolderId) return
+    const url = new URL(route, window.location.origin)
+    url.searchParams.set('folder', canonicalFolderId)
+    replaceCurrentRoute(route, url.pathname + url.search)
+  }, [folderId, canonicalFolderId, route, replaceCurrentRoute])
 
   useEffect(() => {
     if (activeEditor.current && activeEditor.current.route !== route) {
@@ -304,8 +316,8 @@ export function ExpertWorkspace({ route, sidebarOpen, openSidebar, closeSidebar,
                 <ArrowLeft size={16} aria-hidden="true" />返回置顶专家
               </InternalLink>} />
             : <ExpertStatus error={detail.error} reload={detail.reload} label="正在加载专家…" />) : folderId && !folder ? <ExpertStatus
-            error={folders.error ?? (folders.data ? '找不到此业务分类。' : undefined)}
-            reload={folders.reload} label="正在加载业务分类…" /> : <>
+            error={isLegacyFolder ? legacyFolder.error : folders.error ?? (folders.data ? '找不到此业务分类。' : undefined)}
+            reload={isLegacyFolder ? legacyFolder.reload : folders.reload} label="正在加载业务分类…" /> : <>
             <header className="expert-page-header">
               <div className="expert-directory-heading">
                 {folder && <span className="expert-glyph"><CategoryIcon size={22} aria-hidden="true" /></span>}

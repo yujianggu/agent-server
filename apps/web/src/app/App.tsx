@@ -605,7 +605,8 @@ function WorkspaceApp({ accountButton, workspaceKey, canAccessAdmin }: {
       : inAdmin ? <AdminWorkspace route={route} navigate={navigate} allowed={canAccessAdmin}
         sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen} />
       : inExperts ? <ExpertWorkspace route={route} sidebarOpen={sidebarOpen} openSidebar={() => setSidebarOpen(true)}
-        closeSidebar={closeSidebar} navigate={navigate} startChat={startExpertChat} optionsChanged={reloadOptions} /> : <>
+        closeSidebar={closeSidebar} navigate={navigate} replaceCurrentRoute={replaceCurrentRoute}
+        startChat={startExpertChat} optionsChanged={reloadOptions} /> : <>
     {laboratory
       ? <LaboratorySidebar current={laboratory} navigate={openWorkspacePage} collapse={closeSidebar} />
       : inProjects

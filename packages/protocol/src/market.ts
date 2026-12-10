@@ -1,5 +1,8 @@
 import { z } from 'zod'
-import { idSchema, projectIdSchema, timestamp } from './primitives.js'
+import { bigintIdSchema, idSchema, projectIdSchema, timestamp } from './primitives.js'
+
+export const marketItemIdSchema = bigintIdSchema
+export const marketItemReferenceSchema = marketItemIdSchema.or(idSchema)
 
 const invalidText = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\p{Cs}]/u
 const controls = /[\p{Cc}\p{Cs}]/u
@@ -62,7 +65,7 @@ export const marketSourceSchema = z.discriminatedUnion('sourceType', [
 export const marketSourcesSchema = z.object({ sources: z.array(marketSourceSchema), canManage: z.boolean() })
 
 export const repositorySkillInstallationSchema = z.object({
-  itemId: idSchema,
+  itemId: marketItemIdSchema,
   sourceCode: marketSourceCodeSchema,
   sourceName: sourceFields.name,
   title: singleLine(80),
@@ -113,7 +116,7 @@ export const createMarketItemSchema = z.strictObject({
 export const updateMarketItemSchema = z.strictObject(itemFields).omit({ kind: true }).partial()
   .refine(value => Object.keys(value).length > 0)
 export const marketItemSchema = z.object({
-  id: idSchema,
+  id: marketItemIdSchema,
   ...itemFields,
   sourceName: sourceFields.name,
   publishedAt: timestamp.nullable(),

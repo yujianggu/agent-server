@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { withAuditUser } from '../../audit-actor.js'
 import type { Database, Transaction } from './database.js'
 import { directoryNameKey } from './directory-names.js'
+import { resolveMarketItemId } from './market-item-identity.js'
 
 const repository = 'https://github.com/openai/skills'
 const sourceUrl = repository + '/tree/main/skills'
@@ -74,8 +75,8 @@ async function ensureSource(tx: Transaction, workspaceId: string) {
   throw new Error('OpenAI Skills 来源编码已被其他来源占用。')
 }
 
-// A stable UUIDv8 also identifies a seeded card after an administrator changes its path.
-function itemId(workspaceId: string, path: string) {
+// Locate cards seeded before v66 even after an administrator changes their source or path.
+function legacySeedId(workspaceId: string, path: string) {
   const bytes = createHash('sha256').update(JSON.stringify([workspaceId, sourceUrl, path])).digest().subarray(0, 16)
   bytes[6] = (bytes[6]! & 0x0f) | 0x80
   bytes[8] = (bytes[8]! & 0x3f) | 0x80
@@ -89,12 +90,14 @@ export async function seedOpenAiSkills(database: Database, workspaceId: string) 
     const sourceCode = await ensureSource(tx, workspaceId)
     let inserted = 0
     for (const item of items) {
+      if (await resolveMarketItemId(tx, workspaceId, legacySeedId(workspaceId, item.repoPath))) continue
+      const now = new Date()
       inserted += await tx.run(`INSERT INTO market_items
-        (workspace_id, item_id, source_code, kind, title, summary, author_name, tags, repo_path, repo_path_type,
+        (workspace_id, source_code, kind, title, summary, author_name, tags, repo_path, openai_seed_path, repo_path_type,
          repo_ref_type, repo_ref, status, published_at, created_at, updated_at, created_by_user_id, updated_by_user_id)
-        VALUES ($1, $2, $3, 'skill', $4, $5, $6, $7, $8, 'directory', 'branch', 'main', 'published', now(),
-          now(), now(), 'system', 'system') ON CONFLICT DO NOTHING`,
-      [workspaceId, itemId(workspaceId, item.repoPath), sourceCode, item.title, item.summary, item.authorName, item.tags, item.repoPath])
+        VALUES ($1, $2, 'skill', $3, $4, $5, $6, $7, $7, 'directory', 'branch', 'main', 'published', $8,
+          $8, $8, 'system', 'system') ON CONFLICT DO NOTHING`,
+      [workspaceId, sourceCode, item.title, item.summary, item.authorName, item.tags, item.repoPath, now])
     }
     return { sourceCode, inserted, existing: items.length - inserted }
   }))

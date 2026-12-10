@@ -33,7 +33,7 @@ async function setup(t: TestContext) {
     gitProvider: 'github', repoUrl: 'https://github.com/test/skills', defaultBranch: 'main' }))
   const card = await market.createItem(actor, createMarketItemSchema.parse({ kind: 'skill', sourceCode, title: 'Sample',
     summary: 'Sample', status: 'published', repoPath: 'sample' }))
-  return { actor, id: card.id, git, persistence, store: market.skillInstallations }
+  return { actor, id: card.id, database, git, persistence, store: market.skillInstallations }
 }
 
 test('repository install and refresh pin snapshot bytes and uninstall clears the last Git reference', async t => {
@@ -122,13 +122,21 @@ test('a slower refresh returns the installed version chosen by the first complet
   expect((await slower).commit).toBe(updated.commit)
 })
 
-test('uppercase repository UUIDs resolve the same snapshot, Git path and installation intent', async t => {
-  const { actor, id, git, store } = await setup(t)
-  await store.install(actor, id.toUpperCase(), undefined, async () => initial)
+test('a migrated card resumes its UUID Git intent using the canonical ID and keeps its installed path', async t => {
+  const { actor, id, database, git, store } = await setup(t)
+  const legacy = randomUUID()
+  await database.transaction(tx => tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
+    VALUES ($1, $2, CAST($3 AS BIGINT))`, [actor.workspaceId, legacy, id]))
+  git.ensureInstalled.mockRejectedValueOnce(new Error('temporary Git outage'))
+  await expect(store.install(actor, legacy.toUpperCase(), undefined, async () => initial)).rejects.toThrow()
+  const offline = vi.fn(async () => { throw new Error('upstream is offline') })
+  expect(await store.install(actor, id, undefined, offline)).toMatchObject({ itemId: id, commit: initial.commit })
+  expect(offline).not.toHaveBeenCalled()
   const [path] = git.ensureInstalled.mock.calls[0]!
-  expect(path).toContain('/repo_' + id + '/')
-  expect(await store.sources(actor, id.toUpperCase())).toMatchObject({ commit: initial.commit })
-  await store.uninstall(actor, id.toUpperCase())
+  expect(path).toContain('/repo_' + legacy + '/')
+  expect(git.ensureInstalled.mock.calls.map(call => call[0])).toEqual([path, path])
+  expect(await store.sources(actor, legacy.toUpperCase())).toMatchObject({ commit: initial.commit })
+  expect(await store.uninstall(actor, legacy.toUpperCase())).toBe(id)
   expect(git.removeInstalled).toHaveBeenCalledWith(path)
   expect(await store.list(actor, 'user')).toEqual([])
 })
