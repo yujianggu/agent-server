@@ -9,6 +9,7 @@ import { sessionApi, type AccountProfile, type SessionInfo } from './session-api
 import './auth.css'
 
 type Check = { phase: 'checking' } | { phase: 'error'; message: string } | { phase: 'ready'; session: SessionInfo }
+export type RenderAccountMenu = (openAdmin?: () => void) => ReactNode
 
 function currentRoute() {
   const { pathname, search, hash } = window.location
@@ -20,7 +21,9 @@ function replacePath(path: string) {
   if (pathname + search + hash !== path) window.history.replaceState(window.history.state, '', path)
 }
 
-export function AuthBoundary({ children }: { children: (accountButton: ReactNode, workspaceKey: string, canAccessAdmin: boolean) => ReactNode }) {
+export function AuthBoundary({ children }: {
+  children: (renderAccountMenu: RenderAccountMenu, workspaceKey: string, canAccessAdmin: boolean) => ReactNode
+}) {
   const [check, setCheck] = useState<Check>({ phase: 'checking' })
   const [route, setRoute] = useState(currentRoute)
   const [accountSection, setAccountSection] = useState<AccountSection | null>(null)
@@ -132,7 +135,8 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
   </AuthPage>
 
   const { session } = check
-  if (!session.user || route.token) return <GuestWorkspace route={route.returnTo} navigate={path => {
+  const { user } = session
+  if (!user || route.token) return <GuestWorkspace route={route.returnTo} navigate={path => {
     replacePath(path)
     updateRoute(currentRoute())
   }}>{close => <LoginPage route={route} providers={session.ssoProviders} onLogin={login} onClearToken={clearToken}
@@ -160,12 +164,13 @@ export function AuthBoundary({ children }: { children: (accountButton: ReactNode
     requestAnimationFrame(() => accountTrigger.current?.focus({ preventScroll: true }))
   }
 
-  const accountButton = session.mode === 'managed' ? <AccountMenu user={session.user}
+  const renderAccountMenu: RenderAccountMenu = openAdmin => session.mode === 'managed' ? <AccountMenu user={user}
     workspaceName={session.workspaces.find(workspace => workspace.id === session.workspaceId)?.name}
-    trigger={accountTrigger} openSection={setAccountSection} logout={logout} /> : undefined
-  return <div className="auth-app" key={JSON.stringify([session.user.id, session.workspaceId])}>
+    trigger={accountTrigger} openSection={setAccountSection} openAdmin={openAdmin} logout={logout} /> : undefined
+  const workspaceKey = JSON.stringify([user.id, session.workspaceId])
+  return <div className="auth-app" key={workspaceKey}>
     {session.workspaceId ? <>
-      {children(accountButton, JSON.stringify([session.user.id, session.workspaceId]), session.canAccessAdmin)}
+      {children(renderAccountMenu, workspaceKey, session.canAccessAdmin)}
       {accountSection && <AccountDialog {...actions} section={accountSection} close={closeAccountDialog} />}
     </> : <WorkspaceSelection {...actions} />}
     {recheckError ? <div className="notice">

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import {
-  ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Command, Grid2X2, LayoutDashboard, Network, Sparkles,
+  ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Command, Grid2X2, LayoutDashboard, Network, ShieldCheck, Sparkles,
 } from 'lucide-react'
 import type { BusinessSystemDirectory, Home } from '@agent-server/protocol'
 import { chatUrl } from '../features/chat/routes'
@@ -20,7 +20,7 @@ type HomePanel = { process: QualityProcess } | { application: QualityApplication
 
 const commonApplications = qualityApplications.filter(({ code }) => ['PQCP', 'QWO', 'TPQM', 'COP'].includes(code))
 
-export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome, directory, accountAction, draftText, draftUpdatedAt }: {
+export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome, directory, accountAction, adminHref, draftText, draftUpdatedAt }: {
   navigate: Navigate
   startTask?: (text: string) => string | undefined
   home?: Home
@@ -30,6 +30,7 @@ export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome
   draftText?: string
   draftUpdatedAt?: string
   accountAction?: ReactNode
+  adminHref?: string
 }) {
   const [panel, setPanel] = useState<HomePanel>()
   const [question, setQuestion] = useState('')
@@ -91,6 +92,7 @@ export function WorkspaceHome({ navigate, startTask, home, homeError, reloadHome
           <a href="#quality-apps" onClick={jumpToSection}><Grid2X2 size={16} aria-hidden="true" />质量应用</a>
           <InternalLink href="/library" navigate={navigate}><BookOpen size={16} aria-hidden="true" />资料空间</InternalLink>
           <InternalLink href={businessDashboardUrl()} navigate={navigate}><LayoutDashboard size={16} aria-hidden="true" />业务看板</InternalLink>
+          {adminHref && <InternalLink href={adminHref} navigate={navigate}><ShieldCheck size={16} aria-hidden="true" />后台管理</InternalLink>}
         </nav>
         {accountAction}
       </header>

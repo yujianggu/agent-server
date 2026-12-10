@@ -1,4 +1,4 @@
-import { CircleHelp, CircleUserRound, LogOut, Settings } from 'lucide-react'
+import { CircleHelp, CircleUserRound, LogOut, Settings, ShieldCheck } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { errorText } from '../../api/client'
 import type { SessionUser } from './session-api'
@@ -15,11 +15,12 @@ function menuItems(menu: HTMLElement) {
   return Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
 }
 
-export function AccountMenu({ user, workspaceName, trigger, openSection, logout }: {
+export function AccountMenu({ user, workspaceName, trigger, openSection, openAdmin, logout }: {
   user: SessionUser
   workspaceName?: string
   trigger: RefObject<HTMLButtonElement | null>
   openSection: (section: AccountSection) => void
+  openAdmin?: () => void
   logout: () => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
@@ -134,6 +135,10 @@ export function AccountMenu({ user, workspaceName, trigger, openSection, logout 
         onClick={() => { closeAndFocusTrigger(); openSection(section) }}>
         <Icon size={17} aria-hidden="true" />{label}
       </button>)}
+      {openAdmin && <button type="button" role="menuitem" tabIndex={-1}
+        onClick={() => { closeAndFocusTrigger(); openAdmin() }}>
+        <ShieldCheck size={17} aria-hidden="true" />后台管理
+      </button>}
       <hr />
       <button type="button" role="menuitem" tabIndex={-1} aria-disabled={loggingOut || undefined}
         onClick={() => void signOut()}>

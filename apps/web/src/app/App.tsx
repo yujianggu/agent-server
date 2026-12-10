@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, MessageCircle, Minus, PanelLeftOpen, Search, X } from 'lucide-react'
 import type { Conversation, Home, HomeOptions, LibraryItem, Message, Project, ProjectFilePreview, ScheduledTask } from '@agent-server/protocol'
 import { api, ApiError, currentSessionRevision, errorText, projectChatReadOnlyMessage } from '../api/client'
 import { AdminWorkspace, adminUrl, isAdminRoute } from '../features/admin/AdminWorkspace'
-import { AuthBoundary } from '../features/auth/AuthBoundary'
+import { AuthBoundary, type RenderAccountMenu } from '../features/auth/AuthBoundary'
 import { BusinessDashboardWorkspace } from '../features/business-dashboards/BusinessDashboardWorkspace'
 import { businessDashboardRoute, businessDashboardUrl } from '../features/business-dashboards/routes'
 import { BusinessSystemQuickList, BusinessSystemsWorkspace, businessSystemsUrl, isBusinessSystemsRoute,
@@ -71,12 +71,12 @@ interface Notification {
 }
 
 export function App() {
-  return <AuthBoundary>{(accountButton, workspaceKey, canAccessAdmin) =>
-    <WorkspaceApp accountButton={accountButton} workspaceKey={workspaceKey} canAccessAdmin={canAccessAdmin} />}</AuthBoundary>
+  return <AuthBoundary>{(renderAccountMenu, workspaceKey, canAccessAdmin) =>
+    <WorkspaceApp renderAccountMenu={renderAccountMenu} workspaceKey={workspaceKey} canAccessAdmin={canAccessAdmin} />}</AuthBoundary>
 }
 
-function WorkspaceApp({ accountButton, workspaceKey, canAccessAdmin }: {
-  accountButton: ReactNode; workspaceKey: string; canAccessAdmin: boolean
+function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
+  renderAccountMenu: RenderAccountMenu; workspaceKey: string; canAccessAdmin: boolean
 }) {
   const [route, setRoute] = useState(locationRoute)
   const currentRoute = useRef(route)
@@ -578,11 +578,11 @@ function WorkspaceApp({ accountButton, workspaceKey, canAccessAdmin }: {
     </section>) : undefined
 
   const adminOpen = inAdmin && canAccessAdmin
+  const adminHref = canAccessAdmin ? adminUrl() : undefined
   const showSidebar = sidebarOpen && !inHome && !inBusinessSystems && (!inAdmin || adminOpen)
   return <div className={'workspace' + (showSidebar ? ' sidebar-open' : '') + (adminOpen ? ' admin-shell' : '')}>
     <PrimaryRail section={inHome ? 'home' : inBusinessSystems ? 'business-systems' : dashboards ? 'business-dashboards' : inPlugins ? 'plugins' : inAdmin ? 'admin' : laboratory ? 'laboratory' : inExperts ? 'experts' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'chat'}
       onLibrary={() => navigate(libraryDirectoryUrl())} onPlugins={() => navigate('/plugins')}
-      onAdmin={canAccessAdmin ? () => navigate(adminUrl()) : undefined}
       navigate={openWorkspacePage} onHome={() => navigate('/')}
       onChat={() => navigate(chatUrl())}
       onExperts={() => navigate(expertUrl())}
@@ -591,8 +591,9 @@ function WorkspaceApp({ accountButton, workspaceKey, canAccessAdmin }: {
       businessSystemsPreview={{ open: businessSystemsPreviewOpen, setOpen: setBusinessSystemsPreviewOpen,
         render: (searchRef, close) => <BusinessSystemQuickList directory={businessSystemDirectory} searchRef={searchRef}
           navigate={(path) => { close(); openBusinessSystems(path) }} /> }}
-      onProjects={() => navigate(recentProjectRoute.current)} onTasks={() => navigate(recentTaskRoute.current)} accountButton={accountButton} />
-    {inHome ? <main className="workspace-main"><WorkspaceHome navigate={openHomeDestination} startTask={startQualityTask}
+      onProjects={() => navigate(recentProjectRoute.current)} onTasks={() => navigate(recentTaskRoute.current)}
+      accountButton={renderAccountMenu(adminHref ? () => navigate(adminHref) : undefined)} />
+    {inHome ? <main className="workspace-main"><WorkspaceHome navigate={openHomeDestination} startTask={startQualityTask} adminHref={adminHref}
       home={home} homeError={homeError} reloadHome={reloadHome} directory={businessSystemDirectory.data}
       draftText={drafts.new?.text} draftUpdatedAt={drafts.new?.textUpdatedAt} /></main>
       : inBusinessSystems ? <BusinessSystemsWorkspace route={route} directory={businessSystemDirectory} navigate={navigate} focusRevision={businessSystemsFocus}

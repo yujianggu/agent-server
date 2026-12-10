@@ -93,7 +93,7 @@ function DictionaryValueTable({ dictionary, open, collapsed, toggle, search }: {
           <td className="dictionary-sort-cell">{entry.sortOrder}</td>
           <td><DictionaryStatus enabled={entry.enabled} /></td>
           <td><div className="dictionary-row-actions">
-            <button type="button" onClick={() => open({ mode: 'value', dictionary, value: entry })}>编辑</button>
+            <button type="button" aria-haspopup="dialog" onClick={() => open({ mode: 'value', dictionary, value: entry })}>编辑</button>
             <button type="button" className="dictionary-danger" onClick={() => open({ mode: 'delete-value', dictionary, value: entry })}>删除</button>
             {dictionary.structure === 'two_level' && entry.parentCode === null && <button type="button"
               onClick={() => open({ mode: 'value', dictionary, parentCode: entry.code })}>新增子项</button>}
@@ -246,7 +246,7 @@ export function DictionaryWorkspace({ menuControl }: { menuControl?: ReactNode }
               <button type="button" className="dictionary-button" disabled={exporting} onClick={() => void copy(dictionary.code)}>
                 <Copy size={15} aria-hidden="true" />{exporting ? '正在复制…' : '复制字典'}
               </button>
-              <button type="button" className="dictionary-button" disabled={exporting}
+              <button type="button" className="dictionary-button" aria-haspopup="dialog" disabled={exporting}
                 onClick={() => open({ mode: 'type', dictionary })}><PencilLine size={15} aria-hidden="true" />编辑字典</button>
               <button ref={deleteTypeButton} type="button" className="dictionary-button dictionary-danger"
                 disabled={!dictionary.revision || exporting || list.loading || detail.loading || Boolean(list.error || detail.error)}

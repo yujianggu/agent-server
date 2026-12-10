@@ -25,6 +25,7 @@ const pickerIcons: readonly DirectoryIcon[] = [
 ]
 
 const structureLabels = { flat: '一层结构', two_level: '两层结构' } as const
+const editDrawerClass = 'admin-drawer dictionary-edit-drawer'
 const fieldNames: Record<string, string> = {
   code: '编码', name: '名称', description: '描述', icon: '图标', structure: '字典结构',
   sortOrder: '排序', valueJson: '配置值',
@@ -80,6 +81,17 @@ function FormActions({ close, busy, label, busyLabel = '正在保存…', cancel
   </footer>
 }
 
+function DictionaryEnabledField({ label, enabled, change }: { label: string; enabled: boolean; change: (enabled: boolean) => void }) {
+  return <div className="dictionary-form-group">
+    <span>状态</span>
+    <label className="dictionary-switch">
+      <input type="checkbox" role="switch" aria-label={label} checked={enabled} onChange={event => change(event.target.checked)} />
+      <span className="dictionary-switch-track" aria-hidden="true" />
+      <span aria-hidden="true">{enabled ? '启用' : '停用'}</span>
+    </label>
+  </div>
+}
+
 export function DictionaryTypeDialog({ dictionary, close, saved }: DialogActions & { dictionary?: DataDictionaryDetail }) {
   const [structure, setStructure] = useState<DictionaryStructure>(dictionary?.structure ?? 'flat')
   const [enabled, setEnabled] = useState(dictionary?.enabled ?? true)
@@ -106,7 +118,7 @@ export function DictionaryTypeDialog({ dictionary, close, saved }: DialogActions
   }
 
   return <Modal title={dictionary ? '编辑字典类型' : '新增字典类型'} close={close}
-    dismissible={!busy} className="dictionary-modal dictionary-type-modal">
+    dismissible={!busy} className={dictionary ? editDrawerClass : 'dictionary-modal dictionary-type-modal'}>
     <form className="dictionary-form" onSubmit={submit}>
       <fieldset className="dictionary-type-fields" disabled={busy}>
         <label className="dictionary-form-field">字典编码
@@ -130,14 +142,7 @@ export function DictionaryTypeDialog({ dictionary, close, saved }: DialogActions
             })}
           </div>
         </fieldset>
-        <div className="dictionary-form-group">
-          <span>状态</span>
-          <label className="dictionary-switch">
-            <input type="checkbox" role="switch" aria-label="启用字典" checked={enabled} onChange={event => setEnabled(event.target.checked)} />
-            <span className="dictionary-switch-track" aria-hidden="true" />
-            <span aria-hidden="true">{enabled ? '启用' : '停用'}</span>
-          </label>
-        </div>
+        <DictionaryEnabledField label="启用字典" enabled={enabled} change={setEnabled} />
         <label className="dictionary-form-field dictionary-form-wide">描述
           <textarea name="description" rows={2} maxLength={1000} defaultValue={dictionary?.description ?? ''}
             placeholder="字典用途说明（选填）" />
@@ -165,6 +170,10 @@ export function DictionaryValueDialog({ dictionary, value, parentCode, close, sa
   dictionary: DataDictionaryDetail; value?: DictionaryValue; parentCode?: string
 }) {
   const { busy, error, setError, run } = useDictionaryOperation('无法保存字典值。')
+  const [enabled, setEnabled] = useState(value?.enabled ?? true)
+  const [jsonError, setJsonError] = useState('')
+  const jsonErrorId = useId()
+  const jsonInput = useRef<HTMLTextAreaElement>(null)
   const parent = dictionary.values.find(item => item.code === (value?.parentCode ?? parentCode))
   const title = value ? '编辑字典值' : parent ? '新增子项' : dictionary.structure === 'two_level' ? '新增一级分类' : '新增字典值'
 
@@ -176,10 +185,13 @@ export function DictionaryValueDialog({ dictionary, value, parentCode, close, sa
     try {
       if (json) valueJson = JSON.parse(json)
     } catch {
-      setError('配置值必须是有效的 JSON。')
+      setError('')
+      setJsonError('配置值必须是有效的 JSON。')
+      jsonInput.current?.focus()
       return
     }
-    const fields = { name: valueOf(data, 'name'), valueJson, sortOrder: Number(valueOf(data, 'sortOrder')), enabled: data.has('enabled') }
+    setJsonError('')
+    const fields = { name: valueOf(data, 'name'), valueJson, sortOrder: Number(valueOf(data, 'sortOrder')), enabled }
     if (value) {
       const parsed = updateDataDictionaryValueSchema.safeParse(fields)
       if (!parsed.success) return setError(fieldError(parsed.error.issues))
@@ -191,9 +203,23 @@ export function DictionaryValueDialog({ dictionary, value, parentCode, close, sa
     void run(() => dictionaryApi.createValue(dictionary.code, parsed.data), saved)
   }
 
-  return <Modal title={title} close={close} dismissible={!busy} className="dictionary-modal">
+  const jsonField = <div className="dictionary-form-field dictionary-form-wide">
+    <label className="dictionary-form-field">配置值（JSON，可选）
+      <textarea ref={jsonInput} name="valueJson" className="dictionary-json" rows={value ? 8 : 4} spellCheck={false}
+        placeholder='如 24 或 {"required": true}' defaultValue={value?.valueJson == null ? '' : JSON.stringify(value.valueJson, null, 2)}
+        aria-invalid={jsonError ? true : undefined} aria-describedby={jsonError ? jsonErrorId : undefined}
+        onChange={() => setJsonError('')} />
+    </label>
+    {jsonError && <p id={jsonErrorId} className="dictionary-error" role="alert">{jsonError}</p>}
+  </div>
+
+  return <Modal title={title} close={close} dismissible={!busy} className={value ? editDrawerClass : 'dictionary-modal'}>
     <form className="dictionary-form" onSubmit={submit}>
-      {parent && <p className="dictionary-muted">上级分类：{parent.name}</p>}
+      {value ? <dl className="dictionary-value-context">
+        <div><dt>所属字典</dt><dd>{dictionary.name} <code>{dictionary.code}</code></dd></div>
+        {parent ? <div><dt>上级分类</dt><dd>{parent.name} <code>{parent.code}</code></dd></div>
+          : dictionary.structure === 'two_level' && <div><dt>层级</dt><dd>一级分类</dd></div>}
+      </dl> : parent && <p className="dictionary-muted">上级分类：{parent.name}</p>}
       <fieldset className="dictionary-value-fields" disabled={busy}>
         <label className="dictionary-form-field">字典值编码
           <input name="code" required maxLength={64} readOnly={Boolean(value)} defaultValue={value?.code} autoFocus={!value} />
@@ -201,14 +227,15 @@ export function DictionaryValueDialog({ dictionary, value, parentCode, close, sa
         <label className="dictionary-form-field">字典值名称
           <input name="name" required maxLength={100} defaultValue={value?.name} autoFocus={Boolean(value)} />
         </label>
-        <label className="dictionary-form-field dictionary-form-wide">配置值（JSON，可选）
-          <textarea name="valueJson" className="dictionary-json" rows={4} spellCheck={false} placeholder='如 24 或 {"required": true}'
-            defaultValue={value?.valueJson == null ? '' : JSON.stringify(value.valueJson, null, 2)} />
-        </label>
+        {!value && jsonField}
         <label className="dictionary-form-field">排序
           <input name="sortOrder" type="number" required min="0" max="2147483647" step="1" defaultValue={value?.sortOrder ?? 0} />
         </label>
-        <label className="dictionary-checkbox"><input type="checkbox" name="enabled" defaultChecked={value?.enabled ?? true} />启用字典值</label>
+        {value ? <DictionaryEnabledField label="启用字典值" enabled={enabled} change={setEnabled} />
+          : <label className="dictionary-checkbox">
+            <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />启用字典值
+          </label>}
+        {value && jsonField}
       </fieldset>
       <FormError message={error} />
       <FormActions close={close} busy={busy} label="保存" />

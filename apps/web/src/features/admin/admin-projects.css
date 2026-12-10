@@ -7,22 +7,13 @@
 .admin-projects-workspace .admin-market-search-fields label:first-child { grid-column: auto; }
 .admin-project-table { min-width: 0; }
 .admin-project-table thead th { text-align: start; }
-.admin-project-table :is(th, td):first-child { width: 29%; text-align: start; }
-.admin-project-table :is(th, td).admin-market-table-message { text-align: center; }
+.admin-project-table :is(th, td).admin-project-id-column { width: auto; min-width: 15ch; text-align: start; }
+.admin-project-name-column { width: 29%; }
 .admin-project-table .admin-market-title { display: inline-flex; align-items: center; gap: 6px; }
 .admin-project-table .admin-market-title svg { flex: none; }
-.admin-project-id-column { min-width: 15ch; }
-.admin-project-id-inline { display: none; }
-.admin-project-id-inline, .admin-project-owner-account { color: var(--muted); font-size: 12px; font-weight: 400; }
-.admin-project-owner-account { display: block; margin-block-start: 2px; }
+.admin-project-owner-account { display: block; margin-block-start: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .admin-project-table code, .admin-project-detail code { overflow-wrap: anywhere; font-size: 12px; }
 
-.admin-project-detail {
-  width: min(100%, 680px);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #fff;
-}
 .admin-project-detail header {
   display: flex;
   align-items: center;
@@ -32,7 +23,7 @@
   border-block-end: 1px solid var(--line);
 }
 .admin-project-detail header > svg { color: var(--accent-dark); }
-.admin-project-detail h2 { font-size: 20px; overflow-wrap: anywhere; }
+.admin-project-detail h3 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
 .admin-project-detail dl { margin: 0; padding: 6px 20px; }
 .admin-project-detail dl > div {
   display: grid;
@@ -44,18 +35,11 @@
 .admin-project-detail dl > div + div { border-block-start: 1px solid var(--line); }
 .admin-project-detail dt { color: var(--muted); }
 .admin-project-detail dd { margin: 0; overflow-wrap: anywhere; }
-.admin-project-detail footer { padding: 15px 20px; border-block-start: 1px solid var(--line); }
-.admin-project-detail footer a { display: inline-flex; align-items: center; gap: 6px; }
 .admin-project-detail-message { padding: 20px; }
 
-@container admin-projects (max-width: 640px) {
-  .admin-project-id-column { display: none; }
-  .admin-project-id-inline { display: block; margin-block-start: 4px; }
-}
 @container admin-projects (max-width: 500px) {
   .admin-projects-workspace .admin-market-search-fields { grid-template-columns: minmax(0, 1fr); }
   .admin-project-table :is(th, td) { padding-inline: 8px; }
-  .admin-project-table :is(th, td):first-child { width: 50%; }
   .admin-project-date-column { display: none; }
 }
 @container admin-projects (max-width: 320px) {

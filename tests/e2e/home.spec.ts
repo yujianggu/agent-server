@@ -12,8 +12,8 @@ test('首页一级菜单按业务分组排列，分组之间显示分隔线', as
   const sections = groups.or(separators)
   const expected = [
     { name: '业务工作台', buttons: ['首页', '业务系统', '业务看板'] },
-    { name: '工作执行', buttons: ['聊天', '项目', '定时任务'] },
-    { name: '业务支持', buttons: ['资料空间', '专家', '插件', '实验室'] },
+    { name: '工作执行', buttons: ['聊天', '定时任务', '项目'] },
+    { name: '业务支持', buttons: ['专家', '插件', '资料空间', '实验室'] },
     { name: '账户与用量', buttons: ['Token 用量'] },
   ]
   await expect(groups).toHaveCount(expected.length)

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type MouseEvent, type ReactNode } from 'react'
-import { BookOpen, CalendarClock, ChartNoAxesCombined, FlaskConical, Folder, GraduationCap, House, LayoutDashboard, MessageCircle, Puzzle, ShieldCheck } from 'lucide-react'
+import { BookOpen, CalendarClock, ChartNoAxesCombined, FlaskConical, Folder, GraduationCap, House, LayoutDashboard, MessageCircle, Puzzle } from 'lucide-react'
 import { laboratorySections } from '../features/laboratory/routes'
 import { BusinessSystemsRailButton, type BusinessSystemsPreview } from './BusinessSystemsRailButton'
 import './laboratory-menu.css'
@@ -22,7 +22,7 @@ export function conversationUrl(id: string) {
 }
 
 export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, onBusinessSystems, onBusinessDashboards, businessSystemsPreview,
-  navigate, onPlugins, onLibrary, onTasks, onAdmin, accountButton }: {
+  navigate, onPlugins, onLibrary, onTasks, accountButton }: {
   section: 'home' | 'chat' | 'experts' | 'projects' | 'business-systems' | 'business-dashboards' | 'plugins' | 'library' | 'tasks' | 'laboratory' | 'admin'
   onExperts: () => void
   navigate: Navigate
@@ -34,7 +34,6 @@ export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, on
   onProjects: () => void
   onBusinessSystems: () => void
   onBusinessDashboards: () => void
-  onAdmin?: () => void
   businessSystemsPreview?: BusinessSystemsPreview
   accountButton?: ReactNode
 }) {
@@ -81,15 +80,14 @@ export function PrimaryRail({ section, onHome, onChat, onExperts, onProjects, on
       <hr className="rail-divider" />
       <div className="rail-group" role="group" aria-label="工作执行">
         {railButton('聊天', MessageCircle, onChat, section === 'chat')}
-        {railButton('项目', Folder, onProjects, section === 'projects')}
         {railButton('定时任务', CalendarClock, onTasks, section === 'tasks')}
+        {railButton('项目', Folder, onProjects, section === 'projects')}
       </div>
       <hr className="rail-divider" />
       <div className="rail-group" role="group" aria-label="业务支持">
-        {railButton('资料空间', BookOpen, onLibrary, section === 'library')}
         {railButton('专家', GraduationCap, onExperts, section === 'experts')}
         {railButton('插件', Puzzle, onPlugins, section === 'plugins')}
-        {onAdmin && railButton('后台管理', ShieldCheck, onAdmin, section === 'admin')}
+        {railButton('资料空间', BookOpen, onLibrary, section === 'library')}
         <LaboratoryRailMenu active={section === 'laboratory'} navigate={navigate} described={tip?.label === '实验室'}
           showTip={(button) => showTip('实验室', button)} hideTip={() => setTip(null)} />
       </div>

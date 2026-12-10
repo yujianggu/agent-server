@@ -50,7 +50,7 @@ export function isAdminRoute(route: string) {
 
 export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSidebarOpen }: {
   route: string
-  navigate: Navigate
+  navigate: (path: string, keepSidebarOpen?: boolean, historyMode?: 'push' | 'replace') => void
   allowed: boolean
   sidebarOpen: boolean
   setSidebarOpen: (open: boolean) => void
@@ -85,6 +85,16 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
       const focusTarget = heading ?? main.current
       focusTarget?.focus({ preventScroll: true })
     })
+  }
+
+  function openProjectDetail(url: string) {
+    navigate(url, true)
+    window.history.replaceState({ ...window.history.state, adminProjectDetail: true }, '')
+  }
+
+  function closeProjectDetail() {
+    if (window.history.state?.adminProjectDetail === true) window.history.back()
+    else navigate(adminProjectsPath, true, 'replace')
   }
 
   if (!allowed) return <main className="workspace-main">
@@ -126,9 +136,8 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
     </aside>
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={() => toggleSidebar(false)} />}
     <main className="workspace-main admin-workspace" ref={main} tabIndex={-1}>
-      {page?.id === 'projects' ? <AdminProjectsWorkspace projectId={projectId} navigate={followAdminLink} header={
-        <AdminPageHeading title={projectId ? '项目详情' : page.title} parents={projectId ? [adminOverview, projectsPage] : [adminOverview]}
-          menuControl={menuControl} navigate={followAdminLink} />
+      {page?.id === 'projects' ? <AdminProjectsWorkspace projectId={projectId} openDetail={openProjectDetail} closeDetail={closeProjectDetail} header={
+        <AdminPageHeading title={page.title} parents={[adminOverview]} menuControl={menuControl} navigate={followAdminLink} />
       } />
         : page?.id === 'dictionaries' ? <DictionaryWorkspace menuControl={menuControl} />
         : page?.id === 'work-directories' ? <WorkDirectoriesWorkspace header={

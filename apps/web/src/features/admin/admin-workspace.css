@@ -54,3 +54,35 @@
 }
 .admin-index-links a:hover { background: var(--selection); }
 .admin-index-links a > svg:last-child { margin-inline-start: auto; color: var(--muted); }
+
+.modal.admin-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(100%, clamp(480px, 40vw, var(--admin-drawer-max-width, 640px)));
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  overscroll-behavior: contain;
+}
+.admin-drawer .modal-body { min-height: 100%; padding: 0; }
+.admin-drawer .modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 13px 20px;
+  border-block-end: 1px solid var(--line);
+  background: #fff;
+}
+.admin-drawer .modal-header .icon-button { width: 36px; height: 36px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .admin-drawer[open] { animation: admin-drawer-enter 180ms ease-out; }
+  @keyframes admin-drawer-enter {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+  }
+}
