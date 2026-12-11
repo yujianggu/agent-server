@@ -12,6 +12,7 @@ describe('auth return routes', () => {
   it('retains application deep links and their query parameters', () => {
     expect(safeReturnTo('/plugins')).toBe('/plugins')
     expect(safeReturnTo('/admin/dictionaries')).toBe('/admin/dictionaries')
+    expect(safeReturnTo('/admin/market/sources')).toBe('/admin/market/sources')
     expect(safeReturnTo('/admin/work-directories')).toBe('/admin/work-directories')
     expect(safeReturnTo('/admin/projects')).toBe('/admin/projects')
     expect(safeReturnTo('/admin/projects/9223372036854775807')).toBe('/admin/projects/9223372036854775807')

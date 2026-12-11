@@ -21,7 +21,7 @@ function webPath(pathname: string) {
   if (pathname === '/' || pathname === '/login') return 'index.html'
   if (conversationIdFromPath(pathname)) return 'index.html'
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(pathname)) return 'index.html'
-  if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?$/.test(pathname)) return 'index.html'
+  if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|market\/sources|settings\/overview|overview))?\/?$/.test(pathname)) return 'index.html'
   if (/^\/projects(?:\/(?:pinned|[1-9]\d{0,18}))?\/?$/.test(pathname)) return 'index.html'
   if (isExpertPagePath(pathname)) return 'index.html'
   if (taskPagePath(pathname) || businessDashboardPagePath(pathname)) return 'index.html'

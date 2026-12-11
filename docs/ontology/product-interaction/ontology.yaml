@@ -69,7 +69,7 @@ systemFacts:
     evidence: [E-ADMIN-ACCESS, E-ADMIN-NAVIGATION]
   - id: AdminNavigation
     feature: 后台管理导航
-    description: 项目管理、技能管理和系统配置分组默认收起，可独立展开。三级菜单依次提供项目列表、市场卡片和来源配置、数据字典和工作目录。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
+    description: 项目管理、技能管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」提供市场卡片，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
     evidence: [E-ADMIN-NAVIGATION]
   - id: AdminProjectList
     page: /admin/projects
@@ -81,11 +81,16 @@ systemFacts:
     feature: 项目详情
     description: 点击项目名称或直接访问 /admin/projects/:id 时，在列表上打开右侧只读详情抽屉。从列表打开后关闭抽屉，筛选、分页和滚动位置得以保留。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PROJECT]
-  - id: AdminOfficialSkillSource
-    page: /admin/skills/sources
-    feature: 官方技能来源展示
-    description: 导入官方技能来源后，对应行的类型显示为「官方来源」。仓库地址列展示数据库中已配置的地址。仓库地址或默认分支为空时，显示「—」。操作列标记「只读」。
-    evidence: [E-ADMIN-SKILL-SOURCES]
+  - id: AdminMarketSourceDirectory
+    page: /admin/market/sources
+    feature: 跨市场来源查询与维护
+    description: 平台管理员可按关键词、所属市场和启停状态筛选官方来源与仓库来源。两类来源均提供详情、修改和删除操作。新增、详情和修改均从列表右侧打开抽屉，窄屏占满宽度。关闭抽屉后保留列表查询条件。列表和详情以「是」「否」展示官方类型，同时显示默认分支，删除前需确认。
+    evidence: [E-ADMIN-MARKET-SOURCES]
+  - id: AdminMarketSourceCreation
+    page: /admin/market/sources
+    feature: 新增与修改市场来源
+    description: 平台管理员从「系统配置 → 市场来源配置」进入统一来源列表，旧地址 /admin/skills/sources 也可打开同一页面。新增和修改表单均提供「官方类型」和「默认分支」，官方类型可选「是」或「否」。新增时，「所属市场」列出 market_kinds 中已启用且受支持的字典值，选项显示字典名称，保存对应编码 skill 或 plugin。没有可用选项时，表单提示检查字典并禁用保存。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-MARKET-KINDS]
   - id: AdminDictionaryTypeEdit
     page: /admin/dictionaries
     feature: 编辑字典类型
@@ -108,8 +113,8 @@ recommendations:
     description: 初次进入、刷新或直达页面时，二级分组默认收起，展开分组后显示三级菜单项。侧栏区域的可见性沿用页面的响应式规则。后台复用共享菜单行、子项缩进和交互状态。项目管理、技能管理和系统配置为二级分组行，项目列表是项目管理下的三级菜单项，打开 /admin/projects。用户展开当前页所属分组后可看到选中项。
     rationale: 让各模块的导航样式和层级一致。初次查看菜单时可先浏览分组，再展开需要的子项。
     evidence: [E-SECONDARY-NAVIGATION-RECOMMENDATION]
-  - id: AdminListDetailAndEditDrawer
-    scope: 从后台管理列表发起查看详情或编辑的场景。
-    description: 可优先考虑右侧抽屉。具体页面可根据任务和表单规模选择交互方式。
+  - id: AdminListCreateDetailAndEditDrawer
+    scope: 后台管理列表页面的新增、查看详情和修改操作。
+    description: 默认使用右侧抽屉。新增和修改在抽屉内填写表单，详情在抽屉内只读展示。吸顶标题栏使用浅中性色背景，内容区使用白底。标题、字段和底部操作栏的左右边距一致，操作栏紧跟内容末尾，以细线分隔，并随内容滚动。
     rationale: 适合操作完成后仍需回到原列表继续处理的场景，可保留筛选、分页和滚动位置。
-    evidence: [E-DRAWER-RECOMMENDATION, E-ADMIN-PROJECT, E-ADMIN-DICTIONARY]
+    evidence: [E-DRAWER-RECOMMENDATION, E-ADMIN-MARKET-SOURCES, E-ADMIN-PROJECT, E-ADMIN-DICTIONARY]

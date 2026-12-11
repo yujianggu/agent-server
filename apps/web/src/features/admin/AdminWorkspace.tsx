@@ -19,11 +19,11 @@ const projectsEntry = { url: adminProjectsPath, title: '项目管理', icon: Fol
 const projectsPage = { id: 'projects', url: adminProjectsPath, title: '项目列表', icon: LayoutList } as const
 const skillPages = [
   { id: 'items', url: adminUrl(), title: '市场卡片', icon: LayoutList },
-  { id: 'sources', url: '/admin/skills/sources', title: '来源配置', icon: GitFork },
 ] as const
 const dictionaryPage = { id: 'dictionaries', url: '/admin/dictionaries', title: '数据字典', icon: BookText } as const
 const workDirectoriesPage = { id: 'work-directories', url: '/admin/work-directories', title: '工作目录', icon: FolderCog } as const
-const settingsPages = [dictionaryPage, workDirectoriesPage] as const
+const marketSourcesPage = { id: 'sources', url: '/admin/market/sources', title: '市场来源配置', icon: GitFork } as const
+const settingsPages = [dictionaryPage, workDirectoriesPage, marketSourcesPage] as const
 const adminGroups = [
   { ...projectsEntry, id: 'projects', pages: [projectsPage] },
   { ...skillsOverview, id: 'skills', pages: skillPages },
@@ -66,7 +66,8 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
   const path = (route.split(/[?#]/)[0] ?? '').replace(/\/+$/, '')
   const project = /^\/admin\/projects\/([^/]+)$/.exec(path)?.[1]
   const projectId = projectIdSchema.safeParse(project).data
-  const page = projectId ? projectsPage : adminPages.find(entry => entry.url === path || (entry.id === 'items' && path === '/admin/skills'))
+  const pagePath = path === '/admin/skills/sources' ? marketSourcesPage.url : path === '/admin/skills' ? adminUrl() : path
+  const page = projectId ? projectsPage : adminPages.find(entry => entry.url === pagePath)
   const overview = [adminOverview, skillsOverview, settingsOverview].find(entry => entry.url === path)
   const entries = overview === settingsOverview ? settingsPages : overview === skillsOverview ? skillPages : [projectsEntry, skillsOverview, ...settingsPages]
 
@@ -141,7 +142,7 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
           <AdminPageHeading title={page.title} parents={[adminOverview, settingsOverview]} navigate={followAdminLink} />
         } />
         : page ? <MarketAdminWorkspace key={page.id} section={page.id} header={
-          <AdminPageHeading title={page.title} parents={[adminOverview, skillsOverview]} navigate={followAdminLink} />
+          <AdminPageHeading title={page.title} parents={[adminOverview, page.id === 'sources' ? settingsOverview : skillsOverview]} navigate={followAdminLink} />
         } />
         : overview ? <section className="admin-market-workspace admin-index">
           <AdminPageHeading title={overview.title} parents={overview === adminOverview ? [] : [adminOverview]} navigate={followAdminLink} />

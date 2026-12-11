@@ -29,7 +29,7 @@ import { createProjectApi } from './projects.js'
 import { createExpertApi } from './experts.js'
 import { createTaskApi } from './tasks.js'
 import { createLibraryApi } from './library.js'
-import { createMarketApi, createSkillMarketAdminApi } from './market.js'
+import { createMarketApi, createMarketSourcesAdminApi, createSkillMarketAdminApi } from './market.js'
 import { createManagedSkillApi } from './managed-skills.js'
 import type { createDictionaryApi } from './dictionaries.js'
 import type { createWorkDirectoryApi } from './work-directories.js'
@@ -82,6 +82,7 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
   const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
   const market = createMarketApi(store.market, marketAdminUserIds)
+  const marketSourcesAdmin = createMarketSourcesAdminApi(store.market)
   const skillMarketAdmin = createSkillMarketAdminApi(store.market)
   const dashboards = createBusinessDashboardApi(store.businessDashboards, businessDashboardAdminUserIds, publicOrigin)
   const skills = createManagedSkillApi(managedSkills, 'skills', actor => store.listSystemSkillInstallations(actor))
@@ -127,6 +128,9 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
       }
       if (path === '/admin/projects' || path.startsWith('/admin/projects/')) {
         return adminProjects(actor, path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/market' || path.startsWith('/admin/market/')) {
+        return marketSourcesAdmin(actor, path, params, request, response, requireAdmin)
       }
       if (path === '/admin/skills' || path.startsWith('/admin/skills/')) {
         return skillMarketAdmin(actor, path, params, request, response, requireAdmin)

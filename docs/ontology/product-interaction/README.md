@@ -6,7 +6,7 @@
 
 | 专题 | 使用场景 | 关联领域 |
 | --- | --- | --- |
-| [后台管理导航与详情编辑](admin-pages.md) | 核对后台入口、菜单路由、项目详情、技能来源、字典编辑、工作目录编辑及抽屉建议，查阅统一二级菜单的推荐方案 | [身份与项目](../identity-projects/README.md) · [专家、技能与插件](../expertise-capabilities/README.md) · [工作台与后台配置](../workplace-operations/README.md) |
+| [后台管理导航与详情编辑](admin-pages.md) | 核对后台入口、菜单路由、项目详情、市场来源配置、字典编辑、工作目录编辑及后台列表新增、详情、修改默认使用右侧抽屉的建议，查阅统一二级菜单的推荐方案 | [身份与项目](../identity-projects/README.md) · [专家、技能与插件](../expertise-capabilities/README.md) · [工作台与后台配置](../workplace-operations/README.md) |
 
 ## 成员端页面与操作
 

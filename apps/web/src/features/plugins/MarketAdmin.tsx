@@ -14,7 +14,7 @@ import './market-admin.css'
 
 type Panel = { type: 'source'; source?: RepositoryMarketSource } | { type: 'item'; item?: MarketItem } | { type: 'preview'; item: MarketItem }
 type MarketSection = 'items' | 'sources'
-type Presentation = { mode: 'dialog'; close: () => void } | { mode: 'workspace'; section: MarketSection; header: ReactNode }
+type Presentation = { mode: 'dialog'; close: () => void } | { mode: 'workspace'; header: ReactNode }
 
 export function MarketAdmin({ kind, onChanged }: { kind: MarketKind; onChanged: () => void }) {
   const [open, setOpen] = useState(false)
@@ -27,7 +27,8 @@ export function MarketAdmin({ kind, onChanged }: { kind: MarketKind; onChanged: 
 }
 
 export function MarketAdminWorkspace({ section, header }: { section: MarketSection; header: ReactNode }) {
-  return <MarketAdminContent kind="skill" presentation={{ mode: 'workspace', section, header }} />
+  if (section === 'sources') return <MarketAdminSources header={header} />
+  return <MarketAdminContent kind="skill" presentation={{ mode: 'workspace', header }} />
 }
 
 function MarketAdminContent({ kind, presentation, onChanged }: {
@@ -44,7 +45,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
   const root = presentation.mode === 'workspace' ? '/admin/skills' : '/market/admin'
   const sourcesPath = root + '/sources'
   const itemsPath = root + '/items'
-  const section = presentation.mode === 'workspace' ? presentation.section : dialogTab
+  const section = presentation.mode === 'workspace' ? 'items' : dialogTab
   const loadSources = useCallback((signal: AbortSignal) => request(sourcesPath + '?' + new URLSearchParams({ kind }),
     marketSourcesSchema, { signal }), [kind, sourcesPath])
   const sources = useProjectRequest(loadSources, '加载市场来源失败。', revision)
@@ -88,11 +89,10 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
   const itemPath = (id: string) => itemsPath + '/' + encodeURIComponent(id)
 
   function saveSource(input: CreateMarketSourceInput, source?: RepositoryMarketSource) {
-    const { sourceCode, kind: sourceKind, ...fields } = input
-    const editable = presentation.mode === 'dialog' ? { ...fields, kind: sourceKind } : fields
+    const { sourceCode, ...fields } = input
     void change(() => source
-      ? request(sourcePath(source.sourceCode), marketSourceSchema, write(editable, 'PATCH'))
-      : request(sourcesPath, marketSourceSchema, write({ sourceCode, kind: sourceKind, ...fields })), '已保存来源。')
+      ? request(sourcePath(source.sourceCode), marketSourceSchema, write(fields, 'PATCH'))
+      : request(sourcesPath, marketSourceSchema, write(input)), '已保存来源。')
   }
 
   function saveItem(input: CreateMarketItemInput, item?: MarketItem) {
@@ -144,7 +144,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
   const canCreateItem = !busy && !sources.loading && repositorySources.length > 0
   const itemSourceStatus = <>
     {sources.error && <p role="alert">{sources.error} <button type="button" className="text-button" onClick={sources.reload}>重试</button></p>}
-    {sources.data && !repositorySources.length && <p className="market-admin-hint">新建仓库卡片前，请先在「来源配置」中添加仓库来源。</p>}
+    {sources.data && !repositorySources.length && <p className="market-admin-hint">新建仓库卡片前，请先在「{presentation.mode === 'workspace' ? '市场来源配置' : '来源配置'}」中添加仓库来源。</p>}
   </>
   const directory = <>
     {presentation.mode === 'dialog' && <div className="market-admin-tabs" role="group" aria-label="管理内容">
@@ -153,11 +153,9 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
       <button type="button" className="market-admin-button" aria-pressed={section === 'sources'} disabled={busy}
         onClick={() => { openPanel(); setTab('sources') }}>来源配置</button>
     </div>}
-    {section === 'sources' && presentation.mode === 'workspace' && <MarketAdminSources sources={sources} busy={busy}
-      create={() => openPanel({ type: 'source' })} renderActions={sourceActions} />}
     {section === 'sources' && presentation.mode === 'dialog' && <section className="market-admin-section" aria-label="来源列表">
       <div className="market-admin-toolbar">
-        <p className="market-admin-hint">官方来源由系统维护，可添加 GitHub 或 GitLab 仓库来源。</p>
+        <p className="market-admin-hint">官方来源由平台管理员维护，可在这里添加 GitHub 或 GitLab 仓库来源。</p>
         <button type="button" className="solid-button" disabled={busy} onClick={() => openPanel({ type: 'source' })}>添加仓库来源</button>
       </div>
       {sources.loading && <p role="status">正在加载来源…</p>}
@@ -201,7 +199,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
     </section>}
   </>
   const editor = <>
-    {panel?.type === 'source' && <MarketSourceForm kind={kind} source={panel.source} busy={busy} fixedKind={presentation.mode === 'workspace'}
+    {panel?.type === 'source' && <MarketSourceForm kind={panel.source?.kind ?? kind} source={panel.source} busy={busy}
       close={() => openPanel()}
       save={input => saveSource(input, panel.source)} />}
     {panel?.type === 'item' && <MarketItemForm kind={kind} item={panel.item} sources={repositorySources} busy={busy} close={() => openPanel()}

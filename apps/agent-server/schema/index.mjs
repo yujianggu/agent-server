@@ -94,15 +94,15 @@ SELECT '${id}', 'system', 'system', ${now}, ${now}, ${now}, 'system', 'system'${
 WHERE NOT EXISTS (SELECT 1 FROM managed_skill_installations WHERE scope_type = 'system' AND skill_id = '${id}');`)
 }
 
-function workDirectoryTypeValueSeed(engine, code, name, order) {
+function dictionaryValueSeed(engine, type, code, name, order) {
   const now = auditNow[engine]
   return `INSERT INTO data_dictionary_values (type_id, code, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
 SELECT t.id, '${code}', '${name}', ${order}, ${now}, ${now}, 'system', 'system' FROM data_dictionary_types t
-WHERE t.code = 'sys_server_dir_type' AND NOT EXISTS (SELECT 1 FROM data_dictionary_values v WHERE v.type_id = t.id AND v.code = '${code}');`
+WHERE t.code = '${type}' AND NOT EXISTS (SELECT 1 FROM data_dictionary_values v WHERE v.type_id = t.id AND v.code = '${code}');`
 }
 
 function projectRootDirectorySeedStatement(engine) {
-  return workDirectoryTypeValueSeed(engine, 'project-root-dir', '项目根目录', 30)
+  return dictionaryValueSeed(engine, 'sys_server_dir_type', 'project-root-dir', '项目根目录', 30)
 }
 
 function workDirectorySeedStatements(engine) {
@@ -110,14 +110,22 @@ function workDirectorySeedStatements(engine) {
     insertMissingSeed(engine, 'data_dictionary_types', ['code', 'name', 'structure'],
       ['sys_server_dir_type', '系统配置-目录类型', 'flat']),
     ...[['skill_repo_dir', 'skill仓库目录', 10], ['plugin_repo_dir', 'plugin仓库目录', 20]].map(([code, name, order]) =>
-      workDirectoryTypeValueSeed(engine, code, name, order)),
+      dictionaryValueSeed(engine, 'sys_server_dir_type', code, name, order)),
+  ]
+}
+
+function marketKindSeedStatements(engine) {
+  return [
+    insertMissingSeed(engine, 'data_dictionary_types', ['code', 'name', 'structure'], ['market_kinds', '所属市场', 'flat']),
+    dictionaryValueSeed(engine, 'market_kinds', 'skill', 'skill市场', 10),
+    dictionaryValueSeed(engine, 'market_kinds', 'plugin', 'plugin市场', 20),
   ]
 }
 
 export function schemaStatements(engine) {
   return [...statementsFor(engine, schemaTables), ...expertMarketTaxonomySeedStatements(engine),
     ...systemSkillSeedStatements(engine), ...skillMarketCategorySeedStatements(engine),
-    ...workDirectorySeedStatements(engine), projectRootDirectorySeedStatement(engine), marker(schemaVersion, auditNow[engine])]
+    ...marketKindSeedStatements(engine), ...workDirectorySeedStatements(engine), projectRootDirectorySeedStatement(engine), marker(schemaVersion, auditNow[engine])]
 }
 
 export function renderDatabaseSchema(engine) {

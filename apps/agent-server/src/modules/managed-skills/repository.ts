@@ -246,11 +246,12 @@ export class ManagedPackageRepository {
       if (version.version_number !== input.version) throw new ServiceError('SKILL_LATEST_VERSION_REQUIRED', 409)
       if (this.kind === 'skill' && !version.first_installed_at) throw new ServiceError('SKILL_INSTALL_REQUIRED', 409)
       let newCardSource: string | undefined
-      if (this.kind === 'skill' && !listingState) {
+      if (!listingState) {
+        // Serialize a first listing with changes to its official market source, when configured.
         const [source] = await tx.rows<{ source_code: string }>(
-          "SELECT source_code FROM market_sources WHERE kind = 'skill' AND source_type = 'official' FOR SHARE")
-        if (!source) throw new ServiceError('MARKET_OFFICIAL_SOURCE_UNCONFIGURED', 409)
-        newCardSource = source.source_code
+          "SELECT source_code FROM market_sources WHERE kind = $1 AND source_type = 'official' FOR SHARE", [this.kind])
+        if (this.kind === 'skill' && !source) throw new ServiceError('MARKET_OFFICIAL_SOURCE_UNCONFIGURED', 409)
+        newCardSource = source?.source_code
       }
       const reusablePublication = this.kind === 'skill' && listingState?.enabled && listingState.version_number === version.version_number
         && listingState.category_id === category.id && (!('commit' in input) || listingState.market_commit === input.commit) ? listingState : undefined

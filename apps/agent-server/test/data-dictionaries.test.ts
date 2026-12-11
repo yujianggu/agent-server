@@ -1,9 +1,29 @@
 import { expect, test } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { DataDictionaryRepository } from '../src/adapters/persistence/data-dictionaries.js'
+import { auditDatabase } from '../src/adapters/persistence/audit-transaction.js'
+import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
+import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
+import { initialize } from '../src/adapters/persistence/initialize.js'
 import { withAuditUser } from '../src/audit-actor.js'
 
 for (const engine of ['pglite', 'sqlite'] as const) {
+  test('seeds market kinds once and preserves dictionary edits and deletion on restart on ' + engine, async t => {
+    const raw = engine === 'sqlite' ? await openSqliteConnection(':memory:') : await openPgliteConnection()
+    t.onTestFinished(() => raw.close())
+    const restart = () => initialize(raw, engine === 'sqlite' ? 'sqlite' : 'postgres')
+    await restart()
+    const dictionary = new DataDictionaryRepository(auditDatabase(raw))
+    expect((await dictionary.detail('market_kinds')).values.map(value => value.code)).toEqual(['skill', 'plugin'])
+    await dictionary.updateValue('market_kinds', 'skill', { name: '技能目录', enabled: false })
+    await dictionary.deleteValue('market_kinds', 'plugin')
+    await restart()
+    expect((await dictionary.detail('market_kinds')).values).toMatchObject([{ code: 'skill', name: '技能目录', enabled: false }])
+    await dictionary.deleteType('market_kinds')
+    await restart()
+    await expect(dictionary.detail('market_kinds')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+
   test('keeps generic JSON, scoped hierarchies and audit data on ' + engine, async t => {
     const db = await openDatabase({ databaseUrl: engine === 'sqlite' ? 'sqlite::memory:' : undefined })
     t.onTestFinished(() => db.close())

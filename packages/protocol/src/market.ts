@@ -51,15 +51,38 @@ export const createMarketSourceSchema = z.strictObject({
 })
 export const updateMarketSourceSchema = z.strictObject(sourceFields).partial()
   .refine(value => Object.keys(value).length > 0)
+const officialRepositoryFields = {
+  gitProvider: sourceFields.gitProvider.nullable(),
+  repoUrl: sourceFields.repoUrl.nullable(),
+  defaultBranch: sourceFields.defaultBranch.nullable(),
+}
+
+export const adminCreateMarketSourceSchema = z.discriminatedUnion('sourceType', [
+  createMarketSourceSchema.extend({ sourceType: z.literal('repository').optional().default('repository') }),
+  createMarketSourceSchema.extend({
+    sourceType: z.literal('official'),
+    gitProvider: officialRepositoryFields.gitProvider.default(null),
+    repoUrl: officialRepositoryFields.repoUrl.default(null),
+    defaultBranch: officialRepositoryFields.defaultBranch.default(null),
+  }),
+])
+// The repository validates the merged record against its selected source type.
+export const adminUpdateMarketSourceSchema = z.strictObject({
+  ...sourceFields,
+  sourceType: z.enum(['official', 'repository']),
+  gitProvider: officialRepositoryFields.gitProvider,
+  repoUrl: officialRepositoryFields.repoUrl,
+  defaultBranch: sourceFields.defaultBranch.nullable(),
+}).partial().refine(value => Object.keys(value).length > 0)
+export const marketSourceIdentifierSchema = z.strictObject({ sourceCode: marketSourceCodeSchema })
+
 const registeredSourceFields = { sourceCode: marketSourceCodeSchema, ...sourceFields }
 export const marketSourceSchema = z.discriminatedUnion('sourceType', [
   z.object({ ...registeredSourceFields, sourceType: z.literal('repository') }),
   z.object({
     ...registeredSourceFields,
     sourceType: z.literal('official'),
-    gitProvider: sourceFields.gitProvider.nullable(),
-    repoUrl: sourceFields.repoUrl.nullable(),
-    defaultBranch: z.null(),
+    ...officialRepositoryFields,
   }),
 ])
 export const marketSourcesSchema = z.object({ sources: z.array(marketSourceSchema), canManage: z.boolean() })
@@ -143,6 +166,8 @@ export type MarketItem = z.infer<typeof marketItemSchema>
 export type MarketItems = z.infer<typeof marketItemsSchema>
 export type MarketItemPage = z.infer<typeof marketItemPageSchema>
 export type CreateMarketSourceInput = z.infer<typeof createMarketSourceSchema>
+export type AdminCreateMarketSourceInput = z.infer<typeof adminCreateMarketSourceSchema>
+export type AdminUpdateMarketSourceInput = z.infer<typeof adminUpdateMarketSourceSchema>
 export type UpdateMarketSourceInput = z.infer<typeof updateMarketSourceSchema>
 export type CreateMarketItemInput = z.infer<typeof createMarketItemSchema>
 export type UpdateMarketItemInput = z.infer<typeof updateMarketItemSchema>

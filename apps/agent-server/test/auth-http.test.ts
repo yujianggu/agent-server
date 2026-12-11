@@ -277,6 +277,79 @@ test('restricts the administration area to the authenticated administrator accou
   expect((await request('/dictionaries/SKILL_SETTINGS', { headers: memberHeaders })).status).toBe(404)
 })
 
+test('platform administrators configure sources across enabled market dictionary kinds', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } =
+    await fixture(t, undefined, undefined, undefined, true)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const path = '/admin/market/sources'
+  const create = (kind: string, sourceCode: string) => post(path, {
+    sourceCode, kind, name: sourceCode, gitProvider: 'github', repoUrl: 'https://github.com/example/catalog', defaultBranch: 'main',
+  }, cookie)
+  expect((await request(path)).status).toBe(401)
+  expect((await create('plugin', 'unmanaged')).status).toBe(403)
+  expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
+  const headers = await sessionHeaders(cookie)
+  const patch = (url: string, body: object) => request(url, {
+    method: 'PATCH', headers: { ...headers, Origin: publicOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const dictionary = await request('/dictionaries/market_kinds', { headers })
+  expect(await dictionary.json()).toMatchObject({ data: { values: [
+    { code: 'skill', name: 'skill市场' }, { code: 'plugin', name: 'plugin市场' },
+  ] } })
+  expect((await create('skill', 'source-skill')).status).toBe(201)
+  expect((await create('plugin', 'source-plugin')).status).toBe(201)
+  expect(await (await request(path, { headers })).json()).toMatchObject({ data: { canManage: true, sources: [
+    { sourceCode: 'source-plugin', kind: 'plugin' }, { sourceCode: 'source-skill', kind: 'skill' },
+  ] } })
+  expect((await patch('/admin/dictionaries/market_kinds/values/plugin', { enabled: false })).status).toBe(200)
+  expect((await create('plugin', 'unavailable')).status).toBe(400)
+  expect((await patch(path + '/source-skill', { kind: 'plugin' })).status).toBe(400)
+  expect((await patch(path + '/source-plugin', { name: 'existing' })).status).toBe(200)
+  expect((await patch('/admin/dictionaries/market_kinds', { enabled: false })).status).toBe(200)
+  expect((await create('skill', 'disabled')).status).toBe(400)
+  expect((await request('/admin/dictionaries/market_kinds', { method: 'DELETE', headers: { ...headers, Origin: publicOrigin } })).status).toBe(200)
+  expect((await create('skill', 'missing')).status).toBe(400)
+  expect((await request('/admin/market/items?kind=plugin', { headers })).status).toBe(404)
+})
+
+test('platform administrators can change source type and delete unused market sources', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } =
+    await fixture(t, undefined, undefined, undefined, true)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const path = '/admin/market/sources'
+  const headers = { ...await sessionHeaders(cookie), Origin: publicOrigin, 'Content-Type': 'application/json' }
+  const patch = (code: string, input: object) => request(path + '/' + code, { method: 'PATCH', headers, body: JSON.stringify(input) })
+  const remove = (code: string) => request(path + '/' + code, { method: 'DELETE', headers })
+  expect((await remove('test-official')).status).toBe(403)
+  expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
+  const official = { sourceCode: 'test-official', name: '官方测试', sourceType: 'official', kind: 'skill' }
+  const created = await post(path, official, cookie)
+  expect(created.status).toBe(201)
+  expect(await created.json()).toMatchObject({ data: { ...official, gitProvider: null, repoUrl: null, defaultBranch: null } })
+  expect((await post(path, { ...official, sourceCode: 'duplicate', name: '重复官方来源' }, cookie)).status).toBe(409)
+  expect((await post('/admin/skills/sources', { ...official, sourceCode: 'legacy-official' }, cookie)).status).toBe(400)
+  expect((await request('/admin/skills/sources/test-official', { method: 'PATCH', headers, body: JSON.stringify({ name: '拒绝' }) })).status).toBe(409)
+  expect((await request('/admin/skills/sources/test-official', { method: 'DELETE', headers })).status).toBe(404)
+  expect((await patch('test-official', { name: '新名称', enabled: false })).status).toBe(200)
+  expect((await patch('test-official', { sourceType: 'repository' })).status).toBe(400)
+  const repository = { sourceType: 'repository', gitProvider: 'github', repoUrl: 'https://github.com/example/entries.git', defaultBranch: 'main' }
+  const changed = await patch('test-official', repository)
+  expect(await changed.json()).toMatchObject({ data: { sourceType: 'repository', repoUrl: 'https://github.com/example/entries' } })
+  const reverted = await patch('test-official', { sourceType: 'official' })
+  expect(await reverted.json()).toMatchObject({ data: { sourceType: 'official', defaultBranch: 'main' } })
+  expect(await (await remove('test-official')).json()).toMatchObject({ data: { sourceCode: 'test-official' } })
+  expect((await remove('test-official')).status).toBe(404)
+
+  expect((await post(path, { ...repository, sourceCode: 'repo', name: '测试仓库', kind: 'skill' }, cookie)).status).toBe(201)
+  expect((await post('/admin/skills/items', { kind: 'skill', sourceCode: 'repo', title: '草稿', summary: '引用来源', repoPath: 'skills/example' }, cookie)).status).toBe(201)
+  for (const response of [await patch('repo', { sourceType: 'official' }), await remove('repo')]) {
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ error: { code: 'MARKET_SOURCE_IN_USE' } })
+  }
+})
+
 test('paginates and filters the platform’s skill market cards in the administration area', async t => {
   const { actor, database, accounts, request, post, sessionHeaders } =
     await fixture(t, undefined, undefined, undefined, true)

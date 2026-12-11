@@ -6,6 +6,8 @@ status: source_verified
 imports:
   - topic: identity-projects
     objects: [Project, User]
+  - topic: workplace-operations
+    objects: [DataDictionaryValue]
 
 valueTypes:
   - id: MarketItemKind
@@ -276,12 +278,12 @@ objectTypes:
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
       - { name: source_code, type: text, description: 全局唯一的来源业务标识。本地开发脚本写入官方技能与官方插件时使用的编码为 official-skill 和 official-plugin。 }
-      - { name: kind, type: text, valueType: MarketItemKind, description: 来源分发的能力种类。 }
+      - { name: kind, type: text, valueType: MarketItemKind, description: 来源所属市场编码。后台新增市场来源时取自 market_kinds 字典，skill 表示技能市场，plugin 表示插件市场。 }
       - { name: source_type, type: text, description: "取值为 official 或 repository。" }
       - { name: enabled, type: boolean, description: 来源是否对普通市场查询可见。 }
       - { name: name, type: text, description: 来源显示名称，按保存值全局唯一且区分大小写。 }
-      - { name: repo_url, type: text, description: 外部仓库规范化 URL 或官方来源只读展示的仓库地址。 }
-      - { name: default_branch, type: text, description: 外部仓库来源的默认分支。本地开发脚本新建官方来源时留空。 }
+      - { name: repo_url, type: text, description: 外部仓库规范化 URL 或官方来源的仓库展示地址。 }
+      - { name: default_branch, type: text, description: 官方和外部仓库来源配置的默认分支。本地开发脚本新建官方来源时留空。 }
       - { name: git_provider, type: text, description: 仓库托管服务标识。官方来源可为空。 }
       - { name: sort_order, type: integer, description: 市场来源的排序值。 }
     evidence: [EMarketModel, EMarketApi, EMarketQuery, EOfficialMarketSources]
@@ -348,6 +350,7 @@ linkTypes:
   - { id: PluginListingPointsToPublication, from: PluginListing, to: PluginPublication, cardinality: "1:1", description: 托管插件上架记录指向该插件当前的一次发布。, evidence: [EPluginModel, EPackageFlow] }
   - { id: PluginInstallationPinsVersion, from: PluginInstallation, to: PluginVersion, cardinality: "N:1", description: 安装指向具体插件版本，发布新版时已有安装仍指向原版本。, evidence: [EPluginModel, EPackageFlow] }
   - { id: UserHasPluginInstallations, from: User, to: PluginInstallation, cardinality: "1:N", description: 托管插件按当前账号安装。, evidence: [EPluginModel, EPackageApi] }
+  - { id: MarketSourceUsesKindValue, from: MarketSource, to: DataDictionaryValue, cardinality: "N:0..1", description: 来源的 kind 按编码对应 market_kinds 字典值。来源可在字典缺项时保留原编码。, evidence: [EMarketKindDictionary, EMarketModel] }
   - { id: MarketSourceHasItems, from: MarketSource, to: MarketItem, cardinality: "1:N", description: 卡片与来源的能力类型和来源类型一致。, evidence: [EMarketModel] }
   - { id: OfficialSkillCardPointsToPublication, from: MarketItem, to: SkillPublication, cardinality: "0..1:0..1", description: 官方技能卡片可指向当前发布，历史发布及仓库卡片允许无此链接。, evidence: [EMarketModel, EPackageFlow] }
   - { id: MarketItemHasRepositorySnapshots, from: MarketItem, to: RepositorySkillSnapshot, cardinality: "1:N", description: 外部技能卡片可按不同仓库提交保留多个快照。, evidence: [EMarketModel, ERepositoryInstall] }
@@ -637,7 +640,7 @@ actionTypes:
       - { object: PluginPublication, operation: create, properties: [request_id, version_number, market_commit], when: 新的插件发布请求 }
       - { object: MarketItem, operation: upsert, properties: [status, request_id], when: 推进官方技能当前分发记录 }
       - { object: PluginListing, operation: upsert, properties: [enabled, request_id], when: 推进托管插件当前分发记录 }
-    preconditions: [操作者为作品所有者, 技能首次上架须已导入官方技能来源, 技能上架须选择启用分类并使用已成功安装的最新确认版本]
+    preconditions: [操作者为作品所有者, 技能首次上架须已配置官方技能来源, 技能上架须选择启用分类并使用已成功安装的最新确认版本]
     effects: [固化市场提交并按请求去重, 推进当前上架记录, 保留现有安装]
     sideEffects: [向 Git 市场分支镜像对应版本源码, 插件镜像后核对包摘要与清单版本]
     evidence: [EPackageApi, EPackageFlow, EMarketModel]
@@ -680,20 +683,24 @@ actionTypes:
     sideEffects: [技能安装在启用同步时写入或修复 Git 投影, 卸载安排清理，临时同步失败可恢复]
     evidence: [EPackageApi, EPackageFlow, EInstallProjection]
   - id: ManageMarketSource
-    description: 授权管理员新建或编辑平台仓库市场来源。
-    entryPoint: ["POST /api/v1/admin/skills/sources", "PATCH /api/v1/admin/skills/sources/{code}", "POST /api/v1/market/admin/sources", "PATCH /api/v1/market/admin/sources/{code}"]
+    description: 平台管理员在统一来源配置中新增、修改或删除官方来源和仓库来源。市场专用管理入口提供仓库来源的新增与修改。
+    entryPoint: ["POST /api/v1/admin/market/sources", "PATCH /api/v1/admin/market/sources/{code}", "DELETE /api/v1/admin/market/sources/{code}", "POST /api/v1/admin/skills/sources", "PATCH /api/v1/admin/skills/sources/{code}", "POST /api/v1/market/admin/sources", "PATCH /api/v1/market/admin/sources/{code}"]
     targets: [MarketSource]
     parameters:
-      - { name: code, source: path, type: marketSourceCodeSchema, required: true, when: 修改来源 }
-      - { name: body, source: body, type: createMarketSourceSchema, required: true, when: 创建来源 }
-      - { name: body, source: body, type: updateMarketSourceSchema, required: true, when: 修改来源 }
+      - { name: code, source: path, type: marketSourceCodeSchema, required: true, when: 修改或删除来源 }
+      - { name: body, source: body, type: adminCreateMarketSourceSchema, required: true, when: 在统一来源配置创建来源 }
+      - { name: body, source: body, type: adminUpdateMarketSourceSchema, required: true, when: 在统一来源配置修改来源 }
+      - { name: body, source: body, type: createMarketSourceSchema, required: true, when: 在市场专用管理入口创建仓库来源 }
+      - { name: body, source: body, type: updateMarketSourceSchema, required: true, when: 在市场专用管理入口修改仓库来源 }
+    linkEffects: [MarketSourceUsesKindValue]
     logic: [WriteMarketSource]
     policies: [ManageSourceAccessByApi, ProtectMarketRepositoryOrigin]
     changes:
-      - { object: MarketSource, operation: create, properties: [source_code, kind, source_type, enabled, name, repo_url, default_branch, git_provider, sort_order], when: 新建仓库来源 }
-      - { object: MarketSource, operation: update, properties: [kind, enabled, name, repo_url, default_branch, git_provider, sort_order], when: 修改已有仓库来源 }
-    preconditions: [通过入口对应的后台授权, 技能后台仅允许操作技能类型]
-    effects: [写入仓库来源配置, 来源启用状态影响普通成员的目录可见性]
+      - { object: MarketSource, operation: create, properties: [source_code, kind, source_type, enabled, name, repo_url, default_branch, git_provider, sort_order], when: 新建来源 }
+      - { object: MarketSource, operation: update, properties: [kind, source_type, enabled, name, repo_url, default_branch, git_provider, sort_order], when: 修改来源 }
+      - { object: MarketSource, operation: delete, when: 在统一来源配置删除未被使用的来源 }
+    preconditions: [通过入口对应的后台授权, /admin/skills 仅允许操作技能类型, 新增来源或变更所属市场时所选编码须为 market_kinds 的有效启用项]
+    effects: [新增时写入来源类型和所属市场编码, 修改生效后来源启用状态影响普通成员的目录可见性, 删除后来源从目录消失并解除市场字典编码关联]
     evidence: [EMarketApi, EMarketModel, EMarketQuery]
   - id: ManageMarketItem
     description: 授权管理员新建或维护平台仓库市场卡片。
@@ -873,17 +880,17 @@ functions:
     objects: [User, Project, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, PluginListing, SkillInstallation, PluginInstallation, SkillInstallGitOperation]
     evidence: [EPackageFlow, EPackageApi, EInstallProjection]
   - id: WriteMarketSource
-    description: 新建或编辑平台仓库来源，由数据库按名称保存值判重。卡片使用中的来源保护仓库绑定和来源类型。
-    implementation: MarketQueries.createSource / MarketQueries.updateSource
-    objects: [MarketSource, MarketItem]
-    evidence: [EMarketApi, EMarketQuery, EMarketModel]
+    description: 新建来源或更换所属市场时，在写入事务内校验字典值。来源名称全局唯一，每个市场最多可配置一条官方来源。修改绑定或删除前检查来源引用。
+    implementation: MarketQueries.createSource / MarketQueries.updateSource / MarketQueries.deleteSource / validateSourceKind / sourceInUse
+    objects: [MarketSource, MarketItem, PluginListing, DataDictionaryValue]
+    evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketKindDictionary]
   - id: WriteMarketItem
     description: 新建或更新平台仓库卡片，核验上架状态和安装对来源或目录变更的限制。
     implementation: MarketQueries.createItem / MarketQueries.updateItem / protectInstalledDirectory
     objects: [MarketSource, MarketItem, RepositorySkillSnapshot, SkillInstallation, SkillInstallGitOperation]
     evidence: [EMarketApi, EMarketQuery, EMarketModel]
   - id: ReadMarketDirectory
-    description: 按来源和作品类型返回统一市场来源及卡片。来源查询返回官方记录的只读仓库展示信息。技能后台支持页码且可查看平时隐藏的条目。
+    description: 按来源和作品类型返回统一市场来源及卡片。平台后台来源列表支持跨市场查询，并返回来源类型和仓库信息。技能后台支持页码且可查看平时隐藏的条目。
     implementation: MarketQueries.sources / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage
     objects: [MarketSource, MarketItem]
     evidence: [EMarketApi, EMarketQuery, EMarketModel]
@@ -948,10 +955,10 @@ governance:
     description: 作品上架或仍有安装时禁止归档。归档保留作品记录、历史版本和发布。
     evidence: [EPackageFlow]
   - id: ManageSourceAccessByApi
-    description: 技能后台走平台管理员入口，通用市场管理入口保留服务端管理员名单核验。
+    description: 跨市场来源配置和技能后台均校验平台管理员资格。/api/v1/admin/skills 下的接口限定技能类型，/api/v1/market/admin 下的接口按市场管理员名单授权。
     evidence: [EMarketApi]
   - id: ProtectMarketRepositoryOrigin
-    description: 官方来源由部署方导入，管理接口将其作为只读记录。手工维护的仓库卡片须使用相同能力类型的仓库来源。已被卡片使用的仓库来源不能改变类型或仓库绑定。技能安装或待安装时禁止改变卡片的仓库来源及规范化目录。
+    description: 统一来源配置支持维护官方来源，市场专用管理接口对官方来源只读。手工维护的仓库卡片须使用相同能力类型的仓库来源。有卡片引用时，或官方插件来源对应的托管插件上架记录仍存在时，禁止删除、变更所属市场或来源类型。插件上架记录包含已下架记录。被使用的仓库来源保留已绑定的 Git 平台与仓库地址。技能安装或待安装时禁止改变卡片的仓库来源及规范化目录。
     evidence: [EMarketApi, EMarketQuery, ERepositoryInstall, EOfficialMarketSources]
   - id: GuardSkillGitProjection
     description: 通过 schema_migrations 中的当前版本记录串行化安装与清理。Git 投影重试遵循同一作用域的最新有效意图，生效前复核授权与来源。清理前重新检查路径引用，短暂 Git 故障保留原有有效安装或等待重试。

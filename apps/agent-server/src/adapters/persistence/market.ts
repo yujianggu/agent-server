@@ -1,9 +1,10 @@
+import { hasEnabledDictionaryValue } from './enabled-dictionary-values.js'
 import type { SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
 import { lockInstallCatalog } from './skill-install-git-operations.js'
-import { createMarketItemSchema, marketItemIdSchema, marketItemReferenceSchema } from '@agent-server/protocol'
+import { adminCreateMarketSourceSchema, createMarketItemSchema, marketItemIdSchema, marketItemReferenceSchema } from '@agent-server/protocol'
 import type {
-  CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItems, MarketKind, MarketSource, RepositoryMarketSource, UpdateMarketItemInput,
-  UpdateMarketSourceInput, SkillMarketItem, SkillMarketItems,
+  AdminCreateMarketSourceInput, AdminUpdateMarketSourceInput, CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItems, MarketKind, MarketSource, RepositoryMarketSource, UpdateMarketItemInput,
+  SkillMarketItem, SkillMarketItems,
 } from '@agent-server/protocol'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { installationView, marketPublicationView, packageRecords, skillView, type MarketRow } from '../../modules/managed-skills/records.js'
@@ -22,7 +23,7 @@ type SourceFields = {
 type RepoFields = { git_provider: RepositoryMarketSource['gitProvider']; repo_url: string; default_branch: string }
 type RepositoryRow = SourceFields & RepoFields & { source_type: 'repository' }
 type SourceRow = RepositoryRow | (SourceFields & {
-  source_type: 'official'; git_provider: RepoFields['git_provider'] | null; repo_url: string | null; default_branch: null;
+  source_type: 'official'; git_provider: RepoFields['git_provider'] | null; repo_url: string | null; default_branch: string | null;
 })
 type ItemRow = {
   id: number | string; source_code: string; kind: MarketItem['kind']; title: string; summary: string; icon_url: string | null;
@@ -105,7 +106,7 @@ function source(row: SourceRow): MarketSource
 function source(row: SourceRow): MarketSource {
   const fields = { sourceCode: row.source_code, kind: row.kind, name: row.name, enabled: row.enabled, sortOrder: row.sort_order }
   if (row.source_type === 'official') {
-    return { ...fields, sourceType: 'official', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: null }
+    return { ...fields, sourceType: 'official', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: row.default_branch }
   }
   return { ...fields, sourceType: 'repository', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: row.default_branch }
 }
@@ -216,6 +217,22 @@ async function write<T>(code: string, operation: () => Promise<T>): Promise<T> {
   }
 }
 
+async function validateSourceKind(tx: Transaction, kind: MarketKind) {
+  if (!await hasEnabledDictionaryValue(tx, 'market_kinds', kind)) throw new StoreError('MARKET_SOURCE_KIND_INVALID', 400)
+}
+
+function sourceRepositoryUrl(input: AdminCreateMarketSourceInput) {
+  return input.sourceType === 'repository' ? canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch) : input.repoUrl
+}
+
+async function sourceInUse(tx: Transaction, previous: SourceRow): Promise<boolean> {
+  const [card] = await tx.rows('SELECT 1 FROM market_items WHERE source_code = $1 LIMIT 1', [previous.source_code])
+  if (card || previous.source_type !== 'official' || previous.kind !== 'plugin') return !!card
+  // Managed plugin listings are grouped under the unique official plugin source.
+  const [listing] = await tx.rows('SELECT 1 FROM managed_plugin_listings LIMIT 1')
+  return !!listing
+}
+
 export class MarketQueries implements MarketplaceRepository {
   readonly skillInstallations: RepositorySkillInstallationQueries
 
@@ -223,13 +240,13 @@ export class MarketQueries implements MarketplaceRepository {
     this.skillInstallations = new RepositorySkillInstallationQueries(database, publishedSkill, installedSync)
   }
 
-  sources(actor: Actor, kind: MarketKind, includeDisabled = false): Promise<MarketSource[]> {
+  sources(actor: Actor, kind: MarketKind | undefined, includeDisabled = false): Promise<MarketSource[]> {
     return this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
       const rows = await tx.rows<SourceRow>(`
-        SELECT ${sourceFields} FROM market_sources WHERE kind = $1 AND ($2::boolean OR enabled)
+        SELECT ${sourceFields} FROM market_sources WHERE ($1::text IS NULL OR kind = $1) AND ($2::boolean OR enabled)
         ORDER BY sort_order, source_code
-      `, [kind, includeDisabled])
+      `, [kind ?? null, includeDisabled])
       return rows.map(source)
     })
   }
@@ -330,41 +347,59 @@ export class MarketQueries implements MarketplaceRepository {
     })
   }
 
-  createSource(actor: Actor, input: CreateMarketSourceInput): Promise<MarketSource> {
+  createSource(actor: Actor, fields: CreateMarketSourceInput | AdminCreateMarketSourceInput): Promise<MarketSource> {
+    const input = 'sourceType' in fields ? fields : { ...fields, sourceType: 'repository' as const }
     return write('MARKET_SOURCE_CONFLICT', () => this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
+      await validateSourceKind(tx, input.kind)
       await tx.run(`
         INSERT INTO market_sources (source_code, name, git_provider, repo_url, default_branch, enabled, sort_order, kind, source_type)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'repository')
-      `, [input.sourceCode, input.name, input.gitProvider,
-        canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch), input.defaultBranch, input.enabled, input.sortOrder, input.kind])
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `, [input.sourceCode, input.name, input.gitProvider, sourceRepositoryUrl(input), input.defaultBranch,
+        input.enabled, input.sortOrder, input.kind, input.sourceType])
       return source(await sourceRow(tx, input.sourceCode, 'read'))
     }))
   }
 
-  updateSource(actor: Actor, code: string, patch: UpdateMarketSourceInput, requiredKind?: MarketKind): Promise<MarketSource> {
+  updateSource(actor: Actor, code: string, patch: AdminUpdateMarketSourceInput, scope?: MarketKind | 'allSources'): Promise<MarketSource> {
     return write('MARKET_SOURCE_CONFLICT', () => this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
       const previous = await sourceRow(tx, code, 'write')
-      if (requiredKind && previous.kind !== requiredKind) throw new StoreError('NOT_FOUND', 404)
-      if (requiredKind && patch.kind !== undefined && patch.kind !== requiredKind) throw new StoreError('FORBIDDEN', 403)
-      const current = source(previous)
-      if (current.sourceType === 'official') throw new StoreError('MARKET_SOURCE_OFFICIAL', 409)
-      const input = { ...current, ...patch }
-      const url = canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch)
+      if (scope && scope !== 'allSources') {
+        if (previous.kind !== scope) throw new StoreError('NOT_FOUND', 404)
+        if (patch.kind !== undefined && patch.kind !== scope) throw new StoreError('FORBIDDEN', 403)
+      }
+      if (scope !== 'allSources' && (previous.source_type === 'official' || patch.sourceType === 'official')) {
+        throw new StoreError('MARKET_SOURCE_OFFICIAL', 409)
+      }
+      const fields = { ...source(previous), ...patch }
+      const parsed = adminCreateMarketSourceSchema.safeParse(fields)
+      if (!parsed.success) throw new StoreError('INVALID_INPUT', 400)
+      const input = parsed.data
+      const url = sourceRepositoryUrl(input)
       const kindChanged = input.kind !== previous.kind
-      if (kindChanged || url !== previous.repo_url || input.gitProvider !== previous.git_provider) {
-        const [claimed] = await tx.rows('SELECT 1 FROM market_items WHERE source_code = $1 LIMIT 1',
-          [code])
-        if (claimed) throw new StoreError(kindChanged ? 'MARKET_SOURCE_KIND_LOCKED' : 'MARKET_SOURCE_REPOSITORY_LOCKED', 409)
+      if (kindChanged) await validateSourceKind(tx, input.kind)
+      const typeChanged = input.sourceType !== previous.source_type
+      const repoChanged = input.sourceType === 'repository' && (url !== previous.repo_url || input.gitProvider !== previous.git_provider)
+      if ((kindChanged || typeChanged || repoChanged) && await sourceInUse(tx, previous)) {
+        throw new StoreError(typeChanged ? 'MARKET_SOURCE_IN_USE' : kindChanged ? 'MARKET_SOURCE_KIND_LOCKED' : 'MARKET_SOURCE_REPOSITORY_LOCKED', 409)
       }
       await tx.run(`
         UPDATE market_sources SET name = $2, git_provider = $3, repo_url = $4,
-          default_branch = $5, enabled = $6, sort_order = $7, kind = $8 WHERE source_code = $1
-      `, [code, input.name, input.gitProvider, url,
-        input.defaultBranch, input.enabled, input.sortOrder, input.kind])
+          default_branch = $5, enabled = $6, sort_order = $7, kind = $8, source_type = $9 WHERE source_code = $1
+      `, [code, input.name, input.gitProvider, url, input.defaultBranch, input.enabled, input.sortOrder, input.kind, input.sourceType])
       return source(await sourceRow(tx, code, 'read'))
     }))
+  }
+
+  deleteSource(actor: Actor, code: string): Promise<string> {
+    return this.database.transaction(async tx => {
+      await checkAccess(tx, actor, null)
+      const previous = await sourceRow(tx, code, 'write')
+      if (await sourceInUse(tx, previous)) throw new StoreError('MARKET_SOURCE_IN_USE', 409)
+      await tx.run('DELETE FROM market_sources WHERE source_code = $1', [code])
+      return code
+    })
   }
 
   createItem(actor: Actor, input: CreateMarketItemInput): Promise<MarketItem> {

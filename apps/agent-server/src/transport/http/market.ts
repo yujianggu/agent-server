@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  createMarketItemSchema, createMarketSourceSchema, marketItemReferenceSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
+  adminCreateMarketSourceSchema, adminUpdateMarketSourceSchema, createMarketItemSchema, createMarketSourceSchema, marketItemReferenceSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
   marketSourceCodeSchema, projectIdSchema, updateMarketItemSchema, updateMarketSourceSchema, type MarketKind,
 } from '@agent-server/protocol'
 import { z } from 'zod'
@@ -20,22 +20,28 @@ const marketQuery = z.strictObject({
 
 const marketAdminRoot = '/market/admin'
 const skillMarketAdminRoot = '/admin/skills'
+const sourcesAdminRoot = '/admin/market'
 
-type MarketAccess = { admins: ReadonlySet<string> } | { skillAdmin: true }
+type MarketAccess = { root: typeof marketAdminRoot; admins: ReadonlySet<string> }
+  | { root: typeof skillMarketAdminRoot | typeof sourcesAdminRoot }
 
 export function createMarketApi(market: MarketplaceRepository, adminUserIds: readonly string[] = []) {
-  return marketApi(market, { admins: new Set(adminUserIds) })
+  return marketApi(market, { root: marketAdminRoot, admins: new Set(adminUserIds) })
 }
 
 export function createSkillMarketAdminApi(market: MarketplaceRepository) {
   // The central administration route checks the authenticated administrator before dispatching here.
-  return marketApi(market, { skillAdmin: true })
+  return marketApi(market, { root: skillMarketAdminRoot })
+}
+
+export function createMarketSourcesAdminApi(market: MarketplaceRepository) {
+  return marketApi(market, { root: sourcesAdminRoot })
 }
 
 function marketApi(market: MarketplaceRepository, access: MarketAccess) {
-  const skillAdmin = 'skillAdmin' in access
+  const adminRoot = access.root
+  const skillAdmin = adminRoot === skillMarketAdminRoot
   const requiredKind = skillAdmin ? 'skill' : undefined
-  const adminRoot = skillAdmin ? skillMarketAdminRoot : marketAdminRoot
 
   function checkKind(kind: MarketKind) {
     if (requiredKind && kind !== requiredKind) throw new HttpError('FORBIDDEN', 403)
@@ -45,14 +51,16 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
   return async (actor: Actor, path: string, params: URLSearchParams, request: IncomingMessage, response: ServerResponse,
     requireActiveSession: () => Promise<void>) => {
     const admin = path === adminRoot || path.startsWith(`${adminRoot}/`)
-    if (skillAdmin && !admin) throw new HttpError('NOT_FOUND', 404)
-    const canManage = skillAdmin || access.admins.has(actor.userId)
+    if (!('admins' in access) && !admin) throw new HttpError('NOT_FOUND', 404)
+    const canManage = !('admins' in access) || access.admins.has(actor.userId)
     if (admin && !canManage) throw new HttpError('FORBIDDEN', 403)
     const route = path.slice(admin ? adminRoot.length : '/market'.length)
+    if (adminRoot === sourcesAdminRoot && route !== '/sources' && !route.startsWith('/sources/')) throw new HttpError('NOT_FOUND', 404)
     const method = request.method
 
     if (method === 'GET' && route === '/sources') {
-      const kind = checkKind(parse(marketKindSchema, params.get('kind') ?? requiredKind))
+      const kind = adminRoot === sourcesAdminRoot && !params.has('kind') ? undefined
+        : checkKind(parse(marketKindSchema, params.get('kind') ?? requiredKind))
       return success(response, { sources: await market.sources(actor, kind, admin), canManage })
     }
     if (!admin && method === 'GET' && route === '/skills') {
@@ -118,7 +126,8 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     const item = /^\/items\/([^/]+)$/.exec(route)
     if (method === 'GET' && item) return success(response, await market.item(actor, parse(marketItemReferenceSchema, item[1]), admin, requiredKind))
     if (admin && method === 'POST' && route === '/sources') {
-      const input = parse(createMarketSourceSchema, await readJson(request))
+      const body = await readJson(request)
+      const input = adminRoot === sourcesAdminRoot ? parse(adminCreateMarketSourceSchema, body) : parse(createMarketSourceSchema, body)
       checkKind(input.kind)
       await requireActiveSession()
       return success(response, await market.createSource(actor, input), 201)
@@ -138,9 +147,18 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     const source = /^\/sources\/([^/]+)$/.exec(route)
     if (admin && method === 'PATCH' && source) {
       const code = parse(marketSourceCodeSchema, source[1])
-      const input = parse(updateMarketSourceSchema, await readJson(request))
+      const body = await readJson(request)
+      const input = adminRoot === sourcesAdminRoot ? parse(adminUpdateMarketSourceSchema, body) : parse(updateMarketSourceSchema, body)
       await requireActiveSession()
-      return success(response, await market.updateSource(actor, code, input, requiredKind))
+      return success(response, await market.updateSource(actor, code, input, adminRoot === sourcesAdminRoot ? 'allSources' : requiredKind))
+    }
+    if (adminRoot === sourcesAdminRoot && method === 'DELETE' && source) {
+      const code = parse(marketSourceCodeSchema, source[1])
+      if (Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding']) {
+        parse(z.strictObject({}), await readJson(request))
+      }
+      await requireActiveSession()
+      return success(response, { sourceCode: await market.deleteSource(actor, code) })
     }
     throw new HttpError('NOT_FOUND', 404)
   }

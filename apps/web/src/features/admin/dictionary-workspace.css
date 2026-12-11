@@ -102,18 +102,14 @@
 .dictionary-type-modal.modal { width: min(640px, calc(100vw - 28px)); }
 .dictionary-modal .modal-body { padding: 16px clamp(12px, 3vw, 22px) 20px; }
 .dictionary-type-modal .modal-header { padding-block-end: 14px; }
-.dictionary-edit-drawer { --admin-drawer-max-width: 720px; }
-.dictionary-edit-drawer .modal-body, .dictionary-edit-drawer .dictionary-form { display: flex; flex-direction: column; }
-.dictionary-edit-drawer .dictionary-form { flex: 1; gap: 0; }
-.dictionary-edit-drawer .dictionary-form > fieldset { padding: 20px; }
-.dictionary-edit-drawer .dictionary-form > .dictionary-error { margin: 0 20px 12px; }
-.dictionary-edit-drawer .dictionary-form-actions {
-  position: sticky; bottom: 0; z-index: 1; margin: auto 0 0;
-  padding: 12px 20px max(12px, env(safe-area-inset-bottom)); border-block-start: 1px solid var(--line); background: #fff;
-}
+.dictionary-edit-drawer { --admin-drawer-max-width: 936px; }
+.dictionary-edit-drawer .dictionary-form { display: flex; flex-direction: column; gap: 0; }
+.dictionary-edit-drawer .dictionary-form > fieldset { padding: 24px var(--drawer-inset); }
+.dictionary-edit-drawer .dictionary-form > .dictionary-error { margin: 0 var(--drawer-inset) 12px; }
 .dictionary-value-context {
   display: grid; gap: 8px; margin: 0; padding: 14px 20px; background: var(--sidebar); border-block-end: 1px solid var(--line);
 }
+.dictionary-edit-drawer .dictionary-value-context { padding-inline: var(--drawer-inset); }
 .dictionary-value-context div { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
 .dictionary-value-context dt { color: var(--muted); }
 .dictionary-value-context dd { margin: 0; overflow-wrap: anywhere; }

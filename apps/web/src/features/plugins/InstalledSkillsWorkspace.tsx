@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Box, RefreshCw } from 'lucide-react'
-import { officialMarketSourceNames, type ManagedSkill, type ManagedSkillInstallation, type RepositorySkillInstallation } from '@agent-server/protocol'
+import type { ManagedSkill, ManagedSkillInstallation, RepositorySkillInstallation } from '@agent-server/protocol'
 import { api, currentSessionRevision, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { ProjectStatus } from '../projects/ProjectStatus'
@@ -212,7 +212,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
         </>}
         {detail.managed && <>
           <small>{detail.projectName ? '项目 · ' + detail.projectName : '个人'}</small>
-          <small>{detail.skill.id} · 已安装 v{detail.managed.version} · {officialMarketSourceNames.skill}来源 · {detail.managed.source === 'market' ? '市场版本' : '作者版本'}</small>
+          <small>{detail.skill.id} · 已安装 v{detail.managed.version} · 官方来源 · {detail.managed.source === 'market' ? '市场版本' : '作者版本'}</small>
           <InstalledManagedSkillSources installation={detail.managed} projectId={detail.managed.projectId} />
         </>}
         {error && <p role="alert" className="skill-error">{error}</p>}

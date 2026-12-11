@@ -21,11 +21,12 @@ function read(data: FormData, name: string) {
   return String(data.get(name) ?? '').trim()
 }
 
-export function MarketSourceForm({ kind, source, busy, fixedKind, close, save }: {
+const catalogMarketOptions = [{ code: 'plugin', name: '插件' }, { code: 'skill', name: '技能' }]
+
+export function MarketSourceForm({ kind, source, busy, close, save }: {
   kind: MarketKind
   source?: RepositoryMarketSource
   busy: boolean
-  fixedKind?: boolean
   close: () => void
   save: (input: CreateMarketSourceInput) => void
 }) {
@@ -37,7 +38,7 @@ export function MarketSourceForm({ kind, source, busy, fixedKind, close, save }:
     const data = new FormData(event.currentTarget)
     const result = createMarketSourceSchema.safeParse({
       sourceCode: source?.sourceCode ?? read(data, 'sourceCode'), name: read(data, 'name'), gitProvider: read(data, 'gitProvider'),
-      kind: source && !fixedKind ? read(data, 'kind') : kind, repoUrl: read(data, 'repoUrl'), defaultBranch: read(data, 'defaultBranch'),
+      kind: source ? read(data, 'kind') : kind, repoUrl: read(data, 'repoUrl'), defaultBranch: read(data, 'defaultBranch'),
       enabled: data.has('enabled'), sortOrder: Number(read(data, 'sortOrder')),
     })
     if (!result.success) return setError(fieldError(result.error.issues))
@@ -50,8 +51,8 @@ export function MarketSourceForm({ kind, source, busy, fixedKind, close, save }:
       <label>来源编码<input name="sourceCode" maxLength={64} readOnly={!!source} required defaultValue={source?.sourceCode}
         placeholder="enterprise-ai" autoFocus={!source} /></label>
       <label>来源名称<input name="name" maxLength={80} required defaultValue={source?.name} autoFocus={!!source} /></label>
-      <label>所属市场{source && !fixedKind ? <select name="kind" defaultValue={source.kind}>
-        <option value="plugin">插件</option><option value="skill">技能</option>
+      <label>所属市场{source ? <select name="kind" defaultValue={source.kind}>
+        {catalogMarketOptions.map(value => <option key={value.code} value={value.code}>{value.name}</option>)}
       </select> : <input readOnly value={kind === 'plugin' ? '插件' : '技能'} />}</label>
       <label>Git 平台<select name="gitProvider" aria-label="Git 平台" defaultValue={source?.gitProvider ?? 'github'}>
         <option value="github">GitHub</option><option value="gitlab">GitLab</option>

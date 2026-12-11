@@ -4,7 +4,7 @@ export type LoginToken = { mode: 'invite' | 'reset'; value: string }
 export type LoginRoute = { returnTo: string; token: LoginToken | null; error: '' | 'sso' | 'sso_link' | 'sso_unbound' }
 
 const projectPath = /^\/(?:admin\/)?projects(?:\/([^/]+))?\/?$/
-const workspacePath = /^\/(?:(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?|admin(?:\/skills(?:\/(?:sources|overview))?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?|projects\/pinned\/?)?$/
+const workspacePath = /^\/(?:(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?|admin(?:\/skills(?:\/(?:sources|overview))?|\/(?:dictionaries|work-directories|market\/sources|settings\/overview|overview))?\/?|projects\/pinned\/?)?$/
 
 export function safeReturnTo(candidate: string | null): string {
   if (!candidate || /[\\#\u0000-\u001f\u007f]/.test(candidate)) return '/'

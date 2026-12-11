@@ -1,4 +1,5 @@
 import type { DataDictionaryValue } from '@agent-server/protocol'
+import { enabledDictionaryValue, dictionaryValuesFrom, hasEnabledDictionaryValue } from './enabled-dictionary-values.js'
 import { ServiceError } from '../../service-error.js'
 import type { Database, Transaction } from './database.js'
 
@@ -7,9 +8,6 @@ type DirectoryRow = { id: string | number; dir_type_code: string; name: string; 
 const records = `SELECT d.id, d.dir_type_code, COALESCE(v.name, d.dir_type_code) AS name, d.directory_path
   FROM server_work_directories d LEFT JOIN data_dictionary_types t ON t.code = $1
   LEFT JOIN data_dictionary_values v ON v.type_id = t.id AND v.code = d.dir_type_code`
-const enabledValues = `FROM data_dictionary_types t JOIN data_dictionary_values v ON v.type_id = t.id
-  LEFT JOIN data_dictionary_values parent ON parent.id = v.parent_id`
-const enabled = 't.code = $1 AND t.enabled = TRUE AND v.enabled = TRUE AND (v.parent_id IS NULL OR parent.enabled = TRUE)'
 const notFound = () => new ServiceError('NOT_FOUND', 404)
 
 function view(row: DirectoryRow) {
@@ -27,10 +25,7 @@ async function readRecord(tx: Transaction, id: string) {
 }
 
 async function validateType(tx: Transaction, code: string) {
-  // Serialize type validation with dictionary edits/imports so a checked value survives the write.
-  await tx.rows('SELECT id FROM data_dictionary_types WHERE code = $1 FOR UPDATE', [directoryDictionary])
-  const [value] = await tx.rows(`SELECT v.id ${enabledValues} WHERE ${enabled} AND v.code = $2`, [directoryDictionary, code])
-  if (!value) throw new ServiceError('WORK_DIRECTORY_TYPE_INVALID', 400)
+  if (!await hasEnabledDictionaryValue(tx, directoryDictionary, code)) throw new ServiceError('WORK_DIRECTORY_TYPE_INVALID', 400)
 }
 
 export async function protectWorkDirectoryReferences(tx: Transaction, type: string, enabled: boolean,
@@ -49,7 +44,7 @@ export class WorkDirectoryRepository {
     return this.database.transaction(async tx => {
       const rows = await tx.rows<DirectoryRow>(`${records} ORDER BY d.id DESC`, [directoryDictionary])
       const types = await tx.rows<{ code: string; name: string }>(
-        `SELECT v.code, v.name ${enabledValues} WHERE ${enabled} ORDER BY v.sort_order, v.code`, [directoryDictionary])
+        `SELECT v.code, v.name ${dictionaryValuesFrom} WHERE ${enabledDictionaryValue} ORDER BY v.sort_order, v.code`, [directoryDictionary])
       return { items: rows.map(view), types }
     })
   }
@@ -62,8 +57,8 @@ export class WorkDirectoryRepository {
     return this.database.transaction(async tx => {
       // Ordered oldest first so the most recently saved row for each type supplies the runtime root.
       const rows = await tx.rows<{ dir_type_code: string; directory_path: string }>(
-        `SELECT d.dir_type_code, d.directory_path ${enabledValues} JOIN server_work_directories d ON d.dir_type_code = v.code
-         WHERE ${enabled} ORDER BY d.updated_at, d.id`, [directoryDictionary])
+        `SELECT d.dir_type_code, d.directory_path ${dictionaryValuesFrom} JOIN server_work_directories d ON d.dir_type_code = v.code
+         WHERE ${enabledDictionaryValue} ORDER BY d.updated_at, d.id`, [directoryDictionary])
       return Object.fromEntries(rows.map(row => [row.dir_type_code, row.directory_path]))
     })
   }

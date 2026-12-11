@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Box, PackageOpen, Plus, Puzzle } from 'lucide-react'
-import { managedSkillIdSchema, officialMarketSourceNames, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
+import { managedSkillIdSchema, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
 import { ApiError } from '../../api/client'
 import { useProjectRequest } from '../projects/queries'
 import { MarketHeader } from './MarketHeader'
@@ -126,7 +126,7 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
   </button>
 
   return <div className={plugin ? 'plugin-page' : 'plugin-page my-skills-page'} ref={page}>
-    <MarketHeader title={`我的${noun}`} description={`已上架的${noun}归入平台的${officialMarketSourceNames[kind]}来源。`}
+    <MarketHeader title={`我的${noun}`} description={`已上架的${noun}归入${noun}市场的官方来源。`}
       icon={plugin ? Puzzle : Box} searchLabel={`搜索开发中的${noun}`} showSearch={showHeaderControls} query={query} onSearch={setQuery}>
       {showHeaderControls && createButton}
     </MarketHeader>

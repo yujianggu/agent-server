@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { Puzzle } from 'lucide-react'
-import { officialMarketSourceNames, type ManagedSkillInstallation } from '@agent-server/protocol'
+import type { ManagedSkillInstallation } from '@agent-server/protocol'
 import { currentSessionRevision, errorText } from '../../api/client'
 import { directoryIconOptions } from '../../app/directory-icons'
 import { Modal } from '../../app/Modal'
@@ -53,7 +53,7 @@ export function ManagedInstalledPluginDetails({ installation, workspaceKey, clos
       <p>{skill.summary}</p>
       <ul className="market-card-labels" aria-label="来源和版本">
         <li>{skill.id}</li>
-        <li>{officialMarketSourceNames.plugin}来源</li><li>{source === 'mine' ? '作者版本' : '市场版本'}</li>
+        <li>官方来源</li><li>{source === 'mine' ? '作者版本' : '市场版本'}</li>
         <li>已安装 {packageVersionLabel(installation)}</li>
       </ul>
       <ManagedPackageSources sources={sources} kind="plugin" label="正在读取已安装版本…" />

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Download, Package } from 'lucide-react'
-import { officialMarketSourceNames, type ManagedSkillVersion } from '@agent-server/protocol'
+import type { ManagedSkillVersion } from '@agent-server/protocol'
 import { ApiError, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { ProjectStatus } from '../projects/ProjectStatus'
@@ -208,7 +208,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
           {categories.data && !categories.loading && category && !selectedCategory && !availableCategories.some(item => item.id === categoryId) &&
             <p>原分类「{category}」已停用，请选择新的分类。</p>}
         </>}
-        <p>上架后，此{noun}将归入平台的{officialMarketSourceNames[kind]}来源。</p>
+        <p>上架后，此{noun}将归入{noun}市场的官方来源。</p>
       </>}
       {action === 'unlist' && <p>下架「{name}」后，已有安装仍可使用原版本。</p>}
       {action === 'delete' && <p>确认删除「{name}」？</p>}

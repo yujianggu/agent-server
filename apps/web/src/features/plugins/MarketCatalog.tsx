@@ -112,7 +112,8 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
     { value: '', label: '全部来源' },
     ...availableSources.map(source => ({
       value: source.sourceCode,
-      label: source.sourceType === 'repository' ? repositorySourceLabel(source.name, officialSource?.name) : source.name,
+      label: source.sourceType === 'repository' ? repositorySourceLabel(source.name, officialSource?.name)
+        : source.name === '全部来源' ? '全部来源（官方来源）' : source.name,
     })),
   ]
   const enabledSourceCode = selectedSource?.sourceCode ?? ''

@@ -64,7 +64,15 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   expect(await plugins.installation(member, plugin.id)).toEqual(installed)
   await expect(plugins.install(member, plugin.id, { source: 'market', version: 1 }))
     .rejects.toMatchObject({ code: 'PLUGIN_VERSION_CHANGED' })
+  await store.market.createSource(author, {
+    sourceCode: 'local-official', sourceType: 'official', name: '官方插件', kind: 'plugin', sortOrder: 0, enabled: true,
+    repoUrl: null, gitProvider: null, defaultBranch: null,
+  })
+  await expect(store.market.deleteSource(author, 'local-official')).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
+  await expect(store.market.updateSource(author, 'local-official', { kind: 'skill' }, 'allSources'))
+    .rejects.toMatchObject({ code: 'MARKET_SOURCE_KIND_LOCKED' })
   await plugins.unlist(author, plugin.id)
+  await expect(store.market.deleteSource(author, 'local-official')).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
   await expect(plugins.install(member, plugin.id, { source: 'market', version: 2 })).rejects.toMatchObject({ code: 'NOT_FOUND' })
   expect(await plugins.installation(member, plugin.id)).toEqual(installed)
   await plugins.uninstall(member, plugin.id)

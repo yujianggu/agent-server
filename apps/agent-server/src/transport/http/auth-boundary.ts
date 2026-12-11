@@ -34,7 +34,7 @@ export function returnPath(value: string | null) {
   if (isExpertPagePath(url.pathname) || isLibraryPagePath(url.pathname)
     || businessDashboardPagePath(url.pathname) || taskPagePath(url.pathname)) return url.pathname + url.search
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?$/.test(url.pathname)) return url.pathname + url.search
+  if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|market\/sources|settings\/overview|overview))?\/?$/.test(url.pathname)) return url.pathname + url.search
   if (url.pathname === '/' || conversationIdFromPath(url.pathname)
     || /^\/projects(?:\/(?:pinned|[1-9]\d{0,18}))?\/?$/.test(url.pathname)) return url.pathname + url.search
   return '/'

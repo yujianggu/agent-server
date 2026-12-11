@@ -52,10 +52,12 @@
 .admin-index-links a > svg:last-child { margin-inline-start: auto; color: var(--muted); }
 
 .modal.admin-drawer {
+  --drawer-inset: clamp(16px, 2vw, 28px);
+  box-shadow: -8px 0 32px #20292718;
   position: fixed;
   inset: 0 0 0 auto;
   margin: 0;
-  width: min(100%, clamp(480px, 40vw, var(--admin-drawer-max-width, 640px)));
+  width: min(100%, clamp(480px, 40vw, var(--admin-drawer-max-width, 832px)));
   height: 100dvh;
   max-width: none;
   max-height: none;
@@ -64,16 +66,28 @@
   border-radius: 0;
   overscroll-behavior: contain;
 }
-.admin-drawer .modal-body { min-height: 100%; padding: 0; }
+.admin-drawer .modal-body { display: flex; flex-direction: column; min-height: 100%; padding: 0; background: #fff; }
 .admin-drawer .modal-header {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 13px 20px;
+  flex: none;
+  min-height: 68px;
+  padding: 12px var(--drawer-inset);
   border-block-end: 1px solid var(--line);
+  background: var(--workspace);
+}
+.admin-drawer .modal-header h2 { margin: 0; font-size: 20px; line-height: 1.4; }
+.admin-drawer .modal-header .icon-button { width: 36px; height: 36px; }
+
+.admin-drawer .modal-footer {
+  flex: none;
+  gap: 8px;
+  margin: 0;
+  padding: 12px var(--drawer-inset) max(12px, env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--line);
   background: #fff;
 }
-.admin-drawer .modal-header .icon-button { width: 36px; height: 36px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .admin-drawer[open] { animation: admin-drawer-enter 180ms ease-out; }

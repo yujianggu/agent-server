@@ -1,20 +1,48 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Plus, Search } from 'lucide-react'
-import type { MarketSource, MarketSources, RepositoryMarketSource } from '@agent-server/protocol'
+import {
+  dataDictionaryDetailSchema, marketKindSchema, marketSourceIdentifierSchema, marketSourceSchema, marketSourcesSchema,
+  type AdminCreateMarketSourceInput, type MarketSource,
+} from '@agent-server/protocol'
+import { ApiError, currentSessionRevision, errorText, request, write } from '../../api/client'
+import { Modal } from '../../app/Modal'
+import { useProjectRequest } from '../projects/queries'
+import { AdminMarketSourceForm, sourceTypeNames } from './AdminMarketSourceForm'
 import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
 
-const emptyFilters = { keyword: '', type: '', status: '' }
+const sourcesPath = '/admin/market/sources'
+const emptyFilters = { keyword: '', kind: '', status: '' }
+const titles = { create: '新增市场来源', detail: '市场来源详情', update: '修改市场来源', delete: '删除市场来源' }
+const rowActions = [['detail', '详情'], ['update', '修改'], ['delete', '删除']] as const
+type Action = (typeof rowActions)[number][0]
+type Panel = { mode: 'create'; source?: undefined } | { mode: Action; source: MarketSource }
 
-function matches(source: MarketSource, { keyword, type, status }: typeof emptyFilters) {
-  return (!type || source.sourceType === type)
+const loadSources = (signal: AbortSignal) => request(sourcesPath, marketSourcesSchema, { signal, cache: 'no-store' })
+
+async function loadMarketKinds(signal: AbortSignal) {
+  const dictionary = await request('/dictionaries/market_kinds', dataDictionaryDetailSchema, { signal, cache: 'no-store' })
+  return dictionary.values.filter(value => marketKindSchema.safeParse(value.code).success)
+}
+
+function matches(source: MarketSource, { keyword, kind, status }: typeof emptyFilters) {
+  return (!kind || source.kind === kind)
     && (!status || (source.enabled ? 'enabled' : 'disabled') === status)
     && (!keyword || [source.name, source.sourceCode, source.repoUrl].some(value => value?.toLowerCase().includes(keyword)))
 }
 
-export function MarketAdminSources({ sources, busy, create, renderActions }: {
-  sources: { data?: MarketSources; loading: boolean; error: string; reload: () => void }
-  busy: boolean; create: () => void; renderActions: (source: RepositoryMarketSource) => ReactNode
-}) {
+export function MarketAdminSources({ header }: { header: ReactNode }) {
+  const sources = useProjectRequest(loadSources, '加载市场来源失败。')
+  const marketKinds = useProjectRequest(loadMarketKinds, '加载市场字典失败。')
+  const marketNames = new Map(marketKinds.data?.map(({ code, name }) => [code, name]))
+  for (const { kind } of sources.data?.sources ?? []) {
+    if (!marketNames.has(kind)) marketNames.set(kind, kind)
+  }
+  const [panel, setPanel] = useState<Panel>()
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const cancelDelete = useRef<HTMLButtonElement>(null)
   const [filters, setFilters] = useState(emptyFilters)
   const [requestedPage, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -35,58 +63,133 @@ export function MarketAdminSources({ sources, busy, create, renderActions }: {
     setPage(1)
   }
 
-  return <section className="admin-market-directory" aria-label="技能市场来源管理">
-    <MarketAdminSearch label="来源配置查询" locked={busy} apply={fields => apply({
-      keyword: String(fields.get('keyword') ?? '').trim().toLowerCase(),
-      type: String(fields.get('type') ?? ''), status: String(fields.get('status') ?? ''),
-    })} reset={() => apply({ ...emptyFilters })}>
-      <label>关键词<span className="search-field">
-        <Search size={16} aria-hidden="true" />
-        <input type="search" name="keyword" maxLength={120} placeholder="搜索名称、编码或仓库地址" />
-      </span></label>
-      <label>来源类型<select name="type" defaultValue="">
-        <option value="">全部类型</option>
-        <option value="official">官方来源</option>
-        <option value="repository">仓库来源</option>
-      </select></label>
-      <label>状态<select name="status" defaultValue="">
-        <option value="">全部状态</option>
-        <option value="enabled">已启用</option>
-        <option value="disabled">已停用</option>
-      </select></label>
-    </MarketAdminSearch>
-    <div className="admin-market-toolbar">
-      <button type="button" className="solid-button" disabled={busy} onClick={create}>
-        <Plus size={16} aria-hidden="true" />添加仓库来源
-      </button>
-    </div>
-    <div ref={table} className="admin-market-table-scroll" role="region" aria-label="来源列表" tabIndex={0} aria-busy={sources.loading}>
-      <table className="admin-market-table" aria-label="来源配置">
-        <thead><tr>
-          <th scope="col">序号</th><th scope="col">来源名称</th><th scope="col">来源编码</th><th scope="col">来源类型</th>
-          <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">状态</th><th scope="col">操作</th>
-        </tr></thead>
-        <tbody>
-          {filtered.slice(offset, offset + pageSize).map((source, index) => <tr key={source.sourceCode}>
-            <td>{offset + index + 1}</td>
-            <th scope="row">{source.name}</th>
-            <td><code>{source.sourceCode}</code></td>
-            <td>{source.sourceType === 'official' ? '官方来源' : source.gitProvider === 'github' ? 'GitHub 仓库' : 'GitLab 仓库'}</td>
-            <td className="admin-market-source-address">{source.repoUrl ?? '—'}</td>
-            <td>{source.defaultBranch ?? '—'}</td>
-            <td><span className={'admin-market-status' + (source.enabled ? ' admin-market-status-active' : '')}>
-              {source.enabled ? '已启用' : '已停用'}
-            </span></td>
-            <td>{source.sourceType === 'repository' ? renderActions(source) : <span className="market-admin-hint">只读</span>}</td>
-          </tr>)}
-          {filtered.length === 0 && <tr><td colSpan={8} className="admin-market-table-message">
-            {sources.loading ? <span role="status">正在加载来源…</span> : sources.error ? <span role="alert">{sources.error}{' '}
-              <button type="button" className="text-button" onClick={sources.reload}>重试</button></span> : '暂无符合条件的来源'}
-          </td></tr>}
-        </tbody>
-      </table>
-    </div>
-    <MarketAdminPagination label="来源配置分页" total={sources.data ? filtered.length : undefined} page={page} pageSize={pageSize} filters={filters}
-      disabled={busy || sources.loading || !sources.data} selectPage={setPage} selectPageSize={size => { setPageSize(size); setPage(1) }} />
+  function open(next: Panel) {
+    setError('')
+    setNotice('')
+    if (next.mode !== 'delete') marketKinds.reload()
+    setPanel(next)
+  }
+
+  async function change(action: () => Promise<unknown>, message: string) {
+    if (pending.current) return
+    const session = currentSessionRevision()
+    pending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      if (session !== currentSessionRevision()) return
+      setPanel(undefined)
+      setNotice(message)
+      sources.reload()
+    } catch (failure) {
+      if (session === currentSessionRevision()) {
+        setError(errorText(failure, '操作失败，请重试。'))
+        if (failure instanceof ApiError && failure.code === 'MARKET_SOURCE_KIND_INVALID') marketKinds.reload()
+      }
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  function save(input: AdminCreateMarketSourceInput) {
+    if (panel?.mode === 'create') {
+      void change(() => request(sourcesPath, marketSourceSchema, write(input)), '已保存来源。')
+    } else if (panel?.mode === 'update') {
+      const original = panel.source
+      const changed = Object.fromEntries(Object.entries(input).filter(([key, value]) =>
+        key !== 'sourceCode' && original[key as keyof MarketSource] !== value))
+      if (!Object.keys(changed).length) {
+        setPanel(undefined)
+        sources.reload()
+        return
+      }
+      void change(() => request(sourcesPath + '/' + encodeURIComponent(original.sourceCode), marketSourceSchema,
+        write(changed, 'PATCH')), '已保存来源。')
+    }
+  }
+
+  function remove(source: MarketSource) {
+    void change(() => request(sourcesPath + '/' + encodeURIComponent(source.sourceCode), marketSourceIdentifierSchema,
+      { method: 'DELETE' }), '已删除来源。')
+  }
+
+  return <section className="admin-market-workspace admin-market-table-workspace">
+    {header}
+    {notice && <p className="market-admin-notice" role="status">{notice}</p>}
+    <section className="admin-market-directory" aria-label="市场来源管理">
+      <MarketAdminSearch label="市场来源配置查询" locked={busy} apply={fields => apply({
+        keyword: String(fields.get('keyword') ?? '').trim().toLowerCase(),
+        kind: String(fields.get('kind') ?? ''), status: String(fields.get('status') ?? ''),
+      })} reset={() => apply({ ...emptyFilters })}>
+        <label>关键词<span className="search-field">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" name="keyword" maxLength={120} placeholder="搜索名称、编码或仓库地址" />
+        </span></label>
+        <label>所属市场<select name="kind" defaultValue="">
+          <option value="">全部市场</option>
+          {Array.from(marketNames, ([code, name]) => <option key={code} value={code}>{name}</option>)}
+        </select></label>
+        <label>状态<select name="status" defaultValue="">
+          <option value="">全部状态</option>
+          <option value="enabled">已启用</option>
+          <option value="disabled">已停用</option>
+        </select></label>
+      </MarketAdminSearch>
+      <div className="admin-market-toolbar">
+        <button type="button" className="solid-button" disabled={busy} onClick={() => open({ mode: 'create' })}>
+          <Plus size={16} aria-hidden="true" />新增来源
+        </button>
+      </div>
+      <div ref={table} className="admin-market-table-scroll" role="region" aria-label="来源列表" tabIndex={0} aria-busy={sources.loading}>
+        <table className="admin-market-table" aria-label="市场来源配置">
+          <thead><tr>
+            <th scope="col">序号</th><th scope="col">来源名称</th><th scope="col">来源编码</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
+            <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">状态</th><th scope="col">操作</th>
+          </tr></thead>
+          <tbody>
+            {filtered.slice(offset, offset + pageSize).map((source, index) => <tr key={source.sourceCode}>
+              <td>{offset + index + 1}</td>
+              <th scope="row">{source.name}</th>
+              <td><code>{source.sourceCode}</code></td>
+              <td>{marketNames.get(source.kind) ?? source.kind}</td>
+              <td>{sourceTypeNames[source.sourceType]}</td>
+              <td className="admin-market-source-address">{source.repoUrl ?? '—'}</td>
+              <td>{source.defaultBranch ?? '—'}</td>
+              <td><span className={'admin-market-status' + (source.enabled ? ' admin-market-status-active' : '')}>
+                {source.enabled ? '已启用' : '已停用'}
+              </span></td>
+              <td><div className="market-admin-actions">
+                {rowActions.map(([mode, label]) =>
+                  <button key={mode} type="button" className="market-admin-button" aria-label={label + ' ' + source.name}
+                    disabled={busy || sources.loading} onClick={() => open({ mode, source })}>{label}</button>)}
+              </div></td>
+            </tr>)}
+            {filtered.length === 0 && <tr><td colSpan={9} className="admin-market-table-message">
+              {sources.loading ? <span role="status">正在加载来源…</span> : sources.error ? <span role="alert">{sources.error}{' '}
+                <button type="button" className="text-button" onClick={sources.reload}>重试</button></span> : '暂无符合条件的来源'}
+            </td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <MarketAdminPagination label="市场来源配置分页" total={sources.data ? filtered.length : undefined} page={page} pageSize={pageSize} filters={filters}
+        disabled={busy || sources.loading || !sources.data} selectPage={setPage} selectPageSize={size => { setPageSize(size); setPage(1) }} />
+    </section>
+    {panel && <Modal title={titles[panel.mode]}
+      className={panel.mode === 'delete' ? 'market-admin-modal' : 'admin-drawer market-source-drawer'}
+      close={() => setPanel(undefined)}
+      dismissible={!busy} initialFocus={panel.mode === 'delete' ? cancelDelete : undefined}>
+      {error && <p role="alert" className="market-admin-error">{error}</p>}
+      {panel.mode === 'delete' ? <>
+        <p>确认删除市场来源「{panel.source.name}」（<code>{panel.source.sourceCode}</code>）？</p>
+        <footer className="modal-footer market-admin-actions">
+          <button type="button" className="market-admin-button" ref={cancelDelete} disabled={busy} onClick={() => setPanel(undefined)}>取消</button>
+          <button type="button" className="solid-button dictionary-danger-button" disabled={busy}
+            onClick={() => remove(panel.source)}>{busy ? '正在删除…' : '确认删除'}</button>
+        </footer>
+      </> : <AdminMarketSourceForm source={panel.source} readOnly={panel.mode === 'detail'} marketKinds={marketKinds}
+        busy={busy} close={() => setPanel(undefined)} save={save} />}
+    </Modal>}
   </section>
 }

@@ -1,6 +1,6 @@
 import type {
-  CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItemStatus, MarketItems, MarketKind, MarketSource, SkillMarketItems,
-  UpdateMarketItemInput, UpdateMarketSourceInput, ManagedSkillSources, RepositoryMarketSource, RepositorySkillInstallation,
+  AdminCreateMarketSourceInput, AdminUpdateMarketSourceInput, CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItemStatus, MarketItems, MarketKind, MarketSource, SkillMarketItems,
+  UpdateMarketItemInput, ManagedSkillSources, RepositoryMarketSource, RepositorySkillInstallation,
 } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 
@@ -31,13 +31,14 @@ export interface RepositorySkillInstallations {
 
 export interface MarketplaceRepository {
   readonly skillInstallations: RepositorySkillInstallations
-  sources(actor: Actor, kind: MarketKind, includeDisabled?: boolean): Promise<MarketSource[]>
+  sources(actor: Actor, kind: MarketKind | undefined, includeDisabled?: boolean): Promise<MarketSource[]>
   items(actor: Actor, query: MarketQuery, includeHidden?: boolean): Promise<MarketItems>
   skillCatalog(actor: Actor, query: SkillCatalogQuery): Promise<SkillMarketItems>
   skillItemsPage(actor: Actor, query: SkillMarketPageQuery): Promise<MarketItemPage>
   item(actor: Actor, id: string, includeHidden?: boolean, requiredKind?: MarketKind): Promise<MarketItem>
-  createSource(actor: Actor, input: CreateMarketSourceInput): Promise<MarketSource>
-  updateSource(actor: Actor, sourceCode: string, input: UpdateMarketSourceInput, requiredKind?: MarketKind): Promise<MarketSource>
+  createSource(actor: Actor, input: CreateMarketSourceInput | AdminCreateMarketSourceInput): Promise<MarketSource>
+  updateSource(actor: Actor, sourceCode: string, input: AdminUpdateMarketSourceInput, scope?: MarketKind | 'allSources'): Promise<MarketSource>
+  deleteSource(actor: Actor, sourceCode: string): Promise<string>
   createItem(actor: Actor, input: CreateMarketItemInput): Promise<MarketItem>
   updateItem(actor: Actor, id: string, input: UpdateMarketItemInput, requiredKind?: MarketKind): Promise<MarketItem>
 }

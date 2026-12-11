@@ -108,3 +108,30 @@
   .market-admin-form fieldset { grid-template-columns: minmax(0, 1fr); }
   .market-admin-list .market-admin-actions { flex: 0 1 auto; }
 }
+
+.market-admin-source-details { margin: 0 0 16px; }
+.market-admin-source-details > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 8px;
+}
+.market-admin-source-details > div + div { border-block-start: 1px solid var(--line); }
+.market-admin-source-details dt { color: var(--muted); }
+.market-admin-source-details dd { margin: 0; overflow-wrap: anywhere; }
+
+.market-source-drawer .market-admin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+}
+.market-source-drawer .market-admin-form > fieldset {
+  align-items: start;
+  gap: 18px 16px;
+  padding: 24px var(--drawer-inset);
+}
+.market-source-drawer .market-admin-source-details { margin: 0; padding: 8px var(--drawer-inset) 24px; }
+.market-source-drawer .market-admin-source-details > div { padding-block: 13px; }
+.market-source-drawer .market-admin-error { margin-inline: var(--drawer-inset); }
+.market-source-drawer input:read-only:not([type="checkbox"]) { background: var(--sidebar); color: var(--muted); }
