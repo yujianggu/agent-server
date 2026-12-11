@@ -35,8 +35,8 @@ export function dockerCommand(config: CodexContainerConfig, workspace: string, s
   }
   const settings = Object.entries(gateway).flatMap(([key, value]) => ['-c', 'model_providers.agent_gateway.' + key + '=' + JSON.stringify(value)])
   // Docker reserves the name atomically, even if the previous Agent Server lost its connection.
-  const { workspaceId, userId, projectId } = chat.scope
-  const key = JSON.stringify([workspaceId, userId, projectId, chat.conversationId]).toLowerCase()
+  const { userId, projectId } = chat.scope
+  const key = JSON.stringify([userId, projectId, chat.conversationId]).toLowerCase()
   const name = 'agent-codex-' + createHash('sha256').update(key).digest('hex').slice(0, 48)
   const args = [
     '--host=unix:///var/run/docker.sock', 'run', '--name=' + name, '--rm', '--interactive', '--init', '--pull=never', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',

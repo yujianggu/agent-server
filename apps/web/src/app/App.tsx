@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, MessageCircle, Minus, PanelLeftOpen, Search, X } from 'lucide-react'
-import type { Conversation, Home, HomeOptions, LibraryItem, Message, Project, ProjectFilePreview, ScheduledTask } from '@agent-server/protocol'
+import { ArrowLeft, MessageCircle, Minus, Search, X } from 'lucide-react'
+import { conversationIdFromPath, type Conversation, type Home, type HomeOptions, type LibraryItem, type Message, type Project, type ProjectFilePreview, type ScheduledTask } from '@agent-server/protocol'
 import { api, ApiError, currentSessionRevision, errorText, projectChatReadOnlyMessage } from '../api/client'
 import { AdminWorkspace, adminUrl, isAdminRoute } from '../features/admin/AdminWorkspace'
 import { AuthBoundary, type RenderAccountMenu } from '../features/auth/AuthBoundary'
@@ -33,26 +33,17 @@ import { TaskHeader, TaskOverview } from '../features/tasks/TaskWorkspace'
 import { useTasks } from '../features/tasks/useTasks'
 import { appendQualityPrompt } from '../features/quality-home/model'
 import { conversationUrl, PrimaryRail } from './navigation'
+import { SidebarRestore } from './SidebarRestore'
 import { WorkspaceHome } from './WorkspaceHome'
 
 const narrowScreen = '(max-width: 760px)'
-
-function conversationIdFrom(path: string) {
-  const id = /^\/c\/([^/?]+)\/?$/.exec(path.split('?')[0] ?? '')?.[1]
-  if (!id) return undefined
-  try {
-    return decodeURIComponent(id)
-  } catch {
-    return undefined
-  }
-}
 
 function locationRoute() {
   return window.location.pathname + window.location.search
 }
 
 function draftScope(route: string) {
-  const id = conversationIdFrom(route)
+  const id = conversationIdFromPath(route)
   if (id) return id
   const spaceId = isLibraryRoute(route) ? libraryRoute(route).spaceId : undefined
   if (spaceId) return `new:library:${spaceId}`
@@ -97,7 +88,7 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
   const taskId = scheduleRoute?.taskId
   const tasks = useTasks(inTasks, taskId)
   const taskDetail = tasks.selected?.data
-  const id = taskDetail?.task.conversationId ?? conversationIdFrom(route)
+  const id = taskDetail?.task.conversationId ?? conversationIdFromPath(route)
   const scope = id ?? draftScope(route)
   useEffect(() => {
     if (!taskId || !taskDetail || taskDetail.task.id === taskId) return
@@ -141,11 +132,7 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
     currentRoute.current = path
     setRoute(path)
   }, [])
-  const replaceLegacyId = useCallback((reference: string, id: string) => {
-    const current = currentRoute.current
-    if (conversationIdFrom(current) === reference) replaceCurrentRoute(current, conversationUrl(id) + window.location.search)
-  }, [replaceCurrentRoute])
-  const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback, updateTitle } = useConversation(id, replaceLegacyId)
+  const { current, error: conversationError, connecting, loadingEarlier, refresh, loadEarlier, setFeedback, updateTitle } = useConversation(id)
   const executionReadOnly = current?.conversation.executionReadOnly === true
   const draft = drafts[scope] ?? initialDraft(scope)
   const projectId = current?.conversation.projectId ?? draft.projectId
@@ -416,7 +403,7 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
     try {
       const updated = await api.setView(conversation.id, state)
       reloadHome()
-      if (conversationIdFrom(currentRoute.current) === conversation.id) refresh()
+      if (conversationIdFromPath(currentRoute.current) === conversation.id) refresh()
       if (state.archived) setNotice({ text: '聊天已归档', action: () => {
         setNotice(undefined)
         void setView(updated, { archived: false })
@@ -443,7 +430,7 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
     updateTitle(id, updated?.title ?? null)
     reloadHome()
     if (updated) {
-      if (conversationIdFrom(currentRoute.current) === id) refresh()
+      if (conversationIdFromPath(currentRoute.current) === id) refresh()
       notify('聊天已重命名')
       return
     }
@@ -456,7 +443,7 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
     setPending(({ [id]: _deletedPending, ...otherPending }) => otherPending)
     setSubmitErrors(({ [id]: _deletedError, ...otherErrors }) => otherErrors)
     scrollPositions.current.delete(id)
-    if (conversationIdFrom(currentRoute.current) === id) {
+    if (conversationIdFromPath(currentRoute.current) === id) {
       navigate(librarySpaceId ? librarySpaceUrl(librarySpaceId) : chatUrl(), false, 'replace')
       requestAnimationFrame(() => composerInput.current?.focus())
     }
@@ -523,7 +510,7 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
     setSending((previous) => ({ ...previous, [scope]: true }))
     try {
       await api.stop(id, active.id)
-      if (conversationIdFrom(currentRoute.current) === id || (inTasks && currentRoute.current === route)) refresh()
+      if (conversationIdFromPath(currentRoute.current) === id || (inTasks && currentRoute.current === route)) refresh()
     } catch (failure) {
       notify(errorText(failure, '停止请求失败，请重试'))
     } finally {
@@ -577,10 +564,9 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
       {composer}
     </section>) : undefined
 
-  const adminOpen = inAdmin && canAccessAdmin
   const adminHref = canAccessAdmin ? adminUrl() : undefined
-  const showSidebar = sidebarOpen && !inHome && !inBusinessSystems && (!inAdmin || adminOpen)
-  return <div className={'workspace' + (showSidebar ? ' sidebar-open' : '') + (adminOpen ? ' admin-shell' : '')}>
+  const showSidebar = sidebarOpen && !inHome && !inBusinessSystems && (!inAdmin || canAccessAdmin)
+  return <div className={'workspace' + (showSidebar ? ' sidebar-open' : '')}>
     <PrimaryRail section={inHome ? 'home' : inBusinessSystems ? 'business-systems' : dashboards ? 'business-dashboards' : inPlugins ? 'plugins' : inAdmin ? 'admin' : laboratory ? 'laboratory' : inExperts ? 'experts' : inProjects ? 'projects' : inTasks ? 'tasks' : librarySection ? 'library' : 'chat'}
       onLibrary={() => navigate(libraryDirectoryUrl())} onPlugins={() => navigate('/plugins')}
       navigate={openWorkspacePage} onHome={() => navigate('/')}
@@ -623,12 +609,10 @@ function WorkspaceApp({ renderAccountMenu, workspaceKey, canAccessAdmin }: {
         changeView={(conversation, state) => void setView(conversation, state)} openAction={openConversationAction} />}
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={closeSidebar} />}
     <main className="workspace-main" ref={workspaceMain} tabIndex={laboratory || inProjects || inTasks ? -1 : undefined}>
-      {!sidebarOpen && <div className="restore-tools">
-        <button type="button" className="icon-button" aria-label="展开二级菜单" title="展开二级菜单"
-          aria-expanded="false" onClick={() => setSidebarOpen(true)} ref={reopen}><PanelLeftOpen size={19} /></button>
+      {!sidebarOpen && <SidebarRestore buttonRef={reopen} open={() => setSidebarOpen(true)}>
         {inChat && <button type="button" className="icon-button" aria-label="搜索聊天" title="搜索聊天"
           onClick={() => setSearchOpen(true)}><Search size={18} /></button>}
-      </div>}
+      </SidebarRestore>}
       {taskDetail && <TaskHeader key={taskDetail.task.id} detail={taskDetail} turns={current?.turns} active={!!active}
         edit={() => openTaskEditor(taskDetail.task)} changed={tasksChanged} error={tasks.selected?.error} />}
       {laboratory ? <LaboratoryWorkspace page={laboratory.page} /> : inProjects ? <ProjectWorkspace route={route} navigate={navigate} sidebarOpen={sidebarOpen}

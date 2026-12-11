@@ -30,10 +30,14 @@ describe('auth return routes', () => {
     expect(safeReturnTo('/business-dashboards')).toBe('/business-dashboards')
     expect(safeReturnTo('/business-dashboards/c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7'))
       .toBe('/business-dashboards/c7ccdb1b-b5d4-417e-ab77-fd4deb3dbcd7')
-    expect(safeReturnTo('/c/00000000-0000-0000-0000-000000000000')).toBe('/c/00000000-0000-0000-0000-000000000000')
     expect(safeReturnTo('/library/sources/9007199254740993?view=recent')).toBe('/library/sources/9007199254740993?view=recent')
     expect(safeReturnTo('/library/spaces/9223372036854775807')).toBe('/library/spaces/9223372036854775807')
     expect(safeReturnTo('/library/items/9223372036854775808')).toBe('/')
+  })
+
+  it('preserves canonical conversation links through login', () => {
+    const url = '/c/9223372036854775807/?view=full'
+    expect(readLoginRoute('/login', '?' + new URLSearchParams({ returnTo: url })).returnTo).toBe(url)
   })
 
   it('keeps the selected chat project through login', () => {
@@ -46,6 +50,7 @@ describe('auth return routes', () => {
   it.each([null, '//outside.example', '/\\outside.example', '/%2F%2Foutside.example', '/api/v1/home',
     '/login?returnTo=/', 'https://outside.example', '/abc/../projects', '/projects#secret',
     '/intent-recognition/unknown', '/projects/00000000-0000-0000-0000-000000000000',
+    '/c/00000000-0000-0000-0000-000000000000', '/c/01', '/c/9223372036854775808',
     '/projects/0', '/projects/01', '/admin/projects/9223372036854775808'])('rejects %s', (candidate) => {
     expect(safeReturnTo(candidate)).toBe('/')
   })

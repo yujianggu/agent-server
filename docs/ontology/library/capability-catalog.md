@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 来源目录和空间详情 | `GET /library/sources`、`GET /library/sources/:id`、`GET /library/spaces/:id`。来源目录初次访问时补齐预置来源，空间按成员资格可见。 | `InitializeLibrarySources`、`ReadVisibleLibrarySpace` | E1–E4 |
 | 空间维护 | `POST /library/spaces`、`PATCH` 或 `DELETE /library/spaces/:id`、`PATCH /library/spaces/:id/overview`。空间所有者管理已有空间。 | `CreateLibrarySpace`、`RenameLibrarySpace`、`UpdateLibraryOverview`、`ArchiveLibrarySpace` | E1–E4、E9 |
-| 成员管理 | `GET /library/members?sourceId=…` 提供同工作区候选人。空间所有者通过 `POST` 或 `DELETE /library/spaces/:id/members` 管理成员。 | `ListLibraryInviteCandidates`、`ChangeLibrarySpaceMembership` | E1–E4 |
+| 成员管理 | `GET /library/members?sourceId=…` 列出有资格的有效平台用户。空间所有者通过 `POST` 或 `DELETE /library/spaces/:id/members` 管理成员。 | `ListLibraryInviteCandidates`、`ChangeLibrarySpaceMembership` | E1–E4 |
 | 目录检索与个人视图 | `GET /library/files` 按全部、我的、最近以及空间等条件检索。配置可用且未传目录范围参数时可进入兼容文件库。 | `BrowseAuthorizedLibraryCatalog`、`BrowseLegacyLibraryFiles` | E2、E4、E5、E11 |
 | 浏览 BOS 来源对象 | `GET /library/sources/:id/objects`，可传前缀及分页游标。 | `BrowseLibraryBosObjects` | E2、E5、E7 |
 | 上传和外部登记 | `POST /library/files`，按来源区分模型存储上传、飞书链接登记和 BOS 对象登记。为登记者建立保存关系。 | `AddLibraryItem` | E1、E2、E4、E5、E7、E9 |

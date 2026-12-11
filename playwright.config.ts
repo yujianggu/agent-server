@@ -18,7 +18,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run build && node tests/e2e/start-server.mjs',
+    command: 'npm run build && node --import tsx tests/e2e/start-server.mjs',
     env: {
       PORT: String(port),
       AGENT_PROVIDER: 'mock',

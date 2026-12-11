@@ -6,6 +6,10 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   const endpoint = `/api/v1/plugins/${id}`
   const name = '工作区周报助手'
   const main = page.getByRole('main')
+  const waitForSourceSave = () => page.waitForResponse(
+    response => response.request().method() === 'PUT' && new URL(response.url()).pathname === `${endpoint}/sources`,
+    { timeout: 20_000 },
+  )
   await page.goto('/plugins?view=my-plugins')
   await main.getByRole('button', { name: '创建插件', exact: true }).click()
   const create = page.getByRole('dialog', { name: '创建插件' })
@@ -15,7 +19,9 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await create.getByRole('button', { name: '保存插件' }).click()
   await expect(main.getByRole('heading', { name, exact: true })).toBeVisible()
   await expect(main.getByRole('button', { name: '安装插件', exact: true })).toBeDisabled()
+  const initialized = waitForSourceSave()
   await main.getByRole('button', { name: '初始化插件' }).click()
+  expect((await initialized).status()).toBe(200)
   const source = main.getByRole('region', { name: '文档阅读区' })
   const editor = source.getByRole('textbox', { name: '文件内容' })
   await expect(editor).toContainText('"version": "1.0.0"')
@@ -85,10 +91,12 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   releaseReload()
   await (await reloaded).finished()
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  const replaced = waitForSourceSave()
   await replace.getByRole('button', { name: '确认替换' }).click()
+  expect((await replaced).status()).toBe(200)
   await expect(replace).toBeHidden()
   await expect(editor).toContainText('"version": "1.2.0"')
 
-  await expect(await request.delete(`${endpoint}/publication`)).toBeOK()
-  await expect(await request.delete(`${endpoint}/installation`)).toBeOK()
+  await expect(await request.delete(`${endpoint}/publication`, { maxRetries: 1 })).toBeOK()
+  await expect(await request.delete(`${endpoint}/installation`, { maxRetries: 1 })).toBeOK()
 })

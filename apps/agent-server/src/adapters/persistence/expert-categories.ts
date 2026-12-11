@@ -19,59 +19,59 @@ export function presentFolder(actor: Actor, { owner_id, ...folder }: FolderRow):
   return { ...folder, id: String(folder.id), canManage: owner_id === null || owner_id === actor.userId }
 }
 
-async function resolveFolderId(tx: Transaction, workspaceId: string, reference: string): Promise<string> {
+async function resolveFolderId(tx: Transaction, reference: string): Promise<string> {
   if (expertFolderIdSchema.safeParse(reference).success) return reference
   if (!idSchema.safeParse(reference).success) throw new StoreError('NOT_FOUND', 404)
   const [alias] = await tx.rows<IdentityRow>(`SELECT folder_id AS id FROM expert_folder_legacy_ids
-    WHERE workspace_id = $1 AND legacy_id = $2`, [workspaceId, reference.toLowerCase()])
+    WHERE legacy_id = $1`, [reference.toLowerCase()])
   if (!alias) throw new StoreError('NOT_FOUND', 404)
   return String(alias.id)
 }
 
-export async function loadFolder(tx: Transaction, workspaceId: string, reference: string): Promise<FolderRow> {
-  const id = await resolveFolderId(tx, workspaceId, reference)
+export async function loadFolder(tx: Transaction, reference: string): Promise<FolderRow> {
+  const id = await resolveFolderId(tx, reference)
   const [folder] = await tx.rows<FolderRow>(`
-    SELECT id, name, owner_id, icon, description FROM expert_folders WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
-  `, [workspaceId, id])
+    SELECT id, name, owner_id, icon, description FROM expert_folders WHERE id = CAST($1 AS BIGINT)
+  `, [id])
   if (!folder) throw new StoreError('NOT_FOUND', 404)
   return folder
 }
 
 export async function createFolderRow(tx: Transaction, actor: Actor, { name, icon = 'folder', description = '' }: ExpertFolderInput) {
   const id = await insertWithIdentity(tx, `
-    INSERT INTO expert_folders (workspace_id, owner_id, name, name_key, icon, description)
-    VALUES ($1, $2, $3, $4, $5, $6)
-    ON CONFLICT (workspace_id, name_key) DO NOTHING
-  `, [actor.workspaceId, actor.userId, name, directoryNameKey(name), icon, description])
+    INSERT INTO expert_folders (owner_id, name, name_key, icon, description)
+    VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (name_key) DO NOTHING
+  `, [actor.userId, name, directoryNameKey(name), icon, description])
   return id === null ? undefined : { id, name, icon, description, owner_id: actor.userId }
 }
 
-export async function ensureDefaultExpertCategories(tx: Transaction, workspaceId: string) {
-  const initialized = await tx.rows('SELECT 1 FROM expert_category_initializations WHERE workspace_id = $1', [workspaceId])
+export async function ensureDefaultExpertCategories(tx: Transaction) {
+  const initialized = await tx.rows("SELECT 1 FROM expert_category_initializations WHERE category_set = 'default'")
   if (initialized.length) return
-  // Writers lock the workspace before this FK insert to avoid a shared-to-exclusive lock upgrade on InnoDB.
-  await lockExpertCategories(tx, workspaceId)
-  const first = await tx.run('INSERT INTO expert_category_initializations (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [workspaceId])
+  const first = await tx.run(`INSERT INTO expert_category_initializations (category_set)
+    VALUES ('default') ON CONFLICT DO NOTHING`)
   if (!first) return
   for (const { kind, name, icon, description } of defaultExpertCategories) {
     await tx.rows(`
-      INSERT INTO expert_folders (workspace_id, name, name_key, default_kind, icon, description)
-      VALUES ($1, $2, $3, $4, $5, $6)
-      ON CONFLICT (workspace_id, name_key) DO UPDATE SET default_kind = EXCLUDED.default_kind
-    `, [workspaceId, name, directoryNameKey(name), kind, icon, description])
+      INSERT INTO expert_folders (name, name_key, default_kind, icon, description)
+      VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (name_key) DO UPDATE SET default_kind = EXCLUDED.default_kind
+    `, [name, directoryNameKey(name), kind, icon, description])
   }
 }
 
-export async function builtinAssignment(tx: Transaction, workspaceId: string): Promise<Assignment> {
+export async function builtinAssignment(tx: Transaction): Promise<Assignment> {
   const [folder] = await tx.rows<Pick<FolderRow, 'id' | 'name'>>(`
-    SELECT id, name FROM expert_folders WHERE workspace_id = $1 AND default_kind = 'engineering'
-  `, [workspaceId])
+    SELECT id, name FROM expert_folders WHERE default_kind = 'engineering'
+  `, [])
   return folder ? { folderId: String(folder.id), category: folder.name } : unclassified
 }
 
-export async function lockExpertCategories(tx: Transaction, workspaceId: string) {
+export async function lockExpertCategories(tx: Transaction) {
   // Assignments and category mutations take this lock before locking an expert row.
-  await tx.rows('SELECT 1 FROM workspaces WHERE workspace_id = $1 FOR NO KEY UPDATE', [workspaceId])
+  await ensureDefaultExpertCategories(tx)
+  await tx.rows("SELECT 1 FROM expert_category_initializations WHERE category_set = 'default' FOR NO KEY UPDATE")
 }
 
 export async function resolveAssignment(
@@ -79,27 +79,27 @@ export async function resolveAssignment(
 ): Promise<Assignment> {
   if (folderId !== undefined) {
     if (!folderId) return unclassified
-    const folder = await loadFolder(tx, actor.workspaceId, folderId)
+    const folder = await loadFolder(tx, folderId)
     return { folderId: String(folder.id), category: folder.name }
   }
   const name = category?.trim().normalize('NFC')
   if (!name) return unclassified
   const [existing] = await tx.rows<Pick<FolderRow, 'id' | 'name'>>(
-    'SELECT id, name FROM expert_folders WHERE workspace_id = $1 AND name_key = $2',
-    [actor.workspaceId, directoryNameKey(name)])
+    'SELECT id, name FROM expert_folders WHERE name_key = $1',
+    [directoryNameKey(name)])
   const folder = existing ?? await createFolderRow(tx, actor, { name })
   if (!folder) throw new StoreError('EXPERT_FOLDER_NAME_TAKEN', 409)
   return { folderId: String(folder.id), category: folder.name }
 }
 
-export async function updateCategory(tx: Transaction, actor: Actor, folder: ExpertFolder, patch: ExpertFolderUpdate): Promise<ExpertFolder> {
+export async function updateCategory(tx: Transaction, folder: ExpertFolder, patch: ExpertFolderUpdate): Promise<ExpertFolder> {
   const { id } = folder
   const { name = folder.name, icon = folder.icon, description = folder.description } = patch
   try {
     await tx.run(`
-      UPDATE expert_folders SET name = $3, name_key = $4, icon = $5, description = $6
-      WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
-    `, [actor.workspaceId, id, name, directoryNameKey(name), icon, description])
+      UPDATE expert_folders SET name = $2, name_key = $3, icon = $4, description = $5
+      WHERE id = CAST($1 AS BIGINT)
+    `, [id, name, directoryNameKey(name), icon, description])
     return { ...folder, name, icon, description }
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === '23505') throw new StoreError('EXPERT_FOLDER_NAME_TAKEN', 409)

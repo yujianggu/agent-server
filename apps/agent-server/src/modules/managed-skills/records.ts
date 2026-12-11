@@ -13,7 +13,7 @@ export type PackageMetadata = { packageVersion: string; packageDigest: string }
 type PackageRow = { package_version?: string; package_digest?: string }
 
 type MetadataRow = { name: string; summary: string; icon: NonNullable<ManagedSkill['icon']> | null }
-export type SkillRow = MetadataRow & { skill_id: string; workspace_id: string; owner_user_id: string;
+export type SkillRow = MetadataRow & { skill_id: string; owner_user_id: string;
   user_path: string; author_name: string }
 export type InstallableVersionRow = MetadataRow & { version_number: number; draft_commit: string; scenario: string;
   trial_result: string; confirmed_at: Date; first_installed_at?: Date | null } & PackageRow
@@ -50,19 +50,19 @@ export function skillView(row: MetadataRow & { skill_id: string; author_name: st
   return { id: row.skill_id, ...metadata(row), ...(row.author_name ? { authorName: row.author_name } : {}) }
 }
 
-export function managedPluginMarketPath(workspaceId: string, id: string): string {
-  return managedSkillMarketPath(workspaceId, id).replace(/^skills\//, 'plugins/')
+export function managedPluginMarketPath(id: string): string {
+  return managedSkillMarketPath(id).replace(/^skills\//, 'plugins/')
 }
 
 export function ownedView(row: SkillRow, kind: PackageKind): OwnedSkill {
   if (kind === 'plugin') {
     const userPath = row.user_path.replace(/^skills\//, 'plugins/')
     return { ...skillView(row), draftBranch: sharedDraftBranch, draftPath: `${userPath}/${row.skill_id}`,
-      marketPath: managedPluginMarketPath(row.workspace_id, row.skill_id) }
+      marketPath: managedPluginMarketPath(row.skill_id) }
   }
   return { ...skillView(row), draftBranch: sharedDraftBranch, draftPath: `${row.user_path}/${row.skill_id}`,
-    legacyDraftPath: `${legacySpacePath(row.workspace_id, row.owner_user_id)}/${row.skill_id}`,
-    marketPath: managedSkillMarketPath(row.workspace_id, row.skill_id) }
+    legacyDraftPath: `${legacySpacePath(row.owner_user_id)}/${row.skill_id}`,
+    marketPath: managedSkillMarketPath(row.skill_id) }
 }
 
 function packageView(row: PackageRow): Partial<PackageMetadata> {
@@ -105,11 +105,11 @@ export function packageRecords(kind: PackageKind) {
 
   async function itemRow(tx: Transaction, actor: Actor, id: string, write = false, owned = true): Promise<SkillRow> {
     const [row] = await tx.rows<SkillRow>(`SELECT s.*, s.${key} AS skill_id, d.user_path, u.display_name AS author_name
-      FROM ${items} s JOIN managed_skill_spaces d ON (d.workspace_id, d.user_id) = (s.workspace_id, s.owner_user_id)
+      FROM ${items} s JOIN managed_skill_spaces d ON d.user_id = s.owner_user_id
       JOIN users u ON u.user_id = s.owner_user_id
-      WHERE s.workspace_id = $1 AND s.${key} = $2 AND s.archived_at IS NULL
-      AND ($3::text IS NULL OR s.owner_user_id = $3) ${write ? 'FOR UPDATE OF s' : ''}`,
-      [actor.workspaceId, id, owned ? actor.userId : null])
+      WHERE s.${key} = $1 AND s.archived_at IS NULL
+      AND ($2::text IS NULL OR s.owner_user_id = $2) ${write ? 'FOR UPDATE OF s' : ''}`,
+      [id, owned ? actor.userId : null])
     if (!row) throw new ServiceError('NOT_FOUND', 404)
     return row
   }
@@ -133,26 +133,26 @@ export function packageRecords(kind: PackageKind) {
   }
 
   function installationTarget(actor: Actor, projectId?: string) {
-    return projectId === undefined ? { scope: 'user', column: 'user_id', parameter: '$2', value: actor.userId } as const
-      : { scope: 'project', column: 'project_id', parameter: 'CAST($2 AS BIGINT)', value: projectId } as const
+    return projectId === undefined ? { scope: 'user', column: 'user_id', parameter: '$1', value: actor.userId } as const
+      : { scope: 'project', column: 'project_id', parameter: 'CAST($1 AS BIGINT)', value: projectId } as const
   }
 
   async function installedRows(tx: Transaction, actor: Actor, ids: string[] | null = null, projectId?: string): Promise<InstallationRow[]> {
     if (ids?.length === 0) return []
     const target = installationTarget(actor, projectId)
-    const placeholders = ids?.map((_, index) => `$${index + 3}`).join(', ')
+    const placeholders = ids?.map((_, index) => `$${index + 2}`).join(', ')
     return tx.rows<InstallationRow>(`SELECT ${installationFields} ${installationFrom}
-      WHERE i.workspace_id = $1 AND i.${target.column} = ${target.parameter} ${placeholders ? `AND i.${key} IN (${placeholders})` : ''}
-      ORDER BY i.installed_at DESC, i.${key}`, [actor.workspaceId, target.value, ...(ids ?? [])])
+      WHERE i.${target.column} = ${target.parameter} ${placeholders ? `AND i.${key} IN (${placeholders})` : ''}
+      ORDER BY i.installed_at DESC, i.${key}`, [target.value, ...(ids ?? [])])
   }
 
   function projectInstallationRows(tx: Transaction, actor: Actor) {
     return tx.rows<InstallationRow & { project_id: string | number; project_name: string }>(`
       SELECT ${installationFields}, p.name AS project_name ${installationFrom}
-      JOIN projects p ON (p.workspace_id, p.id) = (i.workspace_id, i.project_id)
-      WHERE i.workspace_id = $1 AND i.scope_type = 'project' AND p.owner_user_id = $2
+      JOIN projects p ON p.id = i.project_id
+      WHERE i.scope_type = 'project' AND p.owner_user_id = $1
         AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
-      ORDER BY i.installed_at DESC, i.skill_id, i.project_id`, [actor.workspaceId, actor.userId])
+      ORDER BY i.installed_at DESC, i.skill_id, i.project_id`, [actor.userId])
   }
 
   return { itemRow, installableVersionRow, marketPublicationRow, marketListingStateRow, installationTarget, installedRows, projectInstallationRows,

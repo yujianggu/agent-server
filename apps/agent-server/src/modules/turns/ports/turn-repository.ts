@@ -11,7 +11,6 @@ export interface Execution extends Actor {
   projectName: string
   userDisplayName: string
   conversationId: string
-  legacyConversationId?: string
   turnId: string
   userMessageId: string
   threadId: string | null

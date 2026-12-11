@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAttachmentService } from '../src/adapters/attachments/text-files.js'
 
-const actor = { workspaceId: '20c356f1-1259-4c69-8f00-a73a35171fc4', userId: '07ffa99a-ee4a-4246-835c-60f14b152cca' }
-const stranger = { ...actor, userId: 'e4ce6ca2-d67d-4e8f-869e-49313dfddbd2' }
+const actor = { userId: '07ffa99a-ee4a-4246-835c-60f14b152cca' }
+const stranger = { userId: 'e4ce6ca2-d67d-4e8f-869e-49313dfddbd2' }
 let temp: string
 beforeEach(async () => { temp = await mkdtemp(join(tmpdir(), 'agent-attachments-')) })
 afterEach(async () => { await rm(temp, { recursive: true, force: true }) })
@@ -35,10 +35,9 @@ describe('turn attachments', () => {
     await writeFile(join(temp, 'two.md'), 'second')
     await writeFile(join(temp, 'hidden.bin'), 'other')
     await symlink(join(temp, 'one.md'), join(temp, 'alias.md'))
-    const service = createAttachmentService({ root: join(temp, 'blobs'), libraryRoot: temp, libraryWorkspaceId: actor.workspaceId })
-    const otherWorkspace = { ...actor, workspaceId: '24f35035-db50-41f4-a154-9056b2128cc5' }
-    expect(service.canBrowseLibrary(otherWorkspace)).toBe(false)
-    await expect(service.list(otherWorkspace, '')).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' })
+    const service = createAttachmentService({ root: join(temp, 'blobs'), libraryRoot: temp, libraryUserId: actor.userId })
+    expect(service.canBrowseLibrary(stranger)).toBe(false)
+    await expect(service.list(stranger, '')).rejects.toMatchObject({ code: 'CAPABILITY_UNAVAILABLE' })
     const first = await service.list(actor, '', undefined, 1)
     const next = await service.list(actor, '', first.nextCursor ?? undefined, 1)
     expect(first.items.map((item) => item.name)).toEqual(['one.md'])

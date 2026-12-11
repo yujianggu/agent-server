@@ -16,11 +16,11 @@ export class BusinessSystemQueries implements BusinessSystemRepository {
         SELECT c.category_id, c.name AS category_name, s.system_id AS id, s.name, s.description, s.url,
           s.product_owner_name AS "productOwnerName", s.technical_owner_name AS "technicalOwnerName"
         FROM business_system_categories c
-        JOIN business_systems s ON (s.workspace_id, s.category_id) = (c.workspace_id, c.category_id)
-        WHERE c.workspace_id = $1 AND c.enabled AND s.enabled
+        JOIN business_systems s ON s.category_id = c.category_id
+        WHERE c.enabled AND s.enabled
         ORDER BY (c.sort_order IS NULL), c.sort_order, c.name, c.category_id,
           (s.sort_order IS NULL), s.sort_order, s.name, s.system_id
-      `, [actor.workspaceId])
+      `)
 
       const grouped = new Map<string, SystemRow[]>()
       for (const row of rows) {

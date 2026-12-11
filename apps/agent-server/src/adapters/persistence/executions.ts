@@ -12,7 +12,7 @@ import {
 import type { Actor, ConversationRow, Execution, MessageRow, TurnRow } from './model.js'
 import type { LibraryInput } from '../../modules/turns/ports/turn-repository.js'
 
-type JobIds = Pick<Execution, 'workspaceId' | 'conversationId' | 'turnId'>
+type JobIds = Pick<Execution, 'conversationId' | 'turnId'>
 type WorkingStatus = 'running' | 'stopping'
 type TerminalStatus = 'completed' | 'stopped' | 'failed'
 type Outcome = 'known' | 'unknown'
@@ -22,16 +22,16 @@ type JobRow = TurnRow & { state: JobState }
 async function activeJob(tx: Transaction, job: Execution) {
   const [scope] = await tx.rows<Pick<ConversationRow, 'project_id' | 'removed_project_id' | 'library_space_id'>>(`
     SELECT project_id, removed_project_id, library_space_id FROM conversations
-    WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT) AND owner_id = $3 FOR UPDATE
-  `, [job.workspaceId, job.conversationId, job.userId])
+    WHERE id = CAST($1 AS BIGINT) AND owner_id = $2 FOR UPDATE
+  `, [job.conversationId, job.userId])
   if (!scope) return
   const [row] = await tx.rows<JobRow>(`
     SELECT ${rowColumns('turns', 't.')}, j.state FROM turns t JOIN execution_jobs j ON j.turn_id = t.turn_id
-    WHERE (t.turn_id, t.workspace_id, t.conversation_id) = ($1, $2, CAST($3 AS BIGINT))
-      AND j.lease_owner = $4 AND j.lease_version = $5 AND j.lease_until > clock_timestamp()
+    WHERE (t.turn_id, t.conversation_id) = ($1, CAST($2 AS BIGINT))
+      AND j.lease_owner = $3 AND j.lease_version = $4 AND j.lease_until > clock_timestamp()
       AND j.state IN ('claimed', 'dispatched') AND t.${activeTurnPredicate}
     FOR UPDATE OF j
-  `, [job.turnId, job.workspaceId, job.conversationId, job.workerId, job.leaseVersion])
+  `, [job.turnId, job.conversationId, job.workerId, job.leaseVersion])
   return row && { ...row, ...scope }
 }
 
@@ -77,9 +77,7 @@ async function terminal(
 }
 
 type ClaimRow = {
-  workspace_id: string
   conversation_id: string | number
-  legacy_conversation_id: string | null
   turn_id: string
   status: Turn['status']
   state: JobState
@@ -117,9 +115,9 @@ async function previousInputs(tx: Transaction, retryOf: string | null): Promise<
   return inputs.length ? inputs.map(input => ({ ...input, versionId: String(input.versionId) })) : undefined
 }
 
-async function nextCandidate(tx: Transaction, executionUserId?: string) {
+async function nextCandidate(tx: Transaction) {
   const [candidate] = await tx.rows<ClaimRow>(`
-    SELECT j.workspace_id, j.conversation_id, j.turn_id, j.state, c.owner_id, legacy.legacy_conversation_id,
+    SELECT j.conversation_id, j.turn_id, j.state, c.owner_id,
       COALESCE(c.removed_project_id, c.project_id) AS project_id, c.library_space_id,
       u.username, u.display_name AS user_name, project.name AS project_name,
       t.status, t.user_message_id, t.expert_id, t.expert_resources, t.model_id, m.body, p.provider_thread_id, ref.provider_turn_id,
@@ -133,23 +131,20 @@ async function nextCandidate(tx: Transaction, executionUserId?: string) {
     FROM execution_jobs j
     JOIN conversations c ON c.id = j.conversation_id
     JOIN users u ON u.user_id = c.owner_id
-    JOIN projects project ON project.workspace_id = c.workspace_id AND project.id = COALESCE(c.removed_project_id, c.project_id)
+    JOIN projects project ON project.id = COALESCE(c.removed_project_id, c.project_id)
     JOIN turns t ON t.turn_id = j.turn_id
     JOIN messages m ON m.message_id = t.user_message_id
     LEFT JOIN provider_threads p ON p.conversation_id = c.id
-    LEFT JOIN conversation_legacy_ids legacy ON (legacy.workspace_id, legacy.conversation_id) = (c.workspace_id, c.id)
     LEFT JOIN provider_turn_refs ref ON ref.turn_id = t.turn_id
-    WHERE ($1::text IS NULL OR c.owner_id = $1) AND (
-      (j.state = 'queued' AND t.status IN ('queued', 'running'))
+    WHERE (j.state = 'queued' AND t.status IN ('queued', 'running'))
       OR (j.state = 'dispatched' AND j.lease_until <= clock_timestamp() AND t.status IN ('running', 'stopping'))
-    )
     ORDER BY j.created_at, j.turn_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED
-  `, [executionUserId ?? null])
+  `)
   return candidate
 }
 
-async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number, executionUserId?: string): Promise<Execution | null> {
-  const candidate = await nextCandidate(tx, executionUserId)
+async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number): Promise<Execution | null> {
+  const candidate = await nextCandidate(tx)
   if (!candidate) return null
   const lease = await tx.run(`
     UPDATE execution_jobs SET state = CASE WHEN state = 'queued' THEN 'claimed' ELSE state END,
@@ -160,13 +155,12 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
   `, [candidate.turn_id, workerId, leaseMs, candidate.state, candidate.lease_version])
   if (!lease) return null
   const job = {
-    workspaceId: candidate.workspace_id, userId: candidate.owner_id, username: candidate.username, projectId: String(candidate.project_id),
+    userId: candidate.owner_id, username: candidate.username, projectId: String(candidate.project_id),
     userDisplayName: candidate.user_name, projectName: candidate.project_name,
     librarySpaceId: candidate.library_space_id === null ? null : String(candidate.library_space_id),
     previousLibraryInputs: await previousInputs(tx, candidate.retry_of_turn_id),
     hasLibraryHistory: candidate.has_library_history,
     conversationId: String(candidate.conversation_id), turnId: candidate.turn_id, userMessageId: candidate.user_message_id,
-    ...(candidate.legacy_conversation_id ? { legacyConversationId: candidate.legacy_conversation_id } : {}),
     expertId: candidate.expert_id === null ? null : String(candidate.expert_id), hasExpertHistory: candidate.has_expert_history,
     ...(candidate.model_id === null ? {} : { modelId: candidate.model_id }),
     expertResources: candidate.expert_resources ?? undefined,
@@ -184,10 +178,10 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
 }
 
 export class ExecutionJobs {
-  constructor(private readonly database: Database, private readonly executionUserId?: string) {}
+  constructor(private readonly database: Database) {}
 
   claim(workerId: string, leaseMs: number): Promise<Execution | null> {
-    return this.database.transaction((tx) => claimAvailable(tx, workerId, leaseMs, this.executionUserId))
+    return this.database.transaction((tx) => claimAvailable(tx, workerId, leaseMs))
   }
 
   authorizeExecution(job: Execution) {
@@ -215,9 +209,8 @@ export class ExecutionJobs {
         SELECT j.turn_id
         FROM execution_jobs j JOIN conversations c ON c.id = j.conversation_id
         WHERE j.state = 'claimed' AND j.lease_until <= clock_timestamp()
-          AND ($1::text IS NULL OR c.owner_id = $1)
         ORDER BY j.lease_until, j.turn_id LIMIT 100 FOR UPDATE OF c SKIP LOCKED
-      `, [this.executionUserId ?? null])
+      `)
       for (const { turn_id } of expired) {
         await tx.rows(`
           UPDATE execution_jobs SET state = 'queued', lease_owner = NULL, lease_until = NULL
@@ -231,8 +224,8 @@ export class ExecutionJobs {
     return this.database.transaction(async (tx) => {
       const row = await authorizeJob(tx, job, 'claimed')
       const threads = await tx.rows(
-        'SELECT 1 FROM provider_threads WHERE workspace_id = $1 AND conversation_id = CAST($2 AS BIGINT)',
-        [job.workspaceId, job.conversationId],
+        'SELECT 1 FROM provider_threads WHERE conversation_id = CAST($1 AS BIGINT)',
+        [job.conversationId],
       )
       if (threads.length === 0) throw new StoreError('PROVIDER_THREAD_UNBOUND', 409)
       for (const [position, input] of libraryInputs.entries()) {
@@ -240,9 +233,9 @@ export class ExecutionJobs {
           row.library_space_id === null ? null : String(row.library_space_id))
         if (!version.can_read) throw new StoreError('ATTACHMENT_NOT_READY', 422)
         await tx.rows(`
-          INSERT INTO turn_library_inputs (workspace_id, conversation_id, turn_id, position, version_id, characters, digest)
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
-        `, [job.workspaceId, job.conversationId, job.turnId, position, version.id, input.characters, input.digest])
+          INSERT INTO turn_library_inputs (conversation_id, turn_id, position, version_id, characters, digest)
+          VALUES ($1, $2, $3, $4, $5, $6)
+        `, [job.conversationId, job.turnId, position, version.id, input.characters, input.digest])
       }
       const expert = await resolveTurnExpert(tx, job, row)
       if (expert) {
@@ -280,9 +273,9 @@ export class ExecutionJobs {
         return
       }
       const written = await tx.run(`
-        INSERT INTO provider_threads (workspace_id, conversation_id, provider_id, runtime_scope_id, provider_thread_id)
-        VALUES ($1, $2, 'codex', $1, $3) ON CONFLICT DO NOTHING
-      `, [job.workspaceId, job.conversationId, threadId])
+        INSERT INTO provider_threads (conversation_id, provider_id, runtime_scope_id, provider_thread_id)
+        VALUES ($1, 'codex', 'platform', $2) ON CONFLICT DO NOTHING
+      `, [job.conversationId, threadId])
       if (!written) throw new StoreError('PROVIDER_THREAD_CONFLICT', 409)
     })
   }
@@ -292,9 +285,9 @@ export class ExecutionJobs {
       const row = await activeJob(tx, job)
       if (!row || row.state !== 'dispatched') throw new StoreError('LEASE_LOST', 409)
       const written = await tx.run(`
-        INSERT INTO provider_turn_refs (workspace_id, conversation_id, turn_id, provider_turn_id)
-        VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
-      `, [job.workspaceId, job.conversationId, job.turnId, providerTurnId])
+        INSERT INTO provider_turn_refs (conversation_id, turn_id, provider_turn_id)
+        VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+      `, [job.conversationId, job.turnId, providerTurnId])
       if (!written) {
         const [previous] = await tx.rows<{ provider_turn_id: string }>(
           'SELECT provider_turn_id FROM provider_turn_refs WHERE turn_id = $1', [job.turnId])
@@ -319,7 +312,7 @@ export class ExecutionJobs {
       `, [id, turnId])
       if (!row) throw new StoreError('NOT_FOUND', 404)
       if (row.status !== 'queued' && row.status !== 'running') return turn(row)
-      const ids = { workspaceId: actor.workspaceId, conversationId: id, turnId }
+      const ids = { conversationId: id, turnId }
       if (row.state !== 'dispatched') {
         await tx.rows('UPDATE turns SET stop_requested_at = clock_timestamp() WHERE turn_id = $1', [turnId])
         return terminal(tx, ids, 'stopped', null, 'known')
@@ -354,11 +347,11 @@ export class ExecutionJobs {
         reply = { ...previous, body }
       } else {
         reply = await writeByBusinessId<MessageRow>(tx, 'messages', `
-          INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body, reply_to_turn_id)
-          VALUES ($1, $2, $3, $4, 'assistant', $5, $6)
+          INSERT INTO messages (message_id, conversation_id, message_seq, role, body, reply_to_turn_id)
+          VALUES ($1, $2, $3, 'assistant', $4, $5)
         `, [
-          randomUUID(), job.workspaceId, job.conversationId,
-          await nextMessageSequence(tx, job.workspaceId, job.conversationId), text, job.turnId,
+          randomUUID(), job.conversationId,
+          await nextMessageSequence(tx, job.conversationId), text, job.turnId,
         ])
       }
       const recorded = message(reply)

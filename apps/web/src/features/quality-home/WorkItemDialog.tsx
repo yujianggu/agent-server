@@ -88,7 +88,7 @@ export function WorkItemDialog({ panel, change, close, saved, reload, analyze }:
           </div>
           <label>待办事项<input name="task" maxLength={200} placeholder="填写后加入「待我处理」" /></label>
           <label>截止日期<input name="dueDate" type="date" /></label>
-          <p className="quality-work-form-hint">保存到当前工作区的个人工作项。</p>
+          <p className="quality-work-form-hint">保存到个人工作项。</p>
         </> : <>
           <p>{panel.item.title} · {panel.item.task}</p>
           <label>处理记录<textarea name="note" required maxLength={2000} rows={4} /></label>

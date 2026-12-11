@@ -14,14 +14,14 @@ export const schemaTables = [
   'managed-plugins', 'home-work-items', 'business-dashboards', 'data-dictionaries',
   'skill-install-git-operations', 'server-work-directories', 'auth-identity-providers',
 ].flatMap(model)
-export const schemaVersion = 66
+export const schemaVersion = 69
 
 export const systemSkills = [
   { id: 'skill-creator', name: 'Skill Creator', summary: 'Create or update reusable Codex skills' },
   { id: 'skill-installer', name: 'Skill Installer', summary: 'Install Codex skills from a catalog or a repository' },
 ]
 
-const auditNow = { postgres: 'CURRENT_TIMESTAMP(3)', mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
+const auditNow = { postgres: "(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')", mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
 const initialMarketDomains = [
   ['quality-safety', '质量安全', 1],

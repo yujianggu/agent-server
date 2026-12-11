@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AtSign, Box, CodeXml, Ellipsis, PackageCheck, PanelLeftClose, PanelLeftOpen, PencilLine, Plus, Puzzle, Search, Settings, Store } from 'lucide-react'
 import { Modal } from '../../app/Modal'
+import { SidebarGroup } from '../../app/SidebarGroup'
 import { catalog, searchPlugins, type Plugin } from './catalog'
 import { installedPlugins, pluginDirectoryKey, readDirectory, type CustomPlugin, type Directory } from './local-directory'
 import { MarketCatalog } from './MarketCatalog'
@@ -69,7 +70,6 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
   const pluginsRoute = myPluginsRoute(route)
   const view = skillsRoute ? 'develop-skills' : pluginsRoute ? 'develop-plugins' : workspaceView
   const [sectionsOpen, setSectionsOpen] = useState({ development: true, installed: true, market: true })
-  const sidebarId = useId()
   const [query, setQuery] = useState('')
   const [detailId, setDetailId] = useState<string>()
   const [creation, setCreation] = useState<{ view: View; route: string }>()
@@ -203,34 +203,25 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
           onClick={() => openView('develop-plugins', 'dialog')}><PencilLine size={17} aria-hidden="true" />新增插件</button>
         <button className="sidebar-item new-link" type="button" aria-haspopup="dialog"
           onClick={() => openView('develop-skills', 'dialog')}><PencilLine size={17} aria-hidden="true" />新增技能</button>
-        {sections.map(({ id, title, icon: Icon, items }) => {
-          const controls = `${sidebarId}-${id}`
-          const expanded = sectionsOpen[id]
-          return <section className="plugin-side-section" key={id} aria-label={title}>
-            <button className="sidebar-item" type="button" aria-expanded={expanded}
-              aria-controls={controls} onClick={() => setSectionsOpen(previous => ({ ...previous, [id]: !previous[id] }))}>
-              <Icon size={17} aria-hidden="true" />{title}
+        {sections.map(({ id, title, icon, items }) => <SidebarGroup key={id} title={title} icon={icon} expanded={sectionsOpen[id]}
+          onToggle={() => setSectionsOpen(previous => ({ ...previous, [id]: !previous[id] }))}>
+          {items.map(item => {
+            const isMySkills = item.id === 'develop-skills'
+            const selected = view === item.id
+            const entry = <button key={item.id} className={isMySkills ? 'sidebar-row-link' : 'sidebar-item'} type="button"
+              aria-current={selected ? 'page' : undefined} onClick={() => openView(item.id)}>
+              <item.icon size={17} aria-hidden="true" />{item.title}
             </button>
-            <div id={controls} className="plugin-side-links" hidden={!expanded}>
-              {items.map(item => {
-                const isMySkills = item.id === 'develop-skills'
-                const selected = view === item.id
-                const entry = <button key={item.id} className={isMySkills ? 'sidebar-row-link' : 'sidebar-item'} type="button"
-                  aria-current={selected ? 'page' : undefined} onClick={() => openView(item.id)}>
-                  <item.icon size={17} aria-hidden="true" />{item.title}
-                </button>
-                if (!isMySkills) return entry
-                return <div key={item.id} className={'sidebar-row my-skills-row' + (selected ? ' selected' : '')}>
-                  {entry}
-                  <button className="icon-button sidebar-create-action" type="button" aria-label="新建技能" title="新建技能"
-                    aria-haspopup="dialog" onClick={() => openView('develop-skills', 'dialog')}>
-                    <Plus size={16} aria-hidden="true" />
-                  </button>
-                </div>
-              })}
+            if (!isMySkills) return entry
+            return <div key={item.id} className={'sidebar-row my-skills-row' + (selected ? ' selected' : '')}>
+              {entry}
+              <button className="icon-button sidebar-create-action" type="button" aria-label="新建技能" title="新建技能"
+                aria-haspopup="dialog" onClick={() => openView('develop-skills', 'dialog')}>
+                <Plus size={16} aria-hidden="true" />
+              </button>
             </div>
-          </section>
-        })}
+          })}
+        </SidebarGroup>)}
       </div>
     </aside>
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={closeSide} />}

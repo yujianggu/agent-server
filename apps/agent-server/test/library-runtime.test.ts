@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { assertLibraryProvider, bosReaderPolicy, libraryRuntime, readBosMounts, readBosSettings } from '../src/library-runtime.js'
 
-const workspaceId = '12345678-1234-4234-8234-123456789abc'
 const userId = '12345678-1234-4234-8234-123456789abd'
 const another = '12345678-1234-4234-8234-123456789abe'
 
@@ -12,13 +11,12 @@ describe('library runtime data-source configuration', () => {
       .toThrow('AGENT_LIBRARY_BOS')
   })
 
-  it('limits shared BOS credentials to the approved workspace and readers', () => {
-    expect(() => bosReaderPolicy(workspaceId, '')).toThrow('allowlist')
-    expect(() => bosReaderPolicy(undefined, userId)).toThrow('workspace')
-    const authorized = bosReaderPolicy(workspaceId, userId)
-    expect(authorized({ workspaceId: another, userId })).toBe(false)
-    expect(authorized({ workspaceId, userId: another })).toBe(false)
-    expect(authorized({ workspaceId, userId })).toBe(true)
+  it('limits shared BOS credentials to explicitly approved platform users', () => {
+    expect(() => bosReaderPolicy('')).toThrow('allowlist')
+    expect(() => bosReaderPolicy('invalid/reader')).toThrow('allowlist')
+    const authorized = bosReaderPolicy(userId)
+    expect(authorized({ userId: another })).toBe(false)
+    expect(authorized({ userId })).toBe(true)
   })
 
   it('keeps connector secrets and private storage mounts out of real Codex processes', () => {
@@ -29,7 +27,7 @@ describe('library runtime data-source configuration', () => {
     expect(() => assertLibraryProvider('codex', { AGENT_LIBRARY_ROOT: '/legacy/local' })).not.toThrow()
   })
 
-  it('loads named mounts separately, each with its own workspace and reader policy', () => {
+  it('loads named mounts separately, each with its own reader allowlist', () => {
     const env = {
       AGENT_LIBRARY_BOS_MOUNTS: '[{"id":"quality","label":"质量归档"}]',
       AGENT_LIBRARY_BOS_QUALITY_ENDPOINT: 'https://bj.bcebos.com',
@@ -37,13 +35,12 @@ describe('library runtime data-source configuration', () => {
       AGENT_LIBRARY_BOS_QUALITY_PREFIX: 'reports/',
       AGENT_LIBRARY_BOS_QUALITY_ACCESS_KEY_ID: 'example-key',
       AGENT_LIBRARY_BOS_QUALITY_SECRET_ACCESS_KEY: 'synthetic-secret',
-      AGENT_LIBRARY_BOS_QUALITY_WORKSPACE_ID: workspaceId,
       AGENT_LIBRARY_BOS_QUALITY_READER_IDS: userId,
     }
     const [mount] = readBosMounts(env)
     expect(mount).toMatchObject({ id: 'quality', label: '质量归档', options: { prefix: 'reports/' } })
-    expect(mount?.options.authorize({ workspaceId, userId })).toBe(true)
-    expect(mount?.options.authorize({ workspaceId, userId: another })).toBe(false)
+    expect(mount?.options.authorize({ userId })).toBe(true)
+    expect(mount?.options.authorize({ userId: another })).toBe(false)
     expect(libraryRuntime(env).connectors.map(({ kind }) => kind)).toEqual(['bos'])
     expect(() => readBosMounts({ ...env, AGENT_LIBRARY_BOS_MOUNTS: '[{"id":"default","label":"冲突"}]' }))
       .toThrow('AGENT_LIBRARY_BOS_MOUNTS')

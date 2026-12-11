@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { createWorkDirectoryRuntime, projectRootCode, projectRootPath, validateProjectRoot } from '../src/work-directory-runtime.js'
+import { installedBranch } from '../src/modules/managed-skills/draft-branch.js'
+import { managedGitCacheDirectory } from '../src/modules/managed-skills/git-repository.js'
 import { managedPackageStorage, openManagedGit } from '../src/modules/managed-skills/runtime.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { DataDictionaryRepository } from '../src/adapters/persistence/data-dictionaries.js'
@@ -125,7 +127,7 @@ test('implicit local remote must be migrated before switching roots, even when a
   const work = join(base, 'seed')
   await git('git', ['init', '-q', work])
   await git('git', ['-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'first', '--allow-empty'])
-  await git('git', ['-C', work, 'push', source, 'HEAD:refs/heads/installed'])
+  await git('git', ['-C', work, 'push', source, `HEAD:refs/heads/${installedBranch}`])
   await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'local_remote'))
   await git('git', ['init', '--bare', '-q', target])
   await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'local_remote'))
@@ -134,7 +136,7 @@ test('implicit local remote must be migrated before switching roots, even when a
   const restarted = await createWorkDirectoryRuntime(options, { [skill]: path })
   expect(restarted.effectivePaths[skill]).toBe(path)
   await restarted.markStarted()
-  await git('git', ['--git-dir=' + source, 'update-ref', '-d', 'refs/heads/installed'])
+  await git('git', ['--git-dir=' + source, 'update-ref', '-d', `refs/heads/${installedBranch}`])
   await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'local_remote'))
 })
 
@@ -148,12 +150,12 @@ test('real installs after restart write through the new skill cache while the pl
   const skillGit = await openManagedGit(managedPackageStorage(dataDir, 'skills', skillRemote, false, active.effectivePaths[skill]))
   const pluginGit = await openManagedGit(managedPackageStorage(dataDir, 'plugins', pluginRemote, false, active.effectivePaths[plugin]))
   await Promise.all([skillGit!.prepareSharedDraft(), pluginGit!.prepareSharedDraft()])
-  const path = 'workspaces/ws/users/user-a/report/v1/report'
+  const path = 'users/user-a/report/v1/report'
   await skillGit!.ensureInstalled(path, { directories: [], files: [{ path: 'SKILL.md', content: 'b2s=' }] })
-  expect((await git('git', ['--git-dir=' + skillRemote, 'show', 'installed:' + path + '/SKILL.md'])).stdout).toBe('ok')
+  expect((await git('git', ['--git-dir=' + skillRemote, 'show', `${installedBranch}:${path}/SKILL.md`])).stdout).toBe('ok')
   await skillGit!.removeInstalled(path)
-  await access(join(configured[skill], 'cache'))
-  await access(join(dataDir + '.plugins', 'cache'))
+  await access(join(configured[skill], managedGitCacheDirectory))
+  await access(join(dataDir + '.plugins', managedGitCacheDirectory))
   await expect(access(dataDir + '.skills')).rejects.toThrow()
 })
 
@@ -169,14 +171,14 @@ test('rechecks the last running local repository after shutdown for either migra
   const work = join(base, 'late-write')
   await git('git', ['init', '-q', work])
   await git('git', ['-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'after save', '--allow-empty'])
-  await git('git', ['-C', work, 'push', original, 'HEAD:refs/heads/installed'])
+  await git('git', ['-C', work, 'push', original, `HEAD:refs/heads/${installedBranch}`])
   await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'local_remote'))
-  await git('git', ['-C', work, 'push', copy, 'HEAD:refs/heads/installed'])
+  await git('git', ['-C', work, 'push', copy, `HEAD:refs/heads/${installedBranch}`])
   const moved = await createWorkDirectoryRuntime(options, { [skill]: path })
   await moved.markStarted()
-  await git('git', ['--git-dir=' + copy, 'update-ref', '-d', 'refs/heads/installed'])
+  await git('git', ['--git-dir=' + copy, 'update-ref', '-d', `refs/heads/${installedBranch}`])
   await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'local_remote'))
-  await git('git', ['--git-dir=' + original, 'update-ref', '-d', 'refs/heads/installed'])
+  await git('git', ['--git-dir=' + original, 'update-ref', '-d', `refs/heads/${installedBranch}`])
   const reset = await createWorkDirectoryRuntime(options, {})
   await reset.markStarted()
   await rm(path, { recursive: true })
@@ -187,7 +189,7 @@ test('cache links and local bare-repository links cannot redirect Git outside th
   const options = settings()
   const path = join(base, 'repos')
   const outside = join(base, 'projects')
-  const cache = join(path, 'cache')
+  const cache = join(path, managedGitCacheDirectory)
   await mkdir(path)
   await mkdir(outside)
   await symlink(outside, cache)

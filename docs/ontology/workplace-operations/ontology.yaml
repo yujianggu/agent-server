@@ -10,7 +10,7 @@ imports:
   - topic: expertise-capabilities
     objects: [Expert]
   - topic: identity-projects
-    objects: [Project, Workspace, WorkspaceMembership]
+    objects: [Project, User]
   - topic: library
     objects: [LibrarySpace]
 
@@ -33,7 +33,7 @@ valueTypes:
 
 objectTypes:
   - id: HomeWorkItem
-    description: 工作区成员自行登记的个人工作记录，可补充下一步与完成说明。
+    description: 平台用户自行登记的个人工作记录，可补充下一步与完成说明。
     primaryKey: id
     tables: [home_work_items]
     properties:
@@ -49,7 +49,7 @@ objectTypes:
       - { name: completion_note, type: text, description: 下一步完成说明。 }
     evidence: [E-WORKITEM]
   - id: ScheduledTask
-    description: 由一名工作区成员负责、绑定专用会话的提示词执行计划。
+    description: 由一名平台用户负责、绑定专用会话的提示词执行计划。
     primaryKey: id
     tables: [scheduled_tasks]
     properties:
@@ -74,22 +74,22 @@ objectTypes:
       - { name: status, type: enum, valueType: conversation-execution.TurnStatus, derivedFrom: ResolveScheduledRunStatus, description: 从同一次运行的最新重试回合投影的状态。 }
     evidence: [E-TASK, E-SCHEDULER]
   - id: BusinessSystemCategory
-    description: 工作区中组织业务系统目录的分类。
+    description: 平台组织业务系统目录的分类。
     primaryKey: id
     tables: [business_system_categories]
     properties:
       - { name: id, type: bigint, description: 目录分类记录主键。 }
-      - { name: category_id, type: text, description: 同工作区内唯一的业务分类编码，目录 API 将其返回为 id。 }
+      - { name: category_id, type: text, description: 平台内唯一的业务分类编码，目录 API 将其返回为 id。 }
       - { name: name, type: text, description: 分类显示名称。 }
       - { name: enabled, type: boolean, description: 控制分类及其系统进入目录投影的资格。 }
     evidence: [E-SYSTEM]
   - id: BusinessSystem
-    description: 工作区业务系统导航项，提供显示信息与经过验证的外部链接。
+    description: 平台业务系统导航项，提供显示信息与经过验证的外部链接。
     primaryKey: id
     tables: [business_systems]
     properties:
       - { name: id, type: bigint, description: 业务系统记录主键。 }
-      - { name: system_id, type: text, description: 同工作区内唯一的系统业务标识，目录 API 将其返回为 id。 }
+      - { name: system_id, type: text, description: 平台内唯一的系统业务标识，目录 API 将其返回为 id。 }
       - { name: name, type: text, description: 系统显示名称。 }
       - { name: description, type: text, description: 可空的系统简介。 }
       - { name: url, type: text, description: 可空的导航地址，目录响应将无效地址投影为空。 }
@@ -98,7 +98,7 @@ objectTypes:
       - { name: enabled, type: boolean, description: 控制系统进入目录投影的资格。 }
     evidence: [E-SYSTEM]
   - id: BusinessDashboardFolder
-    description: 工作区内的业务看板目录。
+    description: 平台共用的业务看板目录。
     primaryKey: id
     tables: [business_dashboard_folders]
     properties:
@@ -106,7 +106,7 @@ objectTypes:
       - { name: name, type: text, description: 目录显示名称。 }
     evidence: [E-DASHBOARD]
   - id: BusinessDashboardReport
-    description: 在工作区看板目录中登记的外部嵌入报表。
+    description: 在平台看板目录中登记的外部嵌入报表。
     primaryKey: id
     tables: [business_dashboard_reports]
     properties:
@@ -116,7 +116,7 @@ objectTypes:
       - { name: embed_url, type: text, description: 外部报表的 HTTPS 嵌入地址。 }
     evidence: [E-DASHBOARD]
   - id: BusinessDashboardPin
-    description: 工作区成员对单个报表的个人置顶，成员和报表的组合同工作区内唯一。
+    description: 用户对单个报表的个人置顶，用户和报表的组合平台内唯一。
     primaryKey: id
     tables: [business_dashboard_pins]
     properties:
@@ -160,15 +160,15 @@ objectTypes:
     evidence: [E-DIRECTORY]
 
 linkTypes:
-  - id: MemberOwnsHomeWorkItems
-    description: 每个工作项归属于记录中的工作区和用户共同确定的成员。
-    from: WorkspaceMembership
+  - id: UserOwnsHomeWorkItems
+    description: 每个工作项直接归属于记录中的用户。
+    from: User
     to: HomeWorkItem
     cardinality: '1:N'
     evidence: [E-WORKITEM]
-  - id: MemberOwnsScheduledTasks
-    description: 每个计划归属于其工作区中的一名成员。
-    from: WorkspaceMembership
+  - id: UserOwnsScheduledTasks
+    description: 每个计划直接归属一个用户。
+    from: User
     to: ScheduledTask
     cardinality: '1:N'
     evidence: [E-TASK]
@@ -179,7 +179,7 @@ linkTypes:
     cardinality: '1:1'
     evidence: [E-TASK]
   - id: ScheduledTaskHasRuns
-    description: 一个计划可多次派发，运行记录与计划具有相同工作区及会话。
+    description: 一个计划可多次派发，运行记录与计划具有相同会话。
     from: ScheduledTask
     to: ScheduledTaskRun
     cardinality: '1:N'
@@ -190,38 +190,26 @@ linkTypes:
     to: Turn
     cardinality: '1:1'
     evidence: [E-TASK, E-SCHEDULER]
-  - id: WorkspaceHasBusinessSystemCategories
-    description: 分类隶属单个工作区。
-    from: Workspace
-    to: BusinessSystemCategory
-    cardinality: '1:N'
-    evidence: [E-SYSTEM]
   - id: BusinessSystemCategoryListsSystems
-    description: 以工作区和分类业务编码关联，分类启用与系统启用共同决定目录可见性。
+    description: 以分类业务编码关联，分类启用与系统启用共同决定目录可见性。
     from: BusinessSystemCategory
     to: BusinessSystem
     cardinality: '1:N'
     evidence: [E-SYSTEM]
-  - id: WorkspaceHasBusinessDashboardFolders
-    description: 看板目录隶属单个工作区。
-    from: Workspace
-    to: BusinessDashboardFolder
-    cardinality: '1:N'
-    evidence: [E-DASHBOARD]
   - id: BusinessDashboardFolderContainsReports
-    description: 报表属于同一工作区的一个看板目录。
+    description: 报表属于一个平台看板目录。
     from: BusinessDashboardFolder
     to: BusinessDashboardReport
     cardinality: '1:N'
     evidence: [E-DASHBOARD]
   - id: MemberHasBusinessDashboardPins
-    description: 看板置顶归该工作区的单个成员。
-    from: WorkspaceMembership
+    description: 看板置顶归单个用户。
+    from: User
     to: BusinessDashboardPin
     cardinality: '1:N'
     evidence: [E-DASHBOARD]
   - id: BusinessDashboardReportHasPins
-    description: 置顶指向同工作区的报表，报表删除时级联清理置顶。
+    description: 置顶指向平台报表，报表删除时级联清理置顶。
     from: BusinessDashboardReport
     to: BusinessDashboardPin
     cardinality: '1:N'
@@ -251,13 +239,12 @@ actionTypes:
     entryPoint: 'GET /api/v1/home 或 GET /api/v1/home/options'
     targets: [Project]
     parameters:
-      - { name: workspaceId, source: context, type: text, required: true }
       - { name: userId, source: context, type: text, required: true }
     logic: [EnsureWorkplacePersonalProject]
     policies: [PersonalOperationsScope]
-    preconditions: [当前工作区成员有效。]
-    changes: [{ object: Project, operation: create, properties: [workspace_id, owner_user_id, personal_owner_id, name], when: 成员尚无个人聊天项目。 }]
-    effects: [按工作区和个人所有者读取或建立唯一的个人聊天项目，并将其返回工作台。]
+    preconditions: [当前账号启用。]
+    changes: [{ object: Project, operation: create, properties: [owner_user_id, personal_owner_id, name], when: 成员尚无个人聊天项目。 }]
+    effects: [按用户读取或建立唯一的个人聊天项目，并将其返回工作台。]
     evidence: [E-HOME]
   - id: RegisterHomeWorkItem
     description: 为本人登记工作项。
@@ -268,8 +255,8 @@ actionTypes:
       - { name: idempotency-key, source: header, type: text, required: false }
     logic: [InsertScopedHomeWorkItem]
     policies: [PersonalOperationsScope]
-    linkEffects: [MemberOwnsHomeWorkItems]
-    preconditions: [当前工作区成员，提交合法工作项属性。]
+    linkEffects: [UserOwnsHomeWorkItems]
+    preconditions: [当前账号有效，并提交合法工作项属性。]
     changes: [{ object: HomeWorkItem, operation: create, properties: [kind, title, summary, source_label, reference_code, task, due_date], when: 没有同键的成功回执。 }]
     effects: [写入本人工作项，提供幂等键时保存幂等回执。]
     evidence: [E-WORKITEM]
@@ -282,7 +269,7 @@ actionTypes:
       - { name: body, source: body, type: completeHomeWorkItemSchema, required: true }
     logic: [RecordHomeWorkItemCompletion]
     policies: [PersonalOperationsScope]
-    preconditions: [该工作项属于当前工作区的本人，已有待完成的下一步。]
+    preconditions: [该工作项归当前用户所有，已有待完成的下一步。]
     changes: [{ object: HomeWorkItem, operation: update, properties: [completed_at, completion_note], when: 下一步尚未完成。 }]
     effects: [同时写入完成时间与处理说明，同说明重试返回已有结果，已完成但说明不同则返回冲突。]
     evidence: [E-WORKITEM]
@@ -295,8 +282,8 @@ actionTypes:
       - { name: idempotency-key, source: header, type: text, required: true }
     logic: [PersistScheduledTask, NextScheduledOccurrence]
     policies: [PersonalOperationsScope]
-    linkEffects: [MemberOwnsScheduledTasks, ScheduledTaskUsesConversation]
-    preconditions: [工作区成员有执行权限，输入合法计划并提供幂等键。]
+    linkEffects: [UserOwnsScheduledTasks, ScheduledTaskUsesConversation]
+    preconditions: [当前用户有执行权限，输入合法计划并提供幂等键。]
     changes:
       - { object: Project, operation: create, when: 非幂等回放且所有者尚无个人聊天项目。 }
       - { object: Conversation, operation: create, properties: [owner_id, project_id, title], when: 非幂等回放。 }
@@ -358,11 +345,10 @@ actionTypes:
     targets: [ScheduledTask, ScheduledTaskRun, Conversation, Message, Turn, ExecutionJob, ConversationEvent]
     parameters:
       - { name: now, source: context, type: instant, required: false }
-      - { name: executionUserId, source: context, type: text, required: false }
     logic: [DispatchDueScheduledRun, MaterializeScheduledTaskRun, NextScheduledOccurrence]
     policies: [PersonalOperationsScope, DueScheduledTaskEligibility, ScheduleStateSeparateFromRun]
     linkEffects: [ScheduledTaskHasRuns, ScheduledTaskRunStartsTurn]
-    preconditions: [任务已启用且到期，所有者和成员有效，符合实例的执行范围，会话没有活动回合。]
+    preconditions: [任务已启用且到期，所有者账号有效，会话没有活动回合。]
     changes:
       - { object: ScheduledTaskRun, operation: create, properties: [trigger, started_at, turn_id] }
       - { object: ScheduledTask, operation: update, properties: [status, next_run_at] }
@@ -375,7 +361,7 @@ actionTypes:
     sideEffects: [回合由后续执行器领取执行。]
     evidence: [E-TASK, E-SCHEDULER, E-TASK-SUBMISSION]
   - id: CreateBusinessDashboardReport
-    description: 在当前工作区登记外部报表。
+    description: 在平台登记外部报表。
     entryPoint: 'POST /api/v1/business-dashboards/reports'
     targets: [BusinessDashboardReport, BusinessDashboardFolder]
     parameters:
@@ -383,12 +369,12 @@ actionTypes:
       - { name: idempotency-key, source: header, type: text, required: true }
     logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardReport]
     policies: [BusinessDashboardManagementScope, DashboardEmbedUrlPolicy]
-    linkEffects: [WorkspaceHasBusinessDashboardFolders, BusinessDashboardFolderContainsReports]
-    preconditions: [有效工作区成员，合法 HTTPS 嵌入地址，提供幂等键。]
+    linkEffects: [BusinessDashboardFolderContainsReports]
+    preconditions: [有效平台用户，合法 HTTPS 嵌入地址，提供幂等键。]
     changes:
-      - { object: BusinessDashboardFolder, operation: create, properties: [name], when: 非幂等回放且省略目录而工作区没有目录。 }
+      - { object: BusinessDashboardFolder, operation: create, properties: [name], when: 非幂等回放且省略目录而平台尚无目录。 }
       - { object: BusinessDashboardReport, operation: create, properties: [folder_id, name, embed_url], when: 非幂等回放。 }
-    effects: [写入报表并归到指定目录，省略时选择排序后的首个目录，空工作区创建默认目录。]
+    effects: [写入报表并归到指定目录，省略时选择排序后的首个目录，尚无目录时创建默认目录。]
     evidence: [E-DASHBOARD]
   - id: UpdateBusinessDashboardReport
     description: 修改报表名称、嵌入地址和所属目录。
@@ -400,19 +386,19 @@ actionTypes:
     logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardReport]
     policies: [BusinessDashboardManagementScope, DashboardEmbedUrlPolicy]
     linkEffects: [BusinessDashboardFolderContainsReports]
-    preconditions: [在看板管理名单中，报表和指定目录都位于当前工作区。]
+    preconditions: [在看板管理名单中，报表和指定目录均存在。]
     changes: [{ object: BusinessDashboardReport, operation: update, properties: [folder_id, name, embed_url] }]
     effects: [保存新的报表名称及嵌入地址，更改目录时重设报表的目录关联。]
     evidence: [E-DASHBOARD]
   - id: DeleteBusinessDashboardReport
-    description: 删除当前工作区的报表。
+    description: 删除平台报表。
     entryPoint: 'DELETE /api/v1/business-dashboards/reports/{id}'
     targets: [BusinessDashboardReport, BusinessDashboardPin]
     parameters: [{ name: id, source: path, type: dashboardReferenceSchema, required: true }]
     logic: [ApplyBusinessDashboardWrite, RemoveBusinessDashboardReport]
     policies: [BusinessDashboardManagementScope]
     linkEffects: [BusinessDashboardFolderContainsReports, MemberHasBusinessDashboardPins, BusinessDashboardReportHasPins]
-    preconditions: [在看板管理名单中且目标报表位于当前工作区。]
+    preconditions: [在看板管理名单中且目标报表存在。]
     changes:
       - { object: BusinessDashboardReport, operation: delete }
       - { object: BusinessDashboardPin, operation: delete, when: 报表存在置顶记录。 }
@@ -428,14 +414,14 @@ actionTypes:
     logic: [PersistPersonalDashboardPin]
     policies: [BusinessDashboardManagementScope]
     linkEffects: [MemberHasBusinessDashboardPins, BusinessDashboardReportHasPins]
-    preconditions: [有效工作区成员，报表位于同一工作区。]
+    preconditions: [有效平台用户，目标报表存在。]
     changes:
       - { object: BusinessDashboardPin, operation: create, when: pinned 为 true 且尚未置顶。 }
       - { object: BusinessDashboardPin, operation: delete, when: pinned 为 false 且已有置顶。 }
     effects: [插入或清除本人的报表置顶记录，重复设置同状态保持现状。]
     evidence: [E-DASHBOARD]
   - id: CreateBusinessDashboardFolder
-    description: 为当前工作区登记一个看板目录。
+    description: 登记平台看板目录。
     entryPoint: 'POST /api/v1/business-dashboards/folders'
     targets: [BusinessDashboardFolder]
     parameters:
@@ -443,13 +429,12 @@ actionTypes:
       - { name: idempotency-key, source: header, type: text, required: true }
     logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardFolder]
     policies: [BusinessDashboardManagementScope]
-    linkEffects: [WorkspaceHasBusinessDashboardFolders]
-    preconditions: [有效工作区成员且在看板管理名单内，提供幂等键。]
+    preconditions: [有效平台用户且在看板管理名单内，提供幂等键。]
     changes: [{ object: BusinessDashboardFolder, operation: create, properties: [name], when: 非幂等回放。 }]
-    effects: [登记工作区内的新目录，保存创建回执。]
+    effects: [登记平台的新目录，保存创建回执。]
     evidence: [E-DASHBOARD]
   - id: RenameBusinessDashboardFolder
-    description: 修改当前工作区的看板目录名称。
+    description: 修改平台看板目录名称。
     entryPoint: 'PUT /api/v1/business-dashboards/folders/{id}'
     targets: [BusinessDashboardFolder]
     parameters:
@@ -457,19 +442,18 @@ actionTypes:
       - { name: body, source: body, type: businessDashboardFolderInputSchema, required: true }
     logic: [ApplyBusinessDashboardWrite, PersistBusinessDashboardFolder]
     policies: [BusinessDashboardManagementScope]
-    preconditions: [在看板管理名单内且目录位于当前工作区。]
+    preconditions: [在看板管理名单内且目标目录存在。]
     changes: [{ object: BusinessDashboardFolder, operation: update, properties: [name] }]
     effects: [保存目录名称并保留目录与报表的原有关联。]
     evidence: [E-DASHBOARD]
   - id: DeleteBusinessDashboardFolder
-    description: 删除当前工作区的空看板目录。
+    description: 删除空的平台看板目录。
     entryPoint: 'DELETE /api/v1/business-dashboards/folders/{id}'
     targets: [BusinessDashboardFolder]
     parameters: [{ name: id, source: path, type: dashboardReferenceSchema, required: true }]
     logic: [ApplyBusinessDashboardWrite, RemoveEmptyBusinessDashboardFolder]
     policies: [BusinessDashboardManagementScope]
-    linkEffects: [WorkspaceHasBusinessDashboardFolders]
-    preconditions: [在看板管理名单内，目标位于当前工作区，目录中没有报表。]
+    preconditions: [在看板管理名单内，目标目录中没有报表。]
     changes: [{ object: BusinessDashboardFolder, operation: delete }]
     effects: [移除空目录，非空目录返回冲突。]
     evidence: [E-DASHBOARD]
@@ -629,12 +613,24 @@ actionTypes:
     effects: [规范化路径，与数据库当前有效配置比较。必要时补建字典及项目根目录值后新增目录记录，已有字典值须启用。]
     sideEffects: [按需在宿主创建服务数据目录，下一次服务启动读取保存的根目录。]
     evidence: [E-DIRECTORY-OFFLINE, E-DIRECTORY]
+  - id: InitializeLocalProjectRoot
+    description: 本地 PGlite 或 SQLite 首次创建库表时登记项目根目录。
+    entryPoint: [npm run dev, npm start]
+    targets: [ServerWorkDirectory]
+    parameters: []
+    logic: [PrepareVersionedLocalStorage]
+    policies: [WorkDirectoryEffectiveAtStartup]
+    linkEffects: [ServerWorkDirectoryUsesDictionaryValue]
+    preconditions: [使用开发身份或启用回环 HTTP 的本机托管模式，目标为本地 PGlite 或 SQLite，目标库为空。]
+    changes: [{ object: ServerWorkDirectory, operation: create, properties: [dir_type_code, directory_path] }]
+    effects: [初始化事务保存项目根目录，已有根目录配置在重启时继续生效。]
+    evidence: [E-LOCAL-STORAGE, E-DIRECTORY]
 
 functions:
   - id: EnsureWorkplacePersonalProject
-    description: 核验成员身份后获取或初始化个人聊天项目。
+    description: 核验账号状态后获取或初始化个人聊天项目。
     implementation: ConversationQueries.personalProject → ensurePersonalProject
-    objects: [WorkspaceMembership, Project]
+    objects: [User, Project]
     evidence: [E-HOME]
   - id: QueryHomeSummaries
     description: 组装个人项目、项目列表和最近会话摘要，或按项目、资料空间与执行资格返回对话选项。
@@ -644,27 +640,27 @@ functions:
   - id: QueryPersonalWorkItems
     description: 按成员范围读取个人工作项，并按更新倒序展示。
     implementation: HomeWorkItemQueries.list
-    objects: [WorkspaceMembership, HomeWorkItem]
+    objects: [User, HomeWorkItem]
     evidence: [E-WORKITEM]
   - id: InsertScopedHomeWorkItem
-    description: 在工作区成员范围内写入本人工作项，有幂等键时使用同一事务认领及保存回执。
+    description: 写入当前用户的工作项，有幂等键时使用同一事务认领及保存回执。
     implementation: HomeWorkItemQueries.create
-    objects: [WorkspaceMembership, HomeWorkItem]
+    objects: [User, HomeWorkItem]
     evidence: [E-WORKITEM]
   - id: RecordHomeWorkItemCompletion
-    description: 按工作区和用户解析及锁定工作项，同时写入完成时间和说明。已完成且说明相同时返回原结果。
+    description: 按所有者解析及锁定工作项，同时写入完成时间和说明。已完成且说明相同时返回原结果。
     implementation: HomeWorkItemQueries.complete
-    objects: [WorkspaceMembership, HomeWorkItem]
+    objects: [User, HomeWorkItem]
     evidence: [E-WORKITEM]
   - id: PersistScheduledTask
     description: 认领创建回执，校验首次发生时间，在所有者个人项目下创建专用会话后写入计划。
     implementation: TaskQueries.create
-    objects: [WorkspaceMembership, Project, Conversation, ScheduledTask]
+    objects: [User, Project, Conversation, ScheduledTask]
     evidence: [E-TASK]
   - id: ApplyScheduledTaskPatch
     description: 锁定本人计划，更新内容或启停状态。重算适用的下次时间，计划改名时更新关联会话标题。
     implementation: TaskQueries.update
-    objects: [WorkspaceMembership, ScheduledTask, Conversation]
+    objects: [User, ScheduledTask, Conversation]
     evidence: [E-TASK, E-SCHEDULER]
   - id: ChangeScheduledTaskStatus
     description: 处理计划启用、暂停及忽略无需变更的请求，重算或移除下一次运行时间。
@@ -672,9 +668,9 @@ functions:
     objects: [ScheduledTask]
     evidence: [E-TASK]
   - id: QueryPersonalScheduledTasks
-    description: 核验成员状态，按当前用户和工作区读取计划列表。
+    description: 核验成员状态，按当前所有者读取计划列表。
     implementation: TaskQueries.list
-    objects: [WorkspaceMembership, ScheduledTask]
+    objects: [User, ScheduledTask]
     evidence: [E-TASK]
   - id: NextScheduledOccurrence
     description: 以计划时区的本地时间计算日期周期，保留首次确切的时间点，并按实现规则处理夏令时切换。
@@ -684,12 +680,12 @@ functions:
   - id: QueueManualScheduledRun
     description: 锁定本人计划并认领运行幂等键。按现有提示词提交手动运行，并保存回执。
     implementation: TaskQueries.run
-    objects: [WorkspaceMembership, ScheduledTask, ScheduledTaskRun]
+    objects: [User, ScheduledTask, ScheduledTaskRun]
     evidence: [E-TASK]
   - id: DispatchDueScheduledRun
     description: 按到期时间及主键锁定一个合格计划，加入执行队列，再置为完成或前推下一次发生时间。
     implementation: TaskQueries.dispatchNext
-    objects: [WorkspaceMembership, ScheduledTask, ScheduledTaskRun, Turn]
+    objects: [User, ScheduledTask, ScheduledTaskRun, Turn]
     evidence: [E-TASK, E-SCHEDULER]
   - id: MaterializeScheduledTaskRun
     description: 使用计划所有者身份向专用会话提交提示词，在同一事务记录触发来源和生成的原始回合。
@@ -702,24 +698,24 @@ functions:
     objects: [ScheduledTask, ScheduledTaskRun, Turn, Message]
     evidence: [E-SCHEDULER]
   - id: QueryEnabledBusinessSystems
-    description: 查询工作区中分类和系统均启用的条目，分组并清理无效链接。
+    description: 查询平台中分类和系统均启用的条目，分组并清理无效链接。
     implementation: BusinessSystemQueries.list
-    objects: [Workspace, BusinessSystemCategory, BusinessSystem]
+    objects: [BusinessSystemCategory, BusinessSystem]
     evidence: [E-SYSTEM]
   - id: ApplyBusinessDashboardWrite
     description: 分派报表和目录的写请求，按资源和操作核验管理名单、输入及会话状态，再调用相应仓储方法。
     implementation: createBusinessDashboardApi
-    objects: [WorkspaceMembership, BusinessDashboardFolder, BusinessDashboardReport, BusinessDashboardPin]
+    objects: [User, BusinessDashboardFolder, BusinessDashboardReport, BusinessDashboardPin]
     evidence: [E-DASHBOARD]
   - id: PersistBusinessDashboardReport
-    description: 检查工作区访问，回放适用的创建回执，锁定明确指定的目录或选择默认目录，再保存报表名称、嵌入地址和目录归属。
+    description: 检查用户状态，回放适用的创建回执，锁定明确指定的目录或选择默认目录，再保存报表名称、嵌入地址和目录归属。
     implementation: BusinessDashboardQueries.saveReport
-    objects: [Workspace, WorkspaceMembership, BusinessDashboardFolder, BusinessDashboardReport]
+    objects: [User, BusinessDashboardFolder, BusinessDashboardReport]
     evidence: [E-DASHBOARD]
   - id: PersistBusinessDashboardFolder
-    description: 处理目录创建回放，或在工作区内锁定并修改目录名称。
+    description: 处理目录创建回放，或锁定并修改平台目录名称。
     implementation: BusinessDashboardQueries.saveFolder
-    objects: [WorkspaceMembership, BusinessDashboardFolder]
+    objects: [User, BusinessDashboardFolder]
     evidence: [E-DASHBOARD]
   - id: RemoveEmptyBusinessDashboardFolder
     description: 锁定目录，检查目录中是否仍有报表，再删除空目录。
@@ -727,19 +723,19 @@ functions:
     objects: [BusinessDashboardFolder, BusinessDashboardReport]
     evidence: [E-DASHBOARD]
   - id: RemoveBusinessDashboardReport
-    description: 删除当前工作区内的报表，数据库同时清除关联置顶。
+    description: 删除平台报表，数据库同时清除关联置顶。
     implementation: BusinessDashboardQueries.removeReport
     objects: [BusinessDashboardReport, BusinessDashboardPin]
     evidence: [E-DASHBOARD]
   - id: QueryBusinessDashboardDirectory
-    description: 读取工作区目录、报表和当前成员置顶，报表详情入口也支持同工作区的旧引用解析。
+    description: 读取平台目录、报表和当前用户置顶，报表详情入口也支持已登记的旧引用。
     implementation: BusinessDashboardQueries.list 与 BusinessDashboardQueries.resolveReportId
-    objects: [WorkspaceMembership, BusinessDashboardFolder, BusinessDashboardReport, BusinessDashboardPin]
+    objects: [User, BusinessDashboardFolder, BusinessDashboardReport, BusinessDashboardPin]
     evidence: [E-DASHBOARD]
   - id: PersistPersonalDashboardPin
-    description: 验证同一工作区内报表存在，再按成员和报表插入或清除个人置顶。
+    description: 验证报表存在，再按用户和报表插入或清除个人置顶。
     implementation: BusinessDashboardQueries.pin
-    objects: [WorkspaceMembership, BusinessDashboardReport, BusinessDashboardPin]
+    objects: [User, BusinessDashboardReport, BusinessDashboardPin]
     evidence: [E-DASHBOARD]
   - id: ApplyDataDictionaryWrite
     description: 校验类型、值编码和写入载荷，复核授权，再分派字典类型或值的创建、修改、删除。
@@ -811,16 +807,21 @@ functions:
     implementation: configureProjectRoot → restoreProjectRootType
     objects: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
     evidence: [E-DIRECTORY-OFFLINE]
+  - id: PrepareVersionedLocalStorage
+    description: 解析数据目录和数据库地址，为本地 PGlite 或 SQLite 确定默认项目根目录并在空库初始化事务中登记记录。
+    implementation: runtimeStorage → openDatabase → initialize
+    objects: [ServerWorkDirectory]
+    evidence: [E-LOCAL-STORAGE]
 
 governance:
   - id: PersonalOperationsScope
-    description: 个人工作项及计划的读写以服务端主体的工作区和用户为范围。计划派发仍使用所有者身份进入正常回合提交链路。
+    description: 个人工作项及计划的读写以服务端验证的用户为范围。计划派发仍使用所有者身份进入正常回合提交链路。
     evidence: [E-WORKITEM, E-TASK, E-SCHEDULER]
   - id: ScheduleStateSeparateFromRun
     description: 计划启用或暂停控制后续自动派发，手动运行单独提交回合。单次计划在成功派发后即标记完成，具体执行结果从回合读取。
     evidence: [E-TASK, E-SCHEDULER]
   - id: DueScheduledTaskEligibility
-    description: 自动派发只领取已启用、到期、所有者及成员均有效且符合实例执行范围的计划。计划关联会话存在活动回合时跳过该计划。
+    description: 自动派发领取已启用、到期且所有者账号有效的计划，并使用计划所有者身份入队。计划关联会话存在活动回合时跳过该计划。
     evidence: [E-TASK, E-SCHEDULER]
   - id: BusinessDashboardManagementScope
     description: 成员可查询、创建报表和维护个人置顶。手工管理目录及更新或删除报表依赖独立看板管理名单。
@@ -829,7 +830,7 @@ governance:
     description: 报表保存时要求合法 HTTPS 嵌入地址。已配置应用公开来源时，嵌入地址须来自不同来源。
     evidence: [E-DASHBOARD]
   - id: DictionaryAdministrationScope
-    description: 当前工作区成员可查询启用字典。字典和目录记录作为平台级配置，由满足后台管理授权的身份维护。
+    description: 启用用户可查询启用字典。字典和目录记录作为平台级配置，由满足后台管理授权的身份维护。
     evidence: [E-DICTIONARY, E-DIRECTORY]
   - id: DictionaryValueHierarchy
     description: 字典值编码在类型内唯一。父项只能位于同一双层字典的顶层。导入文档使用相同层级及编码规则。

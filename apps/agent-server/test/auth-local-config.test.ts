@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import { expect, test } from 'vitest'
-import { authConfig, configuredIdentityProviders, managedCodexUser } from '../src/auth-config.js'
+import { authConfig, codexRuntimeConfig, configuredIdentityProviders, localAdminSetupOrigin } from '../src/auth-config.js'
 import { IdentityProviderConfigurationError } from '../src/modules/auth/identity-provider-error.js'
 import { validateRequestOrigin } from '../src/transport/http/boundary.js'
 
@@ -18,6 +18,17 @@ test('managed loopback HTTP requires explicit local opt-in', () => {
   expect(authConfig(local)).toMatchObject({ mode: 'managed', publicOrigin })
 })
 
+test('offers initial admin setup only for loopback managed authentication on an embedded database', () => {
+  for (const engine of ['pglite', 'sqlite'] as const) {
+    expect(localAdminSetupOrigin(authConfig(local), engine)).toBe(publicOrigin)
+    expect(localAdminSetupOrigin(authConfig({}), engine)).toBeUndefined()
+    expect(localAdminSetupOrigin(authConfig({ ...local, AGENT_PUBLIC_ORIGIN: 'https://example.test' }), engine)).toBeUndefined()
+  }
+  for (const engine of ['postgres', 'mysql'] as const) {
+    expect(localAdminSetupOrigin(authConfig(local), engine)).toBeUndefined()
+  }
+})
+
 test.each(['http://agent.example', 'http://localhost.example:5173', 'http://192.0.2.1:5173'])(
   'local opt-in still rejects non-loopback managed origin %s', AGENT_PUBLIC_ORIGIN => {
     expect(() => authConfig({ ...local, AGENT_PUBLIC_ORIGIN })).toThrow()
@@ -30,19 +41,14 @@ test('enterprise login still requires an HTTPS callback origin', () => {
   expect(authConfig({ ...local, ...oidc, AGENT_PUBLIC_ORIGIN: 'https://agent.example' }).oidc?.redirectUri.protocol).toBe('https:')
 })
 
-test('permits managed Codex only for a configured loopback account with a local database', () => {
-  const userId = '3f276842-4981-484d-8256-1db4c37b8753'
-  const enabled = { ...local, AGENT_LOCAL_CODEX_USER_ID: userId }
-  expect(managedCodexUser(authConfig(enabled), 'codex', enabled)).toBe(userId)
-  expect(managedCodexUser(authConfig(enabled), 'mock', enabled)).toBeUndefined()
-  expect(managedCodexUser(authConfig({}), 'codex', {})).toBeUndefined()
-  expect(() => managedCodexUser(authConfig(local), 'codex', local)).toThrow()
+test('permits managed local Codex on loopback with a local database', () => {
+  expect(codexRuntimeConfig(authConfig(local), local)).toEqual({ mode: 'codex' })
   for (const overrides of [
-    { AGENT_LOCAL_CODEX_USER_ID: 'invalid' }, { AGENT_TRUST_PROXY_IP: '1' }, { DATABASE_URL: 'postgres://fixture' },
+    { AGENT_TRUST_PROXY_IP: '1' }, { DATABASE_URL: 'postgres://fixture' },
     { AGENT_PUBLIC_ORIGIN: 'https://agent.example' }, { AGENT_LIBRARY_ROOT: '/fixture' },
   ]) {
-    const env = { ...enabled, ...overrides }
-    expect(() => managedCodexUser(authConfig(env), 'codex', env)).toThrow()
+    const env = { ...local, ...overrides }
+    expect(() => codexRuntimeConfig(authConfig(env), env)).toThrow()
   }
 })
 

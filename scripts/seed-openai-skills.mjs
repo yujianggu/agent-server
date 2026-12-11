@@ -1,16 +1,15 @@
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { databaseTarget, openDatabase } from '../apps/agent-server/src/adapters/persistence/database.ts'
 import { seedOpenAiSkills } from '../apps/agent-server/src/adapters/persistence/seed-openai-skills.ts'
-import { defaultDataDirectory } from '../apps/agent-server/src/auth-config.ts'
+import { runtimeStorage } from '../apps/agent-server/src/auth-config.ts'
 
 async function main() {
-  const [workspaceId, ...extra] = process.argv.slice(2)
-  if (!workspaceId || extra.length) throw new Error('用法：npm run market:seed-openai -- <工作区 ID>')
+  if (process.argv.length > 2) throw new Error('用法：npm run market:seed-openai')
   const root = fileURLToPath(new URL('../', import.meta.url))
-  const dataDir = resolve(root, process.env.AGENT_DATA_DIR ?? defaultDataDirectory(process.env.AGENT_AUTH_MODE ?? 'development', process.env.AGENT_PROVIDER ?? 'codex'))
-  const options = { databaseUrl: process.env.DATABASE_URL, dataDir }
+  const options = runtimeStorage(root, process.env)
+  const { dataDir } = options
   const target = databaseTarget(options)
   if (target.engine === 'pglite') {
     if (!existsSync(join(dataDir, 'PG_VERSION'))) throw new Error('找不到已初始化的 PGlite 开发库，请核对 AGENT_DATA_DIR。')
@@ -18,8 +17,8 @@ async function main() {
   }
   const database = await openDatabase(options)
   try {
-    const result = await seedOpenAiSkills(database, workspaceId)
-    console.log(JSON.stringify({ workspaceId, ...result }))
+    const result = await seedOpenAiSkills(database)
+    console.log(JSON.stringify(result))
   } finally {
     await database.close()
   }

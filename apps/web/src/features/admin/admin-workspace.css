@@ -1,33 +1,29 @@
-.workspace.admin-shell { --side-width: 162px; }
-.admin-sidebar { padding: 17px 10px 0; }
-.admin-sidebar[hidden] { display: none; }
-.admin-sidebar .sidebar-header {
-  min-height: 36px; justify-content: flex-start; gap: 6px;
-  margin-block-end: 20px; padding: 0 5px; border: 0;
-}
-.admin-sidebar .sidebar-header > svg { color: var(--accent); }
-.admin-sidebar .sidebar-header h2 { font-size: 14px; white-space: nowrap; }
-.admin-sidebar .sidebar-header .icon-button { margin-inline-start: auto; color: var(--muted); }
-.admin-sidebar .sidebar-header .icon-button:hover { color: var(--accent); }
-.admin-sidebar .sidebar-scroll { margin-inline: -3px; padding: 2px 3px 17px; }
-.admin-sidebar-group { display: grid; gap: 4px; }
-.admin-sidebar-group + .admin-sidebar-group { margin-block-start: 20px; }
-.admin-sidebar-group h3 { padding-inline: 8px; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 18px; }
-.admin-sidebar-group .sidebar-item { border-radius: 7px; }
-.admin-sidebar-group .sidebar-item[aria-current="page"] { color: var(--accent-dark); font-weight: 650; }
 .admin-workspace { overflow: auto; }
-.admin-menu-control { flex: none; }
+.admin-workspace > .restore-tools {
+  position: sticky;
+  inset-inline-start: auto;
+  align-self: flex-start;
+  flex: none;
+  block-size: 0;
+  margin-inline-start: var(--restore-inline-start);
+}
+:where(.admin-workspace > .restore-tools) .icon-button { background: var(--workspace); }
 .admin-market-workspace {
+  --admin-content-inset: clamp(14px, 4vw, 42px);
   width: 100%; max-width: 1120px; margin: 0 auto;
-  padding: 28px clamp(14px, 4vw, 42px);
+  padding: 28px var(--admin-content-inset);
 }
 .admin-workspace-heading {
   display: flex; align-items: center; gap: 8px; min-height: 34px; margin-bottom: 20px;
 }
+.admin-workspace > .restore-tools ~ .admin-market-workspace > .admin-workspace-heading {
+  padding-inline-start: max(0px, calc(var(--restore-inline-end) + 6px - var(--admin-content-inset)));
+}
 .admin-workspace-heading h1 { font-size: 24px; }
 .admin-market-table-workspace {
+  --admin-content-inset: clamp(14px, 2.7vw, 42px);
   display: flex; flex-direction: column; height: 100%; max-width: none;
-  padding: 18px clamp(14px, 2.7vw, 42px) 22px;
+  padding: 18px var(--admin-content-inset) 22px;
 }
 .admin-market-table-workspace .admin-workspace-heading { flex: none; margin-block-end: 14px; }
 .admin-workspace-breadcrumb ol, .admin-workspace-breadcrumb li {

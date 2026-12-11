@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useRef, useState, type Ref } from 'react'
 import { ChevronDown, ChevronRight, Copy, PencilLine, Plus, Search, Trash2 } from 'lucide-react'
 import type { DataDictionaryDetail, DataDictionarySummary } from '@agent-server/protocol'
 import { currentSessionRevision, errorText } from '../../api/client'
@@ -105,7 +105,7 @@ function DictionaryValueTable({ dictionary, open, collapsed, toggle, search }: {
   </div>
 }
 
-export function DictionaryWorkspace({ menuControl }: { menuControl?: ReactNode } = {}) {
+export function DictionaryWorkspace() {
   const [selected, setSelected] = useState<string>()
   const [version, setVersion] = useState(0)
   const [typeSearch, setTypeSearch] = useState('')
@@ -210,7 +210,7 @@ export function DictionaryWorkspace({ menuControl }: { menuControl?: ReactNode }
     <div className="dictionary-layout">
       <aside className="dictionary-browser" aria-label="字典类型">
         <header className="dictionary-browser-heading">
-          <div>{menuControl}<h2>字典类型</h2></div>
+          <h2>字典类型</h2>
           <button type="button" className="dictionary-button" disabled={list.loading || Boolean(list.error) || exporting}
             onClick={() => open({ mode: 'import' })}>导入字典</button>
         </header>

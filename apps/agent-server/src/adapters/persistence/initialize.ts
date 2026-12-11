@@ -1,6 +1,6 @@
 import { mysqlStagedColumns, schemaStatements, schemaTables, schemaVersion, systemSkillSeedStatements } from '../../../schema/index.mjs'
+import { prepareAudit } from './audit-transaction.js'
 import type { Database, Engine, Transaction } from './database.js'
-import { ensureAllOfficialMarketSources } from './official-market-sources.js'
 
 type Field = {
   table_name: string
@@ -71,7 +71,7 @@ function verifyInstalled(fields: Field[], engine: Engine): void {
   }
 }
 
-async function prepare(tx: Transaction, engine: Engine): Promise<void> {
+async function prepare(tx: Transaction, engine: Engine, initialProjectRoot?: string): Promise<void> {
   const fields = await tx.rows<Field>(inventoryQuery(engine))
   if (fields.length) {
     if (!fields.some(field => field.table_name === 'schema_migrations' && field.column_name === 'version')) {
@@ -94,28 +94,29 @@ async function prepare(tx: Transaction, engine: Engine): Promise<void> {
   } else {
     await tx.exec(statements.join('\n'))
   }
+  if (initialProjectRoot) {
+    const { sql, values } = prepareAudit(engine, 'system',
+      'INSERT INTO server_work_directories (dir_type_code, directory_path) VALUES ($1, $2)', ['project-root-dir', initialProjectRoot])
+    await tx.run(sql, values)
+  }
 }
 
-async function prepareAndSeed(tx: Transaction, engine: Engine): Promise<void> {
-  await prepare(tx, engine)
-  // MySQL DDL ends the surrounding transaction. Keep each workspace lock through the official source inserts.
-  if (engine === 'mysql') await tx.exec('START TRANSACTION')
-  await ensureAllOfficialMarketSources(tx)
-  if (engine === 'sqlite' && (await tx.rows('PRAGMA foreign_key_check')).length) incompatible('SQLite foreign key check failed')
-}
-
-export async function initialize(database: Database, engine: Engine): Promise<void> {
+export async function initialize(database: Database, engine: Engine, initialProjectRoot?: string): Promise<void> {
   await database.transaction(async tx => {
     if (engine === 'postgres') await tx.exec('SELECT pg_advisory_xact_lock(632819477)')
     // SQLite's BEGIN IMMEDIATE already serializes concurrent initializations.
-    if (engine !== 'mysql') return prepareAndSeed(tx, engine)
+    if (engine !== 'mysql') {
+      await prepare(tx, engine, initialProjectRoot)
+      if (engine === 'sqlite' && (await tx.rows('PRAGMA foreign_key_check')).length) incompatible('SQLite foreign key check failed')
+      return
+    }
 
     // Use a session lock because implicit DDL commits release transaction locks.
     const key = "CONCAT('agent-schema:', MD5(DATABASE()))"
     const [lock] = await tx.rows<{ acquired: number }>(`SELECT GET_LOCK(${key}, 60) AS acquired`)
     if (Number(lock?.acquired) !== 1) throw new Error('Unable to lock database schema for initialization')
     try {
-      await prepareAndSeed(tx, engine)
+      await prepare(tx, engine)
       // Publish the marker and any missing system seeds before another initializer takes the lock.
       await tx.exec('COMMIT')
     } catch (failure) {

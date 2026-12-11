@@ -1,5 +1,6 @@
+import { insertOfficialMarketSources } from './official-market-fixture.js'
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
 import { test, type TestContext } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
@@ -16,9 +17,9 @@ type MarketPage = { items: MarketItem[]; categories: string[]; nextCursor: strin
 type Sources = { sources: MarketSource[]; canManage: boolean }
 
 async function start(t: TestContext) {
-  const owner = { workspaceId: randomUUID(), userId: randomUUID() }
-  const member = { workspaceId: owner.workspaceId, userId: randomUUID() }
-  const other = { workspaceId: randomUUID(), userId: owner.userId }
+  const owner = { userId: randomUUID() }
+  const member = { userId: randomUUID() }
+  const other = { userId: randomUUID() }
   const identities = { owner, member, other }
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
@@ -63,37 +64,36 @@ function item(sourceCode: string, repoPath: string, extras: object = {}) {
   return { sourceCode, kind: 'skill', title: '质量报告', summary: '生成质量报告。', repoPath, ...extras }
 }
 
+test('source creation and rename enforce uniqueness on the saved name', async t => {
+  const { request } = await start(t)
+  const first = 'catalog-upper'
+  const second = 'catalog-lower'
+  await data(await request('/admin/sources', 'owner', 'POST', source(first, 'Team Catalog')), 201)
+  await error(await request('/admin/sources', 'owner', 'POST', source(second, 'Team Catalog', 'github', 'plugin')),
+    409, 'MARKET_SOURCE_CONFLICT')
+  await data(await request('/admin/sources', 'owner', 'POST', source(second, 'team catalog', 'github', 'plugin')), 201)
+  await error(await request(`/admin/sources/${second}`, 'owner', 'PATCH', { name: 'Team Catalog' }), 409, 'MARKET_SOURCE_CONFLICT')
+  const renamed = await data<MarketSource>(await request(`/admin/sources/${second}`, 'owner', 'PATCH', { name: 'Team catalog' }))
+  assert.equal(renamed.name, 'Team catalog')
+})
+
 test('seeding retains canonical card identities when an administrator changes the source path', async t => {
   const { owner, database } = await start(t)
   const market = new MarketQueries(database)
-  const first = await seedOpenAiSkills(database, owner.workspaceId)
+  const first = await seedOpenAiSkills(database)
   assert.ok(first.inserted > 1)
   const { items } = await market.items(owner, { kind: 'skill', sourceCode: first.sourceCode, limit: 2 })
-  const [card, migrated] = items
-  assert.ok(card && migrated)
-  // Recreate the v65 lookup key for one card that predated seed origin paths.
-  const hash = createHash('sha256').update(JSON.stringify([
-    owner.workspaceId, 'https://github.com/openai/skills/tree/main/skills', migrated.repoPath,
-  ])).digest()
-  hash[6] = (hash[6]! & 0x0f) | 0x80
-  hash[8] = (hash[8]! & 0x3f) | 0x80
-  const hex = hash.subarray(0, 16).toString('hex')
-  const legacyId = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
-  await database.transaction(async tx => {
-    await tx.run('UPDATE market_items SET openai_seed_path = NULL WHERE id = CAST($1 AS BIGINT)', [migrated.id])
-    await tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
-      VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, legacyId, migrated.id])
-  })
+  assert.equal(items.length, 2)
   for (const entry of items) {
     await market.updateItem(owner, entry.id, { repoPath: 'retargeted/' + entry.id })
   }
-  const second = await seedOpenAiSkills(database, owner.workspaceId)
+  const second = await seedOpenAiSkills(database)
   assert.equal(second.inserted, 0)
   assert.equal(second.existing, first.inserted)
 })
 
 test('a saved UUID cursor retains its ordering across cards with the same publish time', async t => {
-  const { owner, database, request } = await start(t)
+  const { database, request } = await start(t)
   const code = `cursor-${randomUUID()}`
   await data(await request('/admin/sources', 'owner', 'POST', source(code, '分页来源')), 201)
   const timestamp = new Date('2026-11-02T07:30:00.123Z')
@@ -106,8 +106,8 @@ test('a saved UUID cursor retains its ordering across cards with the same publis
     cards.push(card)
     await database.transaction(async tx => {
       await tx.run('UPDATE market_items SET published_at = $2 WHERE id = CAST($1 AS BIGINT)', [card.id, timestamp])
-      await tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
-        VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, reference, card.id])
+      await tx.run(`INSERT INTO market_item_legacy_ids (legacy_id, item_id)
+        VALUES ($1, CAST($2 AS BIGINT))`, [reference, card.id])
     })
   }
   const cursor = Buffer.from(JSON.stringify([timestamp.toISOString(), references[0]])).toString('base64url')
@@ -127,13 +127,13 @@ test('repository scopes admin item reads and locked writes to an explicit market
   await data(await request('/admin/sources', 'owner', 'POST', source(code, '插件来源', 'github', 'plugin')), 201)
   const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'sample', { kind: 'plugin' })), 201)
   const [stored] = await database.transaction(tx => tx.rows<{ id: string | number }>(
-    'SELECT id FROM market_items WHERE workspace_id = $1 AND source_code = $2', [owner.workspaceId, code]))
+    'SELECT id FROM market_items WHERE source_code = $1', [code]))
   assert.equal(card.id, String(stored?.id))
   const legacy = randomUUID()
-  await database.transaction(tx => tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
-    VALUES ($1, $2, CAST($3 AS BIGINT))`, [owner.workspaceId, legacy, card.id]))
+  await database.transaction(tx => tx.run(`INSERT INTO market_item_legacy_ids (legacy_id, item_id)
+    VALUES ($1, CAST($2 AS BIGINT))`, [legacy, card.id]))
   assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy.toUpperCase()}`))).id, card.id)
-  await error(await request(`/admin/items/${legacy}`, 'other'), 404, 'NOT_FOUND')
+  await error(await request(`/admin/items/${legacy}`, 'other'), 403, 'FORBIDDEN')
   assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy}`, 'owner', 'PATCH', { summary: 'Updated' }))).id, card.id)
 
   await assert.rejects(market.item(owner, card.id, true, 'skill'), { code: 'NOT_FOUND' })
@@ -148,7 +148,8 @@ test('repository scopes admin item reads and locked writes to an explicit market
 })
 
 test('lists configured sources by market type and rejects cards assigned to the other market', async t => {
-  const { request } = await start(t)
+  const { database, request } = await start(t)
+  await insertOfficialMarketSources(database)
   const plugin = `plugin-${randomUUID()}`
   const skill = `skill-${randomUUID()}`
   const pluginConfig = { ...source(plugin, '公开插件'), kind: 'plugin' }
@@ -179,21 +180,22 @@ test('lists configured sources by market type and rejects cards assigned to the 
   assert.deepEqual((await data<Sources>(await request('/admin/sources?kind=plugin'))).sources, publicPlugins)
 })
 
-test('market admin writes preserve workspace ownership and keep hidden entries out of public results', async (t) => {
+test('market uses shared sources and keeps management and unpublished cards restricted', async (t) => {
   const { database, member, request } = await start(t)
   const code = `quality-${randomUUID()}`
-  const west = `west-${randomUUID()}`
   await error(await request('/sources', 'anonymous'), 401, 'AUTH_REQUIRED')
+  await insertOfficialMarketSources(database)
+  const officialRepo = 'https://git.example.org/fixtures/skills'
   const initial = await data<Sources>(await request('/sources?kind=skill', 'member'))
   assert.equal(initial.canManage, false)
-  assert.deepEqual(initial.sources.map(entry => [entry.name, entry.sourceType, entry.repoUrl]), [['官方技能', 'official', null]])
+  assert.deepEqual(initial.sources.map(entry => [entry.name, entry.sourceType, entry.gitProvider, entry.repoUrl]),
+    [['官方技能', 'official', 'gitlab', officialRepo]])
+  await error(await request('/admin/sources/official-skill', 'owner', 'PATCH', { enabled: false }), 409, 'MARKET_SOURCE_OFFICIAL')
   await error(await request('/admin/sources', 'member', 'POST', source(code, '质量')), 403, 'FORBIDDEN')
   const created = await data<MarketSource>(await request('/admin/sources', 'owner', 'POST', source(code, '质量')), 201)
   assert.equal(created.sourceCode, code)
-  await error(await request('/admin/sources', 'other', 'POST', source(code, '西区目录')), 409, 'MARKET_SOURCE_CONFLICT')
-  await data(await request('/admin/sources', 'other', 'POST', source(west, '西区目录')), 201)
-  await error(await request(`/admin/sources/${west}`, 'owner', 'PATCH', { enabled: false }), 404, 'NOT_FOUND')
-  await error(await request('/admin/items', 'owner', 'POST', item(west, 'skills/report')), 404, 'NOT_FOUND')
+  await error(await request('/admin/sources', 'other', 'POST', source(code, '其他目录')), 403, 'FORBIDDEN')
+  await error(await request('/admin/sources', 'owner', 'POST', source(code, '重复编码')), 409, 'MARKET_SOURCE_CONFLICT')
 
   const draft = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'skills/report/SKILL.md', {
     repoPathType: 'file', repoRefType: 'branch', repoRef: 'review/quality', iconUrl: 'https://cdn.example.org/art/quality.png',
@@ -207,7 +209,7 @@ test('market admin writes preserve workspace ownership and keep hidden entries o
   await error(await request(`/items/${draft.id}`, 'member'), 404, 'NOT_FOUND')
   assert.deepEqual(await data<MarketPage>(await request('/items?kind=skill', 'member')), { items: [], nextCursor: null, categories: [] })
   assert.equal((await data<MarketPage>(await request('/admin/items?kind=skill&status=draft'))).items[0]?.id, draft.id)
-  await error(await request(`/admin/items/${draft.id}`, 'other', 'PATCH', { status: 'published' }), 404, 'NOT_FOUND')
+  await error(await request(`/admin/items/${draft.id}`, 'other', 'PATCH', { status: 'published' }), 403, 'FORBIDDEN')
   await error(await request(`/admin/items/${draft.id}`, 'member', 'PATCH', { status: 'published' }), 403, 'FORBIDDEN')
   await error(await request(`/admin/sources/${code}`, 'owner', 'PATCH', { repoUrl: 'https://git.example.org/team/new-catalog' }), 409, 'MARKET_SOURCE_REPOSITORY_LOCKED')
 
@@ -221,7 +223,7 @@ test('market admin writes preserve workspace ownership and keep hidden entries o
   assert.equal(visible.canManage, false)
   assert.deepEqual(new Set(visible.sources), new Set([...initial.sources, created]))
   const otherSources = (await data<Sources>(await request('/sources?kind=skill', 'other'))).sources
-  assert.deepEqual(otherSources.filter(entry => entry.sourceType === 'repository').map(entry => entry.sourceCode), [west])
+  assert.deepEqual(otherSources, visible.sources)
   await data(await request(`/admin/sources/${code}`, 'owner', 'PATCH', { enabled: false }))
   await error(await request(`/items/${draft.id}`, 'member'), 404, 'NOT_FOUND')
   assert.deepEqual(await data<Sources>(await request('/sources?kind=skill', 'member')), initial)
@@ -231,7 +233,7 @@ test('market admin writes preserve workspace ownership and keep hidden entries o
   const republished = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'published', title: '质量回顾' }))
   assert.equal(republished.id, draft.id)
   assert.equal(republished.publishedAt, published.publishedAt)
-  await database.transaction(tx => tx.run('UPDATE workspace_memberships SET active = false WHERE (workspace_id, user_id) = ($1, $2)', [member.workspaceId, member.userId]))
+  await database.transaction(tx => tx.run('UPDATE users SET active = false WHERE user_id = $1', [member.userId]))
   await error(await request('/sources?kind=skill', 'member'), 403, 'FORBIDDEN')
 })
 
@@ -281,6 +283,7 @@ test('market item paths and URLs are validated and list pagination is stable acr
 
 test('paginates official and repository skill cards together and protects their distinct write paths', async t => {
   const { owner, member, database, request } = await start(t)
+  await insertOfficialMarketSources(database)
   const managed = new ManagedSkillRepository(database)
   const skillId = 'official-' + randomUUID()
   const code = 'repo-' + randomUUID()
@@ -310,8 +313,8 @@ test('paginates official and repository skill cards together and protects their 
   assert.deepEqual((await data<MarketPage>(await request('/items?kind=plugin'))).items.map(row => row.id), [plugin.id])
   const sortTime = new Date()
   await database.transaction(async tx => {
-    await tx.run('UPDATE market_items SET published_at = $1::timestamptz WHERE workspace_id = $2 AND kind = $3 AND status = $4',
-      [sortTime, owner.workspaceId, 'skill', 'published'])
+    await tx.run('UPDATE market_items SET published_at = $1::timestamptz WHERE kind = $2 AND status = $3',
+      [sortTime, 'skill', 'published'])
     await tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', [authorName, owner.userId])
     await tx.run('UPDATE skill_market_categories SET name = $1, name_key = $2 WHERE category_id = $3', [categoryName, categoryName, categoryId])
   })
@@ -336,7 +339,9 @@ test('paginates official and repository skill cards together and protects their 
   assert.deepEqual((await get('?q=' + authorName + '&category=' + categoryName)).items, [official])
   assert.deepEqual((await get('?sourceCode=' + code + '&q=样例标签')).items.map(card => card.sourceType), ['repository'])
   assert.deepEqual((await get('?sourceCode=' + official.sourceCode)).items, [official])
-  assert.deepEqual((await get('', 'other')).items, [])
+  const publicCards = (await get('', 'other')).items
+  assert.equal(publicCards.length, cards.length)
+  assert.equal(publicCards.find(card => card.sourceType === 'official')?.item.installation, null)
   await error(await request('/skills?cursor=bad'), 400, 'INVALID_CURSOR')
   await error(await request('/admin/items/' + official.id), 404, 'NOT_FOUND')
   await error(await request('/admin/items/' + official.id, 'owner', 'PATCH', { title: '外部修改', sourceCode: code }), 404, 'NOT_FOUND')
@@ -354,7 +359,7 @@ test('keeps the repository directory pinned while its first Git installation is 
   const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'original')), 201)
   const { insertGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
   await database.transaction(tx => insertGitOperation(tx, {
-    workspaceId: owner.workspaceId, ownerUserId: owner.userId, scopeType: 'user', scopeId: owner.userId,
+    ownerUserId: owner.userId, scopeType: 'user', scopeId: owner.userId,
     skillKey: 'repo_' + card.id, kind: 'install', source: 'repository', sourceCommit: 'a'.repeat(40),
     versionNumber: null, releaseRequestId: null, oldPath: null, targetPath: 'pending-path', payload: {},
   }))

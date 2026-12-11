@@ -13,34 +13,36 @@ import { createAgentServer } from '../src/server.js'
 import { ServiceError } from '../src/service-error.js'
 
 async function fixture(t: TestContext) {
-  const member = { workspaceId: randomUUID(), userId: randomUUID() }
-  const owner = { workspaceId: member.workspaceId, userId: randomUUID() }
+  const member = { userId: randomUUID() }
+  const owner = { userId: randomUUID() }
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
-  const store = new Store(database, member.userId)
+  const store = new Store(database)
   let cleanup = () => store.close()
   t.onTestFinished(() => cleanup())
   await store.ensureLocalActor(owner)
   await store.ensureLocalActor(member)
   const { spaceId, otherSpaceId, versionId } = await database.transaction(async (tx) => {
-    const sourceId = await insertWithIdentity(tx, "INSERT INTO library_sources (workspace_id,kind) VALUES ($1,'model')", [member.workspaceId])
-    assert.ok(sourceId)
+    await tx.run("INSERT INTO library_sources (kind) VALUES ('model') ON CONFLICT DO NOTHING")
+    const [source] = await tx.rows<{ id: string | number }>("SELECT id FROM library_sources WHERE kind = 'model'")
+    assert.ok(source)
+    const sourceId = String(source.id)
     const createSpace = async (name: string) => {
-      const id = await insertWithIdentity(tx, 'INSERT INTO library_spaces (workspace_id,source_id,name,name_key) VALUES ($1,$2,$3,$3)',
-        [member.workspaceId, sourceId, name])
+      const id = await insertWithIdentity(tx, 'INSERT INTO library_spaces (source_id,name,name_key) VALUES ($1,$2,$2)',
+        [sourceId, `${name}-${member.userId}`])
       assert.ok(id)
-      await tx.rows("INSERT INTO library_space_memberships (workspace_id,space_id,user_id,role) VALUES ($1,$2,$3,'owner'),($1,$2,$4,'member')",
-        [member.workspaceId, id, owner.userId, member.userId])
+      await tx.rows("INSERT INTO library_space_memberships (space_id,user_id,role) VALUES ($1,$2,'owner'),($1,$3,'member')",
+        [id, owner.userId, member.userId])
       return id
     }
     const spaceId = await createSpace('会话资料')
     const otherSpaceId = await createSpace('其他资料')
-    const itemId = await insertWithIdentity(tx, "INSERT INTO library_items (workspace_id,source_id,name,item_type) VALUES ($1,$2,'notes.md','markdown')", [member.workspaceId, sourceId])
+    const itemId = await insertWithIdentity(tx, "INSERT INTO library_items (source_id,name,item_type) VALUES ($1,'notes.md','markdown')", [sourceId])
     assert.ok(itemId)
-    const versionId = await insertWithIdentity(tx, `INSERT INTO library_item_versions (workspace_id,item_id,revision,name,can_read,blob_key)
-      VALUES ($1,$2,'1','notes.md',true,$3)`, [member.workspaceId, itemId, randomUUID()])
+    const versionId = await insertWithIdentity(tx, `INSERT INTO library_item_versions (item_id,revision,name,can_read,blob_key)
+      VALUES ($1,'1','notes.md',true,$2)`, [itemId, randomUUID()])
     assert.ok(versionId)
-    await tx.rows('INSERT INTO library_space_items (workspace_id,source_id,space_id,item_id) VALUES ($1,$2,$3,$4)',
-      [member.workspaceId, sourceId, spaceId, itemId])
+    await tx.rows('INSERT INTO library_space_items (source_id,space_id,item_id) VALUES ($1,$2,$3)',
+      [sourceId, spaceId, itemId])
     return { spaceId, otherSpaceId, versionId }
   })
   const fileRefs: FileRef[] = [{ kind: 'library-version', id: versionId }]
@@ -56,8 +58,8 @@ test('returns numeric library references in chat detail and events', async (t) =
   const legacySpaceId = randomUUID()
   const legacyVersionId = randomUUID()
   await database.transaction(async tx => {
-    await tx.run(`INSERT INTO library_legacy_ids (workspace_id,resource_type,legacy_id,resource_id)
-      VALUES ($1,'space',$2,$3),($1,'version',$4,$5)`, [member.workspaceId, legacySpaceId, spaceId, legacyVersionId, versionId])
+    await tx.run(`INSERT INTO library_legacy_ids (resource_type,legacy_id,resource_id)
+      VALUES ('space',$1,$2),('version',$3,$4)`, [legacySpaceId, spaceId, legacyVersionId, versionId])
   })
   const legacyInput = { ...first, librarySpaceId: legacySpaceId.toUpperCase(), fileRefs: [{ kind: 'library-version' as const, id: legacyVersionId }] }
   const submitted = await store.submit(member, 'library-ids', legacyInput)
@@ -70,6 +72,7 @@ test('returns numeric library references in chat detail and events', async (t) =
   assert.deepEqual(event?.data.message.fileRefs, [ref])
   assert.deepEqual((await store.list(member, { view: 'library-space', librarySpaceId: legacySpaceId, limit: 10 })).items.map(item => item.id),
     [submitted.conversationId])
+  await store.stop(member, submitted.conversationId, submitted.turnId)
 })
 
 test('deletes library chat references and preserves the source version', async (t) => {
@@ -81,10 +84,9 @@ test('deletes library chat references and preserves the source version', async (
   await store.finish(job, 'completed')
   await store.deleteConversation(member, conversationId)
   await database.transaction(async (tx) => {
-    assert.deepEqual(await tx.rows('SELECT 1 FROM turn_library_inputs WHERE workspace_id = $1 AND conversation_id = $2',
-      [member.workspaceId, conversationId]), [])
-    assert.equal((await tx.rows('SELECT 1 FROM library_item_versions WHERE workspace_id = $1 AND id = $2',
-      [member.workspaceId, versionId])).length, 1)
+    assert.deepEqual(await tx.rows('SELECT 1 FROM turn_library_inputs WHERE conversation_id = $1',
+      [conversationId]), [])
+    assert.equal((await tx.rows('SELECT 1 FROM library_item_versions WHERE id = $1', [versionId])).length, 1)
   })
 })
 
@@ -109,12 +111,13 @@ test('scoped chats stay personal and reject wrong-space versions, retries and st
   assert.deepEqual(next.fileRefs, fileRefs)
   assert.deepEqual(next.previousLibraryInputs, libraryInputs)
 
-  await database.transaction((tx) => tx.rows('UPDATE library_space_memberships SET active = false WHERE workspace_id = $1 AND space_id = $2 AND user_id = $3',
-    [member.workspaceId, spaceId, member.userId]))
+  await database.transaction((tx) => tx.rows('UPDATE library_space_memberships SET active = false WHERE space_id = $1 AND user_id = $2',
+    [spaceId, member.userId]))
   await assert.rejects(store.beginDispatch(next, libraryInputs), code('NOT_FOUND'))
   await assert.rejects(store.detail(member, submitted.conversationId, 20), code('NOT_FOUND'))
   await assert.rejects(store.events(member, submitted.conversationId, 0), code('NOT_FOUND'))
   assert.equal((await store.list(member, { limit: 10 })).items.length, 0)
+  await store.finish(next, 'failed', 'NOT_FOUND')
 })
 
 test('the execution boundary rechecks library permissions immediately before dispatch', async (t) => {
@@ -200,8 +203,8 @@ for (const route of ['', '/messages', '/events']) {
       async prepareRefs() {
         await database.transaction((tx) => tx.rows(`
           UPDATE library_space_memberships SET active = false
-          WHERE workspace_id = $1 AND space_id = $2 AND user_id = $3
-        `, [member.workspaceId, spaceId, member.userId]))
+          WHERE space_id = $1 AND user_id = $2
+        `, [spaceId, member.userId]))
         checked = true
       },
     } as unknown as LibraryService
@@ -227,8 +230,8 @@ test('an existing SSE stream withholds its next batch when membership is revoked
       if (checked !== 2) return
       await database.transaction((tx) => tx.rows(`
         UPDATE library_space_memberships SET active = false
-        WHERE workspace_id = $1 AND space_id = $2 AND user_id = $3
-      `, [member.workspaceId, spaceId, member.userId]))
+        WHERE space_id = $1 AND user_id = $2
+      `, [spaceId, member.userId]))
     },
   } as unknown as LibraryService
   const server = createAgentServer({ store, provider: new MockProvider(), identity: () => member, library, pollMs: 15 })

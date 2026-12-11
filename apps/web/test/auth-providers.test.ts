@@ -19,10 +19,18 @@ function respond(data: object) {
 }
 
 it('reads login choices and the current user’s linked accounts', async () => {
-  respond({ mode: 'managed', user: { id: '1', displayName: 'Alice' }, workspaceId: null, workspaces: [],
+  respond({ mode: 'managed', user: { id: '1', displayName: 'Alice' },
     ssoAvailable: true, ssoProviders: [provider], externalIdentities: [externalIdentity], canUnlinkSso: true })
   const session = await sessionApi.get(new AbortController().signal)
   expect(session).toMatchObject({ ssoProviders: [provider], externalIdentities: [externalIdentity], canUnlinkSso: true })
+})
+
+it.each(['alice', 'alice@example.test'])('submits %s through the same password login endpoint', async identifier => {
+  const fetcher = respond({})
+  await sessionApi.login(identifier, testPassword)
+  const [url, init] = fetcher.mock.calls[0]!
+  expect([url, init?.method, JSON.parse(String(init?.body))])
+    .toEqual(['/api/v1/auth/login', 'POST', { identifier, password: testPassword }])
 })
 
 it('routes login and binding to the chosen provider and preserves the session context for changes', async () => {
@@ -42,7 +50,7 @@ it('preserves the error that tells a user to bind an unrecognized identity', () 
 })
 
 it('uses the original OIDC URLs when the server only advertises single sign-on', async () => {
-  respond({ mode: 'managed', user: null, workspaces: [], workspaceId: null, ssoAvailable: true })
+  respond({ mode: 'managed', user: null, ssoAvailable: true })
   const session = await sessionApi.get(new AbortController().signal)
   expect(session.ssoProviders).toEqual([{ providerCode: 'default', displayName: '企业 SSO' }])
   expect(sessionApi.startSso('/', session.ssoProviders[0]?.providerCode)).toBe('/api/v1/auth/sso/start?returnTo=%2F')
@@ -50,7 +58,7 @@ it('uses the original OIDC URLs when the server only advertises single sign-on',
 })
 
 it('rejects malformed provider codes in a session response', async () => {
-  respond({ mode: 'managed', user: null, workspaces: [], workspaceId: null, ssoAvailable: true,
+  respond({ mode: 'managed', user: null, ssoAvailable: true,
     ssoProviders: [{ ...provider, providerCode: '../partner' }] })
   await expect(sessionApi.get(new AbortController().signal)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
 })

@@ -45,7 +45,7 @@
   font-weight: 610;
   color: var(--accent-dark);
 }
-.auth-sso:hover, .auth-workspaces button:not(:disabled):hover { background: var(--sidebar); }
+.auth-sso:hover { background: var(--sidebar); }
 .auth-help { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .auth-error { color: #843b34; line-height: 1.45; }
 .auth-status { color: var(--accent-dark); line-height: 1.45; }
@@ -60,19 +60,6 @@
 .auth-identities li span { color: var(--muted); font-size: 13px; }
 .auth-identities li button { flex: none; color: var(--accent-dark); }
 .auth-account-name { font-weight: 630; overflow-wrap: anywhere; }
-.auth-workspaces { display: grid; gap: 5px; }
-.auth-workspaces button {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  text-align: left;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.auth-workspaces span { flex: none; color: var(--muted); font-size: 12px; }
 
 .account-rail-entry { display: flex; }
 .account-rail-entry .rail-button[aria-expanded="true"] { background: #ffffff27; }
@@ -110,7 +97,6 @@
 .account-menu-name { display: grid; gap: 2px; min-width: 0; }
 .account-menu-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-menu-name strong { font-weight: 640; }
-.account-menu-name span { color: var(--muted); font-size: 12px; }
 .account-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
 .account-menu button {
   display: flex;

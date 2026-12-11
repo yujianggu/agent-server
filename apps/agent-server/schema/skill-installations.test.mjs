@@ -10,20 +10,18 @@ function fixtures(engine) {
   const actor = `${now}, ${now}, 'member', 'member'`
   const commit = "'" + 'a'.repeat(40) + "'"
   const install = (scope, user, project) => `INSERT INTO managed_skill_installations
-    (workspace_id, scope_type, user_id, project_id, skill_id, version_number, source, source_commit, installed_at, ${audit})
-    VALUES ('ws', '${scope}', ${user}, ${project}, 'skill-creator', 1, 'mine', ${commit}, ${now}, ${actor})`
+    (scope_type, user_id, project_id, skill_id, version_number, source, source_commit, installed_at, ${audit})
+    VALUES ('${scope}', ${user}, ${project}, 'skill-creator', 1, 'mine', ${commit}, ${now}, ${actor})`
   const userInstall = install('user', "'member'", 'NULL')
-  const projectId = "(SELECT id FROM projects WHERE workspace_id = 'ws' AND name = '团队项目')"
+  const projectId = "(SELECT id FROM projects WHERE name = '团队项目')"
   const projectInstall = install('project', 'NULL', projectId)
   return {
-    setup: `INSERT INTO workspaces (workspace_id) VALUES ('ws');
-      INSERT INTO users (user_id, display_name) VALUES ('member', '成员');
-      INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ('ws', 'member');
-      INSERT INTO projects (workspace_id, name, owner_user_id) VALUES ('ws', '团队项目', 'member');
-      INSERT INTO managed_skill_spaces (workspace_id, user_id, user_path, ${audit})
-        VALUES ('ws', 'member', 'user', ${actor});
-      INSERT INTO managed_skills (workspace_id, skill_id, owner_user_id, name, summary, ${audit})
-        VALUES ('ws', 'skill-creator', 'member', '评审', '检查记录', ${actor});
+    setup: `INSERT INTO users (user_id, display_name) VALUES ('member', '成员');
+      INSERT INTO projects (name, owner_user_id) VALUES ('团队项目', 'member');
+      INSERT INTO managed_skill_spaces (user_id, user_path, ${audit})
+        VALUES ('member', 'user', ${actor});
+      INSERT INTO managed_skills (skill_id, owner_user_id, name, summary, ${audit})
+        VALUES ('skill-creator', 'member', '评审', '检查记录', ${actor});
       INSERT INTO managed_skill_installable_versions (skill_id, version_number, draft_commit, name, summary,
         scenario, trial_result, confirmed_by, confirmed_at, ${audit})
         VALUES ('skill-creator', 1, ${commit}, '评审', '检查记录', '评审变更', '成功', 'member', ${now}, ${actor});
@@ -36,23 +34,24 @@ function fixtures(engine) {
       [projectInstall, '23505', /UNIQUE constraint/],
       [`INSERT INTO managed_skill_installations (scope_type, skill_id, source, installed_at, ${audit})
         VALUES ('system', 'skill-creator', 'system', ${now}, ${actor})`, '23505', /UNIQUE constraint/],
-      ["UPDATE managed_skill_installations SET workspace_id = 'ws' WHERE scope_type = 'system'", '23514', /CHECK constraint/],
+      ["UPDATE managed_skill_installations SET user_id = 'member' WHERE scope_type = 'system'", '23514', /CHECK constraint/],
       ["UPDATE managed_skill_installations SET source = 'mine' WHERE scope_type = 'system'", '23514', /CHECK constraint/],
       ["UPDATE managed_skill_installations SET version_number = 1 WHERE scope_type = 'system'", '23514', /CHECK constraint/],
       ["UPDATE managed_skill_installations SET source = 'system' WHERE scope_type = 'user'", '23514', /CHECK constraint/],
       ["UPDATE managed_skill_installations SET source_commit = NULL WHERE scope_type = 'project'", '23514', /CHECK constraint/],
-      ["UPDATE managed_skill_installations SET workspace_id = NULL WHERE scope_type = 'user'", '23514', /CHECK constraint/],
+      ["UPDATE managed_skill_installations SET user_id = NULL WHERE scope_type = 'user'", '23514', /CHECK constraint/],
       [install('project', 'NULL', 'NULL'), '23514', /CHECK constraint/],
-      [install('workspace', 'NULL', 'NULL'), '23514', /CHECK constraint/],
+      [install('unsupported', 'NULL', 'NULL'), '23514', /CHECK constraint/],
       [`UPDATE managed_skill_installations SET project_id = ${projectId} WHERE scope_type = 'user'`, '23514', /CHECK constraint/],
       ["UPDATE managed_skill_installations SET scope_type = 'user' WHERE scope_type = 'project'", '23514', /CHECK constraint/],
+      ["UPDATE managed_skill_installations SET version_number = 99 WHERE scope_type = 'user'", '23503', /FOREIGN KEY constraint/],
       [install('user', "'missing'", 'NULL'), '23503', /FOREIGN KEY constraint/],
       [install('project', 'NULL', '9999'), '23503', /FOREIGN KEY constraint/],
     ],
   }
 }
 
-const deleteProject = "DELETE FROM projects WHERE workspace_id = 'ws' AND name = '团队项目'"
+const deleteProject = "DELETE FROM projects WHERE name = '团队项目'"
 const remaining = 'SELECT scope_type, user_id, skill_id FROM managed_skill_installations ORDER BY scope_type, skill_id'
 const expected = [
   { scope_type: 'system', user_id: null, skill_id: 'skill-creator' },

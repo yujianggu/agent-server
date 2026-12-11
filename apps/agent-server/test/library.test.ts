@@ -19,16 +19,13 @@ import { ServiceError } from '../src/service-error.js'
 test('a shared space has an isolated overview and versioned uploads with live membership', async (t) => {
   const db = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   t.onTestFinished(() => db.close())
-  const workspaceId = randomUUID()
-  const owner = { workspaceId, userId: randomUUID() }
-  const member = { workspaceId, userId: randomUUID() }
-  const third = { workspaceId, userId: randomUUID() }
-  const outside = { workspaceId: randomUUID(), userId: randomUUID() }
+  const owner = { userId: randomUUID() }
+  const member = { userId: randomUUID() }
+  const third = { userId: randomUUID() }
+  const outside = { userId: randomUUID() }
   await db.transaction(async (tx) => {
     for (const actor of [owner, member, third, outside]) {
-      await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.workspaceId])
       await tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1)', [actor.userId])
-      await tx.rows('INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ($1,$2)', [actor.workspaceId, actor.userId])
     }
   })
   const bytes = new Map<string, Uint8Array>()
@@ -45,7 +42,9 @@ test('a shared space has an isolated overview and versioned uploads with live me
   const space = await library.createSpace(owner, randomUUID(), { sourceId: model.id, name: '质量安全', memberIds: [member.userId] })
   assert.match(space.id, /^[1-9]\d*$/)
   assert.equal((await library.space(member, space.id)).role, 'member')
-  assert.equal((await library.sources(outside)).flatMap(({ spaces }) => spaces).length, 0)
+  const publicSources = await library.sources(outside)
+  assert.deepEqual(publicSources.map(({ id }) => id), sources.map(({ id }) => id))
+  assert.equal(publicSources.flatMap(({ spaces }) => spaces).length, 0)
   await assert.rejects(library.space(outside, space.id), { code: 'NOT_FOUND' })
   await assert.rejects(library.updateOverview(member, space.id, { markdown: '抢改', revision: 0 }), { code: 'FORBIDDEN' })
   const changed = await library.updateOverview(owner, space.id, { markdown: '# 质量巡检', revision: space.overview.revision })
@@ -77,6 +76,9 @@ test('a shared space has an isolated overview and versioned uploads with live me
   await library.removeMember(owner, space.id, member.userId)
   await assert.rejects(library.resolveVersions(member, [file.versionId], space.id), { code: 'NOT_FOUND' })
   assert.equal((await library.files(member, { view: 'recent' })).items.length, 0)
+  await db.transaction(tx => tx.run('UPDATE users SET active = false WHERE user_id = $1', [third.userId]))
+  await assert.rejects(library.space(third, otherSpace.id), { code: 'NOT_FOUND' })
+  await assert.rejects(library.addMember(owner, space.id, third.userId), { code: 'NOT_FOUND' })
 })
 
 test.each([
@@ -85,9 +87,8 @@ test.each([
 ] as const)('%s preserves legacy access and exact bigint IDs independently of the blob key', async (_engine, databaseUrl) => {
   const db = await openDatabase({ databaseUrl })
   const store = new Store(db)
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
-  const bystander = { ...actor, userId: randomUUID() }
-  const otherWorkspace = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
+  const bystander = { userId: randomUUID() }
   const id = { source: '9007199254740993', space: '9007199254740995', item: '9007199254740997', version: '9007199254740999' }
   const legacy = { source: randomUUID(), space: randomUUID(), item: randomUUID(), version: randomUUID() }
   const bytes = Buffer.from('历史附件')
@@ -95,26 +96,26 @@ test.each([
   const blobs = createFilesystemLibraryBlobStore(blobRoot)
   try {
     await blobs.put(legacy.version, bytes)
-    for (const member of [actor, bystander, otherWorkspace]) await store.ensureLocalActor(member)
+    for (const member of [actor, bystander]) await store.ensureLocalActor(member)
     await db.transaction(async (tx) => {
-      await tx.run(`INSERT INTO library_sources (id, workspace_id, kind)
-        VALUES (CAST($1 AS BIGINT), $2, 'model')`, [id.source, actor.workspaceId])
-      await tx.run(`INSERT INTO library_spaces (id, workspace_id, source_id, name, name_key)
-        VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), '历史空间', '历史空间')`, [id.space, actor.workspaceId, id.source])
-      await tx.run(`INSERT INTO library_space_memberships (workspace_id, space_id, user_id, role)
-        VALUES ($1, CAST($2 AS BIGINT), $3, 'owner')`, [actor.workspaceId, id.space, actor.userId])
-      await tx.run(`INSERT INTO library_items (id, workspace_id, source_id, name, item_type)
-        VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), '资料.md', 'markdown')`, [id.item, actor.workspaceId, id.source])
-      await tx.run(`INSERT INTO library_item_versions (id, workspace_id, item_id, blob_key, name, revision, can_read)
-        VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), $4, '资料.md', $5, true)`,
-      [id.version, actor.workspaceId, id.item, legacy.version, libraryDigest(bytes)])
-      await tx.run(`UPDATE library_items SET version_id = CAST($3 AS BIGINT) WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)`,
-        [actor.workspaceId, id.item, id.version])
-      await tx.run(`INSERT INTO library_space_items (workspace_id, source_id, space_id, item_id)
-        VALUES ($1, CAST($2 AS BIGINT), CAST($3 AS BIGINT), CAST($4 AS BIGINT))`, [actor.workspaceId, id.source, id.space, id.item])
+      await tx.run(`INSERT INTO library_sources (id, kind)
+        VALUES (CAST($1 AS BIGINT), 'model')`, [id.source])
+      await tx.run(`INSERT INTO library_spaces (id, source_id, name, name_key)
+        VALUES (CAST($1 AS BIGINT), CAST($2 AS BIGINT), '历史空间', '历史空间')`, [id.space, id.source])
+      await tx.run(`INSERT INTO library_space_memberships (space_id, user_id, role)
+        VALUES (CAST($1 AS BIGINT), $2, 'owner')`, [id.space, actor.userId])
+      await tx.run(`INSERT INTO library_items (id, source_id, name, item_type)
+        VALUES (CAST($1 AS BIGINT), CAST($2 AS BIGINT), '资料.md', 'markdown')`, [id.item, id.source])
+      await tx.run(`INSERT INTO library_item_versions (id, item_id, blob_key, name, revision, can_read)
+        VALUES (CAST($1 AS BIGINT), CAST($2 AS BIGINT), $3, '资料.md', $4, true)`,
+      [id.version, id.item, legacy.version, libraryDigest(bytes)])
+      await tx.run(`UPDATE library_items SET version_id = CAST($2 AS BIGINT) WHERE id = CAST($1 AS BIGINT)`,
+        [id.item, id.version])
+      await tx.run(`INSERT INTO library_space_items (source_id, space_id, item_id)
+        VALUES (CAST($1 AS BIGINT), CAST($2 AS BIGINT), CAST($3 AS BIGINT))`, [id.source, id.space, id.item])
       for (const kind of ['source', 'space', 'item', 'version'] as const) {
-        await tx.run(`INSERT INTO library_legacy_ids (workspace_id, resource_type, resource_id, legacy_id)
-          VALUES ($1, $2, CAST($3 AS BIGINT), $4)`, [actor.workspaceId, kind, id[kind], legacy[kind]])
+        await tx.run(`INSERT INTO library_legacy_ids (resource_type, resource_id, legacy_id)
+          VALUES ($1, CAST($2 AS BIGINT), $3)`, [kind, id[kind], legacy[kind]])
       }
     })
     const library = createLibraryService(db, { blobs })
@@ -127,7 +128,7 @@ test.each([
     assert.deepEqual(Buffer.from((await library.download(actor, id.item)).bytes), bytes)
     assert.deepEqual(await library.resolveVersions(actor, [legacy.version, id.version], legacy.space), [{ name: '资料.md', text: '历史附件' }])
     await assert.rejects(library.item(bystander, legacy.item), { code: 'NOT_FOUND' })
-    await assert.rejects(library.space(otherWorkspace, legacy.space), { code: 'NOT_FOUND' })
+    await assert.rejects(library.space(bystander, legacy.space), { code: 'NOT_FOUND' })
   } finally {
     await store.close()
     await rm(blobRoot, { recursive: true, force: true })
@@ -137,14 +138,11 @@ test.each([
 test('revalidates the reader at the source and resolves exact versions after source revisions change', async (t) => {
   const db = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   t.onTestFinished(() => db.close())
-  const workspaceId = randomUUID()
-  const owner = { workspaceId, userId: randomUUID() }
-  const member = { workspaceId, userId: randomUUID() }
+  const owner = { userId: randomUUID() }
+  const member = { userId: randomUUID() }
   await db.transaction(async (tx) => {
-    await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [workspaceId])
     for (const actor of [owner, member]) {
       await tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $1)', [actor.userId])
-      await tx.rows('INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ($1,$2)', [workspaceId, actor.userId])
     }
   })
   let revision = 'v1'
@@ -205,9 +203,8 @@ test('revalidates the reader at the source and resolves exact versions after sou
 
 test('routes catalog search, attachment downloads and membership changes through the authenticated HTTP boundary', async (t) => {
   const db = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
-  const workspaceId = randomUUID()
-  const owner = { workspaceId, userId: randomUUID() }
-  const member = { workspaceId, userId: randomUUID() }
+  const owner = { userId: randomUUID() }
+  const member = { userId: randomUUID() }
   const store = new Store(db)
   await store.ensureLocalActor(owner)
   await store.ensureLocalActor(member)
@@ -248,8 +245,8 @@ test('routes catalog search, attachment downloads and membership changes through
   await db.transaction(async tx => {
     for (const [kind, legacy, id] of [
       ['source', old.source, sourceId], ['space', old.space, space.id], ['item', old.item, file.id],
-    ]) await tx.run(`INSERT INTO library_legacy_ids (workspace_id, resource_type, legacy_id, resource_id)
-      VALUES ($1, $2, $3, CAST($4 AS BIGINT))`, [workspaceId, kind, legacy, id])
+    ]) await tx.run(`INSERT INTO library_legacy_ids (resource_type, legacy_id, resource_id)
+      VALUES ($1, $2, CAST($3 AS BIGINT))`, [kind, legacy, id])
   })
   assert.equal((await data<{ id: string }>(call(`/sources/${old.source}`, member))).id, sourceId)
   assert.equal((await data<{ id: string }>(call(`/spaces/${old.space}`, member))).id, space.id)

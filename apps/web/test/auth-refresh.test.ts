@@ -15,13 +15,13 @@ function watchEvents() {
   return events
 }
 
-describe('workspace session invalidation', () => {
-  it('ignores ordinary access denial, but refreshes when current workspace access is lost', () => {
+describe('account session invalidation', () => {
+  it('ignores ordinary access denial and refreshes after authentication is lost', () => {
     const events = watchEvents()
     const observe = watchAuthentication()
     observe(new ApiError(403, 'FORBIDDEN', 'Denied'))
     expect(events).not.toHaveBeenCalled()
-    observe(new ApiError(403, 'AUTH_WORKSPACE_REQUIRED', 'Choose a workspace'))
+    observe(new ApiError(401, 'AUTH_REQUIRED', 'Login required'))
     expect(events).toHaveBeenCalledOnce()
   })
 

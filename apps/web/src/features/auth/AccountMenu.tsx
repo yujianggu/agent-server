@@ -15,9 +15,8 @@ function menuItems(menu: HTMLElement) {
   return Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
 }
 
-export function AccountMenu({ user, workspaceName, trigger, openSection, openAdmin, logout }: {
+export function AccountMenu({ user, trigger, openSection, openAdmin, logout }: {
   user: SessionUser
-  workspaceName?: string
   trigger: RefObject<HTMLButtonElement | null>
   openSection: (section: AccountSection) => void
   openAdmin?: () => void
@@ -126,7 +125,6 @@ export function AccountMenu({ user, workspaceName, trigger, openSection, openAdm
         {avatar}
         <div className="account-menu-name">
           <strong title={user.displayName}>{user.displayName || user.username}</strong>
-          {workspaceName && <span title={workspaceName}>{workspaceName}</span>}
         </div>
       </div>
       <hr />

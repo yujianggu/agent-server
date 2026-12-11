@@ -6,7 +6,7 @@
 
 | 场景 | 首查对象 | 判断依据 |
 | --- | --- | --- |
-| 创建专家、配置指令、按业务分类归档 | `Expert`、`ExpertRevision`、`ExpertFolder` | 专家当前修订保存指令及绑定，分类有工作区作用域。 |
+| 创建专家、配置指令、按业务分类归档 | `Expert`、`ExpertRevision`、`ExpertFolder` | 专家当前修订保存指令及绑定，业务分类在平台内唯一。 |
 | 启用或停用专家、核对启停历史 | `Expert`、`ExpertAvailabilityEvent` | 状态实际变化时记录新状态、操作者和可选原因，停用递增可用性代次。 |
 | 分享专家、浏览市场、安装专家 | `ExpertShare`、`ExpertListing`、`ExpertMarketDomain`、`ExpertMarketCategory`、`ExpertInstallation` | 分享使用当前修订。市场使用者取得已安装的修订，市场卡片按领域和市场分类分发。 |
 | 定位作者的托管作品草稿 | `ManagedPackageDraftSpace`、`ManagedPackageDraft` | 草稿空间保存成员的 Git 目录前缀，作品草稿保存各自的提交与文件。 |
@@ -18,7 +18,22 @@
 
 - 新回合按会话默认专家或本轮覆盖项选择专家并核验权限。派发前再次检查专家可用性和实际能力，记录专家修订及能力的 ID、版本和摘要。重试使用原回合记录的引用进行校验。 [回合派发与证据](sources.md#专家与回合)
 - 专家可绑定部署目录提供的技能及纯技能插件，托管插件也可经实际安装参与能力解析。技能的账号或项目安装与专家的技能绑定分别解析，两者使用不同的数据来源。 [能力解析证据](sources.md#专家与回合)
-- 官方托管技能通过 `market_items` 指向当前发布记录。托管插件的发布和安装使用自己的记录，由 `/api/v1/plugins/market` 查询。外部技能经统一市场卡片安装并保存仓库快照。 [市场与托管源码证据](sources.md#托管作品与市场)
+- 外部技能经统一市场卡片安装并保存仓库快照。 [市场与托管源码证据](sources.md#托管作品与市场)
+
+## 官方市场来源
+
+新库建表后，`market_sources` 为空。官方来源由部署方导入，以 `source_type = 'official'` 和 `kind` 识别，每个种类最多一条。
+
+本地开发可在 PostgreSQL 或 PGlite 建表后手动执行 `.agent-server/init-dev-data.sql`。脚本按下表创建缺失的官方来源，默认分支留空。已有同种类官方来源时，脚本保留其编码和名称，只在 Git 平台或仓库地址变化时更新记录。
+
+| 本地脚本使用的来源编码 | 名称 | `kind` | 本地脚本配置的仓库地址（`git_provider = 'gitlab'`） |
+| --- | --- | --- | --- |
+| `official-skill` | 官方技能 | `skill` | `https://gitlab.chehejia.com/yuwujian/ai-coding-skills` |
+| `official-plugin` | 官方插件 | `plugin` | `https://gitlab.chehejia.com/yuwujian/ai-coding-plugins` |
+
+- **官方技能。** 官方技能首次上架前须导入技能来源。缺少来源时，发布接口在向市场分支写入文件前返回 HTTP 409（`MARKET_OFFICIAL_SOURCE_UNCONFIGURED`）。`market_items` 通过来源编码和发布记录关联官方技能卡片。
+- **官方插件。** 插件市场在有启用的官方插件来源时展示对应筛选项和卡片标签，通过 `/api/v1/plugins/market` 读取托管插件上架记录。
+- **仓库地址。** 市场来源 API 返回已配置的只读仓库信息。托管技能和插件实际使用的远端分别由部署配置 `AGENT_SKILL_GIT_REMOTE` 和 `AGENT_PLUGIN_GIT_REMOTE` 决定。 [市场来源与托管运行证据](sources.md#托管作品与市场)
 
 ## 专家上架并被成员安装
 

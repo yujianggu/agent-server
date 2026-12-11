@@ -6,7 +6,7 @@ import { test } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store, StoreError } from '../src/adapters/persistence/index.js'
 
-const actor = { workspaceId: 'workspace', userId: 'owner' }
+const actor = { userId: 'owner' }
 
 test('accepted model changes update the conversation default and snapshot each attempted turn', async (t) => {
   const database = await openDatabase({})

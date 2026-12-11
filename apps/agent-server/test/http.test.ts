@@ -10,13 +10,11 @@ import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAttachmentService } from '../src/adapters/attachments/text-files.js'
 import { ProviderFailure, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
 import type { Actor } from '../src/modules/conversations/ports/conversation-repository.js'
-import { openDatabase } from '../src/adapters/persistence/database.js'
-import { Store, openStore } from '../src/adapters/persistence/index.js'
+import { openStore } from '../src/adapters/persistence/index.js'
 import { createAgentServer } from '../src/server.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from '../src/modules/experts/application/capabilities.js'
 
 const actor = {
-  workspaceId: '33b5b680-362e-44f4-ae5c-99d2a0128f14',
   userId: 'fd33df88-c4f3-4343-9e27-c814e258935a',
 }
 const project = { id: '10001', name: '开发项目' }
@@ -33,8 +31,7 @@ interface ServerFixture {
 }
 
 async function start(t: TestContext, options: ServerFixture = {}) {
-  const database = await openDatabase({ dataDir: options.dataDir })
-  const store = new Store(database)
+  const store = await openStore({ dataDir: options.dataDir })
   await store.ensureLocalActor(actor, options.projects ?? [project])
   if (options.otherActor) await store.ensureLocalActor(options.otherActor, options.otherProjects)
   const webRoot = await mkdtemp(join(tmpdir(), 'agent-web-'))
@@ -49,7 +46,7 @@ async function start(t: TestContext, options: ServerFixture = {}) {
       if (options.dataDir) await rm(options.dataDir, { recursive: true, force: true })
     }
   })
-  return Object.assign((path: string, init?: RequestInit) => fetch(origin + path, init), { database, webRoot })
+  return Object.assign((path: string, init?: RequestInit) => fetch(origin + path, init), { webRoot })
 }
 
 function submit(body: unknown, key: string): RequestInit {
@@ -72,27 +69,26 @@ async function waitForFinished(get: Awaited<ReturnType<typeof start>>, path: str
   throw new Error('Execution did not finish')
 }
 
-test('serves numeric chat links and resolves legacy links within the owner scope', async t => {
+test('accepts only decimal conversation IDs for chat pages and API requests', async t => {
   const get = await start(t, { otherActor: { ...actor, userId: 'e47050fa-8f58-48dc-92bb-53eeac9eeee9' } })
   const { conversationId } = await decode<Submission>(await get(api + '/conversations', submit({
-    text: '旧链接测试', providerId: 'codex',
-  }, 'legacy-chat-link')), 201)
-  assert.match(conversationId, /^[1-9]\d*$/)
-
-  const legacyId = 'c2e7f987-5d07-4121-83df-71d00c4ba6b1'
-  await get.database.transaction(tx => tx.run(`
-    INSERT INTO conversation_legacy_ids (workspace_id, legacy_conversation_id, conversation_id) VALUES ($1, $2, $3)
-  `, [actor.workspaceId, legacyId, conversationId]))
+    text: '会话链接测试', providerId: 'codex',
+  }, 'numeric-chat-link')), 201)
   const canonical = `${api}/conversations/${conversationId}`
-  const legacy = `${api}/conversations/${legacyId}`
-  for (const route of [`/c/${conversationId}`, `/c/${legacyId}`]) assert.equal((await get(route)).status, 200)
-  assert.equal((await get(legacy, { headers: { 'X-Fixture-User': 'other' } })).status, 404)
+  const uuid = 'c2e7f987-5d07-4121-83df-71d00c4ba6b1'
+  const invalid = `${api}/conversations/${uuid}`
+  assert.equal((await get(invalid)).status, 400)
+  assert.equal((await get(invalid + '/turns', submit({ text: '续聊' }, 'invalid-chat-next'))).status, 400)
   assert.equal((await get(`${api}/conversations/9223372036854775808`)).status, 400)
-  const detail = await waitForFinished(get, legacy)
+  assert.equal((await get(`/c/${uuid}`)).status, 404)
+  assert.equal((await get(`/c/${conversationId}`)).status, 200)
+  assert.equal((await get(canonical, { headers: { 'X-Fixture-User': 'other' } })).status, 404)
+  const detail = await waitForFinished(get, canonical)
   assert.equal(detail.conversation.id, conversationId)
-  const continuation = await decode<Submission>(await get(legacy + '/turns', submit({ text: '沿用旧链接续聊' }, 'legacy-chat-next')), 202)
+  const next = () => get(canonical + '/turns', submit({ text: '续聊' }, 'numeric-chat-next'))
+  const continuation = await decode<Submission>(await next(), 202)
   assert.equal(continuation.conversationId, conversationId)
-  assert.deepEqual(await decode<Submission>(await get(canonical + '/turns', submit({ text: '沿用旧链接续聊' }, 'legacy-chat-next')), 202), continuation)
+  assert.deepEqual(await decode<Submission>(await next(), 202), continuation)
 })
 
 test('only the owner can permanently delete an archived chat through HTTP', async t => {
@@ -116,7 +112,7 @@ test('only the owner can permanently delete an archived chat through HTTP', asyn
   assert.deepEqual((await decode<Page<Conversation>>(await get(search))).items, [])
 })
 
-test('serves administration pages as workspace deep links', async t => {
+test('serves administration pages as deep links', async t => {
   const get = await start(t)
   for (const path of ['/admin', '/admin/overview', '/admin/skills/overview', '/admin/skills/sources', '/admin/dictionaries', '/admin/work-directories', '/admin/projects']) {
     const response = await get(path)
@@ -333,7 +329,7 @@ test('applies authorized attachments and experts and replays an acceptance after
   assert.deepEqual(detail.messages[0]?.fileRefs, fileRefs)
   assert.equal(detail.messages[0]?.text, '梳理项目依赖')
   assert.ok(observed.some(input => input.text.includes(content) && input.instruction?.includes('software architect')))
-  await rm(join(get.webRoot, 'attachments', actor.workspaceId, actor.userId, uploaded.id + '.json'))
+  await rm(join(get.webRoot, 'attachments', actor.userId, uploaded.id + '.json'))
   assert.deepEqual(await decode<Submission>(await get(`${api}/conversations`, submission), 201), first)
   const failure = await get(`${path}/turns`, submit({ text: '继续分析', fileRefs }, 'after-removal'))
   assert.equal(failure.status, 422)
@@ -370,7 +366,7 @@ test('dispatches independent chats and continuations with their authenticated ow
   await turn('scope-personal')
   const scopes = runs.map(input => input.scope)
   assert.deepEqual(scopes.map(scope => scope.username), [actor.userId, actor.userId, actor.userId, actor.userId, otherOwner.userId, actor.userId])
-  assert.deepEqual(scopes.map(({ workspaceId, userId, projectId }) => ({ workspaceId, userId, projectId })), [
+  assert.deepEqual(scopes.map(({ userId, projectId }) => ({ userId, projectId })), [
     ...Array.from({ length: 3 }, () => ({ ...actor, projectId: project.id })),
     { ...actor, projectId: second.id }, { ...otherOwner, projectId: otherProject.id }, { ...actor, projectId: personalProject.id },
   ])
@@ -419,7 +415,7 @@ test('recovers an already dispatched turn by reading the stored provider mapping
   assert.equal(detail.turns.at(-1)?.status, 'completed')
 })
 
-test('manages workspace experts and sends the selected revision for each turn', async t => {
+test('manages platform experts and sends the selected revision for each turn', async t => {
   const instructions: (string | null)[] = []
   const withoutExpert: (boolean | undefined)[] = []
   class RecordingProvider extends MockProvider {

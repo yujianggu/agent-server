@@ -38,7 +38,7 @@ test('enforces conditional uniqueness with a nullable generated index part', () 
   const sql = renderMysql([{
     name: 'library_spaces',
     columns: [
-      { name: 'workspace_id', type: 'uuid', nullable: false },
+      { name: 'source_id', type: 'bigint', nullable: false },
       { name: 'remote_key', type: 'text', nullable: true, byteLimit: 2048 },
       { name: 'name', type: 'text', nullable: false, limit: 160 },
       { name: 'archived_at', type: 'instant', nullable: true },
@@ -47,13 +47,13 @@ test('enforces conditional uniqueness with a nullable generated index part', () 
       { name: 'named_space', kind: 'check', expression: "char_length(trim(name)) > 0 AND name <> 'name'" },
     ],
     indexes: [
-      { name: 'active_names', unique: true, columns: ['workspace_id', 'lower(name)'], where: 'archived_at IS NULL' },
-      { name: 'recent_spaces', unique: false, columns: ['workspace_id', 'archived_at DESC'], where: 'archived_at IS NOT NULL' },
+      { name: 'active_names', unique: true, columns: ['source_id', 'lower(name)'], where: 'archived_at IS NULL' },
+      { name: 'recent_spaces', unique: false, columns: ['source_id', 'archived_at DESC'], where: 'archived_at IS NOT NULL' },
     ],
   }])
   assert.match(sql, /`_active_names` VARCHAR\(160\) GENERATED ALWAYS AS \(CASE WHEN `archived_at` IS NULL THEN lower\(`name`\) ELSE NULL END\) VIRTUAL/)
-  assert.match(sql, /CREATE UNIQUE INDEX `active_names` ON `library_spaces` \(`workspace_id`, `_active_names`\)/)
-  assert.match(sql, /CREATE INDEX `recent_spaces` ON `library_spaces` \(`workspace_id`, `archived_at` DESC\);/)
+  assert.match(sql, /CREATE UNIQUE INDEX `active_names` ON `library_spaces` \(`source_id`, `_active_names`\)/)
+  assert.match(sql, /CREATE INDEX `recent_spaces` ON `library_spaces` \(`source_id`, `archived_at` DESC\);/)
   assert.match(sql, /CHECK \(char_length\(trim\(`name`\)\) > 0 AND `name` <> 'name'\)/)
   assert.match(sql, /`remote_key` VARBINARY\(2048\)/)
 })

@@ -14,7 +14,7 @@ export function createEventStream(store: Pick<ConversationRepository, 'events'>,
     actor: Actor, id: string, url: URL, request: IncomingMessage, response: ServerResponse,
     isSessionActive?: () => Promise<boolean>, authorizeHistory?: () => Promise<void>,
   ) {
-    const actorKey = `${actor.workspaceId}/${actor.userId}`
+    const actorKey = actor.userId
     const active = streamsByActor.get(actorKey) ?? 0
     if (active >= maxStreamsPerActor) throw new HttpError('STREAM_LIMIT', 429)
     let after = boundedInteger(url.searchParams.get('after') ?? request.headers['last-event-id']?.toString() ?? null, 0, 0, Number.MAX_SAFE_INTEGER)

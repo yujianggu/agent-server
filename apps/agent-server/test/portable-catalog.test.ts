@@ -12,7 +12,7 @@ async function fixture(t: TestContext) {
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL ?? (isBuiltin('node:sqlite') ? 'sqlite::memory:' : undefined) })
   const store = new Store(database)
   t.onTestFinished(() => store.close())
-  const owner = { workspaceId: randomUUID(), userId: randomUUID() }
+  const owner = { userId: randomUUID() }
   const member = { ...owner, userId: randomUUID() }
   await store.ensureLocalActor(owner)
   await store.ensureLocalActor(member)
@@ -54,13 +54,12 @@ test('links catalog IDs to private projects and shared spaces across concurrent 
   await assert.rejects(projects.detail(member, project.id), { code: 'FORBIDDEN' })
 
   const conversationId = await database.transaction(async tx => {
-    await tx.run(`INSERT INTO conversations (workspace_id, owner_id, project_id, title, provider_id)
-      VALUES ($1, $2, $3, '项目讨论', 'codex')`, [owner.workspaceId, owner.userId, project.id])
-    const [conversation] = await tx.rows('SELECT id FROM conversations WHERE workspace_id = $1 AND project_id = $2',
-      [owner.workspaceId, project.id])
+    await tx.run(`INSERT INTO conversations (owner_id, project_id, title, provider_id)
+      VALUES ($1, $2, '项目讨论', 'codex')`, [owner.userId, project.id])
+    const [conversation] = await tx.rows('SELECT id FROM conversations WHERE owner_id = $1 AND project_id = $2', [owner.userId, project.id])
     assert.ok(conversation)
-    await tx.run(`INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body)
-      VALUES ($1, $2, $3, 1, 'user', '项目进展如何？')`, [randomUUID(), owner.workspaceId, conversation.id])
+    await tx.run(`INSERT INTO messages (message_id, conversation_id, message_seq, role, body)
+      VALUES ($1, $2, 1, 'user', '项目进展如何？')`, [randomUUID(), conversation.id])
     return String(conversation.id)
   })
   assert.deepEqual((await projects.detail(owner, project.id)).latestDiscussion, {
@@ -85,9 +84,9 @@ test('links catalog IDs to private projects and shared spaces across concurrent 
   const version = { revision: '1', canRead: true }
   const itemId = await database.transaction(async tx => {
     const resource = { sourceId, remoteKey: '目录/file', name: 'File', type: 'text' as const, version }
-    const itemId = await writeLibraryItem(tx, owner, resource)
+    const itemId = await writeLibraryItem(tx, resource)
     assert.match(itemId, /^[1-9]\d*$/)
-    assert.equal(await writeLibraryItem(tx, owner, { ...resource, name: 'New File' }), itemId)
+    assert.equal(await writeLibraryItem(tx, { ...resource, name: 'New File' }), itemId)
     await saveLibraryItem(tx, owner, itemId)
     await placeLibraryItem(tx, owner, sourceId, space.id, itemId)
     await recordLibraryUse(tx, member, itemId, space.id)
@@ -106,7 +105,7 @@ test('links catalog IDs to private projects and shared spaces across concurrent 
     return itemId
   })
   const linked = await Promise.all([1, 2, 3].map(() => database.transaction(tx =>
-    writeLibraryItem(tx, owner, { sourceId, remoteKey: '目录/file', name: 'File', type: 'text', version }),
+    writeLibraryItem(tx, { sourceId, remoteKey: '目录/file', name: 'File', type: 'text', version }),
   )))
   assert.deepEqual(linked, [itemId, itemId, itemId])
   await projects.linkCatalogItem(owner, project.id, itemId)

@@ -136,27 +136,9 @@ test('停止生成后返回聊天工作区，从聊天搜索重开详情', async
   await expect(page.getByText(text, { exact: true }).last()).toBeVisible()
 })
 
-test('打开历史 UUID 链接后切换到数字聊天地址并继续聊天', async ({ page, request }) => {
-  const text = '历史聊天链接验证'
-  const created = await request.post('/api/v1/conversations', {
-    headers: { 'Idempotency-Key': randomUUID() }, data: { text, providerId: 'codex' },
-  })
-  expect(created.status()).toBe(201)
-  const { conversationId } = (await created.json()).data
-  expect(conversationId).toMatch(/^[1-9]\d*$/)
-  const legacyId = randomUUID()
-  await page.route(`**/api/v1/conversations/${legacyId}`, async route => {
-    const url = route.request().url().replace(legacyId, conversationId)
-    await route.fulfill({ response: await route.fetch({ url }) })
-  })
-  await page.goto('/c/' + legacyId)
-  await expect(page).toHaveURL(new RegExp('/c/' + conversationId + '$'))
-  await expect(page.getByRole('article', { name: '你的消息' })).toContainText(text)
-  await expect(page.getByRole('button', { name: '停止生成', exact: true })).toBeHidden()
-  const followUp = '继续这次历史聊天'
-  await page.getByRole('textbox', { name: '输入消息' }).fill(followUp)
-  await send(page)
-  await expect(page.getByRole('article', { name: 'Codex 回复' }).last()).toContainText(followUp)
+test('旧 UUID 聊天链接返回页面不存在', async ({ page }) => {
+  const response = await page.goto('/c/' + randomUUID())
+  expect(response?.status()).toBe(404)
 })
 
 test('选择项目和专家，上传资料后置顶或归档会话', async ({ page, request }) => {

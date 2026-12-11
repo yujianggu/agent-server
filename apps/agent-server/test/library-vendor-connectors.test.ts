@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createBosConnector, createBosLibraryBlobStore } from '../src/adapters/library/bos.js'
 import { createFeishuConnector } from '../src/adapters/library/feishu.js'
 
-const actor = { workspaceId: 'work-a', userId: 'user-a' }
-const other = { ...actor, userId: 'user-b' }
+const actor = { userId: 'user-a' }
+const other = { userId: 'user-b' }
 const doc = 'https://example.feishu.cn/docx/DocToken123'
 const base = 'https://example.feishu.cn/base/BaseToken123'
 const document = '工作区纪要'
@@ -96,7 +96,7 @@ const bosOptions = {
 }
 
 function bos(injected: typeof fetch) {
-  return createBosConnector({ ...bosOptions, authorize: candidate => candidate.workspaceId === actor.workspaceId && candidate.userId === actor.userId, fetch: injected })
+  return createBosConnector({ ...bosOptions, authorize: candidate => candidate.userId === actor.userId, fetch: injected })
 }
 
 const key = 'approved/项目 7.md'
@@ -139,7 +139,7 @@ describe('BOS connector', () => {
     const connector = bos(fetch)
     await expect(connector.list?.(other)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(connector.inspect(other, key)).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await expect(connector.checkAccess?.({ ...actor, workspaceId: 'work-b' }, key)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(connector.checkAccess?.(other, key)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(connector.read(other, key, { revision: 'stale' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(connector.download?.(other, key, { revision: 'stale' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(fetch).not.toHaveBeenCalled()

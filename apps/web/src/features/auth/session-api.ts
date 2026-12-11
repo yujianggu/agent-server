@@ -5,15 +5,12 @@ export const legacySsoProviderCode = 'default'
 
 export type AccountProfile = { displayName: string; avatarKey: string | null }
 export type SessionUser = AccountProfile & { id: string; username?: string; platformRole?: 'member' | 'admin' }
-export type SessionWorkspace = { id: string; name: string }
 export type SsoProvider = { providerCode: string; displayName: string }
 export type ExternalIdentity = SsoProvider & { id: string; subject: string }
 
 export type SessionInfo = {
   mode: 'development' | 'managed'
   user: SessionUser | null
-  workspaces: SessionWorkspace[]
-  workspaceId: string | null
   context: string | null
   ssoProviders: SsoProvider[]
   externalIdentities: ExternalIdentity[]
@@ -47,12 +44,6 @@ function userFrom(input: unknown): SessionUser | null {
   }
 }
 
-function workspaceFrom(input: unknown): SessionWorkspace {
-  const workspace = record(input)
-  const id = string(workspace.id)
-  return { id, name: typeof workspace.name === 'string' && workspace.name ? workspace.name : id }
-}
-
 function providerFrom(input: unknown): SsoProvider {
   const provider = record(input)
   const code = string(provider.providerCode)
@@ -73,12 +64,10 @@ const sessionSchema = {
   parse(input: unknown): SessionInfo {
     const session = record(input)
     if (session.mode !== 'development' && session.mode !== 'managed') return invalidResponse()
-    if (!Array.isArray(session.workspaces) || typeof session.ssoAvailable !== 'boolean') return invalidResponse()
+    if (typeof session.ssoAvailable !== 'boolean') return invalidResponse()
     return {
       mode: session.mode,
       user: userFrom(session.user),
-      workspaces: session.workspaces.map(workspaceFrom),
-      workspaceId: session.workspaceId === null ? null : string(session.workspaceId),
       context: typeof session.context === 'string' ? session.context : null,
       ssoProviders: session.ssoProviders === undefined
         ? (session.ssoAvailable ? [{ providerCode: legacySsoProviderCode, displayName: '企业 SSO' }] : [])
@@ -100,10 +89,9 @@ function ssoPath(action: 'start' | 'link', providerCode?: string) {
 
 export const sessionApi = {
   get: (signal: AbortSignal) => request('/auth/session', sessionSchema, { signal, cache: 'no-store' }),
-  login: (email: string, password: string) => request('/auth/login', acknowledgement, write({ email, password })),
+  login: (identifier: string, password: string) => request('/auth/login', acknowledgement, write({ identifier, password })),
   updateProfile: (profile: AccountProfile) => request('/auth/profile', acknowledgement, write(profile, 'PUT')),
   logout: () => request('/auth/logout', acknowledgement, write({})),
-  selectWorkspace: (workspaceId: string) => request('/auth/workspace', acknowledgement, write({ workspaceId })),
   changePassword: (token: LoginToken, password: string) => request(
     token.mode === 'invite' ? '/auth/invitations/accept' : '/auth/password/reset',
     acknowledgement,

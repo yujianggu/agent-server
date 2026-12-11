@@ -4,12 +4,11 @@ import type { Database, Transaction } from './database.js'
 import { createPlatformUser } from './create-platform-user.js'
 import { authorizedVersion } from './library-catalog.js'
 import { resolveLibraryReference } from './library-identity.js'
-import { ensureOfficialMarketSources } from './official-market-sources.js'
 import { ensurePersonalProject, personalProjectName } from './personal-project.js'
 import type { IdentityRow } from './generated-identity.js'
 import { seedLocalProject, type LocalProjectSeed } from './seed-local-project.js'
 import {
-  activeTurnPredicate, appendEvent, checkAccess, conversation, conversationColumns, conversationJoins, messageFiles, message, resolveConversationReference, rowColumns, StoreError, turn,
+  activeTurnPredicate, appendEvent, checkAccess, conversation, conversationColumns, conversationJoins, messageFiles, message, rowColumns, StoreError, turn,
   visibleConversation, visiblePredicate,
 } from './model.js'
 import type { Actor, ConversationRow, MessageRow, TurnRow } from './model.js'
@@ -51,18 +50,13 @@ async function messagePage(tx: Transaction, id: string, before: number | null, l
   return { items, nextCursor: rows.length > limit ? String(items[0]?.sequence) : null }
 }
 
-async function requireStandaloneChat(tx: Transaction, workspaceId: string, id: string) {
-  const [task] = await tx.rows('SELECT 1 FROM scheduled_tasks WHERE workspace_id = $1 AND conversation_id = CAST($2 AS BIGINT)', [workspaceId, id])
+async function requireStandaloneChat(tx: Transaction, id: string) {
+  const [task] = await tx.rows('SELECT 1 FROM scheduled_tasks WHERE conversation_id = CAST($1 AS BIGINT)', [id])
   if (task) throw new StoreError('TASK_CONVERSATION', 409)
 }
 
 export class ConversationQueries implements ConversationRepository {
   constructor(private readonly database: Database) {}
-
-  resolveConversationId(actor: Actor, reference: string): Promise<string> {
-    if (conversationIdSchema.safeParse(reference).success) return Promise.resolve(reference)
-    return this.database.transaction(tx => resolveConversationReference(tx, actor, reference))
-  }
 
   authorize(actor: Actor, projectId: string | null = null, librarySpaceId?: string | null): Promise<void> {
     return this.database.transaction((tx) => checkAccess(tx, actor, projectId, librarySpaceId))
@@ -73,8 +67,8 @@ export class ConversationQueries implements ConversationRepository {
       const row = await visibleConversation(tx, actor, id)
       const versions = await tx.rows<{ library_version_id: string | number }>(`
         SELECT DISTINCT library_version_id FROM message_files
-        WHERE workspace_id = $1 AND conversation_id = CAST($2 AS BIGINT) AND library_version_id IS NOT NULL
-      `, [actor.workspaceId, id])
+        WHERE conversation_id = CAST($1 AS BIGINT) AND library_version_id IS NOT NULL
+      `, [id])
       return {
         spaceId: row.library_space_id === null ? null : String(row.library_space_id),
         refs: versions.map((version) => ({ kind: 'library-version' as const, id: String(version.library_version_id) })),
@@ -94,14 +88,9 @@ export class ConversationQueries implements ConversationRepository {
 
   ensureLocalActor(actor: Actor, projects: LocalProjectSeed[] = []): Promise<void> {
     return this.database.transaction(async (tx) => {
-      await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [actor.workspaceId])
-      await ensureOfficialMarketSources(tx, actor.workspaceId)
       if (await createPlatformUser(tx, actor.userId, actor.userId) === 'display-name-conflict') {
         throw new Error('The local account display name is already in use')
       }
-      await tx.rows(`
-        INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
-      `, [actor.workspaceId, actor.userId])
       await ensurePersonalProject(tx, actor)
       for (const project of projects) await seedLocalProject(tx, actor, project)
     })
@@ -119,11 +108,10 @@ export class ConversationQueries implements ConversationRepository {
       const rows = await tx.rows<IdentityRow & { name: string; icon: string | null }>(`
         SELECT p.id, p.name, p.icon
         FROM projects p
-        JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (p.workspace_id, p.owner_user_id) AND w.active
         JOIN users u ON u.user_id = p.owner_user_id AND u.active
-        WHERE p.workspace_id = $1 AND p.owner_user_id = $2 AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
+        WHERE p.owner_user_id = $1 AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
         ORDER BY p.name, p.id
-      `, [actor.workspaceId, actor.userId])
+      `, [actor.userId])
       return rows.map(({ id, name, icon }) => ({ id: String(id), name, ...(icon === null ? {} : { icon }) }))
     })
   }
@@ -132,21 +120,21 @@ export class ConversationQueries implements ConversationRepository {
     const [sortTime, id] = cursorKey(query.cursor)
     const orderBy = query.view === 'pinned' ? 's.pinned_at' : 'c.last_activity_at'
     const group = query.view === 'pinned' ? 's.pinned_at IS NOT NULL'
-      : query.view === 'personal' ? 'project.personal_owner_id = $2'
+      : query.view === 'personal' ? 'project.personal_owner_id = $1'
       : query.view === 'project' ? 'project.personal_owner_id IS NULL' : 'TRUE'
     return this.database.transaction(async (tx) => {
       const librarySpaceId = query.librarySpaceId
-        ? await resolveLibraryReference(tx, actor.workspaceId, 'space', query.librarySpaceId) : null
+        ? await resolveLibraryReference(tx, 'space', query.librarySpaceId) : null
       const rows = await tx.rows<ConversationRow & { sort_time: Date }>(`
         SELECT ${conversationColumns}, ${orderBy} AS sort_time
         FROM conversations c ${conversationJoins}
         WHERE ${visiblePredicate} AND s.archived_at IS NULL AND ${group}
-          AND ($3::bigint IS NULL OR c.project_id = CAST($3 AS BIGINT))
-          AND ($4::text IS NULL OR strpos(lower(c.title), lower($4)) > 0)
-          AND ($5::timestamptz IS NULL OR (${orderBy}, c.id) < ($5, CAST($6 AS BIGINT)))
-          AND (CAST($8 AS BIGINT) IS NULL OR c.library_space_id = CAST($8 AS BIGINT))
-        ORDER BY ${orderBy} DESC, c.id DESC LIMIT $7
-      `, [actor.workspaceId, actor.userId, query.projectId ?? null, query.q ?? null, sortTime ? new Date(sortTime) : null, id, query.limit + 1, librarySpaceId])
+          AND ($2::bigint IS NULL OR c.project_id = CAST($2 AS BIGINT))
+          AND ($3::text IS NULL OR strpos(lower(c.title), lower($3)) > 0)
+          AND ($4::timestamptz IS NULL OR (${orderBy}, c.id) < ($4, CAST($5 AS BIGINT)))
+          AND (CAST($7 AS BIGINT) IS NULL OR c.library_space_id = CAST($7 AS BIGINT))
+        ORDER BY ${orderBy} DESC, c.id DESC LIMIT $6
+      `, [actor.userId, query.projectId ?? null, query.q ?? null, sortTime ? new Date(sortTime) : null, id, query.limit + 1, librarySpaceId])
       const page = rows.slice(0, query.limit)
       const last = page.at(-1)
       return {
@@ -185,10 +173,10 @@ export class ConversationQueries implements ConversationRepository {
   renameConversation(actor: Actor, id: string, title: string): Promise<Conversation> {
     return this.database.transaction(async (tx) => {
       const row = await visibleConversation(tx, actor, id, 'write')
-      await requireStandaloneChat(tx, actor.workspaceId, id)
+      await requireStandaloneChat(tx, id)
       if (row.title !== title) {
-        await tx.run('UPDATE conversations SET title = $3 WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)',
-          [actor.workspaceId, id, title])
+        await tx.run('UPDATE conversations SET title = $2 WHERE id = CAST($1 AS BIGINT)',
+          [id, title])
       }
       return conversation({ ...row, title })
     })
@@ -197,9 +185,9 @@ export class ConversationQueries implements ConversationRepository {
   deleteConversation(actor: Actor, id: string): Promise<{ id: string }> {
     return this.database.transaction(async (tx) => {
       await visibleConversation(tx, actor, id, 'write')
-      await requireStandaloneChat(tx, actor.workspaceId, id)
-      const scope = [actor.workspaceId, id]
-      const where = 'WHERE workspace_id = $1 AND conversation_id = CAST($2 AS BIGINT)'
+      await requireStandaloneChat(tx, id)
+      const scope = [id]
+      const where = 'WHERE conversation_id = CAST($1 AS BIGINT)'
       const [active] = await tx.rows<{ turn_id: string }>(`SELECT turn_id FROM turns ${where} AND ${activeTurnPredicate}`, scope)
       if (active) throw new StoreError('TURN_ACTIVE', 409, active.turn_id)
 
@@ -212,9 +200,9 @@ export class ConversationQueries implements ConversationRepository {
       await tx.run(`UPDATE turns SET retry_of_turn_id = NULL ${where} AND retry_of_turn_id IS NOT NULL`, scope)
       await tx.run(`DELETE FROM turns ${where}`, scope)
       await tx.run(`DELETE FROM messages ${where}`, scope)
-      await tx.run(`DELETE FROM idempotency_requests WHERE workspace_id = $1 AND scope_id = $2 AND user_id = $3
+      await tx.run(`DELETE FROM idempotency_requests WHERE scope_id = $1 AND user_id = $2
         AND operation IN ('continue', 'retry')`, [...scope, actor.userId])
-      await tx.run('DELETE FROM conversations WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)', scope)
+      await tx.run('DELETE FROM conversations WHERE id = CAST($1 AS BIGINT)', scope)
       return { id }
     })
   }
@@ -240,13 +228,13 @@ export class ConversationQueries implements ConversationRepository {
       const [row] = await tx.rows<{ feedback: TurnFeedback | null; reviewable: boolean; body: string | null }>(`
         SELECT t.feedback, NOT (t.${activeTurnPredicate}) AS reviewable,
           (SELECT m.body FROM messages m WHERE m.reply_to_turn_id = t.turn_id AND m.role = 'assistant') AS body
-        FROM turns t WHERE (t.workspace_id, t.conversation_id, t.turn_id) = ($1, CAST($2 AS BIGINT), $3)
-      `, [actor.workspaceId, id, turnId])
+        FROM turns t WHERE (t.conversation_id, t.turn_id) = (CAST($1 AS BIGINT), $2)
+      `, [id, turnId])
       if (!row) throw new StoreError('NOT_FOUND', 404)
       if (!row.reviewable || !row.body?.trim()) throw new StoreError('TURN_FEEDBACK_UNAVAILABLE', 409)
       if (row.feedback !== feedback) {
         await tx.rows('UPDATE turns SET feedback = $2 WHERE turn_id = $1', [turnId, feedback])
-        await appendEvent(tx, { workspaceId: actor.workspaceId, conversationId: id, turnId }, 'turn.feedback', { feedback })
+        await appendEvent(tx, { conversationId: id, turnId }, 'turn.feedback', { feedback })
       }
       return { feedback }
     })
@@ -256,14 +244,14 @@ export class ConversationQueries implements ConversationRepository {
     return this.database.transaction(async (tx) => {
       await visibleConversation(tx, actor, id, 'write')
       await tx.rows(`
-        INSERT INTO conversation_user_states (workspace_id, conversation_id, user_id, pinned_at, archived_at)
-        VALUES ($1, $2, $3, CASE WHEN $4 THEN clock_timestamp() END, CASE WHEN $5 THEN clock_timestamp() END)
-        ON CONFLICT (workspace_id, conversation_id, user_id) DO UPDATE SET
-          pinned_at = CASE WHEN $4 THEN COALESCE(conversation_user_states.pinned_at, clock_timestamp())
-            WHEN $4 = false THEN NULL ELSE conversation_user_states.pinned_at END,
-          archived_at = CASE WHEN $5 THEN COALESCE(conversation_user_states.archived_at, clock_timestamp())
-            WHEN $5 = false THEN NULL ELSE conversation_user_states.archived_at END
-      `, [actor.workspaceId, id, actor.userId, patch.pinned ?? null, patch.archived ?? null])
+        INSERT INTO conversation_user_states (conversation_id, user_id, pinned_at, archived_at)
+        VALUES ($1, $2, CASE WHEN $3 THEN clock_timestamp() END, CASE WHEN $4 THEN clock_timestamp() END)
+        ON CONFLICT (conversation_id, user_id) DO UPDATE SET
+          pinned_at = CASE WHEN $3 THEN COALESCE(conversation_user_states.pinned_at, clock_timestamp())
+            WHEN $3 = false THEN NULL ELSE conversation_user_states.pinned_at END,
+          archived_at = CASE WHEN $4 THEN COALESCE(conversation_user_states.archived_at, clock_timestamp())
+            WHEN $4 = false THEN NULL ELSE conversation_user_states.archived_at END
+      `, [id, actor.userId, patch.pinned ?? null, patch.archived ?? null])
       return conversation(await visibleConversation(tx, actor, id))
     })
   }

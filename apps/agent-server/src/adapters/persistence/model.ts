@@ -1,4 +1,4 @@
-import { conversationIdSchema, idSchema, type Conversation, type ConversationEvent, type FileRef, type Message, type Turn } from '@agent-server/protocol'
+import type { Conversation, ConversationEvent, FileRef, Message, Turn } from '@agent-server/protocol'
 import type { Transaction } from './database.js'
 import { authorizeSpace } from './library-access.js'
 
@@ -12,7 +12,6 @@ export type { Execution }
 
 export type ConversationRow = {
   id: string | number
-  workspace_id: string
   owner_id: string
   project_id: string | number
   project_name: string
@@ -120,7 +119,7 @@ const businessRows = {
       'expert_availability_generation', 'status', 'feedback', 'error_code', 'execution_outcome'],
   },
   scheduled_tasks: {
-    key: 'id', fields: ['workspace_id', 'owner_id', 'conversation_id', 'name', 'prompt', 'frequency',
+    key: 'id', fields: ['owner_id', 'conversation_id', 'name', 'prompt', 'frequency',
       'time_zone', 'start_at', 'status', 'next_run_at'],
   },
 } as const
@@ -158,42 +157,27 @@ export async function messageFiles(tx: Transaction, messageIds: string[]): Promi
 }
 
 export const visiblePredicate = `
-  c.workspace_id = $1 AND c.owner_id = $2
-  AND EXISTS (
-    SELECT 1 FROM workspace_memberships w JOIN users u ON u.user_id = w.user_id AND u.active
-      WHERE w.workspace_id = c.workspace_id AND w.user_id = c.owner_id AND w.active
-  )
+  c.owner_id = $1
+  AND EXISTS (SELECT 1 FROM users u WHERE u.user_id = c.owner_id AND u.active)
   AND project.removed_at IS NULL
   AND project.owner_user_id = c.owner_id
   AND (c.library_space_id IS NULL OR EXISTS (
     SELECT 1 FROM library_space_memberships membership
-    JOIN library_spaces space ON (space.workspace_id, space.id) = (membership.workspace_id, membership.space_id)
-    WHERE space.workspace_id = c.workspace_id AND space.id = c.library_space_id AND space.archived_at IS NULL
+    JOIN library_spaces space ON space.id = membership.space_id
+    WHERE space.id = c.library_space_id AND space.archived_at IS NULL
       AND membership.user_id = c.owner_id AND membership.active
   ))
 `
 
-export const conversationColumns = `c.id, c.workspace_id, c.owner_id, c.project_id, project.name AS project_name, c.removed_project_id,
+export const conversationColumns = `c.id, c.owner_id, c.project_id, project.name AS project_name, c.removed_project_id,
   CASE WHEN project.personal_owner_id IS NULL THEN 'project' ELSE 'personal' END AS project_kind,
   c.library_space_id, c.title, c.provider_id, c.model_id, c.default_expert_id, c.last_activity_at,
   c.last_event_seq, c.events_pruned_through_seq, s.pinned_at, s.archived_at`
 export const conversationJoins = `
-  JOIN projects project ON (project.workspace_id, project.id) = (c.workspace_id, c.project_id)
+  JOIN projects project ON project.id = c.project_id
   LEFT JOIN conversation_user_states s
-    ON (s.workspace_id, s.conversation_id, s.user_id) = (c.workspace_id, c.id, c.owner_id)
+    ON (s.conversation_id, s.user_id) = (c.id, c.owner_id)
 `
-
-export async function resolveConversationReference(tx: Transaction, actor: Actor, reference: string): Promise<string> {
-  if (conversationIdSchema.safeParse(reference).success) return reference
-  if (!idSchema.safeParse(reference).success) throw new StoreError('NOT_FOUND', 404)
-  const [row] = await tx.rows<{ id: string | number }>(`
-    SELECT c.id FROM conversations c ${conversationJoins}
-    JOIN conversation_legacy_ids legacy ON (legacy.workspace_id, legacy.conversation_id) = (c.workspace_id, c.id)
-    WHERE ${visiblePredicate} AND legacy.legacy_conversation_id = $3
-  `, [actor.workspaceId, actor.userId, reference.toLowerCase()])
-  if (!row) throw new StoreError('NOT_FOUND', 404)
-  return String(row.id)
-}
 
 export async function visibleConversation(
   tx: Transaction,
@@ -205,33 +189,29 @@ export async function visibleConversation(
   const [row] = await tx.rows<ConversationRow>(`
     SELECT ${conversationColumns}
     FROM conversations c ${conversationJoins}
-    WHERE ${visiblePredicate} AND c.id = CAST($3 AS BIGINT)
+    WHERE ${visiblePredicate} AND c.id = CAST($2 AS BIGINT)
     ${rowLock}
-  `, [actor.workspaceId, actor.userId, id])
+  `, [actor.userId, id])
   if (!row) throw new StoreError('NOT_FOUND', 404)
   return row
 }
 
 // New bindings lock the owned project. Existing chats already hold a conversation row lock.
 export async function lockActiveProject(tx: Transaction, actor: Actor, id: string): Promise<void> {
-  const rows = await tx.rows(`SELECT 1 FROM projects WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
-    AND owner_user_id = $3 AND removed_at IS NULL FOR SHARE`, [actor.workspaceId, id, actor.userId])
+  const rows = await tx.rows(`SELECT 1 FROM projects WHERE id = CAST($1 AS BIGINT)
+    AND owner_user_id = $2 AND removed_at IS NULL FOR SHARE`, [id, actor.userId])
   if (!rows.length) throw new StoreError('FORBIDDEN', 403)
 }
 
 export async function checkAccess(tx: Transaction, actor: Actor, projectId: string | null, librarySpaceId?: string | null): Promise<void> {
-  const member = await tx.rows(`
-    SELECT 1 FROM workspace_memberships w JOIN users u ON u.user_id = w.user_id AND u.active
-    WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.active
-    FOR SHARE
-  `, [actor.workspaceId, actor.userId])
-  if (member.length === 0) throw new StoreError('FORBIDDEN', 403)
+  const user = await tx.rows('SELECT 1 FROM users WHERE user_id = $1 AND active FOR SHARE', [actor.userId])
+  if (user.length === 0) throw new StoreError('FORBIDDEN', 403)
   if (projectId !== null) {
     // Callers can already hold a conversation lock. Removal locks the project first.
     const project = await tx.rows(`
       SELECT 1 FROM projects
-      WHERE workspace_id = $1 AND owner_user_id = $2 AND id = CAST($3 AS BIGINT) AND removed_at IS NULL
-    `, [actor.workspaceId, actor.userId, projectId])
+      WHERE owner_user_id = $1 AND id = CAST($2 AS BIGINT) AND removed_at IS NULL
+    `, [actor.userId, projectId])
     if (project.length === 0) throw new StoreError('FORBIDDEN', 403)
   }
   if (librarySpaceId) await authorizeSpace(tx, actor, librarySpaceId)
@@ -241,30 +221,29 @@ type EventPayload = { [Event in ConversationEvent as Event['type']]: Event['data
 
 export async function appendEvent<Type extends keyof EventPayload>(
   tx: Transaction,
-  ids: Pick<Execution, 'workspaceId' | 'conversationId' | 'turnId'>,
+  ids: Pick<Execution, 'conversationId' | 'turnId'>,
   type: Type,
   data: EventPayload[Type],
 ): Promise<void> {
-  const seq = await incrementSequence(tx, ids.workspaceId, ids.conversationId, 'last_event_seq')
+  const seq = await incrementSequence(tx, ids.conversationId, 'last_event_seq')
   await tx.rows(`
-    INSERT INTO conversation_events (workspace_id, conversation_id, seq, turn_id, type, payload)
-    VALUES ($1, $2, $3, $4, $5, $6)
-  `, [ids.workspaceId, ids.conversationId, seq, ids.turnId, type, JSON.stringify(data)])
+    INSERT INTO conversation_events (conversation_id, seq, turn_id, type, payload)
+    VALUES ($1, $2, $3, $4, $5)
+  `, [ids.conversationId, seq, ids.turnId, type, JSON.stringify(data)])
 }
 
 export async function nextMessageSequence(
   tx: Transaction,
-  workspaceId: string,
   conversationId: string,
 ): Promise<number> {
-  return incrementSequence(tx, workspaceId, conversationId, 'last_message_seq')
+  return incrementSequence(tx, conversationId, 'last_message_seq')
 }
 
 async function incrementSequence(
-  tx: Transaction, workspaceId: string, conversationId: string, column: 'last_message_seq' | 'last_event_seq',
+  tx: Transaction, conversationId: string, column: 'last_message_seq' | 'last_event_seq',
 ): Promise<number> {
-  const values = [workspaceId, conversationId]
-  const where = 'WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)'
+  const values = [conversationId]
+  const where = 'WHERE id = CAST($1 AS BIGINT)'
   const update = `UPDATE conversations SET ${column} = ${column} + 1 ${where}`
   if (tx.engine === 'mysql') await tx.rows(update, values)
   const read = tx.engine === 'mysql'

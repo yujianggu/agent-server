@@ -46,7 +46,6 @@ type ServerOptions = {
     close(): Promise<void>
   }
   provider: TurnProvider
-  executionUserId?: string
   marketAdminUserIds?: readonly string[]
   userAccess?: UserAccess
   dictionaries?: ReturnType<typeof createDictionaryApi>
@@ -70,7 +69,7 @@ type ServerOptions = {
 )
 
 export function createAgentServer(options: ServerOptions) {
-  const { store, provider, executionUserId, webRoot, attachments, library, allowLibraryExecution, feishuOAuth, managedAuth } = options
+  const { store, provider, webRoot, attachments, library, allowLibraryExecution, feishuOAuth, managedAuth } = options
   const publicOrigin = managedAuth?.publicOrigin ?? options.publicOrigin
   const report = options.report ?? (() => {})
   const pollMs = options.pollMs ?? 250
@@ -79,7 +78,7 @@ export function createAgentServer(options: ServerOptions) {
   const expertCapabilities = options.managedPlugins
     ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins)) : configuredCapabilities
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
-  const api = createApi({ store, modelProvider: provider, executionUserId, marketAdminUserIds: options.marketAdminUserIds,
+  const api = createApi({ store, modelProvider: provider, marketAdminUserIds: options.marketAdminUserIds,
     businessDashboardAdminUserIds: options.businessDashboardAdminUserIds, canAccessAdmin: managedAuth?.canAccessAdmin,
     userAccess: options.userAccess, dictionaries: options.dictionaries, workDirectories: options.workDirectories, publicOrigin,
     expertCapabilities, attachments, library, managedSkills: options.managedSkills, managedPlugins: options.managedPlugins, allowLibraryExecution, feishuOAuth,
@@ -117,8 +116,6 @@ export function createAgentServer(options: ServerOptions) {
           mode: 'development', ssoAvailable: false, ssoProviders: [], externalIdentities: [],
           canLinkSso: false, canUnlinkSso: false, canAccessAdmin: false, context: null,
           user: actor ? { id: actor.userId, displayName: '本地用户' } : null,
-          workspaceId: actor?.workspaceId ?? null,
-          workspaces: actor ? [{ id: actor.workspaceId, name: '本地工作区' }] : [],
         })
       }
       if (!actor) throw new HttpError('AUTH_REQUIRED', 401)

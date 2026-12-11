@@ -1,9 +1,8 @@
 export const schemaVersion: number
 export const schemaTables: readonly {
   name: string
-  utcTimestamps?: boolean
   sqliteAutoincrement?: boolean
-  columns: readonly { name: string; type: string; nullable: boolean; identity?: boolean; byteLimit?: number; precision?: number; utcTimestamp?: boolean; generatedValue?: string }[]
+  columns: readonly { name: string; type: string; nullable: boolean; identity?: boolean; byteLimit?: number; precision?: number; generatedValue?: string }[]
   constraints: readonly { name: string; kind: string; columns?: readonly string[]; references?: { table: string; columns: readonly string[] } }[]
   indexes: readonly { name: string; unique: boolean; columns: readonly string[]; where?: string }[]
 }[]

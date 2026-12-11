@@ -11,7 +11,6 @@ import { submitInTransaction } from './submissions.js'
 
 type TaskRow = {
   id: string | number
-  workspace_id: string
   owner_id: string
   conversation_id: string | number
   name: string
@@ -38,13 +37,13 @@ function toTask(row: TaskRow): ScheduledTask {
   }
 }
 
-async function resolveTaskReference(tx: Transaction, workspaceId: string, reference: string) {
+async function resolveTaskReference(tx: Transaction, reference: string) {
   if (taskIdSchema.safeParse(reference).success) return reference
   if (!idSchema.safeParse(reference).success) throw new StoreError('NOT_FOUND', 404)
   const [alias] = await tx.rows<{ task_id: string | number }>(`
     SELECT task_id FROM scheduled_task_legacy_ids
-    WHERE workspace_id = $1 AND legacy_task_id = $2
-  `, [workspaceId, reference.toLowerCase()])
+    WHERE legacy_task_id = $1
+  `, [reference.toLowerCase()])
   if (!alias) throw new StoreError('NOT_FOUND', 404)
   return String(alias.task_id)
 }
@@ -55,12 +54,12 @@ function toRun(row: RunRow): TaskRun {
 
 async function ownedTask(tx: Transaction, actor: Actor, id: string, lock = false): Promise<TaskRow> {
   await checkAccess(tx, actor, null)
-  const taskId = await resolveTaskReference(tx, actor.workspaceId, id)
+  const taskId = await resolveTaskReference(tx, id)
   const [row] = await tx.rows<TaskRow>(`
     SELECT ${rowColumns('scheduled_tasks')} FROM scheduled_tasks
-    WHERE workspace_id = $1 AND owner_id = $2 AND id = CAST($3 AS BIGINT)
+    WHERE owner_id = $1 AND id = CAST($2 AS BIGINT)
     ${lock ? 'FOR UPDATE' : ''}
-  `, [actor.workspaceId, actor.userId, taskId])
+  `, [actor.userId, taskId])
   if (!row) throw new StoreError('NOT_FOUND', 404)
   return row
 }
@@ -98,12 +97,12 @@ function scheduleInput(input: TaskInput): Date {
 }
 
 async function enqueueRun(tx: Transaction, task: TaskRow, trigger: TaskRun['trigger'], now: Date): Promise<TaskRun> {
-  const actor = { workspaceId: task.workspace_id, userId: task.owner_id }
+  const actor = { userId: task.owner_id }
   const { turnId } = await submitInTransaction(tx, actor, undefined, { text: task.prompt }, String(task.conversation_id))
   await tx.rows(`
-    INSERT INTO scheduled_task_runs (task_id, workspace_id, conversation_id, turn_id, "trigger", started_at)
-    VALUES ($1, $2, $3, $4, $5, $6)
-  `, [task.id, task.workspace_id, task.conversation_id, turnId, trigger, now])
+    INSERT INTO scheduled_task_runs (task_id, conversation_id, turn_id, "trigger", started_at)
+    VALUES ($1, $2, $3, $4, $5)
+  `, [task.id, task.conversation_id, turnId, trigger, now])
   return { turnId, trigger, startedAt: now.toISOString(), status: 'queued' }
 }
 
@@ -120,15 +119,15 @@ async function changeStatus(
 }
 
 export class TaskQueries implements TaskRepository {
-  constructor(private readonly database: Database, private readonly executionUserId?: string) {}
+  constructor(private readonly database: Database) {}
 
   list(actor: Actor): Promise<ScheduledTask[]> {
     return this.database.transaction(async (tx) => {
       await checkAccess(tx, actor, null)
       const rows = await tx.rows<TaskRow>(`
         SELECT ${rowColumns('scheduled_tasks')} FROM scheduled_tasks
-        WHERE workspace_id = $1 AND owner_id = $2 ORDER BY created_at DESC, id DESC
-      `, [actor.workspaceId, actor.userId])
+        WHERE owner_id = $1 ORDER BY created_at DESC, id DESC
+      `, [actor.userId])
       return rows.map(toTask)
     })
   }
@@ -139,7 +138,7 @@ export class TaskQueries implements TaskRepository {
       const runs = await tx.rows<RunRow>(`
         SELECT latest.turn_id, r."trigger", r.started_at, latest.status
         FROM scheduled_task_runs r JOIN turns original
-          ON (original.workspace_id, original.conversation_id, original.turn_id) = (r.workspace_id, r.conversation_id, r.turn_id)
+          ON (original.conversation_id, original.turn_id) = (r.conversation_id, r.turn_id)
         JOIN turns latest ON latest.turn_id = (
           SELECT retry.turn_id FROM turns retry
           WHERE retry.conversation_id = original.conversation_id AND retry.user_message_id = original.user_message_id
@@ -154,17 +153,17 @@ export class TaskQueries implements TaskRepository {
   create(actor: Actor, key: string, input: TaskInput): Promise<ScheduledTask> {
     return this.database.transaction(async (tx) => {
       await checkAccess(tx, actor, null)
-      const identity = requestKey(actor, actor.workspaceId, 'create-task', key)
+      const identity = requestKey(actor, 'tasks', 'create-task', key)
       const replay = await claimRequest<ScheduledTask>(tx, identity, input)
       if (replay) return replay
       const next = scheduleInput(input)
       const projectId = await ensurePersonalProject(tx, actor)
       const conversationId = await createConversation(tx, actor, projectId, input.name)
       const id = await insertWithIdentity(tx, `
-        INSERT INTO scheduled_tasks (workspace_id, owner_id, conversation_id, name, prompt, frequency,
+        INSERT INTO scheduled_tasks (owner_id, conversation_id, name, prompt, frequency,
           start_at, time_zone, status, next_run_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'enabled', $9)
-      `, [actor.workspaceId, actor.userId, conversationId, input.name, input.prompt,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'enabled', $8)
+      `, [actor.userId, conversationId, input.name, input.prompt,
         input.frequency, new Date(input.startAt), input.timeZone, next])
       if (!id) throw new Error('Expected new task ID')
       const rows = await tx.rows<TaskRow>(`SELECT ${rowColumns('scheduled_tasks')} FROM scheduled_tasks
@@ -191,8 +190,8 @@ export class TaskQueries implements TaskRepository {
         status === 'enabled' ? next : null])
       if (input.name !== previous.name) {
         await tx.rows(`
-          UPDATE conversations SET title = $4 WHERE workspace_id = $1 AND owner_id = $2 AND id = CAST($3 AS BIGINT)
-        `, [actor.workspaceId, actor.userId, previous.conversation_id, input.name])
+          UPDATE conversations SET title = $3 WHERE owner_id = $1 AND id = CAST($2 AS BIGINT)
+        `, [actor.userId, previous.conversation_id, input.name])
       }
       return toTask(updated)
     })
@@ -215,13 +214,12 @@ export class TaskQueries implements TaskRepository {
       return await this.database.transaction(async (tx) => {
         const [task] = await tx.rows<TaskRow>(`
           SELECT ${rowColumns('scheduled_tasks', 't.')} FROM scheduled_tasks t
-          JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (t.workspace_id, t.owner_id) AND w.active
           JOIN users u ON u.user_id = t.owner_id AND u.active
-          WHERE t.status = 'enabled' AND t.next_run_at <= $1 AND ($2::text IS NULL OR t.owner_id = $2) AND NOT EXISTS (
+          WHERE t.status = 'enabled' AND t.next_run_at <= $1 AND NOT EXISTS (
             SELECT 1 FROM turns WHERE conversation_id = t.conversation_id AND ${activeTurnPredicate}
           )
           ORDER BY t.next_run_at, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED
-        `, [now, this.executionUserId ?? null])
+        `, [now])
         if (!task) return false
 
         await enqueueRun(tx, task, 'scheduled', now)
@@ -233,7 +231,7 @@ export class TaskQueries implements TaskRepository {
         return true
       })
     } catch (error) {
-      // An ordinary chat turn or membership change can race the eligibility check.
+      // An ordinary chat turn or account change can race the eligibility check.
       if (error instanceof StoreError && ['TURN_ACTIVE', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)) return false
       throw error
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Box, Plus, Puzzle } from 'lucide-react'
+import { Box, PackageOpen, Plus, Puzzle } from 'lucide-react'
 import { managedSkillIdSchema, officialMarketSourceNames, type ManagedSkill, type ManagedSkillCreateInput } from '@agent-server/protocol'
 import { ApiError } from '../../api/client'
 import { useProjectRequest } from '../projects/queries'
@@ -118,20 +118,31 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
     {editorDialog}
   </div>
 
-  return <div className="plugin-page" ref={page}>
-    <MarketHeader title={`我的${noun}`} description={`已上架的${noun}归入当前工作区的${officialMarketSourceNames[kind]}来源。`}
-      icon={plugin ? Puzzle : Box} searchLabel={`搜索开发中的${noun}`} query={query} onSearch={setQuery}>
-      <button type="button" className="plugin-add-trigger" onClick={() => setEditor({})}>
-        <Plus size={17} aria-hidden="true" />创建{noun}
-      </button>
+  const loadingSkillDirectory = !plugin && directory.loading && !directory.data
+  const showEmptyState = !plugin && directory.data?.items.length === 0
+  const showHeaderControls = !loadingSkillDirectory && !showEmptyState
+  const createButton = <button type="button" className="plugin-add-trigger" aria-haspopup="dialog" onClick={() => setEditor({})}>
+    <Plus size={17} aria-hidden="true" />创建{noun}
+  </button>
+
+  return <div className={plugin ? 'plugin-page' : 'plugin-page my-skills-page'} ref={page}>
+    <MarketHeader title={`我的${noun}`} description={`已上架的${noun}归入平台的${officialMarketSourceNames[kind]}来源。`}
+      icon={plugin ? Puzzle : Box} searchLabel={`搜索开发中的${noun}`} showSearch={showHeaderControls} query={query} onSearch={setQuery}>
+      {showHeaderControls && createButton}
     </MarketHeader>
     {requestError}
     {error && <p role="alert" className="skill-error">{error}</p>}
     <span className="skill-live" role="status">{message}</span>
-    <div className={plugin ? 'skills-grid' : 'market-card-grid'}>{visible.map(item => plugin
+    {visible.length > 0 && <div className={plugin ? 'skills-grid' : 'market-card-grid'}>{visible.map(item => plugin
       ? <MyPluginRow key={item.id} plugin={item} inspect={() => inspect(item.id)} />
-      : <SkillCard key={item.id} skill={item} inspect={() => inspect(item.id)} />)}</div>
-    {!directory.error && !visible.length && <p className="skill-empty">{directory.loading ? `正在读取${noun}…` : term
+      : <SkillCard key={item.id} skill={item} inspect={() => inspect(item.id)} />)}</div>}
+    {showEmptyState && <section className="my-skills-empty" aria-labelledby="my-skills-empty-title">
+      <span className="my-skills-empty-icon"><PackageOpen size={27} aria-hidden="true" /></span>
+      <h2 id="my-skills-empty-title">还没有开发中的技能</h2>
+      <p>先填写技能名称和说明，再添加源文件并试跑。</p>
+      {createButton}
+    </section>}
+    {!showEmptyState && !directory.error && !visible.length && <p className="skill-empty">{directory.loading ? `正在读取${noun}…` : term
       ? `没有匹配的${noun}` : `还没有开发中的${noun}`}</p>}
     {editorDialog}
   </div>

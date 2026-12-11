@@ -3,7 +3,6 @@
     "name": "managed_plugins",
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"plugin_id","type":"text","nullable":false,"limit":64},
       {"name":"owner_user_id","type":"text","nullable":false,"limit":128},
       {"name":"name","type":"text","nullable":false,"limit":80},
@@ -18,12 +17,11 @@
     "constraints": [
       {"name":"managed_plugins_pkey","kind":"primary","columns":["id"]},
       {"name":"managed_plugins_code_key","kind":"unique","columns":["plugin_id"]},
-      {"name":"managed_plugins_workspace_code_key","kind":"unique","columns":["workspace_id","plugin_id"]},
-      {"name":"managed_plugins_space_fkey","kind":"foreign","columns":["workspace_id","owner_user_id"],"references":{"table":"managed_skill_spaces","columns":["workspace_id","user_id"]}},
+      {"name":"managed_plugins_space_fkey","kind":"foreign","columns":["owner_user_id"],"references":{"table":"managed_skill_spaces","columns":["user_id"]}},
       {"name":"managed_plugins_code_check","kind":"check","expression":"plugin_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
     ],
     "indexes": [
-      {"name":"managed_plugins_owner_list","unique":false,"columns":["workspace_id","owner_user_id","archived_at","updated_at DESC","plugin_id"]}
+      {"name":"managed_plugins_owner_list","unique":false,"columns":["owner_user_id","archived_at","updated_at DESC","plugin_id"]}
     ]
   },
   {
@@ -86,7 +84,6 @@
     "name": "managed_plugin_listings",
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"plugin_id","type":"text","nullable":false,"limit":64},
       {"name":"request_id","type":"text","nullable":false,"limit":128},
       {"name":"enabled","type":"boolean","nullable":false},
@@ -99,18 +96,17 @@
     "constraints": [
       {"name":"managed_plugin_listings_pkey","kind":"primary","columns":["id"]},
       {"name":"managed_plugin_listings_plugin_key","kind":"unique","columns":["plugin_id"]},
-      {"name":"managed_plugin_listings_plugin_fkey","kind":"foreign","columns":["workspace_id","plugin_id"],"references":{"table":"managed_plugins","columns":["workspace_id","plugin_id"]}},
+      {"name":"managed_plugin_listings_plugin_fkey","kind":"foreign","columns":["plugin_id"],"references":{"table":"managed_plugins","columns":["plugin_id"]}},
       {"name":"managed_plugin_listings_release_fkey","kind":"foreign","columns":["plugin_id","request_id"],"references":{"table":"managed_plugin_releases","columns":["plugin_id","request_id"]}}
     ],
     "indexes": [
-      {"name":"managed_plugin_listings_market","unique":false,"columns":["workspace_id","enabled","published_at DESC","plugin_id DESC"]}
+      {"name":"managed_plugin_listings_market","unique":false,"columns":["enabled","published_at DESC","plugin_id DESC"]}
     ]
   },
   {
     "name": "managed_plugin_installations",
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"user_id","type":"text","nullable":false,"limit":128},
       {"name":"plugin_id","type":"text","nullable":false,"limit":64},
       {"name":"version_number","type":"integer","nullable":false},
@@ -125,9 +121,9 @@
     ],
     "constraints": [
       {"name":"managed_plugin_installations_pkey","kind":"primary","columns":["id"]},
-      {"name":"managed_plugin_installations_user_key","kind":"unique","columns":["workspace_id","user_id","plugin_id"]},
-      {"name":"managed_plugin_installations_member_fkey","kind":"foreign","columns":["workspace_id","user_id"],"references":{"table":"workspace_memberships","columns":["workspace_id","user_id"]}},
-      {"name":"managed_plugin_installations_plugin_fkey","kind":"foreign","columns":["workspace_id","plugin_id"],"references":{"table":"managed_plugins","columns":["workspace_id","plugin_id"]}},
+      {"name":"managed_plugin_installations_user_key","kind":"unique","columns":["user_id","plugin_id"]},
+      {"name":"managed_plugin_installations_member_fkey","kind":"foreign","columns":["user_id"],"references":{"table":"users","columns":["user_id"]}},
+      {"name":"managed_plugin_installations_plugin_fkey","kind":"foreign","columns":["plugin_id"],"references":{"table":"managed_plugins","columns":["plugin_id"]}},
       {"name":"managed_plugin_installations_version_fkey","kind":"foreign","columns":["plugin_id","version_number"],"references":{"table":"managed_plugin_versions","columns":["plugin_id","version_number"]}},
       {"name":"managed_plugin_installations_release_fkey","kind":"foreign","columns":["plugin_id","release_request_id"],"references":{"table":"managed_plugin_releases","columns":["plugin_id","request_id"]}},
       {"name":"managed_plugin_installations_source_check","kind":"check","expression":"(source = 'mine' AND release_request_id IS NULL) OR (source = 'market' AND release_request_id IS NOT NULL)"},

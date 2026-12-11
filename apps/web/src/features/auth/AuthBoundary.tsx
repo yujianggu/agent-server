@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { advanceSessionRevision, authenticationRequiredEvent, errorText, setSessionContext } from '../../api/client'
 import { AccountMenu, type AccountSection } from './AccountMenu'
-import { AccountDialog, WorkspaceSelection } from './AccountPanel'
+import { AccountDialog } from './AccountPanel'
 import { AuthPage, LoginPage } from './LoginPage'
 import { GuestWorkspace } from './GuestWorkspace'
 import { isLoginPath, loginUrl, readLoginRoute, ssoErrorMessage, type LoginRoute } from './routes'
@@ -22,7 +22,7 @@ function replacePath(path: string) {
 }
 
 export function AuthBoundary({ children }: {
-  children: (renderAccountMenu: RenderAccountMenu, workspaceKey: string, canAccessAdmin: boolean) => ReactNode
+  children: (renderAccountMenu: RenderAccountMenu, accountKey: string, canAccessAdmin: boolean) => ReactNode
 }) {
   const [check, setCheck] = useState<Check>({ phase: 'checking' })
   const [route, setRoute] = useState(currentRoute)
@@ -38,7 +38,7 @@ export function AuthBoundary({ children }: {
     setRoute(next)
   }, [])
 
-  const refresh = useCallback((keepWorkspace = false) => {
+  const refresh = useCallback((keepAccountView = false) => {
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
@@ -46,18 +46,18 @@ export function AuthBoundary({ children }: {
     const entry = routeRef.current
     if (isLoginPath(window.location.pathname)) replacePath(loginUrl(entry.returnTo))
     setRecheckError('')
-    if (!keepWorkspace) setCheck({ phase: 'checking' })
+    if (!keepAccountView) setCheck({ phase: 'checking' })
     void sessionApi.get(signal).then((session) => {
       if (signal.aborted) return
       request.current = null
       sessionRef.current = session
-      if (session.user && isLoginPath(window.location.pathname) && session.workspaceId && !entry.token) replacePath(entry.returnTo)
+      if (session.user && isLoginPath(window.location.pathname) && !entry.token) replacePath(entry.returnTo)
       setCheck({ phase: 'ready', session })
     }, (failure: unknown) => {
       if (signal.aborted) return
       request.current = null
       const message = errorText(failure, '暂时无法获取登录状态')
-      if (keepWorkspace && sessionRef.current) {
+      if (keepAccountView && sessionRef.current) {
         setRecheckError(message)
         return
       }
@@ -85,7 +85,7 @@ export function AuthBoundary({ children }: {
       refresh(contextChanged)
     }
     function revisit() {
-      if (sessionRef.current?.workspaceId && !isLoginPath(window.location.pathname)) return
+      if (sessionRef.current?.user && !isLoginPath(window.location.pathname)) return
       updateRoute(currentRoute())
       refresh()
     }
@@ -114,17 +114,6 @@ export function AuthBoundary({ children }: {
     setAccountSection(null)
     updateRoute({ returnTo: '/', token: null, error: '' })
     replacePath('/login')
-    refresh()
-  }
-
-  async function selectWorkspace(workspaceId: string) {
-    await sessionApi.selectWorkspace(workspaceId)
-    advanceSessionRevision()
-    setAccountSection(null)
-    if (sessionRef.current?.workspaceId) {
-      updateRoute({ returnTo: '/', token: null, error: '' })
-      replacePath('/')
-    }
     refresh()
   }
 
@@ -157,7 +146,7 @@ export function AuthBoundary({ children }: {
     setCheck({ phase: 'ready', session: updated })
   }
 
-  const actions = { session, logout, selectWorkspace, onUnbound, onProfileSaved }
+  const actions = { session, onUnbound, onProfileSaved }
 
   function closeAccountDialog() {
     setAccountSection(null)
@@ -165,14 +154,10 @@ export function AuthBoundary({ children }: {
   }
 
   const renderAccountMenu: RenderAccountMenu = openAdmin => session.mode === 'managed' ? <AccountMenu user={user}
-    workspaceName={session.workspaces.find(workspace => workspace.id === session.workspaceId)?.name}
     trigger={accountTrigger} openSection={setAccountSection} openAdmin={openAdmin} logout={logout} /> : undefined
-  const workspaceKey = JSON.stringify([user.id, session.workspaceId])
-  return <div className="auth-app" key={workspaceKey}>
-    {session.workspaceId ? <>
-      {children(renderAccountMenu, workspaceKey, session.canAccessAdmin)}
-      {accountSection && <AccountDialog {...actions} section={accountSection} close={closeAccountDialog} />}
-    </> : <WorkspaceSelection {...actions} />}
+  return <div className="auth-app" key={user.id}>
+    {children(renderAccountMenu, user.id, session.canAccessAdmin)}
+    {accountSection && <AccountDialog {...actions} section={accountSection} close={closeAccountDialog} />}
     {recheckError ? <div className="notice">
       <p role="alert">{recheckError}</p>
       <button className="text-button" type="button" onClick={() => refresh(true)}>重试</button>

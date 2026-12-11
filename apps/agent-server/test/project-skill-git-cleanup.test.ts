@@ -11,7 +11,7 @@ import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { MarketQueries } from '../src/adapters/persistence/market.js'
 import { ProjectQueries } from '../src/adapters/persistence/projects.js'
-import { lockInstallWorkspace } from '../src/adapters/persistence/skill-install-git-operations.js'
+import { lockInstallCatalog } from '../src/adapters/persistence/skill-install-git-operations.js'
 import { installedSkillPath, ManagedSkillGit } from '../src/modules/managed-skills/git-repository.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
 
@@ -20,7 +20,7 @@ test('project deletion preserves shared installed files and recovers abandoned G
   t.onTestFinished(() => rm(root, { recursive: true, force: true }))
   const remote = join(root, 'skills.git')
   execFileSync('git', ['init', '--bare', '--quiet', remote])
-  const filesOnBranch = () => execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'installed'], { encoding: 'utf8' })
+  const filesOnBranch = () => execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'installed-v67'], { encoding: 'utf8' })
     .trim().split('\n').filter(Boolean)
   const db = await openDatabase(isBuiltin('node:sqlite') ? { databaseUrl: 'sqlite::memory:' } : {})
   t.onTestFinished(() => db.close())
@@ -28,7 +28,7 @@ test('project deletion preserves shared installed files and recovers abandoned G
   const sync = new SkillInstallSync(db, git)
   const projects = new ProjectQueries(db, sync)
   const market = new MarketQueries(db, sync)
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
   await new Store(db).ensureLocalActor(actor)
   const first = await projects.create(actor, randomUUID(), { name: 'first', description: 'A', icon: 'folder' })
   const second = await projects.create(actor, randomUUID(), { name: 'second', description: 'B', icon: 'folder' })
@@ -41,17 +41,17 @@ test('project deletion preserves shared installed files and recovers abandoned G
   const load = async () => ({ commit, ...files })
   for (const { id } of [first, second]) await market.skillInstallations.install(actor, item.id, id, load)
   const key = 'repo_' + item.id
-  const effectivePath = installedSkillPath(actor.workspaceId, actor.userId, key, commit)
+  const effectivePath = installedSkillPath(actor.userId, key, commit)
   assert.deepEqual(filesOnBranch(), [effectivePath + '/SKILL.md'])
 
   // A worker committed the new path, then crashed before advancing the effective project install.
   const next = 'b'.repeat(40)
   await db.transaction(async tx => {
-    await lockInstallWorkspace(tx, actor.workspaceId)
-    await sync.planInstall(tx, { workspaceId: actor.workspaceId, ownerUserId: actor.userId, projectId: first.id, skillKey: key },
+    await lockInstallCatalog(tx)
+    await sync.planInstall(tx, { ownerUserId: actor.userId, projectId: first.id, skillKey: key },
       { source: 'repository', version: null, commit: next })
   })
-  await git.ensureInstalled(installedSkillPath(actor.workspaceId, actor.userId, key, next), files)
+  await git.ensureInstalled(installedSkillPath(actor.userId, key, next), files)
   await projects.remove(actor, first.id)
   await sync.recover()
   assert.deepEqual(filesOnBranch(), [effectivePath + '/SKILL.md'])

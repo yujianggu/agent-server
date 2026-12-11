@@ -5,7 +5,7 @@ import { test } from 'vitest'
 import { openStore } from '../src/adapters/persistence/index.js'
 import { createAgentServer } from '../src/server.js'
 
-const actor = { workspaceId: 'expert-deletion', userId: 'member' }
+const actor = { userId: 'member' }
 
 async function waitForTurn(read: () => Promise<Response>) {
   for (let attempt = 0; attempt < 60; attempt++) {

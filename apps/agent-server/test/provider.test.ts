@@ -8,12 +8,12 @@ import { prepareConversationState } from '../src/adapters/providers/codex/workin
 import type { ExecutionScope, ProviderInput } from '../src/modules/turns/ports/turn-provider.js'
 
 const scope = {
-  workspaceId: '11111111-1111-4111-8111-111111111111',
   userId: '22222222-2222-4222-8222-222222222222',
   username: 'li.ming',
   projectId: '3333',
   projectName: '设备管理',
 }
+const conversationId = '9007199254740992'
 const anotherId = '44444444-4444-4444-8444-444444444444'
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -180,7 +180,7 @@ function setup(first = 'complete', restarted = first, model?: string, isolatedWo
     (_command, args, options) => spawn(
       process.execPath,
       ['-e', server, ++launches === 1 ? first : restarted, ...args],
-      { ...options, env: { ...options.env, DEFAULT_SUBDIRECTORY: join(scope.workspaceId, scope.username, scope.projectId) } },
+      { ...options, env: { ...options.env, DEFAULT_SUBDIRECTORY: join('users', scope.username, scope.projectId) } },
     ),
   )
   const provider = new CodexProvider({
@@ -198,7 +198,7 @@ function setup(first = 'complete', restarted = first, model?: string, isolatedWo
 function attempt(overrides: Partial<ProviderInput> = {}) {
   return {
     scope: overrides.scope ?? scope,
-    conversationId: overrides.conversationId ?? anotherId,
+    conversationId: overrides.conversationId ?? conversationId,
     threadId: overrides.threadId ?? null,
     text: overrides.text ?? 'Prompt',
     instruction: overrides.instruction ?? null,
@@ -240,19 +240,18 @@ describe('Codex App Server provider over stdio', () => {
     } finally { await provider.close() }
   })
 
-  it('uses a private directory per workspace, user and project across independent chats', async () => {
+  it('uses a private directory per user and project across independent chats', async () => {
     const { provider, root } = setup('scopes')
-    const project = (w: string, u: string, p: string) => join(root, w, u, p)
+    const project = (username: string, id: string) => join(root, 'users', username, id)
     const anotherProjectId = '4444'
     const personalId = '5555'
     const other = { ...scope, userId: anotherId, username: 'another.user' }
     const cases = [
-      [scope, project(scope.workspaceId, scope.username, scope.projectId)],
-      [scope, project(scope.workspaceId, scope.username, scope.projectId)],
-      [other, project(scope.workspaceId, other.username, scope.projectId)],
-      [{ ...scope, projectId: anotherProjectId, projectName: '资产管理' }, project(scope.workspaceId, scope.username, anotherProjectId)],
-      [{ ...scope, workspaceId: anotherId }, project(anotherId, scope.username, scope.projectId)],
-      [{ ...scope, projectId: personalId, projectName: '个人聊天' }, project(scope.workspaceId, scope.username, personalId)],
+      [scope, project(scope.username, scope.projectId)],
+      [scope, project(scope.username, scope.projectId)],
+      [other, project(other.username, scope.projectId)],
+      [{ ...scope, projectId: anotherProjectId, projectName: '资产管理' }, project(scope.username, anotherProjectId)],
+      [{ ...scope, projectId: personalId, projectName: '个人聊天' }, project(scope.username, personalId)],
     ] as const
     try {
       const ids = await Promise.all(cases.map(async ([selected, cwd]) => {
@@ -303,13 +302,14 @@ describe('Codex App Server provider over stdio', () => {
 
   it('keeps private Codex state apart for different chats in the same project', async () => {
     const { root } = setup()
-    const first = await prepareConversationState(root, scope, anotherId)
-    const conversationId = '9007199254740993'
-    const second = await prepareConversationState(root, scope, conversationId)
+    const first = await prepareConversationState(root, scope, conversationId)
+    const secondId = '9007199254740993'
+    const second = await prepareConversationState(root, scope, secondId)
     expect(first).not.toBe(second)
-    expect(first).toBe(join(root, scope.workspaceId, scope.username, scope.projectId, 'conversations', anotherId))
-    expect(second).toBe(join(root, scope.workspaceId, scope.username, scope.projectId, 'conversations', conversationId))
+    expect(first).toBe(join(root, 'users', scope.username, scope.projectId, 'conversations', conversationId))
+    expect(second).toBe(join(root, 'users', scope.username, scope.projectId, 'conversations', secondId))
     expect(statSync(first).mode & 0o777).toBe(0o700)
+    await expect(prepareConversationState(root, scope, anotherId)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
     await expect(prepareConversationState(root, scope, '../bad')).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
   })
 
@@ -318,12 +318,12 @@ describe('Codex App Server provider over stdio', () => {
     const external = mkdtempSync(join(tmpdir(), 'codex-external-'))
     roots.push(external)
     try {
-      for (const field of ['workspaceId', 'userId', 'projectId']) {
+      for (const field of ['userId', 'projectId']) {
         await expect(provider.run(attempt({ scope: { ...scope, [field]: '../outside' } })))
           .rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
       }
-      mkdirSync(join(root, scope.workspaceId), { mode: 0o700 })
-      symlinkSync(external, join(root, scope.workspaceId, scope.username), 'dir')
+      mkdirSync(join(root, 'users'), { mode: 0o700 })
+      symlinkSync(external, join(root, 'users', scope.username), 'dir')
       const input = attempt()
       await expect(provider.run(input)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
       expect(input.beforeDispatch).not.toHaveBeenCalled()
@@ -537,7 +537,7 @@ describe('Codex App Server provider over stdio', () => {
     const { provider } = setup('read-only-recovery')
     const input = {
       scope,
-      conversationId: anotherId,
+      conversationId,
       threadId: 'persisted-thread',
       providerTurnId: 'recovered-turn',
       clientUserMessageId: 'original-attempt',

@@ -13,15 +13,14 @@ const adminPath = '/admin/projects'
 const publicOrigin = 'https://agent.example'
 
 for (const engine of ['pglite', 'sqlite'] as const) {
-  test('lists project metadata for the active administrator workspace on ' + engine, async t => {
+  test('lists platform project metadata for an active administrator on ' + engine, async t => {
     const db = await openDatabase({ databaseUrl: engine === 'sqlite' ? 'sqlite::memory:' : undefined })
     const accounts = createDatabaseAccounts(db)
     const sessions = createDatabaseSessionAuth(db)
     const store = new Store(db)
-    const workspaceId = randomUUID()
-    const admin = { userId: randomUUID(), workspaceId }
-    const member = { userId: randomUUID(), workspaceId }
-    const other = { userId: randomUUID(), workspaceId: randomUUID() }
+    const admin = { userId: randomUUID() }
+    const member = { userId: randomUUID() }
+    const other = { userId: randomUUID() }
     const managedAuth = createManagedAuth({ publicOrigin, sessions, accounts })
     const app = createAgentServer({ store, managedAuth, provider: new MockProvider() })
     t.onTestFinished(() => app.close())
@@ -74,29 +73,31 @@ for (const engine of ['pglite', 'sqlite'] as const) {
         { actor: admin, id: adminProject, name: '值班检查', removed: null },
         { actor: member, id: removedProject, name: '旧巡检', removed: removedAt },
       ]) {
-        await tx.run(`INSERT INTO projects (id, workspace_id, name, description, created_at, removed_at, owner_user_id)
-          VALUES (CAST($1 AS BIGINT), $2, $3, $4, $5, $6, $7)`,
-        [row.id, row.actor.workspaceId, row.name, 'private project description', createdAt, row.removed, row.actor.userId])
+        await tx.run(`INSERT INTO projects (id, name, description, created_at, removed_at, owner_user_id)
+          VALUES (CAST($1 AS BIGINT), $2, $3, $4, $5, $6)`,
+        [row.id, row.name, 'private project description', createdAt, row.removed, row.actor.userId])
       }
     })
 
     const mine = { id: memberProject, name: '设备巡检 100%', owner, createdAt: createdAt.toISOString(), removedAt: null }
     const removed = { ...mine, id: removedProject, name: '旧巡检', removedAt: removedAt.toISOString() }
+    const otherProject = expect.objectContaining({ id: foreignProject, name: mine.name })
     async function list(query: string) {
       const result = await request(adminPath + query, adminHeaders)
       expect(result.status).toBe(200)
       return JSON.parse(result.body).data
     }
 
-    expect(await list('?pageSize=1')).toEqual({ items: [expect.objectContaining({ id: adminProject })], total: 2 })
-    expect(await list('?page=2&pageSize=1')).toEqual({ items: [mine], total: 2 })
-    expect(await list('?page=3&pageSize=1')).toEqual({ items: [], total: 2 })
-    expect(await list('?keyword=100%25')).toEqual({ items: [mine], total: 1 })
+    expect(await list('?pageSize=1')).toEqual({ items: [expect.objectContaining({ id: adminProject })], total: 3 })
+    expect(await list('?page=2&pageSize=1')).toEqual({ items: [mine], total: 3 })
+    expect(await list('?page=3&pageSize=1')).toEqual({ items: [otherProject], total: 3 })
+    expect(await list('?page=4&pageSize=1')).toEqual({ items: [], total: 3 })
+    expect(await list('?keyword=100%25')).toEqual({ items: [mine, otherProject], total: 2 })
     expect(await list('?keyword=%25%25')).toEqual({ items: [], total: 0 })
     expect(await list('?keyword=MAINTENANCE_OWNER')).toEqual({ items: [mine], total: 1 })
     expect(await list('?keyword=设备负责人')).toEqual({ items: [mine], total: 1 })
     expect(await list('?status=removed')).toEqual({ items: [removed], total: 1 })
-    expect(await list('?status=all')).toEqual({ items: [removed, expect.objectContaining({ id: adminProject }), mine], total: 3 })
+    expect(await list('?status=all')).toEqual({ items: [removed, expect.objectContaining({ id: adminProject }), mine, otherProject], total: 4 })
 
     const detail = await request(adminPath + '/' + memberProject, adminHeaders)
     expect(detail.status).toBe(200)
@@ -106,11 +107,11 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     expect(JSON.parse(removedDetail.body).data).toEqual(removed)
     expect((await request(adminPath + '/' + memberProject, memberHeaders)).status).toBe(403)
     expect((await request('/projects/' + memberProject, adminHeaders)).status).toBe(403)
-    expect((await request(adminPath + '/' + foreignProject, adminHeaders)).status).toBe(404)
+    expect((await request(adminPath + '/' + foreignProject, adminHeaders)).status).toBe(200)
     expect((await request(adminPath + '/' + (await store.personalProject(admin)).id, adminHeaders)).status).toBe(404)
     expect((await request(adminPath + '/' + memberProject, adminHeaders, 'DELETE')).status).toBe(404)
 
-    for (const query of ['?workspaceId=' + other.workspaceId, '?page=0', '?page=1&page=2', '?pageSize=101',
+    for (const query of ['?workspaceId=obsolete', '?page=0', '?page=1&page=2', '?pageSize=101',
       '?status=unknown', '?keyword=%00', '/9223372036854775808', '/' + memberProject + '?page=1']) {
       expect((await request(adminPath + query, adminHeaders)).status).toBe(400)
     }

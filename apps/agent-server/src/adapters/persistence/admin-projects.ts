@@ -18,7 +18,7 @@ const projectFields = 'p.id, p.name, u.display_name AS owner_display_name, u.use
 const scopedProjects = `
   FROM projects p
   JOIN users u ON u.user_id = p.owner_user_id
-  WHERE p.workspace_id = $1 AND p.personal_owner_id IS NULL
+  WHERE p.personal_owner_id IS NULL
 `
 const projectOrder = '(created_at IS NULL), created_at DESC, id DESC'
 
@@ -36,35 +36,35 @@ function projectView(row: ProjectRow): AdminProject {
 export class AdminProjectQueries {
   constructor(private readonly database: Database) {}
 
-  list(actor: Actor, { keyword, status, page, pageSize }: ListQuery) {
+  list(_actor: Actor, { keyword, status, page, pageSize }: ListQuery) {
     return this.database.transaction(async tx => {
-      // Count and page must see the same workspace snapshot, even on an empty page.
+      // Count and page must see the same database snapshot, even on an empty page.
       const rows = await tx.rows<PageRow>(`
         SELECT project_page.* FROM (
           WITH filtered AS (
             SELECT ${projectFields} ${scopedProjects}
-              AND ($2::text = 'all' OR ($2 = 'active' AND p.removed_at IS NULL) OR ($2 = 'removed' AND p.removed_at IS NOT NULL))
-              AND ($3::text IS NULL OR strpos(lower(p.name), lower($3)) > 0
-                OR strpos(lower(u.display_name), lower($3)) > 0 OR strpos(lower(u.username), lower($3)) > 0)
+              AND ($1::text = 'all' OR ($1 = 'active' AND p.removed_at IS NULL) OR ($1 = 'removed' AND p.removed_at IS NOT NULL))
+              AND ($2::text IS NULL OR strpos(lower(p.name), lower($2)) > 0
+                OR strpos(lower(u.display_name), lower($2)) > 0 OR strpos(lower(u.username), lower($2)) > 0)
           ),
           selected AS (
-            SELECT * FROM filtered ORDER BY ${projectOrder} LIMIT $4 OFFSET $5
+            SELECT * FROM filtered ORDER BY ${projectOrder} LIMIT $3 OFFSET $4
           )
           SELECT selected.*, totals.total
           FROM (SELECT COUNT(*) AS total FROM filtered) AS totals
           LEFT JOIN selected ON TRUE
         ) AS project_page
         ORDER BY ${projectOrder}
-      `, [actor.workspaceId, status, keyword || null, pageSize, (page - 1) * pageSize])
+      `, [status, keyword || null, pageSize, (page - 1) * pageSize])
       return { items: rows.flatMap(row => row.id === null ? [] : [projectView(row)]), total: Number(rows[0]!.total) }
     })
   }
 
-  detail(actor: Actor, id: string) {
+  detail(_actor: Actor, id: string) {
     return this.database.transaction(async tx => {
       const idType = tx.engine === 'mysql' ? 'SIGNED' : 'BIGINT'
-      const [row] = await tx.rows<ProjectRow>(`SELECT ${projectFields} ${scopedProjects} AND p.id = CAST($2 AS ${idType})`,
-        [actor.workspaceId, id])
+      const [row] = await tx.rows<ProjectRow>(`SELECT ${projectFields} ${scopedProjects} AND p.id = CAST($1 AS ${idType})`,
+        [id])
       if (!row) throw new ServiceError('NOT_FOUND', 404)
       return projectView(row)
     })

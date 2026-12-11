@@ -8,7 +8,7 @@ const nonceBytes = 12
 const tagBytes = 16
 
 export function catalogCursorScope(actor: Actor, { view, sourceId, spaceId, q, type }: CatalogQuery) {
-  return Buffer.from(JSON.stringify(['library.page.v2', actor.workspaceId, actor.userId, view, sourceId, spaceId, q, type]))
+  return Buffer.from(JSON.stringify(['library.page.v3', actor.userId, view, sourceId, spaceId, q, type]))
 }
 
 export function createCatalogCursors(key: Uint8Array = randomBytes(32)) {

@@ -6,7 +6,7 @@
 
 | 专题 | 使用场景 | 关联领域 |
 | --- | --- | --- |
-| [后台管理导航与详情编辑](admin-pages.md) | 核对后台入口、菜单路由、项目详情、字典编辑、工作目录编辑及抽屉建议 | [身份与项目](../identity-projects/README.md) · [工作台与后台配置](../workplace-operations/README.md) |
+| [后台管理导航与详情编辑](admin-pages.md) | 核对后台入口、菜单路由、项目详情、技能来源、字典编辑、工作目录编辑及抽屉建议，查阅统一二级菜单的推荐方案 | [身份与项目](../identity-projects/README.md) · [专家、技能与插件](../expertise-capabilities/README.md) · [工作台与后台配置](../workplace-operations/README.md) |
 
 ## 成员端页面与操作
 
@@ -14,9 +14,11 @@
 
 | 页面或功能 | 事实标识 | 关联领域 |
 | --- | --- | --- |
+| 用户名或邮箱登录、账号入口 | `PlatformLoginAccess` | [身份与项目](../identity-projects/README.md) |
 | 首页工作项、定时任务 | `HomeWorkItemCompletion`、`TaskHistoryAndControl` | [工作台与后台配置](../workplace-operations/README.md) |
 | 会话停止与重试 | `ConversationTurnControls` | [会话与执行](../conversation-execution/README.md) |
 | 成员端项目详情 | `ProjectWorkspaceDetail` | [身份与项目](../identity-projects/README.md) |
 | 资料总览、资料详情、空间操作 | `LibraryBrowseAndPreview`、`LibrarySpaceOwnerControls` | [资料空间](../library/README.md) |
 | 专家、技能与插件入口 | `ExpertDirectoryViews`、`PluginDirectoryViews` | [专家、技能与插件](../expertise-capabilities/README.md) |
+| 我的技能工作区 | `MySkillsWorkspaceEmptyState` | [专家、技能与插件](../expertise-capabilities/README.md) |
 | 业务系统目录、业务看板 | `BusinessSystemDirectoryFilters`、`BusinessDashboardReportPin` | [工作台与后台配置](../workplace-operations/README.md) |

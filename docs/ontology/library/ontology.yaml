@@ -5,7 +5,7 @@ status: source_verified
 
 imports:
   - topic: identity-projects
-    objects: [AuthSession, Project, User, Workspace, WorkspaceMembership]
+    objects: [AuthSession, Project, User]
 
 valueTypes:
   - id: LibrarySourceKind
@@ -26,12 +26,11 @@ valueTypes:
 
 objectTypes:
   - id: LibrarySource
-    description: 工作区中承载资料的存储来源，每种来源至多一条目录记录。
+    description: 平台承载资料的存储来源，每个来源标识对应一条目录记录。
     primaryKey: id
     tables: [library_sources]
     properties:
       - { name: id, type: bigint, description: 来源主键，API 以十进制字符串表示。 }
-      - { name: workspace_id, type: text, description: 所属工作区。 }
       - { name: kind, type: enum, valueType: LibrarySourceKind, description: 当前来源所属的存储类型。 }
     evidence: [E1, E3, E5]
   - id: LibrarySpace
@@ -40,9 +39,9 @@ objectTypes:
     tables: [library_spaces]
     properties:
       - { name: id, type: bigint, description: 空间主键，API 以十进制字符串表示。 }
-      - { name: source_id, type: bigint, description: 当前工作区内所属的唯一来源。 }
+      - { name: source_id, type: bigint, description: 所属的唯一资料来源。 }
       - { name: name, type: text, description: 可修改的空间名称。 }
-      - { name: name_key, type: text, description: 同工作区同来源的有效空间名称唯一键。 }
+      - { name: name_key, type: text, description: 同来源下有效空间的名称唯一键。 }
       - { name: overview_markdown, type: text, description: 空间概览的 Markdown 正文。 }
       - { name: overview_revision, type: integer, description: 概览乐观并发修订号。 }
       - { name: overview_edited_by, type: text, description: 可空的最近概览编辑人。 }
@@ -50,13 +49,13 @@ objectTypes:
       - { name: archived_at, type: instant, description: 可空的归档时间。 }
     evidence: [E1, E3]
   - id: LibrarySpaceMembership
-    description: 同一工作区的用户在某资料空间中的成员关系。
+    description: 平台用户在某个资料空间中的成员关系。
     primaryKey: id
     tables: [library_space_memberships]
     properties:
       - { name: id, type: bigint, description: 成员关系行主键。 }
       - { name: space_id, type: bigint, description: 成员所属资料空间。 }
-      - { name: user_id, type: text, description: 同工作区的用户标识。 }
+      - { name: user_id, type: text, description: 平台用户标识。 }
       - { name: role, type: enum, valueType: LibrarySpaceRole, description: 成员在资料空间中的角色。 }
       - { name: active, type: boolean, description: 成员关系是否启用。 }
     evidence: [E1, E3, E4]
@@ -86,12 +85,11 @@ objectTypes:
       - { name: can_read, type: boolean, description: 版本是否支持文本读取，仍需核验调用者权限。 }
     evidence: [E1, E4, E5]
   - id: LibraryItemRecent
-    description: 工作区成员最近一次使用某资料条目的时间记录。
+    description: 用户最近一次使用某资料条目的时间记录。
     primaryKey: id
     tables: [library_item_recents]
     properties:
       - { name: id, type: bigint, description: 最近使用记录主键。 }
-      - { name: workspace_id, type: text, description: 记录的工作区。 }
       - { name: user_id, type: text, description: 使用资料的成员。 }
       - { name: item_id, type: bigint, description: 所用条目。 }
       - { name: used_at, type: instant, description: 最近使用时间，用于个人最近视图排序。 }
@@ -102,19 +100,17 @@ objectTypes:
     tables: [project_library_files]
     properties:
       - { name: id, type: bigint, description: 兼容引用记录主键。 }
-      - { name: workspace_id, type: text, description: 所属工作区。 }
       - { name: project_id, type: bigint, description: 归属的项目。 }
       - { name: source_name, type: text, description: 源文件名，在一个项目内用于去重。 }
       - { name: source_version, type: text, description: 关联时记录的源文件版本。 }
     evidence: [E1, E6]
   - id: LibraryFeishuFlow
-    description: 一次性的飞书来源授权流程，限定平台会话和工作区成员。
+    description: 一次性的飞书来源授权流程，绑定平台会话和用户。
     primaryKey: id
     tables: [library_feishu_flows]
     properties:
       - { name: id, type: bigint, description: 授权流程记录主键。 }
       - { name: state_digest, type: text, description: 一次性回调状态的摘要，用作匹配发起流程的业务键。 }
-      - { name: workspace_id, type: text, description: 发起时的工作区。 }
       - { name: user_id, type: text, description: 发起授权的成员。 }
       - { name: session_id, type: uuid, description: 发起授权的平台会话。 }
       - { name: client_id, type: text, description: 发起时配置的飞书客户端。 }
@@ -129,11 +125,10 @@ objectTypes:
     tables: [library_feishu_grants]
     properties:
       - { name: id, type: bigint, description: 授权记录行主键。 }
-      - { name: workspace_id, type: text, description: 授权的工作区范围。 }
       - { name: user_id, type: text, description: 获得授权的平台用户。 }
       - { name: client_id, type: text, description: 发起绑定时配置的飞书客户端。 }
       - { name: tenant_key, type: text, description: 发起绑定时配置的飞书租户。 }
-      - { name: subject, type: text, description: 绑定的飞书主体，在工作区和客户端及租户内唯一。 }
+      - { name: subject, type: text, description: 绑定的飞书主体，在客户端及租户内唯一。 }
       - { name: account_version, type: integer, description: 绑定时的平台账号认证版本。 }
       - { name: sealed_tokens, type: text, description: 服务端密封存储的飞书授权数据。 }
       - { name: access_expires_at, type: instant, description: 当前访问授权的截止时间。 }
@@ -145,23 +140,17 @@ objectTypes:
     evidence: [E1, E7, E10]
 
 linkTypes:
-  - id: WorkspaceProvidesLibrarySource
-    from: Workspace
-    to: LibrarySource
-    cardinality: '1:N'
-    description: 每个来源归属一个工作区，同一工作区每种 kind 至多一个来源。
-    evidence: [E1, E3]
   - id: LibrarySourceContainsSpace
     from: LibrarySource
     to: LibrarySpace
     cardinality: '1:N'
-    description: 每个空间属于同工作区中的一个来源。
+    description: 每个空间属于一个资料来源。
     evidence: [E1, E3]
   - id: LibrarySourceContainsItem
     from: LibrarySource
     to: LibraryItem
     cardinality: '1:N'
-    description: 每个条目属于同工作区中的一个来源。
+    description: 每个条目属于一个资料来源。
     evidence: [E1, E5]
   - id: LibrarySpaceHasMembership
     from: LibrarySpace
@@ -169,18 +158,18 @@ linkTypes:
     cardinality: '1:N'
     description: 每条空间成员关系只归属一个空间，空间创建者获得 owner 角色。
     evidence: [E1, E3]
-  - id: WorkspaceMembershipGrantsLibrarySpaceAccess
-    from: WorkspaceMembership
+  - id: UserHasLibrarySpaceAccess
+    from: User
     to: LibrarySpaceMembership
     cardinality: '1:N'
-    description: 空间成员引用同一工作区的成员，访问时要求账号、工作区成员与空间成员均启用。
+    description: 空间成员引用平台用户，访问时要求账号和空间成员关系有效。
     evidence: [E1, E4]
   - id: LibrarySpaceGroupsItem
     from: LibrarySpace
     to: LibraryItem
     tables: [library_space_items]
     cardinality: 'N:M'
-    description: 按同一工作区和来源记录资料放置，空间及条目组合去重。
+    description: 按来源记录资料放置，空间及条目组合去重。
     evidence: [E1, E4]
   - id: LibraryItemHasVersion
     from: LibraryItem
@@ -188,31 +177,31 @@ linkTypes:
     cardinality: '1:N'
     description: 每个版本归属一个条目，条目可额外指向自己的一个当前版本。
     evidence: [E1, E4, E5]
-  - id: WorkspaceMembershipSavesLibraryItem
-    from: WorkspaceMembership
+  - id: UserSavesLibraryItem
+    from: User
     to: LibraryItem
     tables: [library_item_saves]
     cardinality: 'N:M'
-    description: 保存记录以工作区、成员和资料条目确定。登记资料会为登记者建立这条关系，可作为目录可见性依据。
+    description: 保存记录由用户和资料条目确定。登记资料会为登记者建立这条关系，可作为目录可见性依据。
     evidence: [E1, E4, E5]
-  - id: WorkspaceMembershipHasRecentLibraryUse
-    from: WorkspaceMembership
+  - id: UserHasRecentLibraryUse
+    from: User
     to: LibraryItemRecent
     cardinality: '1:N'
-    description: 每个工作区成员对同一条目最多有一条最近使用记录。
+    description: 每个用户对同一条目最多有一条最近使用记录。
     evidence: [E1, E4, E5]
   - id: LibraryItemHasRecentUse
     from: LibraryItem
     to: LibraryItemRecent
     cardinality: '1:N'
-    description: 每条最近使用记录只指向当前工作区内的一个条目。读取记录时仍需核验条目的可见性。
+    description: 每条最近使用记录只指向一个条目。读取记录时仍需核验条目的可见性。
     evidence: [E1, E4, E5]
   - id: ProjectReferencesLibraryItem
     from: Project
     to: LibraryItem
     tables: [project_catalog_items]
     cardinality: 'N:M'
-    description: 关联同工作区的项目和条目，读取关联资料时复核资料当前可见性。
+    description: 关联用户拥有的项目和获准访问的条目，读取关联资料时复核资料当前可见性。
     evidence: [E1, E6]
   - id: ProjectHasLegacyLibraryFile
     from: Project
@@ -224,34 +213,33 @@ linkTypes:
     from: AuthSession
     to: LibraryFeishuFlow
     cardinality: '1:N'
-    description: 授权流程绑定发起会话，按工作区重发时清理该会话原有的同工作区未完成流程。
+    description: 授权流程绑定发起会话，重发时清理该会话原有的未完成流程。
     evidence: [E1, E7, E10]
-  - id: WorkspaceMembershipStartsFeishuFlow
-    from: WorkspaceMembership
+  - id: UserStartsFeishuFlow
+    from: User
     to: LibraryFeishuFlow
     cardinality: '1:N'
-    description: 授权流程属于发起时的工作区成员，回调时再次核验该成员是否有效。
+    description: 授权流程属于发起用户，回调时再次核验账号状态。
     evidence: [E1, E7, E10]
-  - id: WorkspaceMembershipHasFeishuGrant
-    from: WorkspaceMembership
+  - id: UserHasFeishuGrant
+    from: User
     to: LibraryFeishuGrant
     cardinality: '1:1'
-    description: 每个工作区成员最多有一条授权，读取时匹配当前配置的客户端和租户。
+    description: 每个用户最多有一条授权，读取时匹配当前配置的客户端和租户。
     evidence: [E1, E7]
 
 actionTypes:
   - id: InitializeLibrarySources
-    description: 首次列出资料来源时，为当前工作区补齐预置来源。
+    description: 首次列出资料来源时，补齐平台预置来源。
     entryPoint: GET /api/v1/library/sources
-    targets: [Workspace, LibrarySource, LibrarySpace]
+    targets: [LibrarySource, LibrarySpace]
     parameters:
       - { name: actor, source: context, type: Actor, required: true }
     changes:
-      - { object: LibrarySource, operation: create, properties: [workspace_id, kind], when: 当前工作区尚无该种来源 }
+      - { object: LibrarySource, operation: create, properties: [kind], when: 平台尚无预置来源记录 }
     logic: [ListAndProvisionLibrarySources]
-    policies: [LibrarySourceWorkspaceScope]
-    linkEffects: [WorkspaceProvidesLibrarySource]
-    preconditions: [调用者是当前工作区的有效成员]
+    policies: [LibrarySourceAccess]
+    preconditions: [调用者是有效平台用户]
     effects: [在同一事务补齐模型存储、飞书和 BOS 三类预置来源, 返回当前成员可访问的有效空间]
     evidence: [E1, E2, E3]
   - id: CreateLibrarySpace
@@ -268,8 +256,8 @@ actionTypes:
       - { object: LibrarySpaceMembership, operation: create, properties: [space_id, user_id, role, active], when: 首次成功处理时登记所有者和所选初始成员 }
     logic: [ResolveLibraryReference, CreateSpaceWithMembers]
     policies: [LibrarySpaceMemberAuthority, LibrarySpaceNameUniqueness, LibraryWriteIdempotency]
-    linkEffects: [LibrarySourceContainsSpace, LibrarySpaceHasMembership, WorkspaceMembershipGrantsLibrarySpaceAccess]
-    preconditions: [有效工作区成员, 来源属于当前工作区, 受邀账号均为同工作区有效成员, 提供幂等键]
+    linkEffects: [LibrarySourceContainsSpace, LibrarySpaceHasMembership, UserHasLibrarySpaceAccess]
+    preconditions: [调用者及受邀账号均有效, 来源可访问, 提供幂等键]
     effects: [创建空间和所有者成员关系, 同事务登记初始成员和幂等结果]
     evidence: [E2, E3]
   - id: RenameLibrarySpace
@@ -304,7 +292,7 @@ actionTypes:
   - id: ChangeLibrarySpaceMembership
     description: 添加、重新启用或停用资料空间成员。
     entryPoint: POST /api/v1/library/spaces/:id/members 或 DELETE /api/v1/library/spaces/:id/members
-    targets: [LibrarySpace, LibrarySpaceMembership, WorkspaceMembership]
+    targets: [LibrarySpace, LibrarySpaceMembership, User]
     parameters:
       - { name: id, source: path, type: libraryReferenceSchema, required: true }
       - { name: userId, source: body, type: idSchema, required: true, when: POST 添加成员 }
@@ -314,8 +302,8 @@ actionTypes:
       - { object: LibrarySpaceMembership, operation: update, properties: [active], when: 启用已登记的成员或停用目标成员 }
     logic: [AuthorizeLibrarySpace, WriteSpaceMembership]
     policies: [LibrarySpaceMemberAuthority]
-    linkEffects: [LibrarySpaceHasMembership, WorkspaceMembershipGrantsLibrarySpaceAccess]
-    preconditions: [调用者是空间所有者, 添加对象为有效工作区成员, 所有者不能撤销自己的成员资格]
+    linkEffects: [LibrarySpaceHasMembership, UserHasLibrarySpaceAccess]
+    preconditions: [调用者是空间所有者, 添加对象为有效平台用户, 所有者不能撤销自己的成员资格]
     effects: [维护空间成员关系及其启用状态]
     evidence: [E2, E3, E4]
   - id: ArchiveLibrarySpace
@@ -344,7 +332,7 @@ actionTypes:
       - { object: LibraryItemVersion, operation: create, properties: [item_id, revision, blob_key, name, can_read], when: 正文可定位且该条目尚无该修订版本 }
     logic: [VerifyLibraryPlacement, RegisterLibraryItem, PersistLibraryItemVersion]
     policies: [LibraryPlacementScope, LibraryRegistrationSourceType, LibraryWriteIdempotency]
-    linkEffects: [LibrarySourceContainsItem, LibraryItemHasVersion, WorkspaceMembershipSavesLibraryItem, LibrarySpaceGroupsItem]
+    linkEffects: [LibrarySourceContainsItem, LibraryItemHasVersion, UserSavesLibraryItem, LibrarySpaceGroupsItem]
     preconditions: [来源与输入类型匹配, 目标空间可访问且与来源相同, 具备相应存储或源端权限, 提供幂等键]
     effects: [写入或复用条目及可用版本, 记录调用者的保存状态, 按需建立空间放置关系]
     sideEffects: [上传时将正文存入私有存储并尽力清理未登记的临时正文, 外部登记时调用来源连接器核验当前权限与元数据]
@@ -385,30 +373,30 @@ actionTypes:
   - id: RecordLibraryItemOpen
     description: 记录当前成员打开一个可访问的条目。
     entryPoint: POST /api/v1/library/files/:id/open
-    targets: [LibraryItem, LibraryItemRecent, WorkspaceMembership]
+    targets: [LibraryItem, LibraryItemRecent, User]
     parameters:
       - { name: id, source: path, type: libraryReferenceSchema, required: true }
     changes:
-      - { object: LibraryItemRecent, operation: upsert, properties: [workspace_id, item_id, user_id, used_at] }
+      - { object: LibraryItemRecent, operation: upsert, properties: [item_id, user_id, used_at] }
     logic: [CheckVisibleLibraryItem, WriteLibraryRecentUse]
     policies: [CatalogAndSourceAuthorization, LibraryRecentScope]
-    linkEffects: [WorkspaceMembershipHasRecentLibraryUse, LibraryItemHasRecentUse]
+    linkEffects: [UserHasRecentLibraryUse, LibraryItemHasRecentUse]
     preconditions: [条目通过当前目录和外部来源访问控制]
     effects: [写入或更新时间戳并返回规范条目 ID]
     evidence: [E1, E2, E4, E5]
   - id: PreviewLibraryItem
     description: 读取资料正文摘要并记录最近使用。
     entryPoint: GET /api/v1/library/files/:id/preview 或 GET /api/v1/projects/:projectId/files/:fileId
-    targets: [LibraryItem, LibraryItemVersion, LibraryItemRecent, Project, WorkspaceMembership]
+    targets: [LibraryItem, LibraryItemVersion, LibraryItemRecent, Project, User]
     parameters:
       - { name: id, source: path, type: libraryReferenceSchema, required: true, when: 资料预览入口 }
       - { name: projectId, source: path, type: projectIdSchema, required: true, when: 项目资料入口 }
       - { name: fileId, source: path, type: libraryReferenceSchema, required: true, when: 项目资料入口 }
     changes:
-      - { object: LibraryItemRecent, operation: upsert, properties: [workspace_id, item_id, user_id, used_at], when: 目录条目的可读正文成功取得 }
+      - { object: LibraryItemRecent, operation: upsert, properties: [item_id, user_id, used_at], when: 目录条目的可读正文成功取得 }
     logic: [ReadLibraryPreview, WriteLibraryRecentUse]
     policies: [CatalogAndSourceAuthorization, LibraryRecentScope, ProjectLinkDoesNotGrantLibraryAccess]
-    linkEffects: [WorkspaceMembershipHasRecentLibraryUse, LibraryItemHasRecentUse]
+    linkEffects: [UserHasRecentLibraryUse, LibraryItemHasRecentUse]
     preconditions: [当前用户可读取匹配的资料版本, 项目入口只对具备预览能力的当前版本调用预览]
     effects: [返回最多 32000 字符的正文预览并记录成功使用]
     sideEffects: [资料入口先刷新外部条目, 项目入口使用条目详情已确定的版本, 正文来自私有存储或来源连接器]
@@ -416,14 +404,14 @@ actionTypes:
   - id: DownloadLibraryItem
     description: 读取当前已登记版本的原文件并记录最近使用。
     entryPoint: GET /api/v1/library/files/:id/download
-    targets: [LibraryItem, LibraryItemVersion, LibraryItemRecent, WorkspaceMembership]
+    targets: [LibraryItem, LibraryItemVersion, LibraryItemRecent, User]
     parameters:
       - { name: id, source: path, type: libraryReferenceSchema, required: true }
     changes:
-      - { object: LibraryItemRecent, operation: upsert, properties: [workspace_id, item_id, user_id, used_at], when: 文件字节成功取得 }
+      - { object: LibraryItemRecent, operation: upsert, properties: [item_id, user_id, used_at], when: 文件字节成功取得 }
     logic: [ReadLibraryDownload, WriteLibraryRecentUse]
     policies: [CatalogAndSourceAuthorization, LibraryRecentScope]
-    linkEffects: [WorkspaceMembershipHasRecentLibraryUse, LibraryItemHasRecentUse]
+    linkEffects: [UserHasRecentLibraryUse, LibraryItemHasRecentUse]
     preconditions: [调用者有条目和版本权限, 当前版本存在且存储或连接器支持下载]
     effects: [记录使用并以禁止缓存的附件响应返回文件]
     sideEffects: [从私有存储或外部连接器读取并验证所登记版本的内容]
@@ -450,7 +438,7 @@ actionTypes:
       - { name: id, source: path, type: projectIdSchema, required: true }
       - { name: fileId, source: body, type: idSchema, required: true, when: 目录不可用或未返回目标条目且进入兼容分支 }
     changes:
-      - { object: ProjectLegacyLibraryFile, operation: upsert, properties: [workspace_id, project_id, source_name, source_version] }
+      - { object: ProjectLegacyLibraryFile, operation: upsert, properties: [project_id, source_name, source_version] }
     logic: [PersistProjectLegacyLibraryFile]
     policies: [ProjectLegacyLibraryLinkAccess]
     linkEffects: [ProjectHasLegacyLibraryFile]
@@ -460,23 +448,23 @@ actionTypes:
   - id: BeginLibraryFeishuAuthorization
     description: 为当前成员及会话发起一次飞书来源授权。
     entryPoint: POST /api/v1/library/feishu/authorize
-    targets: [AuthSession, WorkspaceMembership, LibraryFeishuFlow]
+    targets: [AuthSession, User, LibraryFeishuFlow]
     parameters:
       - { name: actor, source: context, type: Actor, required: true }
       - { name: session, source: context, type: AuthenticatedSession, required: true }
     changes:
-      - { object: LibraryFeishuFlow, operation: delete, when: 授权流程已过期或属于当前会话和工作区 }
-      - { object: LibraryFeishuFlow, operation: create, properties: [state_digest, workspace_id, user_id, session_id, client_id, tenant_key, code_verifier, expires_at] }
+      - { object: LibraryFeishuFlow, operation: delete, when: 授权流程已过期或属于当前会话 }
+      - { object: LibraryFeishuFlow, operation: create, properties: [state_digest, user_id, session_id, client_id, tenant_key, code_verifier, expires_at] }
     logic: [CreateFeishuAuthorizationFlow]
     policies: [FeishuAuthorizationSessionScope]
-    linkEffects: [AuthSessionStartsFeishuFlow, WorkspaceMembershipStartsFeishuFlow]
+    linkEffects: [AuthSessionStartsFeishuFlow, UserStartsFeishuFlow]
     preconditions: [已配置飞书用户授权, 请求带有效平台会话且当前成员有效]
     effects: [清理不可用的旧流程并创建有效期十分钟的授权流程, 返回飞书授权跳转 URL]
     evidence: [E1, E7, E10]
   - id: CompleteLibraryFeishuAuthorization
     description: 消费一次性授权流程，并在成功核验飞书凭据及主体后更新来源授权。
     entryPoint: GET /api/v1/library/feishu/callback
-    targets: [AuthSession, WorkspaceMembership, LibraryFeishuFlow, LibraryFeishuGrant]
+    targets: [AuthSession, User, LibraryFeishuFlow, LibraryFeishuGrant]
     parameters:
       - { name: state, source: query, type: text, required: true }
       - { name: code, source: query, type: text, required: true, when: 成功授权分支 }
@@ -484,18 +472,18 @@ actionTypes:
       - { name: session, source: context, type: AuthenticatedSession, required: true }
     changes:
       - { object: LibraryFeishuFlow, operation: delete, when: 回调通过会话及作用域校验并认领未过期流程 }
-      - { object: LibraryFeishuGrant, operation: upsert, properties: [workspace_id, user_id, client_id, tenant_key, subject, account_version, sealed_tokens, access_expires_at, refresh_expires_at, version, started_at, refresh_lease, refresh_until], when: 授权交换和主体核验成功且流程未被更新的绑定取代 }
+      - { object: LibraryFeishuGrant, operation: upsert, properties: [user_id, client_id, tenant_key, subject, account_version, sealed_tokens, access_expires_at, refresh_expires_at, version, started_at, refresh_lease, refresh_until], when: 授权交换和主体核验成功且流程未被更新的绑定取代 }
     logic: [ConsumeFeishuAuthorizationFlow, PersistFeishuAuthorizationGrant]
     policies: [FeishuAuthorizationSessionScope, FeishuAuthorizationGrantScope]
-    linkEffects: [AuthSessionStartsFeishuFlow, WorkspaceMembershipStartsFeishuFlow, WorkspaceMembershipHasFeishuGrant]
-    preconditions: [回调归属同一有效发起会话和工作区成员, 回调状态符合接口格式且用于认领未过期的授权流程]
+    linkEffects: [AuthSessionStartsFeishuFlow, UserStartsFeishuFlow, UserHasFeishuGrant]
+    preconditions: [回调归属同一有效发起会话和用户, 回调状态符合接口格式且用于认领未过期的授权流程]
     effects: [有效流程只消费一次即使未拿到授权码, 成功时加密存储授权数据并重定向至已连接状态]
     sideEffects: [向飞书交换授权码并查询授权主体]
     evidence: [E1, E7, E10]
   - id: RefreshLibraryFeishuGrant
     description: 资料连接器在需要时续期已绑定的飞书用户授权。
     entryPoint: createFeishuOAuth.getUserAccessToken
-    targets: [WorkspaceMembership, LibraryFeishuGrant]
+    targets: [User, LibraryFeishuGrant]
     parameters:
       - { name: actor, source: context, type: Actor, required: true }
     changes:
@@ -504,7 +492,7 @@ actionTypes:
       - { object: LibraryFeishuGrant, operation: delete, when: 飞书拒绝续期或续期主体与现有绑定不一致且原租约仍匹配 }
     logic: [ResolveScopedFeishuGrant, RenewFeishuGrantWithLease]
     policies: [FeishuAuthorizationGrantScope, FeishuRefreshLease]
-    linkEffects: [WorkspaceMembershipHasFeishuGrant]
+    linkEffects: [UserHasFeishuGrant]
     preconditions: [授权属于当前成员和当前客户端租户配置, 访问授权接近过期且续期授权仍有效]
     effects: [按授权版本和租约更新受保护的授权数据, 续期被拒绝或主体变化时清理匹配的授权]
     sideEffects: [向飞书续期并核验续期后的授权主体]
@@ -512,16 +500,16 @@ actionTypes:
   - id: UseLibraryVersionsInTurn
     description: 执行回合前按用户当前权限读取提交指定的资料版本，并记录对这些条目的使用。
     entryPoint: createLibraryService.resolveVersions
-    targets: [LibrarySpace, LibraryItem, LibraryItemVersion, LibraryItemRecent, WorkspaceMembership]
+    targets: [LibrarySpace, LibraryItem, LibraryItemVersion, LibraryItemRecent, User]
     parameters:
       - { name: actor, source: context, type: Actor, required: true }
       - { name: ids, source: context, type: 'libraryReferenceSchema[]', required: true }
       - { name: spaceId, source: context, type: 'libraryReferenceSchema | null', required: false }
     changes:
-      - { object: LibraryItemRecent, operation: upsert, properties: [workspace_id, item_id, user_id, used_at], when: 选定版本全部完成校验和读取 }
+      - { object: LibraryItemRecent, operation: upsert, properties: [item_id, user_id, used_at], when: 选定版本全部完成校验和读取 }
     logic: [ResolveLibraryVersions, WriteLibraryRecentUse]
     policies: [CatalogAndSourceAuthorization, LibraryRecentScope, ProtectedLibraryExecution]
-    linkEffects: [WorkspaceMembershipHasRecentLibraryUse, LibraryItemHasRecentUse]
+    linkEffects: [UserHasRecentLibraryUse, LibraryItemHasRecentUse]
     preconditions: [受保护资料执行已启用, 当前成员可访问全部指定版本且版本支持正文读取]
     effects: [按规范版本去重, 按单份和总量限制提取正文, 记录本次取用]
     sideEffects: [从私有存储或外部连接器按指定版本读取正文]
@@ -529,34 +517,34 @@ actionTypes:
 
 functions:
   - id: ResolveLibraryReference
-    description: 在工作区及资源类型范围内将当前主键或兼容标识解析为正式 ID。
+    description: 按资源类型将当前主键或兼容标识解析为正式 ID。
     implementation: resolveLibraryReference
     objects: [LibrarySource, LibrarySpace, LibraryItem, LibraryItemVersion]
     evidence: [E1, E4]
   - id: AuthorizeLibrarySpace
-    description: 联合检查工作区成员、用户启用状态、空间成员以及空间归档状态。
+    description: 联合检查用户启用状态、空间成员资格以及空间归档状态。
     implementation: authorizeSpace / authorizeSpaceOwner
-    objects: [LibrarySpace, LibrarySpaceMembership, WorkspaceMembership, User]
+    objects: [LibrarySpace, LibrarySpaceMembership, User]
     evidence: [E4]
   - id: ListAndProvisionLibrarySources
-    description: 在核验工作区成员资格后幂等补齐预置来源并查询当前成员可访问的空间。
+    description: 核验账号状态后幂等补齐预置来源并查询当前成员可访问的空间。
     implementation: createLibrarySpaces.sources / readSources
-    objects: [Workspace, WorkspaceMembership, LibrarySource, LibrarySpace]
+    objects: [User, LibrarySource, LibrarySpace]
     evidence: [E1, E3]
   - id: ReadVisibleLibrarySpace
     description: 查询指定来源和成员可见的有效空间，空间详情另外返回概览和修订号。
     implementation: createLibrarySpaces.source / createLibrarySpaces.space / readSpace
-    objects: [LibrarySource, LibrarySpace, LibrarySpaceMembership, WorkspaceMembership]
+    objects: [LibrarySource, LibrarySpace, LibrarySpaceMembership, User]
     evidence: [E2, E3, E4]
   - id: ListLibraryInviteCandidates
-    description: 核验资料来源后列出同工作区其他有效账号及成员供邀请。
+    description: 核验资料来源后列出其他有效用户供邀请。
     implementation: createLibrarySpaces.members
-    objects: [LibrarySource, WorkspaceMembership, User]
+    objects: [LibrarySource, User]
     evidence: [E2, E3]
   - id: CreateSpaceWithMembers
     description: 验证来源与初始成员资格，在同一事务创建空间和所有者成员关系并登记初始成员及幂等结果。
     implementation: createLibrarySpaces.createSpace
-    objects: [LibrarySource, LibrarySpace, LibrarySpaceMembership, WorkspaceMembership]
+    objects: [LibrarySource, LibrarySpace, LibrarySpaceMembership, User]
     evidence: [E2, E3]
   - id: WriteLibrarySpaceName
     description: 核验空间所有者后改写名称及名称唯一键，当前来源下的有效重名返回冲突。
@@ -569,9 +557,9 @@ functions:
     objects: [LibrarySpace]
     evidence: [E3, E4]
   - id: WriteSpaceMembership
-    description: 添加时复核工作区成员状态，写入或启用空间成员。移除时拒绝所有者自行撤销，再停用目标成员记录。
+    description: 添加时复核目标账号状态，写入或启用空间成员。移除时拒绝所有者自行撤销，再停用目标成员记录。
     implementation: createLibrarySpaces.addMember / createLibrarySpaces.removeMember
-    objects: [LibrarySpace, LibrarySpaceMembership, WorkspaceMembership, User]
+    objects: [LibrarySpace, LibrarySpaceMembership, User]
     evidence: [E3, E4]
   - id: ArchiveOwnedLibrarySpace
     description: 验证有效空间的所有者身份并写入归档时间，空间随后从有效范围中排除。
@@ -586,7 +574,7 @@ functions:
   - id: RegisterLibraryItem
     description: 解析上传内容或核验外部来源，事务内登记条目、版本、保存状态、可选空间放置及幂等结果。
     implementation: createLibraryService.addItem
-    objects: [LibrarySource, LibraryItem, LibraryItemVersion, LibrarySpace, WorkspaceMembership]
+    objects: [LibrarySource, LibraryItem, LibraryItemVersion, LibrarySpace, User]
     evidence: [E4, E5]
   - id: PersistLibraryItemVersion
     description: 写入或复用资料条目，按来源版本定位内容，并在当前版本变化时更新条目的版本引用。
@@ -616,12 +604,12 @@ functions:
   - id: BrowseAuthorizedLibraryCatalog
     description: 按类型、名称、来源、空间和视图分页，复核目录和外部权限，使用与查询范围绑定的游标。
     implementation: createLibraryService.files / readCatalogPage / catalogCursorScope
-    objects: [LibraryItem, LibraryItemVersion, LibrarySource, LibrarySpace, LibraryItemRecent, WorkspaceMembership]
+    objects: [LibraryItem, LibraryItemVersion, LibrarySource, LibrarySpace, LibraryItemRecent, User]
     evidence: [E2, E4, E5]
   - id: BrowseLibraryBosObjects
     description: 核验来源为 BOS 后调用清单接口，返回对象且排除目录前缀。
     implementation: createLibraryService.objects
-    objects: [LibrarySource, WorkspaceMembership]
+    objects: [LibrarySource, User]
     evidence: [E2, E4, E5, E7]
   - id: RefreshVisibleLibraryItem
     description: 核对外部元数据及定位标识，在条目版本和定位仍一致时写入返回的元数据与版本。
@@ -629,9 +617,9 @@ functions:
     objects: [LibrarySource, LibraryItem, LibraryItemVersion]
     evidence: [E4, E5]
   - id: WriteLibraryRecentUse
-    description: 复核条目可见性后按工作区、成员和条目写入或更新时间，供本人最近视图读取。
+    description: 复核条目可见性后按用户和条目写入或更新时间，供本人最近视图读取。
     implementation: createLibraryService.recordOpen / recordLibraryUse
-    objects: [LibraryItem, LibraryItemRecent, WorkspaceMembership]
+    objects: [LibraryItem, LibraryItemRecent, User]
     evidence: [E1, E2, E4, E5]
   - id: ReadLibraryPreview
     description: 核验版本归属和可读状态，从对应存储读取正文，成功后记录使用并截取预览。
@@ -644,7 +632,7 @@ functions:
     objects: [LibraryItem, LibraryItemVersion, LibraryItemRecent, LibrarySource]
     evidence: [E2, E4, E5, E7]
   - id: PersistProjectLibraryLink
-    description: 锁定并验证当前用户的有效项目，将可访问的条目登记为同工作区的项目资料关联。
+    description: 锁定并验证当前用户的有效项目，将可访问的条目登记为用户的项目资料关联。
     implementation: ProjectQueries.linkCatalogItem
     objects: [Project, LibraryItem]
     evidence: [E1, E6]
@@ -659,9 +647,9 @@ functions:
     objects: [Project, LibraryItem, LibraryItemVersion, ProjectLegacyLibraryFile]
     evidence: [E4, E5, E6]
   - id: BrowseLegacyLibraryFiles
-    description: 在兼容文件库配置和用户工作区匹配时列出可访问的本地文件。
+    description: 在启用兼容文件库配置时列出可访问的本地文件。
     implementation: createApi / createAttachmentService.list
-    objects: [Workspace]
+    objects: [User]
     evidence: [E6, E11]
   - id: ResolveLibraryVersions
     description: 以当前用户权限读取所选精确版本，限制正文长度并记录资料使用。
@@ -669,55 +657,55 @@ functions:
     objects: [LibraryItemVersion, LibraryItem, LibrarySpace, LibraryItemRecent]
     evidence: [E4, E5, E8]
   - id: CreateFeishuAuthorizationFlow
-    description: 核验会话和成员后，清理过期或同会话工作区的流程并创建限时记录。
+    description: 核验会话和成员后，清理过期或同一会话的流程并创建限时记录。
     implementation: createFeishuOAuthHttp.authorize / createFeishuOAuth.begin
-    objects: [AuthSession, WorkspaceMembership, LibraryFeishuFlow]
+    objects: [AuthSession, User, LibraryFeishuFlow]
     evidence: [E1, E7, E10]
   - id: ConsumeFeishuAuthorizationFlow
     description: 按会话、用户和当前客户端租户匹配授权流程，并在事务内认领未过期流程。
     implementation: createFeishuOAuthHttp.callback / createFeishuOAuth.complete / consume
-    objects: [AuthSession, WorkspaceMembership, LibraryFeishuFlow]
+    objects: [AuthSession, User, LibraryFeishuFlow]
     evidence: [E1, E7, E10]
   - id: PersistFeishuAuthorizationGrant
     description: 交换授权码并核验源端主体后，重新核验当前平台会话和成员，按主体唯一性和流程发起顺序写入授权。
     implementation: createFeishuOAuth.complete / bind
-    objects: [AuthSession, WorkspaceMembership, LibraryFeishuFlow, LibraryFeishuGrant]
+    objects: [AuthSession, User, LibraryFeishuFlow, LibraryFeishuGrant]
     evidence: [E1, E7, E10]
   - id: ResolveScopedFeishuGrant
-    description: 按工作区、用户、当前客户端和租户查找授权，核验成员与账号认证版本及可用期限。
+    description: 按用户、当前客户端和租户查找授权，核验账号状态、认证版本和可用期限。
     implementation: createFeishuOAuth.connected / createFeishuOAuth.getUserAccessToken / grantFor
-    objects: [WorkspaceMembership, User, LibraryFeishuGrant]
+    objects: [User, LibraryFeishuGrant]
     evidence: [E1, E7, E10]
   - id: RenewFeishuGrantWithLease
     description: 按授权版本取得续期租约，核验续期主体后更新授权，续期被拒绝或主体变化时删除匹配的授权。
     implementation: createFeishuOAuth.getUserAccessToken / refreshGrant
-    objects: [WorkspaceMembership, User, LibraryFeishuGrant]
+    objects: [User, LibraryFeishuGrant]
     evidence: [E1, E7, E10]
 
 governance:
-  - id: LibrarySourceWorkspaceScope
-    description: 来源和空间查询在当前有效工作区身份下执行。来源目录存在只表示预置分类可用，源端访问取决于独立授权和配置。
+  - id: LibrarySourceAccess
+    description: 来源和空间查询以当前有效用户身份执行。来源目录存在只表示预置分类可用，源端访问取决于独立授权和配置。
     evidence: [E1, E3, E4, E7]
   - id: LibrarySpaceMemberAuthority
-    description: 创建空间需要当前工作区成员资格，初始成员及新增成员必须是该工作区的有效成员。名称和概览编辑、成员管理以及归档限于有效空间的所有者。
+    description: 有效用户可以在授权来源创建空间，所选成员必须为有效用户。名称和概览编辑、成员管理以及归档限于有效空间的所有者。
     evidence: [E3, E4]
   - id: LibrarySpaceNameUniqueness
-    description: 同一工作区同一来源下按名称唯一键区分未归档空间，创建或改名重名时返回冲突。
+    description: 同一来源下按名称唯一键区分未归档空间，创建或改名重名时返回冲突。
     evidence: [E1, E2, E3]
   - id: LibraryOverviewRevision
     description: 保存概览须提交当前修订号，更新成功时递增修订号。修订号不匹配时返回冲突。
     evidence: [E2, E3]
   - id: LibraryPlacementScope
-    description: 条目和目标空间须位于同一工作区和来源，放置须具备空间访问权限。改变或移除原空间放置须由原空间所有者执行。移动已有模型存储条目时，调用者须已保存该条目，或目标空间已有该条目。
+    description: 条目和目标空间须属于同一来源，放置须具备空间访问权限。改变或移除原空间放置须由原空间所有者执行。移动已有模型存储条目时，调用者须已保存该条目，或目标空间已有该条目。
     evidence: [E1, E4, E5]
   - id: LibraryRegistrationSourceType
     description: 上传内容、登记链接和登记外部对象依次匹配模型存储、飞书及 BOS 来源。外部登记由当前用户通过相应连接器核验。
     evidence: [E2, E5, E7]
   - id: LibraryWriteIdempotency
-    description: 创建空间和登记资料时按工作区、成员、来源、动作和幂等键确定请求身份。相同请求复用记录后的结果，不同请求复用同一键时返回冲突。
+    description: 创建空间和登记资料时按用户、来源、动作和幂等键确定请求身份。相同请求复用记录后的结果，不同请求复用同一键时返回冲突。
     evidence: [E2, E3, E5, E9]
   - id: ProjectLibraryLinkOwnerAccess
-    description: 建立项目资料关联须验证当前用户拥有同工作区的有效项目，并按当前目录和来源权限核验资料条目。
+    description: 建立项目资料关联须验证当前用户拥有有效项目，并按当前目录和来源权限核验资料条目。
     evidence: [E4, E5, E6]
   - id: CatalogAndSourceAuthorization
     description: 目录访问依赖保存或空间放置关系。空间内读取额外要求条目放置在该空间。外部来源还需通过当前用户的源端权限检查。
@@ -726,16 +714,16 @@ governance:
     description: 项目关联只表达引用，列出或读取项目资料时仍按当前目录和来源权限查询。
     evidence: [E5, E6]
   - id: ProjectLegacyLibraryLinkAccess
-    description: 兼容文件库按配置的工作区开放。项目关联还须经过私有项目鉴权，已关联文件按登记的文件名和版本取用。
+    description: 兼容文件库由本地开发配置启用。项目关联还须经过私有项目鉴权，已关联文件按登记的文件名和版本取用。
     evidence: [E6, E11]
   - id: LibraryRecentScope
-    description: 最近使用按工作区、成员和条目记录。读取最近列表仍复核当前目录和源端可见性。
+    description: 最近使用按用户和条目记录。读取最近列表仍复核当前目录和源端可见性。
     evidence: [E1, E2, E4, E5]
   - id: FeishuAuthorizationSessionScope
-    description: 发起与回调绑定同一有效平台会话和工作区成员，回调还匹配当前客户端和租户。授权流程限时且有效流程只消费一次。
+    description: 发起与回调绑定同一有效平台会话和用户，回调还匹配当前客户端和租户。授权流程限时且有效流程只消费一次。
     evidence: [E1, E7, E10]
   - id: FeishuAuthorizationGrantScope
-    description: 当前授权按工作区、用户、客户端和租户范围读取，成员与账号必须有效且账号认证版本匹配。相同工作区、客户端和租户下，飞书主体最多绑定给一个用户。
+    description: 当前授权按用户、客户端和租户查找，账号必须有效且认证版本匹配。在相同客户端和租户下，飞书主体最多绑定给一个用户。
     evidence: [E1, E7, E10]
   - id: FeishuRefreshLease
     description: 续期在进程内合并同授权请求，并用数据库版本和限时租约协调各实例。续期写入及清理需匹配原版本和租约，防止覆盖新的授权绑定。

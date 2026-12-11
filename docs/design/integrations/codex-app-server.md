@@ -6,10 +6,10 @@
 
 | 内容 | 当前实现 | 集群目标 |
 | --- | --- | --- |
-| 模型调用 | managed 模式默认真实执行。多人部署使用模型网关。本地使用个人 Codex 登录时限定一个用户。 | 所有有执行权限的用户共用团队的模型服务账号。每个进入执行的新 AI 回合都调用真实模型，生产配置禁止模拟执行和失败后返回模拟回复。 |
-| 进程与连接 | 多人托管模式每次执行启动独立的 Docker 容器，经 stdio 连接其中的 Codex App Server。本地个人模式复用本机子进程。 | 多个 Agent Server 共享业务记录。任务执行器按会话绑定的 Codex 实例选择连接。同机可用 stdio，跨机使用经过认证的内网 WSS。 |
+| 模型调用 | managed 模式默认真实执行。托管容器使用模型网关。本机托管登录在启用回环 HTTP、使用 PGlite 且未信任代理头时，使用本机 CLI 登录供各启用的平台用户执行各自的会话。 | 所有有执行权限的用户共用团队的模型服务账号。每个进入执行的新 AI 回合都调用真实模型，生产配置禁止模拟执行和失败后返回模拟回复。 |
+| 进程与连接 | 托管容器模式每次执行启动独立的 Docker 容器，经 stdio 连接其中的 Codex App Server。本机执行复用本机子进程。 | 多个 Agent Server 共享业务记录。任务执行器按会话绑定的 Codex 实例选择连接。同机可用 stdio，跨机使用经过认证的内网 WSS。 |
 | 线程归属 | 保存业务会话 ID、Codex 线程 ID 及回合之间的对应关系。 | 新增 Codex 实例标识，与线程 ID 一起唯一定位线程。实例接管时，接管方须先取得原 Codex 状态目录（`CODEX_HOME`）的独占写权限。 |
-| 文件与工具 | 每个回合使用服务端确定的用户和项目工作目录。多人容器将该目录只读挂载到 `/workspace`，会话状态独立保存。适配器关闭 shell、原生插件及 MCP 工具。 | 项目工作目录按工作区、用户和项目准备。工具根据已授权的回合进入对应项目容器，或由 Agent Server 调用外部连接器。 |
+| 文件与工具 | 每个回合使用服务端确定的用户和项目工作目录。多人容器将该目录只读挂载到 `/workspace`，会话状态独立保存。适配器关闭 shell、原生插件及 MCP 工具。 | 项目工作目录按用户和项目准备。工具根据已授权的回合进入对应项目容器，或由 Agent Server 调用外部连接器。 |
 | 工具与审批请求 | 当前连接对服务端发起的请求回复“不支持”。 | 增加允许的工具及审批处理。记录原连接、请求 ID、业务会话、回合和有效期，复核授权后答复。 |
 
 每条新连接先发送 `initialize`，成功后发送 `initialized`。当前 `connection.ts` 管理子进程、编解码、请求超时和事件分流，`adapter.ts` 实现 `TurnProvider` 接口。跨机时，Codex 主机管理进程生命周期，Agent Server 管理客户端连接。本文依据本机 Codex CLI `0.172.0` 生成的 JSON Schema。升级时需重新核对协议，并运行连接、续聊、取消和审批用例。 [连接实现](../../../apps/agent-server/src/adapters/providers/codex/connection.ts) · [适配器实现](../../../apps/agent-server/src/adapters/providers/codex/adapter.ts) · [官方初始化说明](https://learn.chatgpt.com/docs/app-server#initialization)
@@ -23,7 +23,7 @@
 | 关联结果 | `turn/start` 返回 Codex 回合 ID。Agent Server 用业务回合 ID 保存对应关系，按连接、`threadId`、`turnId` 和 `itemId` 关联事件。当前适配器在派发前为线程建立事件队列，响应到达后再处理此前收到的事件。 |
 | 查看历史 | 浏览器读取 Agent Server 保存的会话与事件。任务执行器需要核实执行结果时，通过 `thread/read` 或固定版本支持的回合查询接口读取 Codex 记录。 |
 
-当前线程表的 `runtime_scope_id` 写入工作区 ID。双集群需要分别记录“此线程由哪个 Codex 实例管理”和“本回合使用哪个项目工作目录”。两者都由 Agent Server 解析。浏览器使用业务会话、回合、审批和文件 ID。 [数据模型与归属](../data/数据模型与归属.md)
+当前线程表的 `runtime_scope_id` 在本部署固定为 `platform`。双集群需要分别记录“此线程由哪个 Codex 实例管理”和“本回合使用哪个项目工作目录”。两者都由 Agent Server 解析。浏览器使用业务会话、回合、审批和文件 ID。 [数据模型与归属](../data/数据模型与归属.md)
 
 ### 回合输入
 

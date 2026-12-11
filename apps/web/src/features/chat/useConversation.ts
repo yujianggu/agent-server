@@ -6,7 +6,7 @@ import { applyConversationEvent, mergeEarlierTurns, mergeMessages, updateTurnFee
 
 type EarlierPageRequest = { conversationId: string; feedback: Map<string, { seq: number; value: TurnFeedback | null }> }
 
-export function useConversation(id: string | undefined, replaceLegacyId: (reference: string, id: string) => void) {
+export function useConversation(id: string | undefined) {
   const [view, setView] = useState<ConversationDetail | null>(null)
   const [error, setError] = useState('')
   const [connecting, setConnecting] = useState(false)
@@ -33,11 +33,6 @@ export function useConversation(id: string | undefined, replaceLegacyId: (refere
           if (cursor === undefined) {
             const snapshot = await api.detail(conversationId, signal)
             if (signal.aborted) return
-            if (snapshot.conversation.id !== conversationId) {
-              setView(snapshot)
-              replaceLegacyId(conversationId, snapshot.conversation.id)
-              return
-            }
             cursor = snapshot.cursor
             refreshAfterFailure = false
             setView((previous) => previous?.conversation.id === conversationId
@@ -90,7 +85,7 @@ export function useConversation(id: string | undefined, replaceLegacyId: (refere
 
     void subscribe(id)
     return () => controller.abort()
-  }, [id, replaceLegacyId, revision])
+  }, [id, revision])
 
   async function loadEarlier() {
     if (!current?.nextCursor || loadingEarlier) return

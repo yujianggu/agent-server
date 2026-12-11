@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from './fixture'
 
 const validTestPassword = 'valid-test-passphrase'
@@ -6,14 +7,15 @@ const confirmationTestPassword = 'confirmation-password'
 const testInvitationCode = 'fake-invitation-token'
 const testResetCode = 'fake-reset-token'
 
-const members = [{ id: 'team-a', name: '工作区 A' }, { id: 'team-b', name: '工作区 B' }]
 const user = { id: 'user-a', username: 'example', displayName: '账户示例' }
+const otherUser = { id: 'user-b', username: 'another', displayName: '另一账号' }
+const loginEmail = 'member@example.test'
 
 async function authFixture(page: Page) {
   let authenticated = false
-  let workspaceId: string | null = null
+  let signedInUser = user
+  let loginPassword = validTestPassword
   let context = 'test-session-context'
-  let workspaces = members
   let inviteSubmission: unknown
   let resetSubmission: unknown
   let linkSubmission: unknown
@@ -23,36 +25,31 @@ async function authFixture(page: Page) {
     const path = url.pathname.slice('/api/v1/auth'.length)
     const success = (data: object) => route.fulfill({ json: { success: true, data } })
     if (path === '/session') return success({
-      mode: 'managed', user: authenticated ? user : null,
-      workspaces: authenticated ? workspaces : [], workspaceId, ssoAvailable: true, canLinkSso: authenticated,
+      mode: 'managed', user: authenticated ? signedInUser : null,
+      ssoAvailable: true, canLinkSso: authenticated,
       context: authenticated ? context : null,
     })
     if (path === '/login') {
-      if (route.request().postDataJSON().password !== validTestPassword) return route.fulfill({
+      const input = route.request().postDataJSON()
+      if (![loginEmail, signedInUser.username].includes(input.identifier) || input.password !== loginPassword) return route.fulfill({
         status: 401,
-        json: { success: false, error: { code: 'INVALID_CREDENTIALS', message: '邮箱或密码有误', requestId: 'test' } },
+        json: { success: false, error: { code: 'AUTH_INVALID_CREDENTIALS', message: '登录信息不正确。', requestId: 'test' } },
       })
       authenticated = true
       return success({})
     }
-    if (authenticated && ['/logout', '/workspace', '/sso/link'].includes(path)
+    if (authenticated && ['/logout', '/sso/link'].includes(path)
       && route.request().headers()['x-agent-session-context'] !== context) return route.fulfill({
       status: 409,
       json: { success: false, error: { code: 'AUTH_CONTEXT_CHANGED', message: '会话已变化', requestId: 'test' } },
     })
     if (path === '/logout') {
       authenticated = false
-      workspaceId = null
-      return success({})
-    }
-    if (path === '/workspace') {
-      workspaceId = route.request().postDataJSON().workspaceId
       return success({})
     }
     if (path === '/sso/start') {
       ssoReturn = url.searchParams.get('returnTo')
       authenticated = true
-      workspaceId = members[0].id
       return route.fulfill({ status: 302, headers: { location: ssoReturn ?? '/' } })
     }
     if (path === '/invitations/accept') {
@@ -60,7 +57,9 @@ async function authFixture(page: Page) {
       return success({})
     }
     if (path === '/password/reset') {
-      resetSubmission = route.request().postDataJSON()
+      const input = route.request().postDataJSON()
+      resetSubmission = input
+      loginPassword = input.password
       return success({})
     }
     if (path === '/sso/link') {
@@ -78,15 +77,14 @@ async function authFixture(page: Page) {
     linkSubmission: () => linkSubmission,
     resetSubmission: () => resetSubmission,
     ssoReturn: () => ssoReturn,
-    switchInAnotherTab(newContext: string, newWorkspaceId: string) { context = newContext; workspaceId = newWorkspaceId },
-    expire() { authenticated = false; workspaceId = null },
-    revokeWorkspace() { workspaces = members.slice(1); workspaceId = null },
+    signInInAnotherTab(newContext: string, newUser = user) { context = newContext; signedInUser = newUser },
+    expire() { authenticated = false },
   }
 }
 
-async function login(page: Page, password = validTestPassword) {
+async function login(page: Page, { identifier = loginEmail, password = validTestPassword } = {}) {
   const dialog = page.getByRole('dialog', { name: '登录 Agent Server' })
-  await dialog.getByLabel('邮箱').fill('member@example.test')
+  await dialog.getByLabel('用户名或邮箱').fill(identifier)
   await dialog.getByLabel('密码', { exact: true }).fill(password)
   await dialog.getByRole('button', { name: '登录', exact: true }).click()
 }
@@ -119,7 +117,7 @@ test('访客工作区自动打开登录弹窗，关闭后可重新登录', async
   expect(new Set(apiRequests)).toEqual(new Set(['GET /api/v1/auth/session']))
 })
 
-test('访客从实验室打开 Auto Skill，登录后进入质量工单', async ({ page }) => {
+test('访客从实验室打开 Auto Skill，用用户名登录后进入质量工单', async ({ page }) => {
   await authFixture(page)
   await page.goto('/')
   const dialog = page.getByRole('dialog', { name: '登录 Agent Server' })
@@ -128,8 +126,7 @@ test('访客从实验室打开 Auto Skill，登录后进入质量工单', async 
   await page.getByRole('button', { name: '实验室', exact: true }).click()
   await page.getByRole('region', { name: '实验室菜单' }).getByText('Auto Skill', { exact: true }).click()
   await expect(dialog).toBeVisible()
-  await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
+  await login(page, { identifier: user.username })
   await expect(page.getByRole('heading', { name: '质量工单', exact: true })).toBeVisible()
 })
 
@@ -148,7 +145,7 @@ test('访客关闭登录后可用首页导航浏览流程', async ({ page }) => 
   await expect(loginDialog).toHaveCount(0)
 })
 
-test('业务看板旧链接在登录并选择工作区后打开原看板', async ({ page }) => {
+test('业务看板旧链接在登录后打开原看板', async ({ page }) => {
   await authFixture(page)
   const folderId = '71'
   const reportId = '72'
@@ -169,20 +166,18 @@ test('业务看板旧链接在登录并选择工作区后打开原看板', async
   await expect(page.getByRole('dialog', { name: '登录 Agent Server' })).toBeVisible()
   expect(requests).toBe(0)
   await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
   await expect(page.getByRole('heading', { name: '合格率' })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/business-dashboards/${reportId}$`))
 })
 
-test('受保护页面等待自有账号登录，工作区切换和退出清除草稿', async ({ page }) => {
+test('受保护页面等待账号登录，退出清除草稿', async ({ page }) => {
   await authFixture(page)
   await page.goto('/projects')
   await expect(page.getByRole('dialog', { name: '登录 Agent Server' })).toBeVisible()
   await expect(page).toHaveURL(/\/projects$/)
-  await login(page, 'invalid-test-passphrase')
-  await expect(page.getByRole('alert')).toContainText('邮箱或密码有误')
+  await login(page, { password: randomUUID() })
+  await expect(page.getByRole('alert')).toContainText('登录信息不正确')
   await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
   await expect(page).toHaveURL(/\/projects$/)
   const rail = page.getByRole('navigation', { name: '一级菜单' })
   const account = rail.getByRole('button', { name: '账户', exact: true })
@@ -191,18 +186,12 @@ test('受保护页面等待自有账号登录，工作区切换和退出清除�
   const chat = rail.getByRole('button', { name: '聊天', exact: true })
   await chat.click()
   const draft = page.getByRole('textbox', { name: '输入工作任务' })
-  await draft.fill('工作区 A 的私有草稿')
-  await account.click()
-  await page.getByRole('menuitem', { name: '设置', exact: true }).click()
-  await page.getByRole('dialog', { name: '账户设置' }).getByRole('button', { name: '工作区 B' }).click()
-  await chat.click()
-  await expect(draft).toHaveValue('')
-  await draft.fill('工作区 B 的私有草稿')
+  await draft.fill('退出前的私有草稿')
   await account.click()
   await page.getByRole('menuitem', { name: '退出登录' }).click()
   await expect(page.getByRole('heading', { name: '登录 Agent Server' })).toBeVisible()
   await login(page)
-  await page.getByRole('button', { name: '工作区 B' }).click()
+  await expect(account).toBeVisible()
   await chat.click()
   await expect(draft).toHaveValue('')
 })
@@ -239,8 +228,7 @@ test('邀请码从地址栏移除，业务认证失效后回到登录页', async
   await expect(page.getByRole('dialog', { name: '登录 Agent Server' }).getByRole('status')).toContainText('现在可以登录')
   expect(auth.inviteSubmission()).toEqual({ token: testInvitationCode, password: validTestPassword })
   await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
-  await expect(page.getByRole('main').getByRole('heading', { name: '数字质量超级大脑', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '账户', exact: true })).toBeVisible()
   auth.expire()
   await page.route('**/api/v1/projects', (route) => route.fulfill({
     status: 401,
@@ -255,7 +243,6 @@ test('绑定企业账号要求重新输入当前密码，失败后给出反馈',
   const auth = await authFixture(page)
   await page.goto('/')
   await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
   await page.getByRole('button', { name: '账户', exact: true }).click()
   await page.getByRole('menuitem', { name: '设置', exact: true }).click()
   await page.getByRole('button', { name: '绑定企业账号' }).click()
@@ -268,7 +255,7 @@ test('绑定企业账号要求重新输入当前密码，失败后给出反馈',
   expect(auth.linkSubmission()).toEqual({ password: validTestPassword })
 })
 
-test('重置密码后可登录，当前工作区撤销时提示重新选择', async ({ page }) => {
+test('重置密码后可用新密码直接登录', async ({ page }) => {
   const auth = await authFixture(page)
   await page.goto(`/login#reset=${testResetCode}`)
   await expect(page.getByRole('heading', { name: '重置密码' })).toBeVisible()
@@ -277,21 +264,11 @@ test('重置密码后可登录，当前工作区撤销时提示重新选择', as
   await page.getByRole('button', { name: '重置密码' }).click()
   await expect(page.getByRole('dialog', { name: '登录 Agent Server' }).getByRole('status')).toContainText('密码已重置')
   expect(auth.resetSubmission()).toEqual({ token: testResetCode, password: replacementTestPassword })
-  await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
-  await expect(page.getByRole('main').getByRole('heading', { name: '数字质量超级大脑', exact: true })).toBeVisible()
-  auth.revokeWorkspace()
-  await page.route('**/api/v1/projects', (route) => route.fulfill({
-    status: 403,
-    json: { success: false, error: { code: 'AUTH_WORKSPACE_REQUIRED', message: '请选择工作区', requestId: 'test' } },
-  }))
-  await page.getByRole('navigation', { name: '一级菜单' }).getByRole('button', { name: '项目', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '选择工作区' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '工作区 A' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '工作区 B' })).toBeVisible()
+  await login(page, { password: replacementTestPassword })
+  await expect(page.getByRole('button', { name: '账户', exact: true })).toBeVisible()
 })
 
-test('旧标签页请求绑定到原会话上下文，只有切换工作区才丢弃草稿', async ({ page }) => {
+test('旧标签页请求绑定到原会话上下文，账号改变时清除草稿', async ({ page }) => {
   const auth = await authFixture(page)
   const attempts: (string | undefined)[] = []
   await page.route('**/api/v1/conversations', (route) => {
@@ -303,23 +280,21 @@ test('旧标签页请求绑定到原会话上下文，只有切换工作区才�
   })
   await page.goto('/chat')
   await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
   const draft = page.getByRole('textbox', { name: '输入工作任务' })
   const send = page.getByRole('button', { name: '发送', exact: true })
-  await draft.fill('仅工作区 A 可见的草稿')
+  await draft.fill('原账号的私有草稿')
   async function sendAndWaitForSession() {
     await Promise.all([page.waitForResponse('**/api/v1/auth/session'), send.click()])
   }
-  auth.switchInAnotherTab('rotated-context', members[0].id)
+  auth.signInInAnotherTab('rotated-context')
   await sendAndWaitForSession()
-  await expect(draft).toHaveValue('仅工作区 A 可见的草稿')
-  auth.switchInAnotherTab('switched-context', members[1].id)
+  await expect(draft).toHaveValue('原账号的私有草稿')
+  auth.signInInAnotherTab('switched-context', otherUser)
   await sendAndWaitForSession()
   await expect(draft).toHaveValue('')
   expect(attempts).toEqual(['test-session-context', 'rotated-context'])
   await page.getByRole('button', { name: '账户', exact: true }).click()
-  await page.getByRole('menuitem', { name: '设置', exact: true }).click()
-  await expect(page.getByRole('button', { name: '工作区 B' })).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('menu', { name: '账户菜单' }).getByText(otherUser.displayName)).toBeVisible()
 })
 
 test('多渠道登录、绑定和解绑使用所选渠道与账号', async ({ page }) => {
@@ -332,7 +307,7 @@ test('多渠道登录、绑定和解绑使用所选渠道与账号', async ({ pa
     const path = new URL(request.url()).pathname.replace('/api/v1/auth', '')
     const success = (data: object) => route.fulfill({ json: { success: true, data } })
     if (path === '/session') return success({ mode: 'managed', user: authenticated ? user : null,
-      workspaces: authenticated ? members : [], workspaceId: null, ssoAvailable: true, ssoProviders: providers,
+      ssoAvailable: true, ssoProviders: providers,
       externalIdentities: authenticated ? identities : [], canLinkSso: authenticated, canUnlinkSso: authenticated,
       context: authenticated ? 'account-context' : null })
     if (path === '/sso/partner/start') {
@@ -355,6 +330,8 @@ test('多渠道登录、绑定和解绑使用所选渠道与账号', async ({ pa
   await expect(page.getByRole('alert')).toContainText('尚未绑定')
   await expect(page.getByRole('link', { name: '企业账号 登录' })).toBeVisible()
   await page.getByRole('link', { name: '合作平台 登录' }).click()
+  await page.getByRole('button', { name: '账户', exact: true }).click()
+  await page.getByRole('menuitem', { name: '设置', exact: true }).click()
   await expect(page.getByText('member-51')).toBeVisible()
   await page.getByRole('button', { name: '解绑 企业账号 member-51' }).click()
   await page.getByLabel('当前密码').fill(confirmationTestPassword)
@@ -366,7 +343,7 @@ test('多渠道登录、绑定和解绑使用所选渠道与账号', async ({ pa
   await expect.poll(() => bindingPassword).toBe('binding-password')
 })
 
-test('在账户中编辑个人资料并保留工作区上下文', async ({ page }) => {
+test('在账户中编辑个人资料并保留会话上下文', async ({ page }) => {
   await authFixture(page)
   await page.route('**/api/v1/auth/profile', async route => {
     expect(route.request().method()).toBe('PUT')
@@ -376,7 +353,6 @@ test('在账户中编辑个人资料并保留工作区上下文', async ({ page 
   })
   await page.goto('/projects')
   await login(page)
-  await page.getByRole('button', { name: '工作区 A' }).click()
   await page.getByRole('button', { name: '账户', exact: true }).click()
   await page.getByRole('menuitem', { name: '个人资料' }).click()
   const account = page.getByRole('dialog', { name: '个人资料' })
@@ -391,7 +367,6 @@ test('在账户中编辑个人资料并保留工作区上下文', async ({ page 
   await trigger.click()
   const menu = page.getByRole('menu', { name: '账户菜单' })
   await expect(menu.getByText('新名称', { exact: true })).toBeVisible()
-  await expect(menu.getByText('工作区 A', { exact: true })).toBeVisible()
   await expect(page).toHaveURL('/projects')
 })
 

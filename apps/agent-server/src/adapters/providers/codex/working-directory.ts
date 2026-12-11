@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { directoryLabel } from '../../../directory-label.js'
 import { validateNamedWorkspaceRoot } from './named-root.js'
-import { conversationReferenceSchema, idSchema, projectIdSchema } from '@agent-server/protocol'
-import { usernameFromDisplayName } from '../../../modules/auth/username.js'
+import { conversationIdSchema, idSchema, projectIdSchema } from '@agent-server/protocol'
+import { normalizeUsername } from '../../../modules/auth/username.js'
 import { ProviderFailure, type ExecutionScope } from '../../../modules/turns/ports/turn-provider.js'
 
 interface WorkingDirectory {
@@ -33,14 +33,13 @@ async function privateDirectory(path: string, existingOnly = false) {
 }
 
 async function physicalDirectory(root: string, scope: ExecutionScope, existingOnly: boolean, suffix: string[] = []) {
-  const workspace = idSchema.parse(scope.workspaceId)
   const userId = idSchema.parse(scope.userId)
   const projectId = projectIdSchema.parse(scope.projectId)
-  if (usernameFromDisplayName(scope.username) !== scope.username) throw unavailable()
+  if (normalizeUsername(scope.username) !== scope.username) throw unavailable()
   await checkDirectory(root, 0o022)
-  const workspacePath = join(await realpath(root), workspace)
-  await privateDirectory(workspacePath, existingOnly)
-  const user = await claimDirectory(workspacePath, scope.username, '.user-' + userId, existingOnly)
+  const usersPath = join(await realpath(root), 'users')
+  await privateDirectory(usersPath, existingOnly)
+  const user = await claimDirectory(usersPath, scope.username, '.user-' + userId, existingOnly)
   if (!user) throw unavailable()
   let directory = user
   for (const segment of [projectId, ...suffix]) {
@@ -157,24 +156,19 @@ export async function prepareWorkingDirectory(root: string, scope: ExecutionScop
 
 export async function prepareConversationState(root: string, scope: ExecutionScope, conversationId: string) {
   try {
-    return await physicalDirectory(root, scope, false, ['conversations', conversationReferenceSchema.parse(conversationId)])
+    return await physicalDirectory(root, scope, false, ['conversations', conversationIdSchema.parse(conversationId)])
   } catch { throw unavailable() }
 }
 
 async function matchesAlias(base: string, scope: ExecutionScope, savedCwd: string, canonical: string) {
   const parts = relative(base, savedCwd).split(sep)
   if (parts.length !== 3 || parts.some(part => !part || part === '.' || part === '..') || join(base, ...parts) !== savedCwd) return false
-  const [outerName, innerName, leaf] = parts as [string, string, string]
+  const [outerName, innerName] = parts as [string, string, string]
   const outer = join(base, outerName)
   const inner = join(outer, innerName)
   await checkDirectory(base, 0o077)
   const userMarker = '.user-' + scope.userId
-  if (outerName === innerName && await ownsDirectory(outer, userMarker) && await ownsDirectory(inner, userMarker)) {
-    return await linkTarget(savedCwd) === relative(inner, canonical)
-  }
-  // Earlier releases indexed aliases by workspace/user and a project ID suffix.
-  if (![scope.projectId.slice(0, 8), scope.projectId].some(id => leaf.endsWith('--' + id))) return false
-  if (!await ownsDirectory(outer, '.id-' + scope.workspaceId) || !await ownsDirectory(inner, '.id-' + scope.userId)) return false
+  if (outerName !== innerName || !await ownsDirectory(outer, userMarker) || !await ownsDirectory(inner, userMarker)) return false
   return await linkTarget(savedCwd) === relative(inner, canonical)
 }
 

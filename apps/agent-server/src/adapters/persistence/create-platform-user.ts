@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { usernameFromDisplayName } from '../../modules/auth/username.js'
+import { normalizeUsername } from '../../modules/auth/username.js'
 import type { Transaction } from './database.js'
 
 export async function createPlatformUser(tx: Transaction, userId: string, displayName: string) {
-  let preferred = usernameFromDisplayName(displayName)
+  let preferred = normalizeUsername(displayName)
   for (;;) {
     const username = preferred ?? 'user_' + randomUUID()
     const inserted = await tx.run(`

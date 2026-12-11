@@ -7,7 +7,7 @@ const spaceId = '46d0667e-8257-43b8-8299-b2b94917a309'
 const versionId = 'e7ac4ebe-2bfa-42e2-8812-26ee99a21a8e'
 const attachmentId = 'd410ebb7-dbaa-4dbf-b23b-d34829391e18'
 const job = {
-  workspaceId: 'workspace', userId: 'owner', librarySpaceId: spaceId, text: '汇总资料', expertId: null,
+  userId: 'owner', librarySpaceId: spaceId, text: '汇总资料', expertId: null,
   fileRefs: [{ kind: 'library-version', id: versionId }, { kind: 'attachment', id: attachmentId }],
 } as Execution
 

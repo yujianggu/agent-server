@@ -22,7 +22,7 @@ const relativePath = z.string().min(1).max(400).transform((value) => value.repla
   .refine((value) => value.split('/').every((part) => part !== '.' && part !== '..' && pathSegment.test(part)))
 const skillPath = relativePath.refine((value) => value.endsWith('/SKILL.md'))
 const scopedActorIds = z.array(z.string().min(1).max(128)).nonempty().max(100).optional()
-const audience = { workspaceIds: scopedActorIds, userIds: scopedActorIds }
+const audience = { userIds: scopedActorIds }
 const pinnedSkill = z.strictObject({ id: capabilityId, version, file: skillPath, sha256: checksum })
 const catalogSkill = pinnedSkill.extend({ name, ...audience })
 const catalogPlugin = z.strictObject({
@@ -45,7 +45,7 @@ type CatalogPlugin = z.output<typeof catalogPlugin>
 type Catalog = z.output<typeof catalogSchema>
 type PinnedSkill = z.output<typeof pinnedSkill>
 type Option = ExpertCapabilities['skills'][number]
-type Audience = Pick<CatalogPlugin, 'workspaceIds' | 'userIds'>
+type Audience = Pick<CatalogPlugin, 'userIds'>
 type Binding = { skillIds?: readonly string[]; pluginIds?: readonly string[] }
 
 export type ExpertCapabilityRef = {
@@ -66,8 +66,7 @@ export interface ExpertCapabilityCatalog {
 }
 
 function allowed(actor: Actor, entry: Audience) {
-  return (!entry.workspaceIds || entry.workspaceIds.includes(actor.workspaceId))
-    && (!entry.userIds || entry.userIds.includes(actor.userId))
+  return !entry.userIds || entry.userIds.includes(actor.userId)
 }
 
 function uniqueIds(items: readonly { id: string }[]) {

@@ -13,9 +13,10 @@ import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { databaseTarget, openDatabase } from './adapters/persistence/database.js'
 import { Store } from './adapters/persistence/index.js'
 import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
-import { authConfig, codexRuntimeConfig, configuredIdentityProviders, defaultDataDirectory } from './auth-config.js'
+import { authConfig, codexRuntimeConfig, configuredIdentityProviders, localAdminSetupOrigin, runtimeStorage } from './auth-config.js'
 import { IdentityProviderConfigurationError } from './modules/auth/identity-provider-error.js'
 import { createSessionAuth } from './auth-runtime.js'
+import { prepareLocalAdminSetup } from './local-admin-setup.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
 import { createManagedSkills, managedPackageStorage, openManagedGit } from './modules/managed-skills/runtime.js'
@@ -32,7 +33,6 @@ import { createDictionaryApi } from './transport/http/dictionaries.js'
 import { createFeishuOAuthHttp } from './transport/http/library-feishu-auth.js'
 
 const localActor = {
-  workspaceId: '76655413-8e84-42e2-8d82-2e32f340bd6c',
   userId: 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1',
 }
 
@@ -75,11 +75,11 @@ async function main() {
     console.error('Check Codex runtime settings. Managed deployment requires the container image, network, model and gateway settings documented in docs/development/本地开发.md.')
     throw error
   }
-  const { mode: providerMode, localUser: localCodexUser, container } = runtime
+  const { mode: providerMode, container } = runtime
   if (!container) assertLibraryProvider(providerMode, process.env)
-  const dataDir = runtimePath('AGENT_DATA_DIR', defaultDataDirectory(config.mode, providerMode))
+  const databaseOptions = runtimeStorage(repoRoot, process.env)
+  const { dataDir } = databaseOptions
   const allowLocalGit = config.mode === 'development' || (config.allowLoopbackHttp && config.publicOrigin?.startsWith('http://') === true)
-  const databaseOptions = { databaseUrl: process.env.DATABASE_URL, dataDir }
   const attachmentRoot = runtimePath('AGENT_ATTACHMENT_DIR', `${dataDir}.attachments`)
   const libraryRoot = process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined
   const fileStorage = config.mode === 'development' || process.env.AGENT_LIBRARY_BLOB_DIR
@@ -127,7 +127,7 @@ async function main() {
     const attachments = createAttachmentService({
       root: attachmentRoot,
       libraryRoot,
-      libraryWorkspaceId: localActor.workspaceId,
+      libraryUserId: localActor.userId,
     })
     const accounts = createDatabaseAccounts(database)
     if (config.mode === 'managed') {
@@ -141,8 +141,10 @@ async function main() {
         )
       }
     }
-    if (localCodexUser && !(await accounts.workspaces(localCodexUser)).length) {
-      throw new Error('The local Codex user must belong to an active workspace')
+    const adminOrigin = localAdminSetupOrigin(config, target.engine)
+    if (adminOrigin) {
+      const setupFile = await prepareLocalAdminSetup(database, adminOrigin)
+      if (setupFile) console.log(`本地管理员首次登录：${setupFile}`)
     }
     const sessions = config.mode === 'managed' && config.publicOrigin ? createSessionAuth(database, process.env) : undefined
     const feishu = feishuConfig ? createFeishuOAuth(database, feishuConfig) : undefined
@@ -162,7 +164,7 @@ async function main() {
         }) }
       : { identity: () => localActor }
     const managedSkills = await createManagedSkills(database, skillStorage)
-    const store = new Store(database, localCodexUser, managedSkills?.installedSync)
+    const store = new Store(database, managedSkills?.installedSync)
     const pluginGit = await openManagedGit(pluginStorage)
     const managedPlugins = pluginGit && { git: pluginGit, repository: new ManagedPluginRepository(database),
       ensureDraftSpace: managedSkills?.ensureDraftSpace }
@@ -170,7 +172,6 @@ async function main() {
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
       managedSkills, managedPlugins, installedSkills: managedSkills?.installedSync, dictionaries: createDictionaryApi(database),
       userAccess: accounts, workDirectories: createWorkDirectoryApi(database),
-      executionUserId: localCodexUser,
       marketAdminUserIds: process.env.AGENT_MARKET_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean),
       businessDashboardAdminUserIds: process.env.AGENT_BUSINESS_DASHBOARD_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean)
         ?? (config.mode === 'development' ? [localActor.userId] : []),
@@ -184,8 +185,8 @@ async function main() {
     const origin = await app.start(port, host)
     await workDirectories.markStarted()
     console.log(`Agent Server listening at ${origin} (${providerMode}, ${config.mode})`)
-    if (providerMode === 'codex') {
-      const userId = config.mode === 'development' ? localActor.userId : localCodexUser
+    if (providerMode === 'codex' && (config.mode === 'development' || container)) {
+      const userId = config.mode === 'development' ? localActor.userId : undefined
       indexing = indexExistingWorkingDirectories(database, executionRoot, userId, indexController.signal,
         scope => console.error(JSON.stringify({ event: 'codex.directory_name_unavailable', ...scope })), namedWorkspaceRoot
       ).catch(() => console.error('Could not finish indexing existing Codex working directories'))

@@ -2,20 +2,16 @@ import { useState, type FormEvent } from 'react'
 import { Modal } from '../../app/Modal'
 import { errorText } from '../../api/client'
 import type { AccountSection } from './AccountMenu'
-import { AuthPage } from './LoginPage'
 import { legacySsoProviderCode, sessionApi, type AccountProfile, type ExternalIdentity, type SessionInfo, type SsoProvider } from './session-api'
 
-export type AccountActions = {
-  selectWorkspace: (workspaceId: string) => Promise<void>
-  logout: () => Promise<void>
+type AccountActions = {
   onProfileSaved: (profile: AccountProfile) => void
   onUnbound: (id: string) => void
 }
-
 type IdentityAction = { kind: 'link'; provider: SsoProvider } | { kind: 'unlink'; identity: ExternalIdentity }
 
-function AccountPanel({ session, selectWorkspace, logout, onUnbound, onProfileSaved, section }: {
-  session: SessionInfo; section: 'profile' | 'settings' | 'workspace'
+function AccountPanel({ session, onUnbound, onProfileSaved, section }: {
+  session: SessionInfo; section: 'profile' | 'settings'
 } & AccountActions) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -78,8 +74,8 @@ function AccountPanel({ session, selectWorkspace, logout, onUnbound, onProfileSa
 
   return <div className="auth-account">
     <p className="auth-account-name">{session.user?.displayName}</p>
-    {section !== 'settings' && session.user?.username && <p>账号名：{session.user.username}</p>}
-    {section !== 'settings' && (editingProfile ? <form className="auth-form" onSubmit={saveProfile}>
+    {section === 'profile' && session.user?.username && <p>账号名：{session.user.username}</p>}
+    {section === 'profile' && (editingProfile ? <form className="auth-form" onSubmit={saveProfile}>
       <label>显示名称<input name="displayName" defaultValue={session.user?.displayName} maxLength={255} required /></label>
       <label>头像存储键<input name="avatarKey" defaultValue={session.user?.avatarKey ?? ''} maxLength={512}
         pattern="[a-zA-Z0-9_\-][a-zA-Z0-9._\-]*(/[a-zA-Z0-9_\-][a-zA-Z0-9._\-]*)*" title="填写相对存储键，例如 avatars/profile.png；留空可清除头像。" /></label>
@@ -87,13 +83,7 @@ function AccountPanel({ session, selectWorkspace, logout, onUnbound, onProfileSa
       <button className="auth-return" type="button" disabled={busy} onClick={() => { setEditingProfile(false); setError('') }}>取消</button>
     </form> : session.user?.username && <button className="auth-return" type="button" disabled={busy}
       onClick={() => { choose(null); setEditingProfile(true) }}>编辑个人资料</button>)}
-    {section !== 'profile' && <>
-      {session.workspaces.length ? <div className="auth-workspaces" aria-label="工作区">
-        {session.workspaces.map(({ id, name }) => <button key={id} type="button" aria-current={id === session.workspaceId}
-          disabled={busy || id === session.workspaceId} onClick={() => void run(() => selectWorkspace(id))}>{name}
-          {id === session.workspaceId && <span>当前</span>}
-        </button>)}
-      </div> : <p className="auth-help">你的账号尚未加入工作区，请联系管理员。</p>}
+    {section === 'settings' && <>
       {session.externalIdentities.length > 0 && <section className="auth-identities" aria-label="已绑定账号">
         <h3>已绑定账号</h3>
         <ul>{session.externalIdentities.map(identity => <li key={identity.id}>
@@ -118,23 +108,17 @@ function AccountPanel({ session, selectWorkspace, logout, onUnbound, onProfileSa
     </>}
     {notice && <p className="auth-status" role="status">{notice}</p>}
     {error && <p className="auth-error" role="alert">{error}</p>}
-    {section === 'workspace' && <button className="auth-return" type="button" disabled={busy}
-      onClick={() => void run(logout)}>退出登录</button>}
   </div>
 }
 
 export function AccountDialog({ section, close, ...props }: { session: SessionInfo; section: AccountSection; close: () => void } & AccountActions) {
   if (section === 'help') return <Modal title="账户帮助" close={close}>
     <div className="auth-account">
-      <p>可在「设置」中切换工作区或管理绑定的企业账号。</p>
-      <p>需要重置密码或开通工作区权限时，请联系管理员。</p>
+      <p>可在「设置」中管理绑定的企业账号。</p>
+      <p>需要重置密码或开通账号时，请联系管理员。</p>
     </div>
   </Modal>
   return <Modal title={section === 'profile' ? '个人资料' : '账户设置'} close={close}>
     <AccountPanel {...props} section={section} />
   </Modal>
-}
-
-export function WorkspaceSelection(props: { session: SessionInfo } & AccountActions) {
-  return <AuthPage title="选择工作区"><AccountPanel {...props} section="workspace" /></AuthPage>
 }

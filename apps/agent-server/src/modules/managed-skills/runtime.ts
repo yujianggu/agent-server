@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { Database } from '../../adapters/persistence/database.js'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
-import { ManagedSkillGit } from './git-repository.js'
+import { ManagedSkillGit, managedGitCacheDirectory } from './git-repository.js'
 import { SkillInstallSync } from './install-sync.js'
 import { ManagedSkillRepository } from './repository.js'
 
@@ -49,7 +49,8 @@ export async function openManagedGit(storage: ReturnType<typeof managedPackageSt
   if (!storage) return undefined
   await mkdir(storage.storageDirectory, { recursive: true, mode: 0o700 })
   if (storage.initializeRemote) await initializeLocalRemote(storage.storageDirectory, storage.remote)
-  const git = new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, 'cache'), consolidateDrafts: true })
+  const git = new ManagedSkillGit({ remote: storage.remote,
+    cacheDirectory: join(storage.storageDirectory, managedGitCacheDirectory), consolidateDrafts: true })
   void git.prepareSharedDraft().catch(() => {
     console.error('Shared draft branch migration is incomplete. Accessing a draft will retry the migration.')
   })

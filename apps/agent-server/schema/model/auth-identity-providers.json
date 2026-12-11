@@ -1,7 +1,6 @@
 [
   {
     "name": "auth_identity_providers",
-    "utcTimestamps": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
       {"name":"provider_code","type":"text","nullable":false,"limit":64},

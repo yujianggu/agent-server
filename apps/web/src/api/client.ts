@@ -31,7 +31,7 @@ export const authenticationRequiredEvent = 'agent-authentication-required'
 export const projectChatReadOnlyMessage = '此会话仅供查阅。请新建聊天继续。'
 
 const sessionContextHeader = 'X-Agent-Session-Context'
-const authenticatedActions = new Set(['/auth/profile', '/auth/logout', '/auth/workspace', '/auth/sso/link', '/auth/sso/unlink'])
+const authenticatedActions = new Set(['/auth/profile', '/auth/logout', '/auth/sso/link', '/auth/sso/unlink'])
 let sessionRevision = 0
 let sessionContext: string | null = null
 
@@ -58,7 +58,7 @@ export function sessionHeaders(initial?: HeadersInit) {
 export function watchAuthentication(signal?: AbortSignal | null) {
   const revision = sessionRevision
   return (error: ApiError) => {
-    const lostAccess = error.status === 401 || (error.status === 403 && error.code === 'AUTH_WORKSPACE_REQUIRED')
+    const lostAccess = error.status === 401
     const contextChanged = error.status === 409 && error.code === 'AUTH_CONTEXT_CHANGED'
     if ((lostAccess || contextChanged) && revision === sessionRevision && !signal?.aborted && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(authenticationRequiredEvent, { detail: { contextChanged } }))
@@ -203,7 +203,7 @@ export function errorText(error: unknown, fallback = '操作失败，请重试')
       ATTACHMENT_NOT_READY: '附件还未就绪',
       TURN_ACTIVE: '此会话还有一轮任务正在执行',
       IDEMPOTENCY_CONFLICT: '提交记录已发生变化，请重新发送',
-      AUTH_CONTEXT_CHANGED: '登录会话已在其他标签页变化，请确认当前工作区后重试',
+      AUTH_CONTEXT_CHANGED: '登录会话已在其他标签页变化，请确认当前账号后重试',
     }
     return labels[error.code] ?? error.message
   }

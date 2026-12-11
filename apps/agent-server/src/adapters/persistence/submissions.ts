@@ -8,7 +8,7 @@ import { resolveExpert } from './experts.js'
 import { claimRequest, recordRequest, requestKey } from './idempotency.js'
 import { authorizedVersion } from './library-catalog.js'
 import { resolveLibraryReference } from './library-identity.js'
-import { activeTurnPredicate, appendEvent, checkAccess, lockActiveProject, message, nextMessageSequence, resolveConversationReference, rowColumns, writeByBusinessId, StoreError, turn, visibleConversation } from './model.js'
+import { activeTurnPredicate, appendEvent, checkAccess, lockActiveProject, message, nextMessageSequence, rowColumns, writeByBusinessId, StoreError, turn, visibleConversation } from './model.js'
 import type { Actor, MessageRow, TurnRow } from './model.js'
 import { ensurePersonalProject } from './personal-project.js'
 
@@ -31,21 +31,20 @@ async function canonicalFileReferences(tx: Transaction, actor: Actor, refs: File
 
 async function addUserMessage(
   tx: Transaction,
-  actor: Actor,
   id: string,
   input: { text: string; fileRefs?: FileRef[] },
 ): Promise<Message> {
   const messageId = randomUUID()
-  const sequence = await nextMessageSequence(tx, actor.workspaceId, id)
+  const sequence = await nextMessageSequence(tx, id)
   const row = await writeByBusinessId<MessageRow>(tx, 'messages', `
-    INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body)
-    VALUES ($1, $2, $3, $4, 'user', $5)
-  `, [messageId, actor.workspaceId, id, sequence, input.text])
+    INSERT INTO messages (message_id, conversation_id, message_seq, role, body)
+    VALUES ($1, $2, $3, 'user', $4)
+  `, [messageId, id, sequence, input.text])
   for (const [position, { kind, id: fileId }] of (input.fileRefs ?? []).entries()) {
     await tx.rows(`
-      INSERT INTO message_files (workspace_id, conversation_id, message_id, position, kind, file_id, library_version_id)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-    `, [actor.workspaceId, id, messageId, position, kind,
+      INSERT INTO message_files (conversation_id, message_id, position, kind, file_id, library_version_id)
+      VALUES ($1, $2, $3, $4, $5, $6)
+    `, [id, messageId, position, kind,
       kind === 'library-version' ? null : fileId, kind === 'library-version' ? fileId : null])
   }
   return message({ ...row, file_refs: input.fileRefs ?? null })
@@ -84,7 +83,7 @@ export async function submitInTransaction(
   const retryId = 'retryOfTurnId' in input ? input.retryOfTurnId : null
   const selectedModelId = 'text' in input ? input.modelId : undefined
   const operation = first ? 'create' : retryId ? 'retry' : 'continue'
-  const scopeId = requestedId ?? actor.workspaceId
+  const scopeId = requestedId ?? 'conversations'
   if (Boolean(first) === Boolean(requestedId)) throw new StoreError('INVALID_INPUT', 400)
 
   if (first?.projectId) await lockActiveProject(tx, actor, first.projectId)
@@ -93,7 +92,7 @@ export async function submitInTransaction(
     throw new StoreError('PROJECT_CHAT_READ_ONLY', 409)
   }
   const librarySpaceId = existing?.library_space_id != null ? String(existing.library_space_id)
-    : first?.librarySpaceId ? await resolveLibraryReference(tx, actor.workspaceId, 'space', first.librarySpaceId) : null
+    : first?.librarySpaceId ? await resolveLibraryReference(tx, 'space', first.librarySpaceId) : null
   await checkAccess(tx, actor, existing ? String(existing.project_id) : first?.projectId ?? null, librarySpaceId)
 
   const identity = key === undefined ? undefined : requestKey(actor, scopeId, operation, key)
@@ -101,10 +100,8 @@ export async function submitInTransaction(
     const replay = await claimRequest<Submission>(tx, identity, input)
     if (replay) {
       // A delayed retry of a creation request must not recreate a deleted chat.
-      if (!first) return replay
-      const conversationId = await resolveConversationReference(tx, actor, replay.conversationId)
-      await visibleConversation(tx, actor, conversationId)
-      return { ...replay, conversationId }
+      if (first) await visibleConversation(tx, actor, replay.conversationId)
+      return replay
     }
   }
   const fileRefs = 'text' in input && input.fileRefs
@@ -130,7 +127,7 @@ export async function submitInTransaction(
     [...first.text.trim().replace(/\s+/gu, ' ')].slice(0, conversationTitleLimit).join(''),
     { defaultExpertId: expert?.id, librarySpaceId },
   ) : requestedId!
-  const userMessage = 'text' in input ? await addUserMessage(tx, actor, conversationId, { text: input.text, fileRefs }) : null
+  const userMessage = 'text' in input ? await addUserMessage(tx, conversationId, { text: input.text, fileRefs }) : null
   const messageId = userMessage?.id ?? previous?.user_message_id
   if (messageId === undefined) throw new StoreError('INVALID_INPUT', 400)
 
@@ -138,19 +135,19 @@ export async function submitInTransaction(
   const turnId = randomUUID()
   const queued = await writeByBusinessId<TurnRow>(tx, 'turns', `
     INSERT INTO turns (
-      turn_id, workspace_id, conversation_id, user_message_id, retry_of_turn_id,
+      turn_id, conversation_id, user_message_id, retry_of_turn_id,
       expert_id, expert_name, expert_version, expert_access_source, expert_availability_generation,
       expert_resources, status, attempt, model_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, 'queued', $12, $13)
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, 'queued', $11, $12)
   `, [
-    turnId, actor.workspaceId, conversationId, messageId, retryId, expert?.id ?? null, expert?.name ?? null,
+    turnId, conversationId, messageId, retryId, expert?.id ?? null, expert?.name ?? null,
     expert?.version ?? null, expert?.source ?? null, expert?.availabilityGeneration ?? 0,
     previous?.expert_resources ? JSON.stringify(previous.expert_resources) : null, (previous?.attempt ?? 0) + 1, modelId,
   ])
   await tx.rows(`
-    INSERT INTO execution_jobs (workspace_id, conversation_id, turn_id) VALUES ($1, $2, $3)
-  `, [actor.workspaceId, conversationId, turnId])
-  const ids = { workspaceId: actor.workspaceId, conversationId, turnId }
+    INSERT INTO execution_jobs (conversation_id, turn_id) VALUES ($1, $2)
+  `, [conversationId, turnId])
+  const ids = { conversationId, turnId }
   if (userMessage) await appendEvent(tx, ids, 'message.updated', { message: userMessage })
   await appendEvent(tx, ids, 'turn.queued', {
     turn: turn(queued), ...(selectedModelId ? { conversationModelId: selectedModelId } : {}),

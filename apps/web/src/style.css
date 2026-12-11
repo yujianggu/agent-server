@@ -171,6 +171,8 @@ h1, h2, h3, p { margin: 0; }
 .sidebar-item:hover, .sidebar-row:hover, .sidebar-row:focus-within { background: var(--wash); }
 .sidebar-item[aria-current="page"], .sidebar-row.selected { background: var(--selection); font-weight: 620; }
 .sidebar-item { width: 100%; text-align: left; }
+.sidebar-group + .sidebar-group { margin-block-start: var(--sidebar-group-spacing); }
+.sidebar-group-items { padding-inline-start: var(--sidebar-group-indent); }
 .sidebar-row-link { display: flex; flex: 1; align-items: center; align-self: stretch; min-width: 0; gap: 8px; }
 button.sidebar-row-link { padding: 0; text-align: start; }
 .sidebar-row-link > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -267,6 +269,9 @@ button.sidebar-row-link { padding: 0; text-align: start; }
 }
 
 .workspace-main {
+  --restore-inline-start: 12px;
+  --restore-button-width: 34px;
+  --restore-inline-end: calc(var(--restore-inline-start) + var(--restore-button-width));
   position: relative;
   display: flex;
   flex-direction: column;
@@ -277,11 +282,12 @@ button.sidebar-row-link { padding: 0; text-align: start; }
 .restore-tools {
   position: absolute;
   top: 11px;
-  left: 12px;
+  inset-inline-start: var(--restore-inline-start);
   display: flex;
   gap: 1px;
   z-index: 2;
 }
+.restore-tools .icon-button { width: var(--restore-button-width); }
 .new-workspace { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .mode-control {
   align-self: center;
@@ -705,8 +711,7 @@ button.sidebar-row-link { padding: 0; text-align: start; }
   .new-content { padding-inline: 13px; margin-top: clamp(38px, 14vh, 120px); }
   .new-content h1 { margin-bottom: 20px; }
   .mode-control button { min-width: 53px; }
-  .restore-tools { left: 4px; }
-  .restore-tools .icon-button { width: 29px; }
+  .workspace-main { --restore-inline-start: 4px; --restore-button-width: 29px; }
   .workspace:not(.sidebar-open) .thread-header { padding-left: 67px; }
   .thread-header { padding-right: 3px; }
   .thread-actions .icon-button { width: 29px; }

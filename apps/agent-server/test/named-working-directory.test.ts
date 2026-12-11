@@ -5,7 +5,6 @@ import { afterEach, expect, test } from 'vitest'
 import { matchesWorkingDirectory, prepareConversationState, prepareExistingNamedWorkingDirectory, prepareNamedWorkingDirectory, prepareWorkingDirectory } from '../src/adapters/providers/codex/working-directory.js'
 
 const scope = {
-  workspaceId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
   userId: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
   username: 'qian.min',
   projectId: '10001',
@@ -25,7 +24,7 @@ afterEach(async () => {
 test('uses the username and project ID for files and conversation state', async () => {
   const base = await root()
   const canonical = await prepareWorkingDirectory(base, { ...scope, userDisplayName: undefined })
-  expect(canonical).toBe(join(base, scope.workspaceId, scope.username, scope.projectId))
+  expect(canonical).toBe(join(base, 'users', scope.username, scope.projectId))
   await writeFile(join(canonical, 'saved.txt'), 'existing project file')
   const directory = await prepareNamedWorkingDirectory(base, scope)
   expect(directory.canonical).toBe(canonical)
@@ -34,7 +33,8 @@ test('uses the username and project ID for files and conversation state', async 
   expect((await lstat(directory.cwd)).isSymbolicLink()).toBe(true)
   expect(await readFile(join(directory.cwd, 'saved.txt'), 'utf8')).toBe('existing project file')
   expect(await prepareWorkingDirectory(base, scope)).toBe(canonical)
-  expect(await prepareConversationState(base, scope, scope.userId)).toBe(join(canonical, 'conversations', scope.userId))
+  const conversationId = '42'
+  expect(await prepareConversationState(base, scope, conversationId)).toBe(join(canonical, 'conversations', conversationId))
   const renamed = await prepareNamedWorkingDirectory(base, { ...scope, userDisplayName: '新名称' })
   expect(renamed.cwd).not.toBe(directory.cwd)
   expect(await matchesWorkingDirectory(base, scope, directory.cwd, renamed)).toBe(true)
@@ -52,7 +52,7 @@ test('recreating a project with the same name uses a new directory even if the o
   await writeFile(join(first.canonical, 'old.txt'), 'original project')
   const other = { ...scope, projectId: '10002' }
   const second = await prepareNamedWorkingDirectory(base, other)
-  expect(second.canonical).toBe(join(base, scope.workspaceId, scope.username, other.projectId))
+  expect(second.canonical).toBe(join(base, 'users', scope.username, other.projectId))
   expect(second.cwd).toBe(second.canonical)
   expect(await matchesWorkingDirectory(base, other, first.cwd, second)).toBe(false)
   expect(await prepareExistingNamedWorkingDirectory(base, other)).toEqual(second)
@@ -64,7 +64,7 @@ test('recreating a project with the same name uses a new directory even if the o
 test('backfills aliases only for previously created directories', async () => {
   const base = await root()
   expect(await prepareExistingNamedWorkingDirectory(base, scope)).toBeUndefined()
-  await expect(lstat(join(base, scope.workspaceId))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(join(base, 'users'))).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(lstat(join(base, 'by-name'))).rejects.toMatchObject({ code: 'ENOENT' })
   const canonical = await prepareWorkingDirectory(base, { ...scope, userDisplayName: undefined })
   const directory = await prepareExistingNamedWorkingDirectory(base, scope)
@@ -76,21 +76,20 @@ test('identical names never reuse another user or project and create no numbered
   const base = await root()
   const first = await prepareNamedWorkingDirectory(base, scope)
   const otherUser = { ...scope, userId: 'bbbbbbbb-0000-4000-a000-000000000000', username: 'another.qian' }
-  const otherWorkspace = { ...scope, workspaceId: 'aaaaaaaa-0000-4000-a000-000000000000' }
   const otherProject = { ...scope, projectId: '10002' }
-  for (const other of [otherUser, otherWorkspace, otherProject]) {
+  for (const other of [otherUser, otherProject]) {
     const candidate = await prepareNamedWorkingDirectory(base, other)
     expect(candidate.cwd).toBe(candidate.canonical)
     expect(candidate.canonical).not.toBe(first.canonical)
     expect(await matchesWorkingDirectory(base, other, first.cwd, candidate)).toBe(false)
   }
-  const separate = await prepareNamedWorkingDirectory(base, { ...otherWorkspace, projectName: '另一个项目' })
+  const separate = await prepareNamedWorkingDirectory(base, { ...otherProject, projectName: '另一个项目' })
   expect(dirname(separate.cwd)).toBe(dirname(first.cwd))
   const again = await Promise.all([prepareNamedWorkingDirectory(base, scope), prepareNamedWorkingDirectory(base, scope)])
   expect(again).toEqual([first, first])
 })
 
-test('external name roots preserve legitimate punctuation and accept legacy indexed threads', async () => {
+test('external name roots preserve punctuation and validate prior aliases', async () => {
   const base = await root()
   const external = join(await root(), '自定义根')
   const namedScope = { ...scope, projectId: '100010001', userDisplayName: '测试 user.V2', projectName: '项目 V1.0 (A)' }
@@ -98,14 +97,14 @@ test('external name roots preserve legitimate punctuation and accept legacy inde
   const oldGroup = join(base, 'by-name', '研发团队--aaaaaaaa')
   const oldUser = join(oldGroup, '钱敏--bbbbbbbb')
   const oldPath = join(oldUser, '报表开发--' + namedScope.projectId.slice(0, 8))
-  await mkdir(join(oldGroup, '.id-' + scope.workspaceId), { recursive: true, mode: 0o700 })
+  await mkdir(join(oldGroup, '.id-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'), { recursive: true, mode: 0o700 })
   await mkdir(join(oldUser, '.id-' + scope.userId), { recursive: true, mode: 0o700 })
   await symlink(relative(oldUser, canonical), oldPath)
   const original = await prepareNamedWorkingDirectory(base, namedScope)
   const dir = await prepareNamedWorkingDirectory(base, namedScope, external)
   expect(dir.cwd).toBe(join(external, '测试 user.V2', '测试 user.V2', '项目 V1.0 (A)'))
   expect(await matchesWorkingDirectory(base, namedScope, dir.cwd, dir, external)).toBe(true)
-  expect(await matchesWorkingDirectory(base, namedScope, oldPath, dir, external)).toBe(true)
+  expect(await matchesWorkingDirectory(base, namedScope, oldPath, dir, external)).toBe(false)
   expect(await matchesWorkingDirectory(base, namedScope, original.cwd, dir, external)).toBe(true)
   expect(await matchesWorkingDirectory(base, namedScope, canonical, dir, external)).toBe(true)
   expect(await realpath(dir.cwd)).toBe(canonical)
@@ -134,7 +133,7 @@ test('rejects overlapping data and state roots and symlink roots', async () => {
   const parent = await root()
   const base = join(parent, 'work')
   await mkdir(base, { mode: 0o700 })
-  for (const bad of [base, join(base, scope.workspaceId, 'bad'), parent, base + '.codex-state', join(base + '.codex-state', 'new'), 'relative']) {
+  for (const bad of [base, join(base, 'users', 'bad'), parent, base + '.codex-state', join(base + '.codex-state', 'new'), 'relative']) {
     await expect(prepareNamedWorkingDirectory(base, scope, bad)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
   }
   const alias = join(parent, 'bad-link')
@@ -158,12 +157,12 @@ test('requires a project ID and uses the same private project path for the perso
   const base = await root()
   await expect(prepareNamedWorkingDirectory(base, { ...scope, projectId: null as unknown as string }))
     .rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
-  await expect(lstat(join(base, scope.workspaceId, scope.username, 'personal'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(join(base, 'users', scope.username, 'personal'))).rejects.toMatchObject({ code: 'ENOENT' })
 
   const projectId = '10003'
   const personal = await prepareNamedWorkingDirectory(base, { ...scope, projectId, projectName: '个人聊天' })
   expect(basename(personal.cwd)).toBe('个人聊天')
-  expect(personal.canonical).toBe(join(base, scope.workspaceId, scope.username, projectId))
+  expect(personal.canonical).toBe(join(base, 'users', scope.username, projectId))
   expect(await realpath(personal.cwd)).toBe(personal.canonical)
 })
 
@@ -171,7 +170,7 @@ test('validates the username and requires the directory to belong to the authent
   const base = await root()
   await expect(prepareWorkingDirectory(base, { ...scope, username: '../outside' })).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
   const unclaimed = { ...scope, username: 'unclaimed' }
-  await mkdir(join(base, scope.workspaceId, unclaimed.username), { recursive: true, mode: 0o700 })
+  await mkdir(join(base, 'users', unclaimed.username), { recursive: true, mode: 0o700 })
   await expect(prepareWorkingDirectory(base, unclaimed)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' })
   await prepareWorkingDirectory(base, scope)
   const other = { ...scope, userId: 'bbbbbbbb-0000-4000-a000-000000000000' }

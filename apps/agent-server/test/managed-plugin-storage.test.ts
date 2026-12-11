@@ -5,9 +5,9 @@ import { Store } from '../src/adapters/persistence/index.js'
 import { ManagedPluginRepository } from '../src/modules/managed-plugins/repository.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
 
-const author = { workspaceId: 'plugin-workspace', userId: 'plugin-author' }
-const member = { workspaceId: author.workspaceId, userId: 'plugin-member' }
-const outsider = { workspaceId: 'other-workspace', userId: member.userId }
+const author = { userId: 'plugin-author' }
+const member = { userId: 'plugin-member' }
+const outsider = { userId: 'plugin-outsider' }
 const plugin = { id: 'weekly-review', name: '周报整理', summary: '整理工作周报。' }
 const first = { commit: '1'.repeat(40), scenario: '整理工作记录', result: '生成周报', packageVersion: '1.0.0', packageDigest: 'a'.repeat(64) }
 const second = { ...first, commit: '2'.repeat(40), packageVersion: '1.1.0', packageDigest: 'b'.repeat(64) }
@@ -29,7 +29,7 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   const owned = await plugins.create(author, plugin)
   expect(owned).toMatchObject({
     id: plugin.id, draftBranch: skill.draftBranch, draftPath: skill.draftPath.replace(/^skills\//, 'plugins/'),
-    marketPath: `plugins/${author.workspaceId}/${plugin.id}`,
+    marketPath: `plugins/${plugin.id}`,
   })
   expect(owned.legacyDraftPath).toBeUndefined()
   await expect(plugins.create(outsider, plugin)).rejects.toMatchObject({ code: 'PLUGIN_ID_TAKEN' })
@@ -51,7 +51,7 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   const publish = await plugins.publish(author, plugin.id, release1, async () => firstMarketCommit)
   expect(publish).toMatchObject({ packageVersion: first.packageVersion, packageDigest: first.packageDigest })
   expect(await plugins.publish(author, plugin.id, release1, async () => { throw new Error('duplicate mirror') })).toEqual(publish)
-  await expect(plugins.market(outsider, plugin.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  expect((await plugins.market(outsider, plugin.id)).installation).toBeNull()
   expect(await plugins.catalog(member, { limit: 10 })).toMatchObject({ items: [{ publication: publish }] })
   const installed = await plugins.install(member, plugin.id, { source: 'market', version: 1 })
   expect(installed).toMatchObject({ commit: firstMarketCommit, packageVersion: first.packageVersion, packageDigest: first.packageDigest })

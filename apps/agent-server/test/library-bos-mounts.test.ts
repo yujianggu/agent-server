@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createMultiBosConnector, type BosMount } from '../src/adapters/library/bos-mounts.js'
 
-const actor = { workspaceId: 'workspace-a', userId: 'owner' }
-const limited = { ...actor, userId: 'limited' }
+const actor = { userId: 'owner' }
+const limited = { userId: 'limited' }
 const key = 'reports/说明.md'
 const revisionHeaders = { etag: '"test-etag"', 'content-length': '3' }
 
@@ -12,7 +12,7 @@ function mount(id: string, fetch: typeof globalThis.fetch, options: Partial<BosM
     options: {
       endpoint: 'https://bj.bcebos.com', bucket: `bucket-${id}`, prefix: 'reports/',
       accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret',
-      authorize: candidate => candidate.workspaceId === actor.workspaceId,
+      authorize: candidate => candidate.userId === actor.userId || candidate.userId === limited.userId,
       ...options, fetch,
     },
   }

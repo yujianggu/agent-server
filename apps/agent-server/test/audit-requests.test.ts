@@ -8,8 +8,7 @@ import { createAgentServer } from '../src/server.js'
 test('attributes concurrent authenticated writes to their own users and later system writes to system', async t => {
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
-  const workspaceId = randomUUID()
-  const actors = [0, 1].map(() => ({ workspaceId, userId: randomUUID() }))
+  const actors = [0, 1].map(() => ({ userId: randomUUID() }))
   const app = createAgentServer({ store, provider: new MockProvider(),
     identity: request => actors.find(actor => actor.userId === request.headers['x-fixture-identity']) ?? null })
   t.onTestFinished(() => app.close())
@@ -31,7 +30,8 @@ test('attributes concurrent authenticated writes to their own users and later sy
   const recorded = () => database.transaction(tx => tx.rows<{
     id: number | string; created_at: Date; updated_at: Date; created_by_user_id: string; updated_by_user_id: string
   }>(`SELECT id, created_at, updated_at, created_by_user_id, updated_by_user_id
-      FROM experts WHERE workspace_id = $1`, [workspaceId]).then(rows => rows.map(row => ({ ...row, id: String(row.id) }))))
+      FROM experts WHERE id IN (CAST($1 AS BIGINT), CAST($2 AS BIGINT))`, created.map(row => row.id))
+    .then(rows => rows.map(row => ({ ...row, id: String(row.id) }))))
   const before = await recorded()
   for (const expert of created) {
     expect(before.find(row => row.id === expert.id)).toMatchObject({
@@ -42,7 +42,7 @@ test('attributes concurrent authenticated writes to their own users and later sy
 
   const expert = created[0]!
   await database.transaction(tx => tx.rows(
-    'UPDATE experts SET removed_at = $3 WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)', [workspaceId, expert.id, new Date()],
+    'UPDATE experts SET removed_at = $2 WHERE id = CAST($1 AS BIGINT)', [expert.id, new Date()],
   ))
   const after = (await recorded()).find(row => row.id === expert.id)!
   const previous = before.find(row => row.id === expert.id)!

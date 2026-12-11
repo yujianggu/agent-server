@@ -1,7 +1,6 @@
 import type { Conversation, ConversationDetail, ConversationEvent, ConversationMessagesPage, FileRef, Page, Project, TurnFeedback, ViewStateInput } from '@agent-server/protocol'
 
 export interface Actor {
-  workspaceId: string
   userId: string
 }
 
@@ -15,7 +14,6 @@ export interface ConversationQuery {
 }
 
 export interface ConversationRepository {
-  resolveConversationId(actor: Actor, reference: string): Promise<string>
   authorize(actor: Actor, projectId?: string | null, librarySpaceId?: string | null): Promise<void>
   libraryContext(actor: Actor, id: string): Promise<{ spaceId: string | null; refs: FileRef[] }>
   authorizeConversation(actor: Actor, id: string, refs: readonly FileRef[]): Promise<void>

@@ -1,16 +1,15 @@
-import { businessDashboardPagePath, isExpertPagePath, isLibraryPagePath, projectIdSchema, taskPagePath } from '@agent-server/protocol'
+import { businessDashboardPagePath, conversationIdFromPath, isExpertPagePath, isLibraryPagePath, projectIdSchema, taskPagePath } from '@agent-server/protocol'
 
 export type LoginToken = { mode: 'invite' | 'reset'; value: string }
 export type LoginRoute = { returnTo: string; token: LoginToken | null; error: '' | 'sso' | 'sso_link' | 'sso_unbound' }
 
-const resourceId = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 const projectPath = /^\/(?:admin\/)?projects(?:\/([^/]+))?\/?$/
-const workspacePath = new RegExp(`^/(?:(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:/trigger-history)?)/?|admin(?:/skills(?:/(?:sources|overview))?|/(?:dictionaries|work-directories|settings/overview|overview))?/?|c/${resourceId}|projects/pinned/?)?$`)
+const workspacePath = /^\/(?:(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?|admin(?:\/skills(?:\/(?:sources|overview))?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?|projects\/pinned\/?)?$/
 
 export function safeReturnTo(candidate: string | null): string {
   if (!candidate || /[\\#\u0000-\u001f\u007f]/.test(candidate)) return '/'
   const path = candidate.split('?')[0] ?? ''
-  if (isExpertPagePath(path) || isLibraryPagePath(path) || businessDashboardPagePath(path) || taskPagePath(path)) return candidate
+  if (conversationIdFromPath(path) || isExpertPagePath(path) || isLibraryPagePath(path) || businessDashboardPagePath(path) || taskPagePath(path)) return candidate
   const project = projectPath.exec(path)
   if (project && (!project[1] || projectIdSchema.safeParse(project[1]).success)) return candidate
   return workspacePath.test(path) ? candidate : '/'

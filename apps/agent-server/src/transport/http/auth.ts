@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { idSchema } from '@agent-server/protocol'
 import { z } from 'zod'
 import { withAuditUser } from '../../audit-actor.js'
 import { validateManagedOrigin } from '../../auth-config.js'
-import { accountProfileSchema, normalizeLoginEmail, type AccountIdentity, type AuthAccounts } from '../../modules/auth/accounts.js'
+import { accountProfileSchema, normalizeLoginEmail, normalizeLoginIdentifier, type AccountIdentity, type AuthAccounts } from '../../modules/auth/accounts.js'
 import { OidcLoginError, type OidcLogin } from '../../modules/auth/oidc.js'
 import type { AuthenticatedSession, SessionAuth } from '../../modules/auth/session-auth.js'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
-import { createAuthLimits, flowCookie, readCookie, redirect, returnPath, sessionCookie, setCookie, workspaceCookie } from './auth-boundary.js'
+import { createAuthLimits, flowCookie, readCookie, redirect, returnPath, sessionCookie, setCookie } from './auth-boundary.js'
 import { HttpError, parse, readJson, success } from './boundary.js'
 
 export type ManagedLoginProvider = {
@@ -34,22 +33,24 @@ type ManagedOptions = {
 
 const password = z.string().min(1).max(1024)
 const linkToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
-const passwordInput = z.strictObject({ email: z.email().trim().max(254), password })
+const loginIdentifier = z.string().trim().min(1).max(254)
+const passwordInput = z.union([
+  z.strictObject({ identifier: loginIdentifier, password }),
+  z.strictObject({ email: loginIdentifier, password }),
+])
 const tokenInput = z.strictObject({ token: linkToken, password })
 const linkInput = z.strictObject({ password })
 const identityId = z.string().regex(/^[1-9][0-9]{0,18}$/).refine(value => value.length < 19 || value <= '9223372036854775807')
 const unlinkInput = z.strictObject({ id: identityId, password })
-const workspaceInput = z.strictObject({ workspaceId: idSchema })
-const workspaceSelection = z.tuple([z.string(), idSchema])
 const authRoot = '/api/v1/auth'
 const contextHeader = 'x-agent-session-context'
 
-function sessionContext(session: AuthenticatedSession, workspaceId: string | null) {
-  return createHash('sha256').update(JSON.stringify([session.sessionId, workspaceId])).digest('base64url')
+function sessionContext(session: AuthenticatedSession) {
+  return createHash('sha256').update(session.sessionId).digest('base64url')
 }
 
-function requireContext(request: IncomingMessage, session: AuthenticatedSession, workspaceId: string | null) {
-  if (request.headers[contextHeader] !== sessionContext(session, workspaceId)) throw new HttpError('AUTH_CONTEXT_CHANGED', 409)
+function requireContext(request: IncomingMessage, session: AuthenticatedSession) {
+  if (request.headers[contextHeader] !== sessionContext(session)) throw new HttpError('AUTH_CONTEXT_CHANGED', 409)
 }
 
 export function createManagedAuth({ accounts, sessions, publicOrigin, providers = [], trustProxyIp = false, allowLoopbackHttp = false }: ManagedOptions) {
@@ -57,7 +58,7 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
   const providerByCode = new Map(providers.map(provider => [provider.providerCode, provider]))
   const legacyProvider = providers.find(provider => provider.legacy)
   const ssoProviders = providers.map(({ providerCode, displayName }) => ({ providerCode, displayName }))
-  const limit = createAuthLimits(trustProxyIp)
+  const { chargeRequest: limit, chargeAccount } = createAuthLimits(trustProxyIp)
 
   async function current(request: IncomingMessage) {
     const credential = readCookie(request, sessionCookie)
@@ -73,65 +74,33 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
     return auth
   }
 
-  function requestedWorkspace(request: IncomingMessage, session: AuthenticatedSession) {
-    const cookie = readCookie(request, workspaceCookie)
-    if (!cookie) return null
-    try {
-      const parsed = workspaceSelection.safeParse(JSON.parse(cookie))
-      return parsed.success && parsed.data[0] === session.sessionId ? parsed.data[1] : null
-    } catch {
-      return null
-    }
-  }
-
   async function authorize(request: IncomingMessage) {
     const { session } = await requireSession(request)
-    const selection = requestedWorkspace(request, session)
-    const workspaces = await accounts.workspaces(session.userId)
-    const workspaceId = selection === null && workspaces.length === 1 ? workspaces[0]?.id : selection
-    if (!workspaceId || !workspaces.some(workspace => workspace.id === workspaceId)) throw new HttpError('AUTH_WORKSPACE_REQUIRED', 403)
-    requireContext(request, session, workspaceId)
-    const actor: Actor = { userId: session.userId, workspaceId }
+    requireContext(request, session)
+    const actor: Actor = { userId: session.userId }
     return {
       actor,
       async isActive() {
         if (!await sessions.isActive(session)) return false
         const user = await accounts.activeUser(session.userId)
-        return user?.authVersion === session.accountVersion && await accounts.hasWorkspace(session.userId, workspaceId)
+        return user?.authVersion === session.accountVersion
       },
     }
   }
 
-  async function workspaceView(request: IncomingMessage, session: AuthenticatedSession) {
-    const workspaces = await accounts.workspaces(session.userId)
-    const selection = requestedWorkspace(request, session)
-    const workspaceId = workspaces.find(workspace => workspace.id === selection)?.id
-      ?? (workspaces.length === 1 ? workspaces[0]?.id ?? null : null)
-    return { selection, workspaces, workspaceId }
-  }
-
   async function showSession(request: IncomingMessage, response: ServerResponse) {
     const auth = await current(request)
-    const { selection, workspaces, workspaceId } = auth
-      ? await workspaceView(request, auth.session) : { selection: null, workspaces: [], workspaceId: null }
-    if (selection && selection !== workspaceId) setCookie(response, workspaceCookie, '', 0)
     const hasPassword = Boolean(auth && await accounts.hasLocalPassword(auth.session.userId))
     const externalIdentities = auth ? await accounts.listExternalIdentities(auth.session.userId) : []
     const user = auth?.user
     return success(response, {
       mode: 'managed', ssoAvailable: providers.length > 0, ssoProviders, externalIdentities,
       user: user ? { id: user.id, username: user.username, displayName: user.displayName, avatarKey: user.avatarKey, platformRole: user.platformRole } : null,
-      workspaces, workspaceId,
-      context: auth ? sessionContext(auth.session, workspaceId) : null,
+      context: auth ? sessionContext(auth.session) : null,
       canLinkSso: providers.length > 0 && hasPassword,
       canUnlinkSso: hasPassword && externalIdentities.length > 0,
-      canAccessAdmin: Boolean(workspaceId && user?.platformRole === 'admin'),
+      canAccessAdmin: user?.platformRole === 'admin',
     })
-  }
-
-  async function checkCurrentContext(request: IncomingMessage, session: AuthenticatedSession) {
-    const { workspaceId } = await workspaceView(request, session)
-    requireContext(request, session, workspaceId)
   }
 
   async function issue(request: IncomingMessage, response: ServerResponse, proof: AccountIdentity, stillValid: () => Promise<boolean>) {
@@ -151,14 +120,17 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
       }
     }
     setCookie(response, sessionCookie, grant.credential, Math.max(0, Math.ceil((grant.expiresAt.getTime() - Date.now()) / 1000)))
-    setCookie(response, workspaceCookie, '', 0)
     return true
   }
 
   async function passwordLogin(request: IncomingMessage, response: ServerResponse) {
     const input = parse(passwordInput, await readJson(request))
-    limit(request, 'login', normalizeLoginEmail(input.email) ?? undefined)
-    const proof = await accounts.authenticatePassword(input.email, input.password)
+    const identifier = 'identifier' in input ? normalizeLoginIdentifier(input.identifier) : normalizeLoginEmail(input.email)
+    if (!identifier) throw new HttpError('INVALID_INPUT', 400)
+    limit(request, 'login')
+    const proof = await accounts.authenticatePassword(identifier, input.password, userId => {
+      chargeAccount('login', userId === null ? `identifier:${identifier}` : `user:${userId}`)
+    })
     if (!proof) throw new HttpError('AUTH_INVALID_CREDENTIALS', 401)
     const issued = await issue(request, response, proof,
       () => accounts.passwordVersionMatches(proof.userId, proof.version, proof.authVersion))
@@ -181,7 +153,7 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
   async function unlinkSso(request: IncomingMessage, response: ServerResponse) {
     const { session } = await requireSession(request)
     limit(request, 'sso-unlink', session.userId)
-    await checkCurrentContext(request, session)
+    requireContext(request, session)
     const { id, password: secret } = parse(unlinkInput, await readJson(request))
     await verifyPassword(session.userId, secret)
     const removed = await withAuditUser(session.userId, () => accounts.unbindExternalIdentity({
@@ -195,7 +167,7 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
     const link = linking ? await requireSession(request) : null
     limit(request, linking ? 'sso-link' : 'sso', link?.session.userId)
     if (link) {
-      await checkCurrentContext(request, link.session)
+      requireContext(request, link.session)
       const { password: secret } = parse(linkInput, await readJson(request))
       await verifyPassword(link.session.userId, secret)
     }
@@ -253,7 +225,7 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
       case 'GET /session': return showSession(request, response)
       case 'PUT /profile': {
         const { session } = await requireSession(request)
-        await checkCurrentContext(request, session)
+        requireContext(request, session)
         limit(request, 'profile-update', session.userId)
         const profile = parse(accountProfileSchema, await readJson(request))
         const saved = await withAuditUser(session.userId, () => accounts.updateProfile(session.userId, session.accountVersion, profile))
@@ -267,23 +239,14 @@ export function createManagedAuth({ accounts, sessions, publicOrigin, providers 
       case 'POST /logout': {
         const auth = await current(request)
         if (auth) {
-          await checkCurrentContext(request, auth.session)
+          requireContext(request, auth.session)
           await withAuditUser(auth.session.userId, () => sessions.revoke(auth.session.sessionId))
         }
         setCookie(response, sessionCookie, '', 0)
-        setCookie(response, workspaceCookie, '', 0)
         for (const provider of providers) {
           const cookie = providerCookie(provider)
           if (readCookie(request, cookie)) setCookie(response, cookie, '', 0)
         }
-        return success(response, {})
-      }
-      case 'POST /workspace': {
-        const { session } = await requireSession(request)
-        await checkCurrentContext(request, session)
-        const { workspaceId } = parse(workspaceInput, await readJson(request))
-        if (!await accounts.hasWorkspace(session.userId, workspaceId)) throw new HttpError('FORBIDDEN', 403)
-        setCookie(response, workspaceCookie, JSON.stringify([session.sessionId, workspaceId]), 30 * 24 * 60 * 60)
         return success(response, {})
       }
       default: throw new HttpError('NOT_FOUND', 404)

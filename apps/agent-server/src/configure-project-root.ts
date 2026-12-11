@@ -5,7 +5,7 @@ import { databaseTarget, openDatabase, type Database } from './adapters/persiste
 import { DataDictionaryRepository } from './adapters/persistence/data-dictionaries.js'
 import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
 import { WorkDirectoryRepository } from './adapters/persistence/work-directories.js'
-import { defaultDataDirectory } from './auth-config.js'
+import { runtimeStorage } from './auth-config.js'
 import { ServiceError } from './service-error.js'
 import { projectRootCode, projectRootPath, validateProjectRoot } from './work-directory-runtime.js'
 
@@ -25,9 +25,9 @@ async function restoreProjectRootType(database: Database) {
 
 export async function configureProjectRoot(path: string | undefined, env: NodeJS.ProcessEnv) {
   const directory = projectRootPath(path)
-  const defaultDir = defaultDataDirectory(env.AGENT_AUTH_MODE ?? 'development', env.AGENT_PROVIDER ?? 'codex')
-  const dataDir = resolve(repoRoot, env.AGENT_DATA_DIR ?? defaultDir)
-  const databaseOptions = { databaseUrl: env.DATABASE_URL, dataDir }
+  const storage = runtimeStorage(repoRoot, env)
+  const { dataDir } = storage
+  const databaseOptions = storage.initialProjectRoot ? { ...storage, initialProjectRoot: directory } : storage
   const target = databaseTarget(databaseOptions)
   const paths = [dataDir]
   if (target.engine === 'sqlite' && target.path !== ':memory:') paths.push(target.path)

@@ -74,7 +74,7 @@ export function LibrarySidebar({ route, directory, navigate, collapse }: {
 export function CreateLibrarySpace({ source, close, onCreate }: { source: LibrarySource; close: () => void; onCreate: (id: string) => void }) {
   const memberLoad = useCallback((signal: AbortSignal) => libraryApi.members(source.id, signal), [source.id])
   const [invite, setInvite] = useState(false)
-  const members = useProjectRequest(memberLoad, '加载工作区成员失败', 0, invite)
+  const members = useProjectRequest(memberLoad, '加载可邀请用户失败', 0, invite)
   const [name, setName] = useState('')
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   const [busy, setBusy] = useState(false)
@@ -111,7 +111,7 @@ export function CreateLibrarySpace({ source, close, onCreate }: { source: Librar
         <ProjectStatus error={members.error} loading={members.loading && !members.data} reload={members.reload} label="正在加载成员…" />
         {members.data?.map((member) => <label key={member.id}><input type="checkbox" checked={selected.has(member.id)}
           disabled={selected.size >= 50 && !selected.has(member.id)} onChange={() => toggle(member.id)} />{member.displayName}</label>)}
-        {members.data?.length === 0 && <p className="dialog-status">当前工作区暂无可邀请的成员。</p>}
+        {members.data?.length === 0 && <p className="dialog-status">暂无可邀请的用户。</p>}
       </div>}
       {error && <p className="library-error" role="alert">{error}</p>}
       <div className="modal-footer library-actions"><button type="button" className="library-button" disabled={busy} onClick={close}>取消</button>

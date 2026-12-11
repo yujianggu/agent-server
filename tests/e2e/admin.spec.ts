@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { resolve } from 'node:path'
+import { insertOfficialMarketSources } from '../../apps/agent-server/test/official-market-fixture'
 import { expect, test, type Page } from './fixture'
 
 async function withManagedAdmin(page: Page, run: (fixture: {
@@ -35,13 +36,12 @@ async function withManagedAdmin(page: Page, run: (fixture: {
     managedAuth: createManagedAuth({ accounts, sessions: createDatabaseSessionAuth(database), publicOrigin: origin, allowLoopbackHttp: true }),
   })
   try {
-    const workspaceId = randomUUID()
+    await insertOfficialMarketSources(database)
     const administrator = 'platform-admin@example.test'
     const member = 'dictionary-e2e@example.test'
     const password = randomUUID()
-    await store.ensureLocalActor({ workspaceId, userId: randomUUID() })
     for (const email of [administrator, member]) {
-      const invite = await accounts.createInvite({ email, workspaceId })
+      const invite = await accounts.createInvite({ email })
       const account = await accounts.acceptInvite(invite!.token, password)
       expect(account).toBeTruthy()
       if (email === administrator) expect(await accounts.setPlatformRole(account!.userId, 'admin')).toBe(true)
@@ -59,6 +59,15 @@ async function withManagedAdmin(page: Page, run: (fixture: {
   } finally {
     await app.close()
   }
+}
+
+async function openAdminGroup(page: Page, name: string) {
+  const nav = page.getByRole('navigation', { name: '后台管理导航' })
+  if (!await nav.isVisible()) await page.getByRole('button', { name: '展开二级菜单', exact: true }).click()
+  const group = nav.getByRole('region', { name, exact: true })
+  const toggle = group.getByRole('button', { name, exact: true })
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  return group
 }
 
 test('管理员可从首页和头像菜单进入后台，普通成员看不到入口', async ({ page }) =>
@@ -94,12 +103,138 @@ test('管理员可从首页和头像菜单进入后台，普通成员看不到�
     await expect(accountMenu.getByRole('menuitem', { name: adminEntry })).toHaveCount(0)
   }))
 
+test('桌面后台侧栏默认展开，三级菜单默认折叠并沿用插件菜单样式', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto(origin + '/plugins')
+    const market = page.getByRole('complementary', { name: '插件菜单' }).getByRole('region', { name: '市场', exact: true })
+    const marketToggle = market.getByRole('button', { name: '市场', exact: true })
+    const pluginEntry = market.getByRole('button', { name: '插件市场', exact: true })
+    const rowStyle = (row: typeof marketToggle) => row.evaluate(node => {
+      const style = getComputedStyle(node)
+      return [style.height, style.padding, style.gap, style.borderRadius, style.fontSize, style.fontWeight, style.backgroundColor]
+    })
+    const groupStyle = await rowStyle(marketToggle)
+    const selectedStyle = await rowStyle(pluginEntry)
+    const childIndent = (await pluginEntry.boundingBox())!.x - (await marketToggle.boundingBox())!.x
+
+    const rail = page.getByRole('navigation', { name: '一级菜单' })
+    await rail.getByRole('button', { name: '账户', exact: true }).click()
+    await page.getByRole('menuitem', { name: '后台管理', exact: true }).click()
+    const nav = page.getByRole('navigation', { name: '后台管理导航' })
+    await expect(nav).toBeVisible()
+    const groups = nav.getByRole('button')
+    await expect(groups).toHaveText(['项目管理', '技能管理', '系统配置'])
+    for (const toggle of await groups.all()) await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(nav.getByRole('link')).toHaveCount(0)
+
+    const projectToggle = nav.getByRole('button', { name: '项目管理', exact: true })
+    const skillsToggle = nav.getByRole('button', { name: '技能管理', exact: true })
+    const projectList = nav.getByRole('region', { name: '项目管理', exact: true }).getByRole('link', { name: '项目列表', exact: true })
+    expect(await rowStyle(projectToggle)).toEqual(groupStyle)
+    await projectToggle.press('Space')
+    await skillsToggle.press('Enter')
+    await expect(projectToggle).toHaveAttribute('aria-expanded', 'true')
+    const marketCards = nav.getByRole('link', { name: '市场卡片', exact: true })
+    await expect(marketCards).toHaveAttribute('aria-current', 'page')
+    expect(await rowStyle(marketCards)).toEqual(selectedStyle)
+    expect((await projectList.boundingBox())!.x - (await projectToggle.boundingBox())!.x).toBe(childIndent)
+    await expect(page).toHaveURL(origin + '/admin')
+    await projectList.press('Enter')
+    await expect(page).toHaveURL(origin + '/admin/projects')
+    await expect(projectList).toHaveAttribute('aria-current', 'page')
+    await expect(skillsToggle).toHaveAttribute('aria-expanded', 'true')
+    await projectToggle.press('Space')
+    await expect(projectList).toBeHidden()
+    await expect(page).toHaveURL(origin + '/admin/projects')
+
+    await page.reload()
+    await expect(nav).toBeVisible()
+    await expect(projectToggle).toHaveAttribute('aria-expanded', 'false')
+    await projectToggle.click()
+    await expect(projectList).toHaveAttribute('aria-current', 'page')
+    await rail.getByRole('button', { name: '聊天', exact: true }).click()
+    await expect(page.getByRole('complementary', { name: '聊天菜单' })).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(origin + '/admin/projects')
+    await expect(nav).toBeVisible()
+    await expect(projectToggle).toHaveAttribute('aria-expanded', 'false')
+  }))
+
+for (const width of [1280, 390]) {
+  test(`后台管理和聊天的二级菜单在 ${width}px 下对齐`, async ({ page }) =>
+    withManagedAdmin(page, async ({ origin }) => {
+      await page.setViewportSize({ width, height: 800 })
+      const main = page.getByRole('main')
+      const expand = main.getByRole('button', { name: '展开二级菜单', exact: true })
+      const backdrop = page.getByRole('button', { name: '关闭二级菜单', exact: true })
+      const narrow = width === 390
+      async function measure(path: string, name: string) {
+        await page.goto(origin + path)
+        const menu = page.getByRole('complementary', { name })
+        const collapse = menu.getByRole('button', { name: '收起二级菜单', exact: true })
+        if (narrow) {
+          await expect(menu).toBeHidden()
+          await expand.click()
+          await expect(backdrop).toBeVisible()
+        }
+        await expect(collapse).toBeVisible()
+        const panel = (await menu.boundingBox())!
+        const collapseButton = await collapse.boundingBox()
+        const openMain = (await main.boundingBox())!
+        await collapse.press('Enter')
+        await expect(menu).toBeHidden()
+        await expect(expand).toBeFocused()
+        const expandButton = await expand.boundingBox()
+        const closedMain = (await main.boundingBox())!
+        expect(openMain.x - closedMain.x).toBe(narrow ? 0 : panel.width)
+        await expand.press('Enter')
+        await expect(collapse).toBeVisible()
+        if (narrow) {
+          await backdrop.click({ position: { x: width - closedMain.x - 10, y: 200 } })
+          await expect(menu).toBeHidden()
+          await expect(expand).toBeFocused()
+        }
+        return { panel, collapseButton, expandButton }
+      }
+
+      const chat = await measure('/chat', '聊天菜单')
+      expect(await measure('/admin', '后台管理菜单')).toEqual(chat)
+      if (narrow) {
+        await page.setViewportSize({ width, height: 400 })
+        await expand.click()
+        const nav = page.getByRole('navigation', { name: '后台管理导航' })
+        const settings = nav.getByRole('button', { name: '系统配置', exact: true })
+        await expect(settings).toHaveAttribute('aria-expanded', 'false')
+        await settings.click()
+        await expect(nav).toBeVisible()
+        await nav.getByRole('link', { name: '数据字典' }).click()
+        await expect(page).toHaveURL(origin + '/admin/dictionaries')
+        await expect(nav).toBeHidden()
+        await expect(main).toBeFocused()
+        await expect(expand).toBeVisible()
+        const scrollTop = await main.evaluate(node => {
+          node.scrollTop = 150
+          return node.scrollTop
+        })
+        expect(scrollTop).toBeGreaterThan(50)
+        expect(await expand.boundingBox()).toEqual(chat.expandButton)
+        await expand.click()
+        const collapse = page.getByRole('button', { name: '收起二级菜单', exact: true })
+        await expect(collapse).toBeFocused()
+        await expect(nav.getByRole('link', { name: '数据字典' })).toHaveAttribute('aria-current', 'page')
+        await collapse.click()
+        await expect(expand).toBeFocused()
+        expect(await main.evaluate(node => node.scrollTop)).toBe(scrollTop)
+      }
+    }))
+}
+
 test('管理员维护数据字典、工作目录和市场卡片，普通成员直接访问时被拒绝', async ({ page }) =>
   withManagedAdmin(page, async ({ origin, member, login }) => {
     await page.goto(origin + '/admin/dictionaries')
-    const nav = page.getByRole('navigation', { name: '后台管理导航' })
-    const skills = nav.getByRole('region', { name: '技能管理' })
-    const settings = nav.getByRole('region', { name: '系统配置' })
+    const skills = await openAdminGroup(page, '技能管理')
+    const settings = await openAdminGroup(page, '系统配置')
     await expect(skills.getByRole('link')).toHaveText(['市场卡片', '来源配置'])
     await expect(settings.getByRole('link', { name: '数据字典' })).toHaveAttribute('aria-current', 'page')
     const main = page.getByRole('main')
@@ -236,6 +371,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
         headers, data: { code: 'old_archive', name: '停用类型', enabled: false },
       })).toBeOK()
 
+      await openAdminGroup(page, '系统配置')
       await settings.getByRole('link', { name: '工作目录' }).click()
       await expect(page).toHaveURL(origin + '/admin/work-directories')
       const breadcrumb = main.getByRole('navigation', { name: '面包屑' })
@@ -296,6 +432,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       }
       await page.setViewportSize(viewport)
 
+      await openAdminGroup(page, '系统配置')
       await settings.getByRole('link', { name: '数据字典' }).click()
       await types.getByRole('button').filter({ hasText: 'sys_server_dir_type' }).click()
       const archiveValue = main.getByRole('row').filter({ hasText: customType })
@@ -347,6 +484,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
     })
 
     await test.step('新增、筛选和维护仓库来源', async () => {
+      await openAdminGroup(page, '技能管理')
       await skills.getByRole('link', { name: '来源配置' }).click()
       const breadcrumb = main.getByRole('navigation', { name: '面包屑' })
       await expect(breadcrumb.getByRole('heading', { name: '来源配置' })).toHaveAttribute('aria-current', 'page')
@@ -414,6 +552,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
           status: index === 11 ? 'published' : 'draft',
         } })).toBeOK()
       }
+      await openAdminGroup(page, '技能管理')
       await skills.getByRole('link', { name: '市场卡片' }).click()
       const breadcrumb = main.getByRole('navigation', { name: '面包屑' })
       const currentCrumb = breadcrumb.getByRole('heading', { name: '市场卡片', exact: true })
@@ -516,8 +655,8 @@ test('管理员按名称和状态查询项目，查看完整项目 ID 及已移�
 
     await page.goto(origin + '/admin/overview')
     const main = page.getByRole('main')
-    const nav = page.getByRole('navigation', { name: '后台管理导航' })
-    await expect(nav.getByRole('link', { name: '项目管理', exact: true })).toBeVisible()
+    const projectMenu = await openAdminGroup(page, '项目管理')
+    await expect(projectMenu.getByRole('link', { name: '项目列表', exact: true })).toBeVisible()
     await page.route(/\/api\/v1\/admin\/projects\?/, route => route.fulfill({
       status: 503, json: { success: false, error: { code: 'CAPABILITY_UNAVAILABLE', message: '项目列表暂时不可用' } },
     }), { times: 1 })

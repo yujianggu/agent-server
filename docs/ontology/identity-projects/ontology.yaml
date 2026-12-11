@@ -1,13 +1,13 @@
 schemaVersion: agent-server.ontology/v1
 id: identity-projects
-title: 身份、工作区与项目
+title: 身份与项目
 status: source_verified
 
 imports:
   - topic: conversation-execution
     objects: [Conversation, Message]
   - topic: expertise-capabilities
-    objects: [MarketSource, SkillInstallGitOperation, SkillInstallation]
+    objects: [SkillInstallGitOperation, SkillInstallation]
 
 valueTypes:
   - id: PlatformRole
@@ -23,7 +23,7 @@ objectTypes:
     tables: [users]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: user_id, type: text, description: 对应 user_id，供成员、归属与登录记录引用的稳定唯一标识。 }
+      - { name: user_id, type: text, description: 对应 user_id，供资源归属与登录记录引用的稳定唯一标识。 }
       - { name: username, type: text, description: 唯一账号名，用于个人执行目录的命名。 }
       - { name: display_name, type: text, description: 个人资料中的可修改展示名称。 }
       - { name: avatar_key, type: text, description: 可空头像资源标识。 }
@@ -32,25 +32,6 @@ objectTypes:
       - { name: auth_version, type: integer, description: 认证版本，用于判定已签发的会话是否仍有效。 }
       - { name: last_login_at, type: instant, description: 最近一次通过认证并记录的登录时间。 }
     evidence: [E1, E2, E7]
-  - id: Workspace
-    description: 成员和私有业务数据的作用域。
-    primaryKey: id
-    tables: [workspaces]
-    properties:
-      - { name: id, type: bigint, description: 数据库行主键。 }
-      - { name: workspace_id, type: text, description: 对应 workspace_id，用于业务引用和工作区选择的稳定唯一标识。 }
-      - { name: name, type: text, description: 工作区展示名。 }
-    evidence: [E1, E2]
-  - id: WorkspaceMembership
-    description: 用户进入工作区并在其中执行业务动作的成员关系。
-    primaryKey: id
-    tables: [workspace_memberships]
-    properties:
-      - { name: id, type: bigint, description: 数据库行主键。 }
-      - { name: workspace_id, type: text, description: 成员所属工作区业务标识。 }
-      - { name: user_id, type: text, description: 用户业务标识，与工作区组合唯一。 }
-      - { name: active, type: boolean, description: 成员关系启用状态。 }
-    evidence: [E1, E2]
   - id: AuthSession
     description: 托管模式下已签发、可撤销且有有效期的登录会话。
     primaryKey: id
@@ -91,8 +72,7 @@ objectTypes:
     tables: [projects]
     properties:
       - { name: id, type: bigint, description: 数据库生成主键，API 返回十进制字符串。 }
-      - { name: workspace_id, type: text, description: 与项目 ID 一起用于工作区范围查询和关联。 }
-      - { name: owner_user_id, type: text, description: 工作区内的项目所有者。 }
+      - { name: owner_user_id, type: text, description: 项目所有者的用户业务标识。 }
       - { name: name, type: text, description: 项目展示名称。 }
       - { name: description, type: text, description: 创建时提供的项目说明。 }
       - { name: icon, type: text, description: 项目协议允许的图标标识。 }
@@ -121,7 +101,6 @@ objectTypes:
       - { name: kind, type: enum, description: invite 邀请或 reset 密码重置。 }
       - { name: email, type: text, description: 授权对应的规范化邮箱。 }
       - { name: user_id, type: text, description: 可空的目标用户，新账户邀请可以尚无用户。 }
-      - { name: workspace_id, type: text, description: 邀请的目标工作区，密码重置为空。 }
       - { name: expires_at, type: instant, description: 授权截止时间。 }
       - { name: consumed_at, type: instant, description: 可空的消耗或失效登记时间。 }
     evidence: [E1, E4, E10]
@@ -136,41 +115,22 @@ objectTypes:
       - { name: expires_at, type: instant, description: 流程截止时间。 }
     evidence: [E1, E11]
   - id: ProjectPin
-    description: 普通项目所有者的置顶持久记录，工作区、项目与用户组合唯一。
+    description: 普通项目所有者的置顶持久记录，项目与用户组合唯一。
     primaryKey: id
     tables: [project_pins]
     properties:
       - { name: id, type: bigint, description: 数据库行主键。 }
-      - { name: workspace_id, type: text, description: 项目所在工作区。 }
       - { name: project_id, type: bigint, description: 被置顶的项目。 }
       - { name: user_id, type: text, description: 置顶者，必须是项目所有者。 }
     evidence: [E5, E12]
 
 linkTypes:
-  - id: UserHasWorkspaceMembership
-    from: User
-    to: WorkspaceMembership
-    cardinality: '1:N'
-    description: 每条成员关系引用一个用户，用户可进入多个工作区。
-    evidence: [E1, E2]
-  - id: WorkspaceHasMembership
-    from: Workspace
-    to: WorkspaceMembership
-    cardinality: '1:N'
-    description: 每条成员关系位于一个工作区，同一用户在该工作区最多一条。
-    evidence: [E1]
   - id: UserHasAuthSession
     from: User
     to: AuthSession
     cardinality: '1:N'
     description: 每个登录会话引用一个平台用户，读取时复核账号状态与版本。
     evidence: [E1, E2, E3]
-  - id: AuthSessionSelectsWorkspace
-    from: AuthSession
-    to: Workspace
-    cardinality: 'N:0..1'
-    description: 当前请求的工作区选择保存在 Cookie 中，选择与当前会话标识一致时才会被采用，访问时复核成员资格。
-    evidence: [E2]
   - id: UserHasExternalIdentity
     from: User
     to: ExternalIdentity
@@ -183,23 +143,17 @@ linkTypes:
     cardinality: '1:N'
     description: 外部身份按 issuer 关联一个签发来源。
     evidence: [E1, E4]
-  - id: WorkspaceContainsProject
-    from: Workspace
+  - id: UserOwnsProject
+    from: User
     to: Project
     cardinality: '1:N'
-    description: 每个项目直接归属一个工作区。
-    evidence: [E1]
-  - id: WorkspaceMembershipOwnsProject
-    from: WorkspaceMembership
-    to: Project
-    cardinality: '1:N'
-    description: 每个项目通过 workspace_id 和 owner_user_id 引用一条成员关系，每个成员至多一个系统个人聊天项目。
+    description: 每个项目通过 owner_user_id 引用一个平台用户，每个用户至多一个系统个人聊天项目。
     evidence: [E1, E5]
-  - id: WorkspaceMembershipPinsProject
-    from: WorkspaceMembership
+  - id: UserPinsProject
+    from: User
     to: Project
     cardinality: '1:N'
-    description: 项目所有者在当前工作区可置顶其普通项目。同一项目和所有者组合至多有一条置顶记录。
+    description: 项目所有者可置顶其普通项目。同一项目和所有者组合至多有一条置顶记录。
     evidence: [E1, E5]
   - id: ConversationRetainsRemovedProject
     from: Conversation
@@ -219,36 +173,30 @@ linkTypes:
     cardinality: '0..1:N'
     description: 重置或已有用户的邀请指向目标用户，新用户邀请可在签发时没有关联账号。
     evidence: [E1, E4]
-  - id: WorkspaceReceivesInvitedAccount
-    from: Workspace
-    to: AccountToken
-    cardinality: '0..1:N'
-    description: 邀请授权指定要加入的工作区，密码重置属于账号本身。
-    evidence: [E1, E4]
-
 actionTypes:
   - id: LoginWithPassword
-    description: 使用本地口令签发托管会话。
+    description: 通过用户名或邮箱找到账号的本地凭据，验证口令并签发托管会话。
     entryPoint: POST /api/v1/auth/login
-    targets: [User, LocalCredential, AuthSession, Workspace]
+    targets: [User, LocalCredential, AuthSession]
     parameters:
-      - { name: email, source: body, type: email, required: true }
+      - { name: identifier, source: body, type: text, required: false, when: 与 email 恰好传入一项，接受用户名或邮箱。 }
+      - { name: email, source: body, type: email, required: false, when: 兼容原请求格式，与 identifier 恰好传入一项。 }
       - { name: password, source: body, type: text, required: true }
     logic: [VerifyLocalPassword, IssueManagedLogin]
-    policies: [RequireCurrentLoginProof]
-    linkEffects: [UserHasAuthSession, AuthSessionSelectsWorkspace]
+    policies: [RequireCurrentLoginProof, LimitLocalLoginAttempts]
+    linkEffects: [UserHasAuthSession]
     changes:
       - { object: AuthSession, operation: create, properties: [session_id, user_id, account_version, expires_at], when: 通过初次认证后签发。 }
       - { object: AuthSession, operation: update, properties: [revoked_at], when: 撤销该浏览器原有效会话或未通过复核的新会话。 }
       - { object: User, operation: update, properties: [last_login_at], when: 当前认证版本复核通过。 }
     preconditions: [账号有效，本地口令及凭据版本有效，请求满足登录限流。]
-    effects: [签发会话，记录最近登录时间。]
-    sideEffects: [成功时设置会话 Cookie 并清除工作区选择。]
-    evidence: [E2, E3, E4]
+    effects: [签发会话，记录最近登录时间。账号不存在、已停用或密码不正确时统一返回 401。]
+    sideEffects: [成功时设置会话 Cookie。]
+    evidence: [E2, E3, E4, E15]
   - id: LoginWithExternalIdentity
     description: 使用已经绑定的第三方身份进入托管会话。
     entryPoint: GET /api/v1/auth/sso/:providerCode/start → GET /api/v1/auth/sso/:providerCode/callback
-    targets: [IdentityProvider, ExternalIdentity, OidcFlow, User, AuthSession, Workspace]
+    targets: [IdentityProvider, ExternalIdentity, OidcFlow, User, AuthSession]
     parameters:
       - { name: providerCode, source: path, type: text, required: false, when: 带来源编码的路由必填，旧路径使用已配置的兼容来源。 }
       - { name: returnTo, source: query, type: text, required: false, when: 发起时使用。 }
@@ -257,7 +205,7 @@ actionTypes:
       - { name: flowCookie, source: context, type: text, required: true, when: 回调时读取对应来源的流程 Cookie。 }
     logic: [BeginOidcFlow, VerifyExternalIdentityCallback, ResolveBoundExternalIdentity, IssueManagedLogin]
     policies: [RequireCurrentLoginProof, VerifyOidcFlow]
-    linkEffects: [UserHasAuthSession, AuthSessionSelectsWorkspace]
+    linkEffects: [UserHasAuthSession]
     changes:
       - { object: OidcFlow, operation: create, properties: [return_to, expires_at], when: 发起授权。 }
       - { object: OidcFlow, operation: delete, when: 发起时清理过期流程，或回调时领取匹配且未过期的流程。 }
@@ -266,22 +214,21 @@ actionTypes:
       - { object: User, operation: update, properties: [last_login_at], when: 当前认证版本复核通过。 }
     preconditions: [来源已配置，回调有效且签发者一致，外部主体已绑定有效平台账号。]
     effects: [领取流程后换取并验证第三方身份，复核绑定才交付会话。]
-    sideEffects: [跳转第三方授权地址，回调清除流程 Cookie，成功后设置会话 Cookie 并清除工作区选择。]
+    sideEffects: [跳转第三方授权地址，回调清除流程 Cookie，成功后设置会话 Cookie。]
     evidence: [E2, E3, E4, E11]
   - id: Logout
     description: 关闭当前登录并清理浏览器会话状态。
     entryPoint: POST /api/v1/auth/logout
-    targets: [AuthSession, Workspace]
+    targets: [AuthSession]
     parameters:
       - { name: x-agent-session-context, source: header, type: text, required: true, when: 当前会话仍有效时。 }
     logic: [RevokeLoginSession]
     policies: [RequireCurrentAccountContext]
-    linkEffects: [AuthSessionSelectsWorkspace]
     changes:
       - { object: AuthSession, operation: update, properties: [revoked_at], when: 当前会话仍有效。 }
     preconditions: [有效会话需通过当前请求上下文校验。]
     effects: [撤销当前有效会话。]
-    sideEffects: [清除会话、工作区选择及浏览器已有的第三方流程 Cookie。]
+    sideEffects: [清除会话及浏览器已有的第三方流程 Cookie。]
     evidence: [E2, E3]
   - id: UpdateAccountProfile
     description: 修改当前用户的展示名称和头像。
@@ -297,21 +244,6 @@ actionTypes:
     preconditions: [当前会话和账号版本有效，展示名称符合全局唯一约束。]
     effects: [更新资料并返回文本展示名称和可空头像键。]
     evidence: [E1, E2, E4]
-  - id: SelectWorkspace
-    description: 为登录会话选定当前工作区。
-    entryPoint: POST /api/v1/auth/workspace
-    targets: [AuthSession, Workspace]
-    parameters:
-      - { name: workspaceId, source: body, type: idSchema, required: true }
-      - { name: x-agent-session-context, source: header, type: text, required: true }
-    logic: [RecordWorkspaceSelection]
-    policies: [ActiveWorkspaceContext]
-    linkEffects: [AuthSessionSelectsWorkspace]
-    changes: []
-    preconditions: [登录会话及请求上下文有效, 目标工作区为有效成员范围]
-    effects: [记录与当前登录会话绑定的工作区选择]
-    sideEffects: [通过 Cookie 保存会话与工作区的组合选择。]
-    evidence: [E2]
   - id: BindExternalIdentity
     description: 将已验证的第三方账号绑定到当前平台用户。
     entryPoint: POST /api/v1/auth/sso/:providerCode/link → GET /api/v1/auth/sso/:providerCode/callback
@@ -385,43 +317,57 @@ actionTypes:
     effects: [变更启用状态并递增账号认证版本，原值相同直接成功。HTTP 调用遇到账号不存在或破坏管理员约束时返回 409。]
     sideEffects: [版本变化使已签发会话在下一次认证复核时失效。]
     evidence: [E2, E4, E9, E10]
+  - id: BootstrapLocalAdministrator
+    description: 初始化本机托管服务的首个管理员并签发设置密码邀请。
+    entryPoint: 本机回环 HTTP 托管服务启动
+    targets: [User, AccountToken]
+    parameters: []
+    logic: [SeedLocalAdministrator]
+    policies: [LocalAdministratorBootstrapScope, ValidateAccountToken, AuditActor]
+    linkEffects: [UserReceivesAccountToken]
+    changes:
+      - { object: User, operation: create, properties: [user_id, username, display_name, platform_role, active] }
+      - { object: AccountToken, operation: create, properties: [kind, email, user_id, expires_at] }
+      - { object: AccountToken, operation: update, properties: [consumed_at], when: 默认邮箱已有尚未消费且未绑定用户的邀请。 }
+    preconditions: [使用 PGlite 或 SQLite 且用户表为空。]
+    effects: [创建启用的 admin 管理员账号，签发绑定其用户 ID 和 admin@example.test 的一次性邀请，有效期为 48 小时。]
+    sideEffects: [将邀请链接写入宿主机私有临时 HTML 文件，向本机控制台输出文件路径。]
+    evidence: [E4, E16]
   - id: IssueAccountInvitation
-    description: 签发指定工作区的账号邀请授权。
+    description: 签发平台账号邀请授权。
     entryPoint: auth:admin invite
-    targets: [AccountToken, User, Workspace]
+    targets: [AccountToken, User]
     parameters:
       - { name: email, source: context, type: email, required: true }
-      - { name: workspaceId, source: context, type: idSchema, required: true }
       - { name: displayName, source: context, type: text, required: false }
       - { name: existingUserId, source: context, type: idSchema, required: false }
     logic: [IssueInviteToken]
     policies: [AuthAdministrationCommand, ValidateAccountToken]
-    linkEffects: [UserReceivesAccountToken, WorkspaceReceivesInvitedAccount]
+    linkEffects: [UserReceivesAccountToken]
     changes:
-      - { object: AccountToken, operation: create, properties: [kind, email, user_id, workspace_id, expires_at] }
-    preconditions: [工作区有效，邮箱和可选目标用户尚无本地凭据，指定账号须启用，名称不得与适用唯一约束冲突。]
+      - { object: AccountToken, operation: create, properties: [kind, email, user_id, expires_at] }
+    preconditions: [邮箱和可选目标用户尚无本地凭据，指定账号须启用，名称不得与适用唯一约束冲突。]
     effects: [持久化有效期为 48 小时的一次性邀请摘要。]
     sideEffects: [运维命令输出邀请链接。]
     evidence: [E4, E10]
   - id: AcceptAccountInvitation
-    description: 消耗邀请授权并准备本地登录和工作区访问。
+    description: 消耗邀请授权并准备本地登录和个人聊天项目。
     entryPoint: POST /api/v1/auth/invitations/accept
-    targets: [AccountToken, User, LocalCredential, Workspace, WorkspaceMembership, Project]
+    targets: [AccountToken, User, LocalCredential, Project]
     parameters:
       - { name: token, source: body, type: text, required: true }
       - { name: password, source: body, type: text, required: true }
     logic: [ConsumeInviteToken, EnsurePersonalProject]
     policies: [ValidateAccountToken, AuditActor]
-    linkEffects: [UserHasLocalCredential, UserHasWorkspaceMembership, WorkspaceHasMembership, WorkspaceContainsProject, WorkspaceMembershipOwnsProject]
+    linkEffects: [UserHasLocalCredential, UserOwnsProject]
     changes:
       - { object: AccountToken, operation: update, properties: [consumed_at] }
       - { object: User, operation: create, when: 邀请尚未指向已有账号。 }
       - { object: User, operation: update, properties: [display_name], when: 已有账号展示名称为空。 }
       - { object: LocalCredential, operation: create, properties: [user_id, email, password_hash] }
-      - { object: WorkspaceMembership, operation: create, properties: [workspace_id, user_id], when: 工作区成员关系尚不存在。 }
-      - { object: Project, operation: create, properties: [workspace_id, owner_user_id, personal_owner_id, name], when: 工作区尚无该用户的个人项目。 }
+      - { object: Project, operation: create, properties: [owner_user_id, personal_owner_id, name], when: 该用户尚无个人项目。 }
     preconditions: [邀请类型和期限有效且未消费，已指定账号时要求账号有效，新口令通过校验。]
-    effects: [同一事务消耗授权、建立本地凭据、确保工作区有效成员身份及个人项目。冲突时事务回滚。]
+    effects: [同一事务消耗授权、建立本地凭据并确保账号的个人项目。冲突时事务回滚。]
     evidence: [E2, E4, E5]
   - id: IssuePasswordReset
     description: 为已有本地凭据的有效账号签发密码重置授权。
@@ -455,50 +401,6 @@ actionTypes:
     effects: [在同一事务更新口令摘要、本地凭据版本和账号认证版本，消费其未使用的重置授权。]
     sideEffects: [账号版本变化使旧会话在下一次认证复核时失效。]
     evidence: [E2, E4]
-  - id: CreateWorkspace
-    description: 创建工作区并准备官方市场来源。
-    entryPoint: auth:admin workspace-create
-    targets: [Workspace, MarketSource]
-    parameters:
-      - { name: name, source: context, type: text, required: true }
-    logic: [CreateWorkspaceWithMarketSources]
-    policies: [AuthAdministrationCommand, AuditActor]
-    changes:
-      - { object: Workspace, operation: create, properties: [workspace_id, name] }
-      - { object: MarketSource, operation: create, when: 当前工作区缺少对应种类的官方来源。 }
-    preconditions: [命令在托管模式与有效数据库连接下运行，名称通过命令参数校验。]
-    effects: [在同一事务创建工作区及初始官方来源，返回工作区业务 ID。]
-    evidence: [E10, E13]
-  - id: AddWorkspaceMember
-    description: 新增或恢复已有平台用户的工作区成员资格。
-    entryPoint: auth:admin member-add
-    targets: [Workspace, User, WorkspaceMembership, Project]
-    parameters:
-      - { name: workspaceId, source: context, type: idSchema, required: true }
-      - { name: userId, source: context, type: idSchema, required: true }
-    logic: [WriteWorkspaceMembership, EnsurePersonalProject]
-    policies: [AuthAdministrationCommand, AuditActor]
-    linkEffects: [UserHasWorkspaceMembership, WorkspaceHasMembership, WorkspaceContainsProject, WorkspaceMembershipOwnsProject]
-    changes:
-      - { object: WorkspaceMembership, operation: upsert, properties: [workspace_id, user_id, active] }
-      - { object: Project, operation: create, properties: [workspace_id, owner_user_id, personal_owner_id, name], when: 工作区尚无该用户的个人项目。 }
-    preconditions: [平台用户已启用，目标工作区存在。]
-    effects: [在同一事务写入有效成员关系并确保个人项目。]
-    evidence: [E1, E5, E10]
-  - id: RemoveWorkspaceMember
-    description: 停用指定用户在指定工作区的成员资格。
-    entryPoint: auth:admin member-remove
-    targets: [Workspace, User, WorkspaceMembership]
-    parameters:
-      - { name: workspaceId, source: context, type: idSchema, required: true }
-      - { name: userId, source: context, type: idSchema, required: true }
-    logic: [WriteWorkspaceMembership]
-    policies: [AuthAdministrationCommand, AuditActor]
-    changes:
-      - { object: WorkspaceMembership, operation: update, properties: [active], when: 目标成员关系存在。 }
-    preconditions: [位置参数是有效业务 ID。]
-    effects: [将成员关系标为停用，托管业务请求在校验工作区成员资格时反映变化。]
-    evidence: [E2, E10]
   - id: RevokeUserSessions
     description: 批量撤销指定平台用户的托管会话。
     entryPoint: auth:admin sessions-revoke
@@ -527,25 +429,23 @@ actionTypes:
     effects: [同一事务注册或更新配置来源并停用移除来源。若导致有效账号没有登录方式则回滚注册表变更。]
     evidence: [E14]
   - id: ProvisionExternalAccount
-    description: 由运维按第三方主体恢复或创建工作区访问。
+    description: 由运维按第三方主体开通平台账号。
     entryPoint: auth:admin sso-allow
-    targets: [IdentityProvider, ExternalIdentity, User, Workspace, WorkspaceMembership, Project]
+    targets: [IdentityProvider, ExternalIdentity, User, Project]
     parameters:
       - { name: providerCode, source: context, type: text, required: false, when: 选择默认来源不明确时必填。 }
       - { name: subject, source: context, type: text, required: true }
-      - { name: workspaceId, source: context, type: idSchema, required: true }
       - { name: displayName, source: context, type: text, required: false }
-    logic: [ApplyIdentityProviderRegistry, ProvisionSsoOwnerAndMembership, EnsurePersonalProject]
+    logic: [ApplyIdentityProviderRegistry, ProvisionSsoOwner, EnsurePersonalProject]
     policies: [AuthAdministrationCommand, PreserveProviderIdentity, AuditActor]
-    linkEffects: [UserHasExternalIdentity, IdentityProviderIssuesExternalIdentity, UserHasWorkspaceMembership, WorkspaceHasMembership, WorkspaceContainsProject, WorkspaceMembershipOwnsProject]
+    linkEffects: [UserHasExternalIdentity, IdentityProviderIssuesExternalIdentity, UserOwnsProject]
     changes:
       - { object: IdentityProvider, operation: upsert, properties: [provider_code, issuer, display_name, adapter_type, enabled], when: 预先登记所选来源，保留其他来源。 }
       - { object: User, operation: create, when: 主体尚无归属且本事务取得绑定。 }
       - { object: ExternalIdentity, operation: create, properties: [issuer, subject, user_id], when: 主体尚无归属。 }
-      - { object: WorkspaceMembership, operation: upsert, properties: [workspace_id, user_id, active] }
-      - { object: Project, operation: create, properties: [workspace_id, owner_user_id, personal_owner_id, name], when: 工作区尚无该用户的个人项目。 }
-    preconditions: [来源须配置并启用，工作区存在，如果主体已绑定则目标账号须启用。]
-    effects: [预登记身份来源，随后在同一业务事务解析或创建主体账号、写入成员资格并确保个人项目。]
+      - { object: Project, operation: create, properties: [owner_user_id, personal_owner_id, name], when: 该用户尚无个人项目。 }
+    preconditions: [来源须配置并启用，如果主体已绑定则目标账号须启用。]
+    effects: [预登记身份来源，随后在同一业务事务解析或创建主体账号并确保个人项目。]
     evidence: [E1, E5, E10, E14]
   - id: AdministrativelyBindExternalIdentity
     description: 授权运维把外部主体绑定到一个已有启用的账号。
@@ -573,10 +473,10 @@ actionTypes:
       - { name: idempotency-key, source: header, type: text, required: true }
     logic: [CreateOwnedProject]
     policies: [ProjectOwnerAccess, ProjectCreationIdempotency, AuditActor]
-    linkEffects: [WorkspaceContainsProject, WorkspaceMembershipOwnsProject]
+    linkEffects: [UserOwnsProject]
     changes:
-      - { object: Project, operation: create, properties: [workspace_id, owner_user_id, name, description, icon, directory_name_key], when: 幂等键没有同一输入的回执。 }
-    preconditions: [有效工作区成员, 项目信息校验通过, 提供幂等键]
+      - { object: Project, operation: create, properties: [owner_user_id, name, description, icon, directory_name_key], when: 幂等键没有同一输入的回执。 }
+    preconditions: [有效平台用户, 项目信息校验通过, 提供幂等键]
     effects: [创建项目并返回十进制字符串 ID, 按幂等键和请求内容复用结果]
     evidence: [E1, E5]
   - id: SetProjectPin
@@ -588,11 +488,11 @@ actionTypes:
       - { name: pinned, source: body, type: boolean, required: true }
     logic: [SetOwnedProjectPin]
     policies: [ProjectOwnerAccess, AuditActor]
-    linkEffects: [WorkspaceMembershipPinsProject]
+    linkEffects: [UserPinsProject]
     changes:
-      - { object: ProjectPin, operation: create, properties: [workspace_id, project_id, user_id], when: 置顶且记录尚不存在。 }
+      - { object: ProjectPin, operation: create, properties: [project_id, user_id], when: 置顶且记录尚不存在。 }
       - { object: ProjectPin, operation: delete, when: 取消置顶且记录存在。 }
-    preconditions: [调用者拥有同工作区内的未移除普通项目]
+    preconditions: [调用者拥有未移除普通项目]
     effects: [按布尔参数写入或删除所有者的置顶关系]
     evidence: [E1, E5]
   - id: RemoveProject
@@ -603,34 +503,34 @@ actionTypes:
       - { name: id, source: path, type: projectIdSchema, required: true }
     logic: [EnsurePersonalProject, RemoveOwnedProject]
     policies: [ProjectOwnerAccess, AuditActor]
-    linkEffects: [ConversationRetainsRemovedProject, WorkspaceContainsProject, WorkspaceMembershipOwnsProject]
+    linkEffects: [ConversationRetainsRemovedProject, UserOwnsProject]
     changes:
-      - { object: Project, operation: create, properties: [workspace_id, owner_user_id, personal_owner_id, name], when: 需要新建个人聊天项目。 }
+      - { object: Project, operation: create, properties: [owner_user_id, personal_owner_id, name], when: 需要新建个人聊天项目。 }
       - { object: Project, operation: update, properties: [removed_at, directory_name_key], when: 目标普通项目尚未移除。 }
       - { object: Conversation, operation: update, properties: [project_id, removed_project_id], when: 存在目标项目拥有者的原项目会话。 }
       - { object: SkillInstallGitOperation, operation: create, when: 项目安装需要持久化 Git 路径清理。 }
       - { object: SkillInstallation, operation: delete, when: 存在目标项目范围的安装记录。 }
-    preconditions: [调用者拥有同工作区内的普通项目]
+    preconditions: [调用者拥有普通项目]
     effects: [设置 removedAt 并释放目录命名键, 迁移所有者会话到个人项目并保留原项目引用, 清理项目安装并登记必要的 Git 清理操作]
     sideEffects: [持久化清理操作后可尝试同步，失败留待恢复。]
     evidence: [E5]
 
 functions:
+  - id: SeedLocalAdministrator
+    description: 在同一事务内检查用户表、创建管理员并签发绑定该账号的本地登录邀请。
+    implementation: bootstrapLocalAdmin
+    objects: [User, AccountToken]
+    evidence: [E16]
   - id: ReadManagedSession
-    description: 返回当前用户、可选工作区、认证渠道与后续业务请求使用的上下文标识，清除已经失效的工作区选择。
+    description: 返回当前用户、认证渠道与后续业务请求使用的会话上下文标识。
     implementation: createManagedAuth.showSession
-    objects: [User, AuthSession, Workspace, WorkspaceMembership, LocalCredential, IdentityProvider, ExternalIdentity]
+    objects: [User, AuthSession, LocalCredential, IdentityProvider, ExternalIdentity]
     evidence: [E2, E3, E4]
   - id: ResolveAuthenticatedActor
-    description: 验证会话、账号和成员资格，生成服务端用户及工作区范围。
+    description: 验证会话、账号状态和请求上下文，生成服务端操作用户。
     implementation: createManagedAuth.authorize
-    objects: [AuthSession, User, Workspace, WorkspaceMembership]
+    objects: [AuthSession, User]
     evidence: [E2, E3]
-  - id: RecordWorkspaceSelection
-    description: 验证会话和请求上下文，检查选定工作区的成员资格，并将会话和工作区标识写入选择 Cookie。
-    implementation: createManagedAuth.handle
-    objects: [AuthSession, Workspace, WorkspaceMembership]
-    evidence: [E2]
   - id: VerifyExternalIdentityCallback
     description: 领取一次性流程，妥善验证第三方返回的状态、身份签发者以及绑定流程发起的会话。
     implementation: createManagedAuth.finishSso / createOidcLogin.complete
@@ -652,14 +552,14 @@ functions:
     objects: [OidcFlow, IdentityProvider, AuthSession]
     evidence: [E2, E11]
   - id: VerifyLocalPassword
-    description: 查询有效账户的口令凭据，验证口令与当前凭据和账号认证版本。
+    description: 登录标识去掉首尾空白并忽略大小写，按用户名或邮箱查询本地凭据。当前会话口令复核按用户 ID 查找凭据。验证口令、凭据版本及账号认证版本。
     implementation: createDatabaseAccounts.authenticatePassword / createDatabaseAccounts.verifyUserPassword / verifiedPassword
     objects: [User, LocalCredential]
-    evidence: [E2, E4]
+    evidence: [E2, E4, E15]
   - id: IssueManagedLogin
     description: 持久化会话后再次验证认证证明，记录最后登录时间，处理原会话和签发中止的会话。
     implementation: createManagedAuth.issue / createDatabaseSessionAuth.issue
-    objects: [User, AuthSession, Workspace]
+    objects: [User, AuthSession]
     evidence: [E2, E3, E4]
   - id: RevokeLoginSession
     description: 将指定登录会话的撤销时间写入尚未撤销的会话记录。
@@ -697,14 +597,14 @@ functions:
     objects: [User]
     evidence: [E4, E9, E10]
   - id: IssueInviteToken
-    description: 持久化绑定邮箱和工作区的一次性邀请授权。
+    description: 持久化绑定邮箱的一次性邀请授权。
     implementation: createDatabaseAccounts.createInvite
-    objects: [AccountToken, Workspace, User, LocalCredential]
+    objects: [AccountToken, User, LocalCredential]
     evidence: [E4, E10]
   - id: ConsumeInviteToken
-    description: 事务内领取邀请并创建账号或补充展示名称，登记本地凭据、成员关系和个人项目。
+    description: 事务内领取邀请并创建账号或补充展示名称，登记本地凭据和个人项目。
     implementation: createDatabaseAccounts.acceptInvite
-    objects: [AccountToken, WorkspaceMembership, Workspace, LocalCredential, User, Project]
+    objects: [AccountToken, User, LocalCredential, Project]
     evidence: [E4]
   - id: IssueResetToken
     description: 为有效账号的已有本地邮箱签发重置授权。
@@ -716,45 +616,35 @@ functions:
     implementation: createDatabaseAccounts.resetPassword
     objects: [AccountToken, LocalCredential, User]
     evidence: [E4]
-  - id: CreateWorkspaceWithMarketSources
-    description: 在同一事务内创建工作区和配套的官方市场来源。
-    implementation: runAuthAdmin / ensureOfficialMarketSources
-    objects: [Workspace, MarketSource]
-    evidence: [E10, E13]
-  - id: WriteWorkspaceMembership
-    description: 创建、恢复或停用工作区成员关系。添加成员时同时确保个人项目。
+  - id: ListPlatformUsersForAdministration
+    description: 查询平台用户、本地邮箱、最近登录时间及账户启用状态。
     implementation: runAuthAdmin
-    objects: [WorkspaceMembership, User, Workspace, Project]
-    evidence: [E10]
-  - id: ListWorkspaceMembersForAdministration
-    description: 按工作区查询成员和本地邮箱、最后登录时间以及用户与成员资格叠加后的启用状态。
-    implementation: runAuthAdmin
-    objects: [Workspace, WorkspaceMembership, User, LocalCredential]
+    objects: [User, LocalCredential]
     evidence: [E10]
   - id: ApplyIdentityProviderRegistry
     description: 按当前配置批次维护签发来源与启用状态。运维命令预登记单个来源时保留其余来源。
     implementation: syncIdentityProviders
     objects: [IdentityProvider, ExternalIdentity, User, LocalCredential]
     evidence: [E10, E14]
-  - id: ProvisionSsoOwnerAndMembership
-    description: 锁定已绑定账号或创建并绑定新账号，恢复工作区成员资格并确保个人项目。
+  - id: ProvisionSsoOwner
+    description: 锁定已绑定账号或创建并绑定新账号，校验账号启用状态并确保个人项目。
     implementation: allowSso
-    objects: [IdentityProvider, ExternalIdentity, User, Workspace, WorkspaceMembership, Project]
+    objects: [IdentityProvider, ExternalIdentity, User, Project]
     evidence: [E10]
   - id: CreateOwnedProject
-    description: 验证当前成员资格，按创建请求检查幂等回执，创建以当前用户为所有者的项目并记录回执。
+    description: 验证当前用户状态，按创建请求检查幂等回执，创建以当前用户为所有者的项目并记录回执。
     implementation: ProjectQueries.create
-    objects: [Project, WorkspaceMembership]
+    objects: [Project, User]
     evidence: [E1, E5]
   - id: SetOwnedProjectPin
     description: 锁定并验证当前用户拥有的有效项目，按请求值写入或删除项目置顶记录。
     implementation: ProjectQueries.pin
-    objects: [Project, ProjectPin, WorkspaceMembership]
+    objects: [Project, ProjectPin, User]
     evidence: [E1, E5]
   - id: EnsurePersonalProject
-    description: 查询或并发安全地创建成员的个人聊天项目。
+    description: 查询或并发安全地创建用户的个人聊天项目。
     implementation: ensurePersonalProject
-    objects: [Project, WorkspaceMembership]
+    objects: [Project, User]
     evidence: [E1, E5]
   - id: RemoveOwnedProject
     description: 移除普通项目时在同一事务重归组会话、登记必要的 Git 安装清理、删除项目安装记录并设置项目移除时间。
@@ -764,27 +654,27 @@ functions:
   - id: ReadOwnedProjects
     description: 查询本人仍有效的普通项目，详情包含最近未归档讨论的标题和最近用户问题。
     implementation: ProjectQueries.list / ProjectQueries.detail
-    objects: [Project, ProjectPin, WorkspaceMembership, Conversation, Message]
+    objects: [Project, ProjectPin, User, Conversation, Message]
     evidence: [E5]
   - id: ReadAdministrativeProjects
-    description: 查询当前工作区的普通项目清单或详情，支持按所有者或项目名称查找以及按移除状态筛选。
+    description: 查询平台普通项目清单或详情，支持按所有者或项目名称查找以及按移除状态筛选。
     implementation: AdminProjectQueries.list / AdminProjectQueries.detail
-    objects: [Project, Workspace, User]
+    objects: [Project, User]
     evidence: [E6]
 
 governance:
-  - id: PlatformRoleAndMembership
-    description: 后台通用路由复核会话活跃性与当前平台管理员角色。数据查询仍采用已验证的工作区范围。
+  - id: RequirePlatformAdministrator
+    description: 后台通用路由复核会话活跃性与当前平台管理员角色。后台项目清单查询以整套部署为范围。
     evidence: [E2, E6]
-  - id: ActiveWorkspaceContext
-    description: 选择工作区前须验证当前会话及其请求上下文，并确认目标工作区的成员资格仍然有效。
-    evidence: [E2]
   - id: RequireCurrentAccountContext
-    description: 个人资料、绑定或解绑请求要求当前有效会话，业务上下文头必须符合服务端当前会话与工作区选择。退出请求有当前有效会话时执行同样的复核。
+    description: 个人资料、绑定或解绑请求要求当前有效会话，业务上下文头必须符合服务端当前会话。退出请求有当前有效会话时执行同样的复核。
     evidence: [E2]
   - id: RequireCurrentLoginProof
     description: 登录要求有效平台账号和当前认证证明。会话交付前复核本地凭据版本或外部绑定以及账号认证版本。
     evidence: [E2, E3, E4]
+  - id: LimitLocalLoginAttempts
+    description: 密码登录查找账号前检查来源 IP 的限流额度。识别账号后在验证口令前按稳定用户 ID 计次，用户名和邮箱使用同一账号额度。
+    evidence: [E2, E15]
   - id: VerifyOidcFlow
     description: 第三方回调必须领取与对应来源流程 Cookie 和状态匹配的未过期记录。绑定采用发起时的会话且要求近期外部认证。
     evidence: [E2, E11]
@@ -800,6 +690,9 @@ governance:
   - id: AuthAdministrationCommand
     description: 命令由运行环境中有运维权限的人员使用，要求托管模式和可用的数据库配置。命令参数按各子命令校验。
     evidence: [E10]
+  - id: LocalAdministratorBootstrapScope
+    description: 自动开户仅适用于本机回环 HTTP 托管服务使用的 PGlite 或 SQLite。用户表为空时初始化，已有用户保留原角色和凭据。
+    evidence: [E16]
   - id: ValidateAccountToken
     description: 邀请和重置授权各有适用范围和有效期。消费时要求授权类型正确、未消费且未过期，目标为已有账号时再次确认有效状态。
     evidence: [E2, E4]
@@ -810,10 +703,10 @@ governance:
     description: 绑定由已登录用户通过密码复核发起，回调必须匹配同一会话和已启用来源。签发者与主体标识的组合至多绑定一个平台账号。
     evidence: [E1, E2, E4]
   - id: ProjectCreationIdempotency
-    description: 创建请求按工作区、操作者、动作和幂等键识别。相同输入复用已创建项目，重复使用同一键提交不同输入会产生冲突。
+    description: 创建请求按操作者、动作和幂等键识别。相同输入复用已创建项目，重复使用同一键提交不同输入会产生冲突。
     evidence: [E5, E8]
   - id: ProjectOwnerAccess
-    description: 普通项目查询与写入以当前用户、工作区和项目所有者共同约束。后台项目查询采用专用的只读投影。
+    description: 普通项目查询与写入以当前用户与项目所有权约束。后台项目查询采用专用的只读投影。
     evidence: [E5, E6]
   - id: AuditActor
     description: 写入审计依据服务端身份，系统操作使用 system。五个基础字段及其逻辑类型遵循项目规则。
@@ -821,5 +714,5 @@ governance:
 
 knownGaps:
   - id: ConfiguredIdentityProviders
-    description: 源码定义托管身份和 OIDC 能力。各环境实际启用的登录渠道、账号和成员关系需按环境核验。
+    description: 源码定义托管身份和 OIDC 能力。各环境实际启用的登录渠道、账号需按环境核验。
     evidence: [E2, E4]

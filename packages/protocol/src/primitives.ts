@@ -6,7 +6,6 @@ export const bigintIdSchema = z.string().regex(/^[1-9]\d{0,18}$/)
 export const projectIdSchema = bigintIdSchema
 export const expertIdSchema = bigintIdSchema
 export const conversationIdSchema = bigintIdSchema
-export const conversationReferenceSchema = conversationIdSchema.or(idSchema)
 export const libraryIdSchema = bigintIdSchema
 export const libraryReferenceSchema = libraryIdSchema.or(idSchema)
 export const dashboardIdSchema = bigintIdSchema

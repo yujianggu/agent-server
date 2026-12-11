@@ -5,7 +5,7 @@ import { auditDatabase } from '../src/adapters/persistence/audit-transaction.js'
 import { initialize } from '../src/adapters/persistence/initialize.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
-import { cancelGitOperation, failGitOperation, finishGitOperation, getGitOperation, insertGitOperation, latestGitOperationId, lockInstallWorkspace,
+import { cancelGitOperation, failGitOperation, finishGitOperation, getGitOperation, insertGitOperation, latestGitOperationId, lockInstallCatalog,
   pendingGitOperations, type GitOperationInput } from '../src/adapters/persistence/skill-install-git-operations.js'
 
 const engines = [
@@ -14,9 +14,9 @@ const engines = [
 ] as const
 
 const install: GitOperationInput = {
-  workspaceId: 'ws', ownerUserId: 'user', scopeType: 'user', scopeId: 'user', skillKey: 'demo', kind: 'install',
+  ownerUserId: 'user', scopeType: 'user', scopeId: 'user', skillKey: 'demo', kind: 'install',
   source: 'mine', sourceCommit: 'a'.repeat(40), versionNumber: 1, releaseRequestId: null, oldPath: null,
-  targetPath: 'workspaces/ws/users/user/demo/v1/demo', payload: { prior: null },
+  targetPath: 'users/user/demo/v1/demo', payload: { prior: null },
 }
 
 test.for(engines)('retains numeric Git queue operations across restart ($engine)', async ({ engine, open }, t) => {
@@ -24,12 +24,11 @@ test.for(engines)('retains numeric Git queue operations across restart ($engine)
   t.onTestFinished(() => raw.close())
   await initialize(raw, engine)
   const db = auditDatabase(raw)
-  await db.transaction(tx => tx.run("INSERT INTO workspaces (workspace_id) VALUES ('ws')"))
   const put = (input: GitOperationInput) => db.transaction(async tx => {
-    await lockInstallWorkspace(tx, input.workspaceId)
+    await lockInstallCatalog(tx)
     return insertGitOperation(tx, input)
   })
-  await expect(put({ ...install, workspaceId: 'missing' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  await db.transaction(tx => tx.run("INSERT INTO users (user_id, display_name) VALUES ('user', 'Fixture user')"))
   const v1 = await put(install)
   expect(v1).toMatch(/^[1-9]\d*$/)
   const project = await put({ ...install, scopeType: 'project', scopeId: 'project' })
@@ -37,7 +36,7 @@ test.for(engines)('retains numeric Git queue operations across restart ($engine)
   await initialize(raw, engine)
   expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: schemaVersion }])
   await db.transaction(async tx => {
-    await lockInstallWorkspace(tx, 'ws')
+    await lockInstallCatalog(tx)
     expect(await getGitOperation(tx, v1)).toMatchObject({ ...install, id: v1, status: 'superseded' })
     expect(await latestGitOperationId(tx, install)).toBe(removed)
     expect(await latestGitOperationId(tx, { ...install, scopeId: 'absent' })).toBeNull()

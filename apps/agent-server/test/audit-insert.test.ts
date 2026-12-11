@@ -17,7 +17,7 @@ test('stamps each VALUES tuple and preserves the conflict and returning clauses'
 })
 
 test('stamps INSERT SELECT projections while keeping all FROM, JOIN and WHERE constraints', () => {
-  const source = 'FROM users u WHERE EXISTS (SELECT 1 FROM workspace_memberships WHERE user_id = u.user_id)'
+  const source = 'FROM users u WHERE EXISTS (SELECT 1 FROM local_credentials WHERE user_id = u.user_id)'
   const sql = auditInsert(`INSERT INTO users (user_id, display_name)
     SELECT $1, coalesce((SELECT 'FROM, WHERE'), u.display_name) ${source}`, context)
   expect(sql).toContain("SELECT $1, coalesce((SELECT 'FROM, WHERE'), u.display_name), $6, $6, $5, $5")

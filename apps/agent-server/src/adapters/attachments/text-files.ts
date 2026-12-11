@@ -30,7 +30,7 @@ function decode(bytes: Uint8Array) {
 }
 
 function actorDirectory(root: string, actor: Actor) {
-  return join(root, idSchema.parse(actor.workspaceId), idSchema.parse(actor.userId))
+  return join(root, idSchema.parse(actor.userId))
 }
 
 async function readRegularFile(path: string, limit: number) {
@@ -72,7 +72,7 @@ async function upload(root: string, actor: Actor, { name, contentBase64 }: Uploa
 }
 
 function libraryId(actor: Actor, name: string, bytes: Uint8Array) {
-  const hash = createHash('sha256').update(JSON.stringify([actor.workspaceId, actor.userId, name])).update(bytes).digest('hex')
+  const hash = createHash('sha256').update(JSON.stringify([actor.userId, name])).update(bytes).digest('hex')
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`
 }
 
@@ -139,12 +139,12 @@ async function resolve(root: string, libraryRoot: string | undefined, actor: Act
   }))
 }
 
-export function createAttachmentService({ root, libraryRoot, libraryWorkspaceId }: {
+export function createAttachmentService({ root, libraryRoot, libraryUserId }: {
   root: string
   libraryRoot?: string
-  libraryWorkspaceId?: string
+  libraryUserId?: string
 }): AttachmentService {
-  const scopedLibrary = (actor: Actor) => actor.workspaceId === libraryWorkspaceId ? libraryRoot : undefined
+  const scopedLibrary = (actor: Actor) => actor.userId === libraryUserId ? libraryRoot : undefined
   const sourceVersions = (sources: readonly LibrarySource[]) => new Map(sources.map(({ name, version }) => [name, version]))
   return {
     canBrowseLibrary: (actor) => Boolean(scopedLibrary(actor)),

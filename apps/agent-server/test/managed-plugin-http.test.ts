@@ -25,14 +25,13 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
-  const workspaceId = randomUUID()
-  const owner = { workspaceId, userId: randomUUID() }
-  const member = { workspaceId, userId: randomUUID() }
-  const stranger = { workspaceId: randomUUID(), userId: randomUUID() }
+  const owner = { userId: randomUUID() }
+  const member = { userId: randomUUID() }
+  const stranger = { userId: randomUUID() }
   const identities = { owner, member, stranger }
   const git = new ManagedSkillGit({ remote, cacheDirectory: join(directory, 'cache') })
   let failAfterPublish = false
-  const marketHead = () => execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/market'], { encoding: 'utf8' }).trim()
+  const marketHead = () => execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/market-v67'], { encoding: 'utf8' }).trim()
   const receivedInstructions: Array<string | null> = []
   class RecordingProvider extends MockProvider {
     override async run(input: ProviderInput) {
@@ -108,7 +107,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   const release = { version: 1, requestId: randomUUID(), category: '办公' }
   await data(await request(path + '/publication', 'owner', 'PUT', release))
   await data(await request(path + '/publication', 'owner', 'PUT', release))
-  assert.equal((await data<{ items: unknown[] }>(await request('/plugins/market', 'stranger'))).items.length, 0)
+  assert.equal((await data<{ items: unknown[] }>(await request('/plugins/market', 'stranger'))).items.length, 1)
   await data(await request(path + '/installation', 'member', 'PUT', { source: 'market', version: 1 }))
   const project = '?projectId=' + randomUUID()
   assert.equal((await request('/plugins/installations' + project, 'member')).status, 400)

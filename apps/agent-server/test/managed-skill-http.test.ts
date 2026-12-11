@@ -1,3 +1,4 @@
+import { insertOfficialMarketSources } from './official-market-fixture.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -20,9 +21,8 @@ async function start(t: TestContext, mode: 'fixture' | 'disabled' | 'runtime' = 
   execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
-  const workspaceId = randomUUID()
-  const identities = { owner: { workspaceId, userId: randomUUID() }, member: { workspaceId, userId: randomUUID() },
-    other: { workspaceId: randomUUID(), userId: randomUUID() } }
+  const identities = { owner: { userId: randomUUID() }, member: { userId: randomUUID() },
+    other: { userId: randomUUID() } }
   const managed = mode === 'runtime' ? await createManagedSkills(database, {
     remote, storageDirectory: directory, initializeRemote: false, protectedPaths: [],
   }) : { repository: new ManagedSkillRepository(database), git: new ManagedSkillGit({ remote, cacheDirectory: join(directory, 'cache') }) }
@@ -62,11 +62,12 @@ function skillFiles(code: string, text: string, baseCommit: string | null = null
 }
 
 test('production managed skill installs pin complete files in the owner directory and release the final reference', async t => {
-  const { request, identities, projects, remote } = await start(t, 'runtime')
+  const { database, request, identities, projects, remote } = await start(t, 'runtime')
+  await insertOfficialMarketSources(database)
   const id = 'installed-report'
   const install = '/' + id + '/installation'
-  const path = 'workspaces/' + identities.owner.workspaceId + '/users/' + identities.owner.userId + '/' + id
-  const tree = (version: number) => 'installed:' + path + '/v' + version + '/' + id
+  const path = 'users/' + identities.owner.userId + '/' + id
+  const tree = (version: number) => 'installed-v67:' + path + '/v' + version + '/' + id
   const show = (object: string) => execFileSync('git', ['--git-dir', remote, 'show', object], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   const trial = { scenario: '阅读报告', result: '已验证' }
   await data(await request('', 'owner', 'POST', { id, name: '报告', summary: '安装投影' }), 201)
@@ -76,9 +77,9 @@ test('production managed skill installs pin complete files in the owner director
   }))
   await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { ...trial, commit: draft.commit } }))
   assert.equal(show(tree(1) + '/references/note.md'), 'pinned resource')
-  const head = ref(remote, 'installed')
+  const head = ref(remote, 'installed-v67')
   await data(await request(install, 'owner', 'PUT', { source: 'mine', version: 1 }))
-  assert.equal(ref(remote, 'installed'), head)
+  assert.equal(ref(remote, 'installed-v67'), head)
   const project = await projects.create(identities.owner, randomUUID(), { name: '安装投影', description: '', icon: 'folder' })
   const projectInstall = install + '?projectId=' + project.id
   await data(await request('/' + id + '/publication', 'owner', 'PUT', { version: 1, categoryId: 'review', requestId: randomUUID() }))
@@ -86,13 +87,13 @@ test('production managed skill installs pin complete files in the owner director
   const existing = await data<{ source: string; commit: string }>(await request(install, 'owner', 'PUT', { source: 'market', version: 1 }))
   assert.equal(existing.source, 'mine')
   assert.equal(existing.commit, draft.commit)
-  assert.equal(ref(remote, 'installed'), head)
+  assert.equal(ref(remote, 'installed-v67'), head)
   assert.equal((await request(projectInstall, 'member', 'DELETE')).status, 403)
   assert.equal((await request(projectInstall, 'member', 'PUT', { source: 'market', version: 1 })).status, 403)
   const memberInstall = await data<{ source: string }>(await request(install, 'member', 'PUT', { source: 'market', version: 1 }))
   assert.equal(memberInstall.source, 'market')
-  const memberPath = 'workspaces/' + identities.member.workspaceId + '/users/' + identities.member.userId + '/' + id + '/v1/' + id
-  assert.match(show('installed:' + memberPath + '/SKILL.md'), /first version/)
+  const memberPath = 'users/' + identities.member.userId + '/' + id + '/v1/' + id
+  assert.match(show('installed-v67:' + memberPath + '/SKILL.md'), /first version/)
   const updated = await data<{ commit: string }>(await request('/' + id + '/sources', 'owner', 'PUT', skillFiles(id, 'second version', draft.commit)))
   await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { ...trial, commit: updated.commit } }))
   assert.match(show(tree(2) + '/SKILL.md'), /second version/)
@@ -102,7 +103,7 @@ test('production managed skill installs pin complete files in the owner director
   assert.match(show(tree(1) + '/SKILL.md'), /first version/)
   await data(await request(projectInstall, 'owner', 'DELETE'))
   assert.throws(() => show(tree(1) + '/SKILL.md'))
-  assert.match(show('installed:' + memberPath + '/SKILL.md'), /first version/)
+  assert.match(show('installed-v67:' + memberPath + '/SKILL.md'), /first version/)
 }, 60_000)
 
 test('a missing pinned draft leaves the previous installation effective and the failed version publish-ineligible', async t => {
@@ -123,7 +124,7 @@ test('a missing pinned draft leaves the previous installation effective and the 
   assert.equal(await repository.installation(identities.owner, id), null)
 })
 
-test('system installations are read-only and shared across workspaces without managed Git', async t => {
+test('system installations are read-only and shared across platform users without managed Git', async t => {
   const { request, identities, database } = await start(t, 'disabled')
   const list = '/installations?scope=system'
   assert.equal((await request('/installations?scope=project')).status, 503)
@@ -144,8 +145,8 @@ test('system installations are read-only and shared across workspaces without ma
   for (const method of ['PUT', 'DELETE']) {
     assert.equal((await request('/skill-creator/installation?scope=system', 'owner', method)).status, 400)
   }
-  await database.transaction(tx => tx.run('UPDATE workspace_memberships SET active = false WHERE workspace_id = $1 AND user_id = $2',
-    [identities.other.workspaceId, identities.other.userId]))
+  await database.transaction(tx => tx.run('UPDATE users SET active = false WHERE user_id = $1',
+    [identities.other.userId]))
   assert.equal((await request(list, 'other')).status, 403)
 })
 
@@ -166,7 +167,8 @@ test('deleting a managed skill with a built-in ID preserves its system installat
 })
 
 test('skill creation enforces directory names while existing skills retain their original IDs', async t => {
-  const { request, identities, repository } = await start(t)
+  const { database, request, identities, repository } = await start(t)
+  await insertOfficialMarketSources(database)
   const metadata = { name: '会议纪要', summary: '整理记录' }
   const legacyId = '2fa-' + randomUUID()
   for (const id of [legacyId, '123', 'con', 'lpt1', 'meeting--notes', '会议纪要']) {
@@ -191,7 +193,8 @@ test('skill creation enforces directory names while existing skills retain their
 }, 30_000)
 
 test('the same skill pins independent personal and private project snapshots', async t => {
-  const { request, identities, projects } = await start(t)
+  const { database, request, identities, projects } = await start(t)
+  await insertOfficialMarketSources(database)
   const { id: projectId } = await projects.create(identities.owner, randomUUID(), { name: '质检', description: '', icon: 'folder' })
   const project = '?projectId=' + projectId
   const id = 'inspection-' + randomUUID()
@@ -318,11 +321,12 @@ test('requires explicit confirmation to import an archive with a different skill
 }, 30_000)
 
 test('pins a private install, publishes a market snapshot and preserves old installs after an update and unlisting', async t => {
-  const { request, remote, identities } = await start(t)
+  const { database, request, remote, identities } = await start(t)
+  await insertOfficialMarketSources(database)
   const id = 'minutes-' + randomUUID()
   const path = '/' + id
   await data(await request('', 'owner', 'POST', { id, name: '会议纪要', summary: '整理会议' }), 201)
-  assert.equal((await request('', 'other', 'POST', { id, name: '会议纪要', summary: '另一个工作区' })).status, 409)
+  assert.equal((await request('', 'other', 'POST', { id, name: '会议纪要', summary: '另一个用户' })).status, 409)
   assert.equal((await request(path, 'owner', 'PATCH', { id: 'new-id', name: '会议纪要', summary: '整理会议' })).status, 400)
   assert.equal((await request(path + '/sources', 'member')).status, 404)
   assert.equal((await request(path + '/installation', 'owner', 'PUT', { source: 'mine', version: 1 })).status, 404)
@@ -353,7 +357,7 @@ test('pins a private install, publishes a market snapshot and preserves old inst
   assert.equal(privateInstall.commit, first.commit)
   const detail = await data<{ versions: { firstInstalledAt?: string }[] }>(await request(path + '/detail'))
   assert.ok(Number.isFinite(Date.parse(detail.versions[0]?.firstInstalledAt ?? '')))
-  assert.throws(() => ref(remote, 'market'))
+  assert.throws(() => ref(remote, 'market-v67'))
   assert.equal((await data<{ items: unknown[] }>(await request('/installations'))).items.length, 1)
   assert.equal((await data<{ items: unknown[] }>(await request('/market', 'member'))).items.length, 0)
 
@@ -364,14 +368,14 @@ test('pins a private install, publishes a market snapshot and preserves old inst
   assert.ok(published)
   assert.equal(published.version, 1)
   assert.deepEqual(duplicate, published)
-  const firstMarket = ref(remote, 'market')
-  assert.equal(execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', firstMarket], { encoding: 'utf8' }).includes(`skills/${identities.owner.workspaceId}/${id}/SKILL.md`), true)
+  const firstMarket = ref(remote, 'market-v67')
+  assert.equal(execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', firstMarket], { encoding: 'utf8' }).includes(`skills/${id}/SKILL.md`), true)
   await data(await request(path + '/publication', 'owner', 'PUT', publication))
-  assert.equal(ref(remote, 'market'), firstMarket)
+  assert.equal(ref(remote, 'market-v67'), firstMarket)
   assert.equal((await data<{ items: unknown[] }>(await request('/market?category=' + encodeURIComponent('办公'), 'member'))).items.length, 1)
-  assert.equal((await data<{ items: unknown[] }>(await request('/market', 'other'))).items.length, 0)
+  assert.equal((await data<{ items: unknown[] }>(await request('/market', 'other'))).items.length, 1)
   await data(await request(path + '/installation', 'member', 'PUT', { source: 'market', version: 1 }))
-  assert.equal(ref(remote, 'market'), firstMarket)
+  assert.equal(ref(remote, 'market-v67'), firstMarket)
 
   const second = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', skillFiles(id, 'Second version', first.commit)))
   assert.equal((await request(path + '/sources', 'owner', 'PUT', skillFiles(id, 'Stale write', first.commit))).status, 409)
@@ -384,7 +388,7 @@ test('pins a private install, publishes a market snapshot and preserves old inst
   assert.equal((await request(path + '/publication', 'owner', 'PUT', { ...newRelease, requestId: publication.requestId })).status, 409)
   assert.equal((await request(path + '/publication', 'owner', 'PUT', { categoryId: 'office', version: 1, requestId: randomUUID() })).status, 409)
   assert.equal((await data<{ status: string }>(await request(path + '/publication', 'owner', 'PUT', anotherRequest))).status, 'unlisted')
-  assert.notEqual(ref(remote, 'market'), firstMarket)
+  assert.notEqual(ref(remote, 'market-v67'), firstMarket)
   const installed = await data<{ files: Array<{ content: string }> }>(await request(path + '/sources?view=installed', 'member'))
   assert.match(Buffer.from(installed.files[0]!.content, 'base64').toString(), /First version/)
   await data(await request(path + '/publication', 'owner', 'DELETE'))

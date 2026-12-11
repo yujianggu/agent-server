@@ -18,7 +18,7 @@ function snapshot(revision: string, body: string) {
 async function setup(t: TestContext) {
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   t.onTestFinished(() => database.close())
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
   const persistence = new Store(database)
   await persistence.ensureLocalActor(actor)
   const git = {
@@ -41,7 +41,7 @@ test('repository install and refresh pin snapshot bytes and uninstall clears the
   const load = vi.fn(async () => initial)
   const added = await store.install(actor, id, undefined, load)
   const key = 'repo_' + id
-  const root = `workspaces/${actor.workspaceId}/users/${actor.userId}/${key}`
+  const root = `users/${actor.userId}/${key}`
   const oldPath = `${root}/${initial.commit}/${key}`
   const newPath = `${root}/${updated.commit}/${key}`
   expect(git.ensureInstalled).toHaveBeenCalledWith(oldPath, expect.objectContaining({ files: initial.files }))
@@ -89,7 +89,7 @@ test('a Git failure leaves the previous external version effective and retries f
 test('the owner retains a shared version path until both their personal and project installs are removed', async t => {
   const { actor, id, git, persistence, store } = await setup(t)
   const project = await persistence.projectManagement.create(actor, randomUUID(), createProjectSchema.parse({ name: 'Customer', description: 'Customer work', icon: 'folder' }))
-  const member = { workspaceId: actor.workspaceId, userId: randomUUID() }
+  const member = { userId: randomUUID() }
   await persistence.ensureLocalActor(member)
   const load = vi.fn(async () => initial)
   await expect(store.install(member, id, project.id, load)).rejects.toMatchObject({ code: 'FORBIDDEN' })
@@ -125,8 +125,8 @@ test('a slower refresh returns the installed version chosen by the first complet
 test('a migrated card resumes its UUID Git intent using the canonical ID and keeps its installed path', async t => {
   const { actor, id, database, git, store } = await setup(t)
   const legacy = randomUUID()
-  await database.transaction(tx => tx.run(`INSERT INTO market_item_legacy_ids (workspace_id, legacy_id, item_id)
-    VALUES ($1, $2, CAST($3 AS BIGINT))`, [actor.workspaceId, legacy, id]))
+  await database.transaction(tx => tx.run(`INSERT INTO market_item_legacy_ids (legacy_id, item_id)
+    VALUES ($1, CAST($2 AS BIGINT))`, [legacy, id]))
   git.ensureInstalled.mockRejectedValueOnce(new Error('temporary Git outage'))
   await expect(store.install(actor, legacy.toUpperCase(), undefined, async () => initial)).rejects.toThrow()
   const offline = vi.fn(async () => { throw new Error('upstream is offline') })

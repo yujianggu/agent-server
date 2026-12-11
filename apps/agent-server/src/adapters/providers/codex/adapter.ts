@@ -173,7 +173,7 @@ export class CodexProvider implements TurnProvider {
         matches: savedCwd => matchesWorkingDirectory(this.options.cwd, scope, savedCwd, directory, this.options.namedWorkspaceRoot),
       }
     }
-    if (scope.workspaceId !== isolated.scope.workspaceId || scope.userId !== isolated.scope.userId || scope.username !== isolated.scope.username ||
+    if (scope.userId !== isolated.scope.userId || scope.username !== isolated.scope.username ||
         scope.projectId !== isolated.scope.projectId) throw unavailable()
     return { cwd: isolated.cwd, matches: savedCwd => savedCwd === isolated.cwd }
   }

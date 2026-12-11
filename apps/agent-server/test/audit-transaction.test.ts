@@ -14,7 +14,7 @@ test('rejects writes that could bypass audit or bind missing parameters to the a
   for (const sql of ['UPDATE users SET display_name = $1', 'UPDATE missing SET x=1',
     "SELECT 1; UPDATE users SET display_name = 'x'", 'WITH x AS (SELECT 1) UPDATE users SET active=true',
     'INSERT INTO users(user_id) VALUES (1) ON DUPLICATE KEY UPDATE active=true',
-    'UPDATE users, workspaces SET active=true', 'REPLACE INTO users(user_id) VALUES (1)', 'UPDATE users SET active=(true']) {
+    'UPDATE users, local_credentials SET active=true', 'REPLACE INTO users(user_id) VALUES (1)', 'UPDATE users SET active=(true']) {
     expect(() => prepareAudit('mysql', 'alice', sql, [])).toThrow()
   }
 })

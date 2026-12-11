@@ -8,9 +8,9 @@ import { MockProvider } from '../src/adapters/providers/index.js'
 import { createAgentServer } from '../src/server.js'
 
 test('persists personal work, isolates actors, validates input and records completion only once', async t => {
-  const owner = { workspaceId: randomUUID(), userId: randomUUID() }
+  const owner = { userId: randomUUID() }
   const actors = {
-    owner, colleague: { ...owner, userId: randomUUID() }, other: { ...owner, workspaceId: randomUUID() },
+    owner, colleague: { ...owner, userId: randomUUID() }, other: { userId: randomUUID() },
   }
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
@@ -36,12 +36,12 @@ test('persists personal work, isolates actors, validates input and records compl
   const { data: item } = envelope.parse(await created.json())
   expect(item).toMatchObject({ ...input, title: input.title.trim(), completedAt: null, completionNote: null })
   const [row] = await database.transaction(tx => tx.rows<{ id: string | number }>(
-    'SELECT id FROM home_work_items WHERE workspace_id = $1 AND user_id = $2', [owner.workspaceId, owner.userId]))
+    'SELECT id FROM home_work_items WHERE user_id = $1', [owner.userId]))
   expect(item.id).toBe(String(row?.id))
   const legacyId = randomUUID()
   await database.transaction(tx => tx.run(`INSERT INTO home_work_item_legacy_ids
-    (workspace_id, user_id, legacy_id, work_item_id) VALUES ($1, $2, $3, CAST($4 AS BIGINT))`,
-  [owner.workspaceId, owner.userId, legacyId, item.id]))
+    (user_id, legacy_id, work_item_id) VALUES ($1, $2, CAST($3 AS BIGINT))`,
+  [owner.userId, legacyId, item.id]))
   expect(await (await call('owner', input, undefined, key)).json()).toMatchObject({ data: item })
   expect((await call('owner', { ...input, title: '不同事项' }, undefined, key)).status).toBe(409)
   for (const actor of ['colleague', 'other']) {
@@ -71,7 +71,7 @@ test('persists personal work, isolates actors, validates input and records compl
   expect(list.data.items).toEqual([expect.objectContaining({ kind: 'verification' }),
     expect.objectContaining({ kind: 'work-order' }), completed])
   await database.transaction(tx => tx.run(
-    'UPDATE workspace_memberships SET active = false WHERE workspace_id = $1 AND user_id = $2', [owner.workspaceId, owner.userId]))
+    'UPDATE users SET active = false WHERE user_id = $1', [owner.userId]))
   expect((await call('owner')).status).toBe(403)
   expect((await call('owner', input)).status).toBe(403)
   expect((await call('owner', { note: '完成' }, item.id)).status).toBe(403)

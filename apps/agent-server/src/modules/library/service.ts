@@ -77,7 +77,7 @@ export function createLibraryService(database: Database, options: Options = {}) 
     return database.transaction(async (tx) => {
       const current = await authorizedItem(tx, actor, id)
       if (current.version_id !== original.version_id || current.remote_key !== locator) return current
-      await writeLibraryItem(tx, actor, {
+      await writeLibraryItem(tx, {
         sourceId: current.source_id, name: next.name, type: next.type, remoteKey: locator,
         ...(next.sourceUrl ? { sourceUrl: next.sourceUrl } : {}),
         version: next.revision === null ? null : { revision: next.revision, canRead: next.canRead },
@@ -108,12 +108,12 @@ export function createLibraryService(database: Database, options: Options = {}) 
   }
 
   async function verifyPlacement(tx: Transaction, actor: Actor, input: AddLibraryItemInput) {
-    const sourceId = await resolveLibraryReference(tx, actor.workspaceId, 'source', input.sourceId)
+    const sourceId = await resolveLibraryReference(tx, 'source', input.sourceId)
     const kind = await sourceKind(tx, actor, sourceId)
-    const spaceId = input.spaceId ? await resolveLibraryReference(tx, actor.workspaceId, 'space', input.spaceId) : null
+    const spaceId = input.spaceId ? await resolveLibraryReference(tx, 'space', input.spaceId) : null
     if (spaceId) {
       await authorizeSpace(tx, actor, spaceId)
-      if (await spaceSource(tx, actor, spaceId) !== sourceId) throw new ServiceError('INVALID_INPUT', 400)
+      if (await spaceSource(tx, spaceId) !== sourceId) throw new ServiceError('INVALID_INPUT', 400)
     }
     const expected = { upload: 'model', link: 'feishu', external: 'bos' } as const
     if (kind !== expected[input.kind]) throw new ServiceError('INVALID_INPUT', 400)
@@ -146,7 +146,7 @@ export function createLibraryService(database: Database, options: Options = {}) 
         }
         const resource = uploaded ?? linked
         if (!resource) throw new ServiceError('INTERNAL_ERROR', 500)
-        const itemId = await writeLibraryItem(tx, actor, { sourceId, ...resource })
+        const itemId = await writeLibraryItem(tx, { sourceId, ...resource })
         await saveLibraryItem(tx, actor, itemId)
         if (spaceId) await placeLibraryItem(tx, actor, sourceId, spaceId, itemId)
         const item = catalogItem(await authorizedItem(tx, actor, itemId))
@@ -158,7 +158,7 @@ export function createLibraryService(database: Database, options: Options = {}) 
     } finally {
       if (blobKey && !adopted) {
         const isRecorded = await database.transaction(async (tx) => {
-          const rows = await tx.rows('SELECT 1 FROM library_item_versions WHERE workspace_id = $1 AND blob_key = $2', [actor.workspaceId, blobKey])
+          const rows = await tx.rows('SELECT 1 FROM library_item_versions WHERE blob_key = $1', [blobKey])
           return Boolean(rows.length)
         }).catch(() => true)
         if (!isRecorded) await blobs?.remove(blobKey).catch(() => {})
@@ -171,8 +171,8 @@ export function createLibraryService(database: Database, options: Options = {}) 
       await checkAccess(tx, actor, null)
       return {
         ...input,
-        sourceId: input.sourceId ? await resolveLibraryReference(tx, actor.workspaceId, 'source', input.sourceId) : undefined,
-        spaceId: input.spaceId ? await resolveLibraryReference(tx, actor.workspaceId, 'space', input.spaceId) : undefined,
+        sourceId: input.sourceId ? await resolveLibraryReference(tx, 'source', input.sourceId) : undefined,
+        spaceId: input.spaceId ? await resolveLibraryReference(tx, 'space', input.spaceId) : undefined,
       }
     }) : input
     const scope = catalogCursorScope(actor, query)
@@ -237,7 +237,7 @@ export function createLibraryService(database: Database, options: Options = {}) 
     const versionId = expectedVersionId ?? item?.version_id
     if (!versionId) throw new ServiceError('CAPABILITY_UNAVAILABLE', 422)
     const record = await database.transaction(async (tx) => {
-      const itemId = item?.id ?? await resolveLibraryReference(tx, actor.workspaceId, 'item', id)
+      const itemId = item?.id ?? await resolveLibraryReference(tx, 'item', id)
       const result = await authorizedVersion(tx, actor, versionId)
       if (result.row.id !== itemId) throw new ServiceError('NOT_FOUND', 404)
       return result
@@ -273,16 +273,16 @@ export function createLibraryService(database: Database, options: Options = {}) 
   async function move(actor: Actor, reference: string, destination: string | null, origin?: string): Promise<LibraryItem> {
     const { id } = await selectItem(actor, reference)
     return database.transaction(async (tx) => {
-      const spaceId = destination ? await resolveLibraryReference(tx, actor.workspaceId, 'space', destination) : null
-      const fromSpaceId = origin ? await resolveLibraryReference(tx, actor.workspaceId, 'space', origin) : undefined
+      const spaceId = destination ? await resolveLibraryReference(tx, 'space', destination) : null
+      const fromSpaceId = origin ? await resolveLibraryReference(tx, 'space', origin) : undefined
       if (fromSpaceId && spaceId !== fromSpaceId) await authorizeSpaceOwner(tx, actor, fromSpaceId)
       const row = await authorizedItem(tx, actor, id, fromSpaceId)
       if (spaceId && row.kind === 'model' && !row.saved && !row.space_ids.includes(spaceId)) {
         throw new ServiceError('FORBIDDEN', 403)
       }
       if (fromSpaceId && spaceId !== fromSpaceId) {
-        await tx.rows('DELETE FROM library_space_items WHERE workspace_id = $1 AND space_id = CAST($2 AS BIGINT) AND item_id = CAST($3 AS BIGINT)',
-          [actor.workspaceId, fromSpaceId, id])
+        await tx.rows('DELETE FROM library_space_items WHERE space_id = CAST($1 AS BIGINT) AND item_id = CAST($2 AS BIGINT)',
+          [fromSpaceId, id])
       }
       if (spaceId) await placeLibraryItem(tx, actor, row.source_id, spaceId, id)
       const placementIds = row.space_ids.filter((placement) => placement !== fromSpaceId || placement === spaceId)

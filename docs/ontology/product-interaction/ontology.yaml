@@ -4,6 +4,11 @@ title: 产品交互
 status: source_verified
 
 systemFacts:
+  - id: PlatformLoginAccess
+    page: /login
+    feature: 平台登录与账号入口
+    description: 托管模式下，本地密码登录使用一个「用户名或邮箱」输入框。有效账号使用任一标识和同一个密码登录后直接进入应用。已绑定的第三方身份可通过对应入口登录。头像菜单中的账号入口可查看个人资料和已绑定账号。
+    evidence: [E-AUTH]
   - id: HomeWorkItemCompletion
     feature: 首页工作项处理
     description: 从首页打开个人工作项，可登记处理说明并完成待办。最近工作列表支持关键词搜索和工作类型筛选。
@@ -11,7 +16,7 @@ systemFacts:
   - id: ConversationTurnControls
     page: '/c/:conversationId'
     feature: 生成、停止与重试
-    description: 输入区在回合活动时提供停止按钮。最近回合失败且当前会话允许重试时，会话页面提供重试本轮入口。
+    description: 详情页地址使用会话主键的十进制字符串。输入区在回合活动时提供停止按钮。最近回合失败且当前会话允许重试时，会话页面提供重试本轮入口。
     evidence: [E-CHAT]
   - id: ProjectWorkspaceDetail
     page: '/projects/:id'
@@ -43,6 +48,11 @@ systemFacts:
     feature: 开发、安装和市场入口
     description: 插件工作区分组提供我的插件和技能、已安装插件和技能、插件及技能市场。内置目录的部分个人记录保存在浏览器。
     evidence: [E-PLUGIN]
+  - id: MySkillsWorkspaceEmptyState
+    page: '/plugins?view=my-skills'
+    feature: 我的技能列表与空态创建入口
+    description: 我的技能列表头部无分隔线。目录成功加载且没有技能时，主内容区居中展示创建引导，搜索框隐藏，点击创建技能打开现有创建表单。有技能而搜索无匹配时，保留搜索框并提示没有匹配的技能。
+    evidence: [E-MY-SKILLS]
   - id: BusinessSystemDirectoryFilters
     page: /business-systems
     feature: 业务系统搜索与分组
@@ -59,18 +69,23 @@ systemFacts:
     evidence: [E-ADMIN-ACCESS, E-ADMIN-NAVIGATION]
   - id: AdminNavigation
     feature: 后台管理导航
-    description: 后台提供项目管理入口、技能管理的市场卡片与来源配置，以及系统配置的数据字典和工作目录。各子页面路由由 AdminWorkspace 解析。
+    description: 项目管理、技能管理和系统配置分组默认收起，可独立展开。三级菜单依次提供项目列表、市场卡片和来源配置、数据字典和工作目录。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
     evidence: [E-ADMIN-NAVIGATION]
   - id: AdminProjectList
     page: /admin/projects
     feature: 项目列表
-    description: 管理员查看当前工作区的普通项目。列表第一列显示项目 ID，默认筛选未移除的项目，支持按名称、所有者和状态查询。
+    description: 平台管理员查看整套部署的普通项目。列表第一列显示项目 ID，默认筛选未移除的项目，支持按名称、所有者和状态查询。
     evidence: [E-ADMIN-PROJECT]
   - id: AdminProjectDetail
     page: /admin/projects
     feature: 项目详情
     description: 点击项目名称或直接访问 /admin/projects/:id 时，在列表上打开右侧只读详情抽屉。从列表打开后关闭抽屉，筛选、分页和滚动位置得以保留。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PROJECT]
+  - id: AdminOfficialSkillSource
+    page: /admin/skills/sources
+    feature: 官方技能来源展示
+    description: 导入官方技能来源后，对应行的类型显示为「官方来源」。仓库地址列展示数据库中已配置的地址。仓库地址或默认分支为空时，显示「—」。操作列标记「只读」。
+    evidence: [E-ADMIN-SKILL-SOURCES]
   - id: AdminDictionaryTypeEdit
     page: /admin/dictionaries
     feature: 编辑字典类型
@@ -88,6 +103,11 @@ systemFacts:
     evidence: [E-ADMIN-DIRECTORY]
 
 recommendations:
+  - id: SecondaryNavigationConsistency
+    scope: 设有分组的二级菜单。后台管理的菜单项以插件侧栏为样式参考。
+    description: 初次进入、刷新或直达页面时，二级分组默认收起，展开分组后显示三级菜单项。侧栏区域的可见性沿用页面的响应式规则。后台复用共享菜单行、子项缩进和交互状态。项目管理、技能管理和系统配置为二级分组行，项目列表是项目管理下的三级菜单项，打开 /admin/projects。用户展开当前页所属分组后可看到选中项。
+    rationale: 让各模块的导航样式和层级一致。初次查看菜单时可先浏览分组，再展开需要的子项。
+    evidence: [E-SECONDARY-NAVIGATION-RECOMMENDATION]
   - id: AdminListDetailAndEditDrawer
     scope: 从后台管理列表发起查看详情或编辑的场景。
     description: 可优先考虑右侧抽屉。具体页面可根据任务和表单规模选择交互方式。

@@ -5,19 +5,19 @@ import type { LoadRepositorySkill, RepositorySkillInstallations, RepositorySkill
 import type { Database, Transaction } from './database.js'
 import { checkAccess, StoreError } from './model.js'
 import { requireProjectSkillStorageOwner } from './project-skill-owner.js'
-import { getGitOperation, latestGitOperationId, lockInstallWorkspace } from './skill-install-git-operations.js'
+import { getGitOperation, latestGitOperationId, lockInstallCatalog } from './skill-install-git-operations.js'
 import { scopeFields } from '../../modules/managed-skills/install-state.js'
 import type { SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
 import { repositorySkillKey, requireMarketItemId, resolveMarketItemId } from './market-item-identity.js'
 
-type PublishedSkill = (tx: Transaction, workspaceId: string, id: string) => Promise<RepositorySkillPackage>
+type PublishedSkill = (tx: Transaction, id: string) => Promise<RepositorySkillPackage>
 type InstallRow = {
   item_id: number | string; source_code: string; source_name: string; name: string; summary: string; author_name: string | null;
   installation_id: number | string; updated_at: Date; commit_sha: string; installed_at: Date; project_id: number | string | null; project_name?: string;
 }
 
 const snapshotJoin = `FROM managed_skill_installations i JOIN repository_skill_snapshots s
-  ON (s.workspace_id, s.item_id, s.commit_sha) = (i.workspace_id, i.repository_item_id, i.source_commit)`
+  ON (s.item_id, s.commit_sha) = (i.repository_item_id, i.source_commit)`
 const installationFields = 'i.id AS installation_id, i.updated_at, s.item_id, s.source_code, s.source_name, s.name, s.summary, s.author_name, s.commit_sha, i.installed_at, i.project_id'
 
 function installation(row: InstallRow): RepositorySkillInstallation {
@@ -30,23 +30,22 @@ function installation(row: InstallRow): RepositorySkillInstallation {
 
 async function authorize(tx: Transaction, actor: Actor, projectId?: string) {
   if (projectId) {
-    const rows = await tx.rows(`SELECT 1 FROM projects WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
-      AND owner_user_id = $3 AND removed_at IS NULL AND personal_owner_id IS NULL FOR SHARE`,
-    [actor.workspaceId, projectId, actor.userId])
+    const rows = await tx.rows(`SELECT 1 FROM projects WHERE id = CAST($1 AS BIGINT)
+      AND owner_user_id = $2 AND removed_at IS NULL AND personal_owner_id IS NULL FOR SHARE`,
+    [projectId, actor.userId])
     if (!rows.length) throw new StoreError('FORBIDDEN', 403)
   }
   await checkAccess(tx, actor, projectId ?? null)
 }
 
 function target(actor: Actor, projectId?: string) {
-  return projectId ? { column: 'project_id', parameter: 'CAST($2 AS BIGINT)', value: projectId }
-    : { column: 'user_id', parameter: '$2', value: actor.userId }
+  return projectId ? { column: 'project_id', parameter: 'CAST($1 AS BIGINT)', value: projectId }
+    : { column: 'user_id', parameter: '$1', value: actor.userId }
 }
 
 function selectedRow(tx: Transaction, actor: Actor, id: string, projectId?: string) {
   const owner = target(actor, projectId)
-  return tx.rows<InstallRow>(`SELECT ${installationFields} ${snapshotJoin} WHERE i.workspace_id = $1
-    AND i.${owner.column} = ${owner.parameter} AND i.repository_item_id = CAST($3 AS BIGINT) FOR UPDATE OF i`, [actor.workspaceId, owner.value, id])
+  return tx.rows<InstallRow>(`SELECT ${installationFields} ${snapshotJoin} WHERE i.${owner.column} = ${owner.parameter} AND i.repository_item_id = CAST($2 AS BIGINT) FOR UPDATE OF i`, [owner.value, id])
 }
 
 function sameLocation(a: RepositorySkillPackage, b: RepositorySkillPackage) {
@@ -67,23 +66,23 @@ function sameDirectory(left: ManagedSkillSources, right: ManagedSkillSources) {
   })
 }
 
-async function readSnapshot(tx: Transaction, workspaceId: string, id: string, commit: string) {
+async function readSnapshot(tx: Transaction, id: string, commit: string) {
   const [row] = await tx.rows<{ sources: ManagedSkillSources }>(`SELECT sources FROM repository_skill_snapshots
-    WHERE (workspace_id, item_id, commit_sha) = ($1, CAST($2 AS BIGINT), $3)`, [workspaceId, id, commit])
+    WHERE (item_id, commit_sha) = (CAST($1 AS BIGINT), $2)`, [id, commit])
   if (!row) throw new StoreError('NOT_FOUND', 404)
   return row.sources
 }
 
-async function snapshot(tx: Transaction, workspaceId: string, { item, source }: RepositorySkillPackage,
+async function snapshot(tx: Transaction, { item, source }: RepositorySkillPackage,
   files: ManagedSkillSources & { commit: string }) {
   const added = await tx.run(`INSERT INTO repository_skill_snapshots
-    (workspace_id, item_id, commit_sha, name, summary, author_name, source_name, source_code, sources)
-    VALUES ($1, CAST($2 AS BIGINT), $3, $4, $5, $6, $7, $8, $9::jsonb)
-    ON CONFLICT (workspace_id, item_id, commit_sha) DO NOTHING`,
-  [workspaceId, item.id, files.commit, item.title, item.summary, item.authorName, source.name, source.sourceCode, JSON.stringify(files)])
+    (item_id, commit_sha, name, summary, author_name, source_name, source_code, sources)
+    VALUES (CAST($1 AS BIGINT), $2, $3, $4, $5, $6, $7, $8::jsonb)
+    ON CONFLICT (item_id, commit_sha) DO NOTHING`,
+  [item.id, files.commit, item.title, item.summary, item.authorName, source.name, source.sourceCode, JSON.stringify(files)])
   if (added) return
   // A card may be retargeted to another directory within the same Git commit.
-  const existing = await readSnapshot(tx, workspaceId, item.id, files.commit)
+  const existing = await readSnapshot(tx, item.id, files.commit)
   if (!sameDirectory(existing, files)) throw new StoreError('MARKET_SNAPSHOT_CONFLICT', 409)
 }
 
@@ -97,7 +96,7 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
 
   private async location(tx: Transaction, actor: Actor, id: string, projectId?: string) {
     const ownerUserId = projectId ? await requireProjectSkillStorageOwner(tx, actor, projectId) : actor.userId
-    return { workspaceId: actor.workspaceId, ownerUserId, projectId, skillKey: await repositorySkillKey(tx, actor.workspaceId, id) }
+    return { ownerUserId, projectId, skillKey: await repositorySkillKey(tx, id) }
   }
 
   list(actor: Actor, scope: 'user' | 'project', projectId?: string) {
@@ -105,15 +104,15 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
       await authorize(tx, actor, projectId)
       if (scope === 'user') {
         const rows = await tx.rows<InstallRow>(`SELECT ${installationFields} ${snapshotJoin}
-          WHERE i.workspace_id = $1 AND i.user_id = $2 ORDER BY i.installed_at DESC, s.item_id`, [actor.workspaceId, actor.userId])
+          WHERE i.user_id = $1 ORDER BY i.installed_at DESC, s.item_id`, [actor.userId])
         return rows.map(installation)
       }
       const rows = await tx.rows<InstallRow>(`SELECT ${installationFields}, p.name AS project_name ${snapshotJoin}
-        JOIN projects p ON (p.workspace_id, p.id) = (i.workspace_id, i.project_id)
-        WHERE i.workspace_id = $1 AND p.owner_user_id = $2
+        JOIN projects p ON p.id = i.project_id
+        WHERE p.owner_user_id = $1
           AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
-          AND ($3::bigint IS NULL OR i.project_id = CAST($3 AS BIGINT))
-        ORDER BY i.installed_at DESC, s.item_id, p.id`, [actor.workspaceId, actor.userId, projectId ?? null])
+          AND ($2::bigint IS NULL OR i.project_id = CAST($2 AS BIGINT))
+        ORDER BY i.installed_at DESC, s.item_id, p.id`, [actor.userId, projectId ?? null])
       return rows.map(installation)
     })
   }
@@ -129,11 +128,11 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
   private prepareDownload(actor: Actor, reference: string, projectId: string | undefined, refresh: boolean) {
     return this.database.transaction(async tx => {
       // Use the same lock order as the worker and project removal across server instances.
-      await lockInstallWorkspace(tx, actor.workspaceId)
+      await lockInstallCatalog(tx)
       await authorize(tx, actor, projectId)
-      const id = await requireMarketItemId(tx, actor.workspaceId, reference)
+      const id = await requireMarketItemId(tx, reference)
       const location = await this.location(tx, actor, id, projectId)
-      const origin = await this.published(tx, actor.workspaceId, id)
+      const origin = await this.published(tx, id)
       const [original] = await selectedRow(tx, actor, id, projectId)
       if (refresh && !original) throw new StoreError('NOT_FOUND', 404)
       const generation = await latestGitOperationId(tx, scopeFields(location))
@@ -164,10 +163,10 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
     // Release all locks while the upstream is contacted. An uninstall may cancel an in-flight first install.
     const files = await load(origin)
     const result = await this.database.transaction(async tx => {
-      await lockInstallWorkspace(tx, actor.workspaceId)
+      await lockInstallCatalog(tx)
       await authorize(tx, actor, projectId)
       const location = await this.location(tx, actor, id, projectId)
-      const current = await this.published(tx, actor.workspaceId, id)
+      const current = await this.published(tx, id)
       if (!sameLocation(current, origin)) throw new StoreError('MARKET_ITEM_CHANGED', 409)
       const [row] = await selectedRow(tx, actor, id, projectId)
       if (!refresh && row) return { row }
@@ -182,10 +181,10 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
       }
       if (refresh) {
         if (!original || !row || original.installation_id !== row.installation_id) throw new StoreError('MARKET_INSTALLATION_CHANGED', 409)
-        const prior = await readSnapshot(tx, actor.workspaceId, id, row.commit_sha)
+        const prior = await readSnapshot(tx, id, row.commit_sha)
         if (sameDirectory(prior, files)) return { row }
       }
-      await snapshot(tx, actor.workspaceId, current, files)
+      await snapshot(tx, current, files)
       const operationId = await sync.planInstall(tx, location, { source: 'repository', commit: files.commit, version: null, requestId: null })
       return { operationId }
     })
@@ -206,10 +205,10 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
   sources(actor: Actor, reference: string, projectId?: string) {
     return this.database.transaction(async tx => {
       await authorize(tx, actor, projectId)
-      const id = await requireMarketItemId(tx, actor.workspaceId, reference)
+      const id = await requireMarketItemId(tx, reference)
       const owner = target(actor, projectId)
       const [row] = await tx.rows<{ sources: ManagedSkillSources }>(`SELECT s.sources ${snapshotJoin}
-        WHERE i.workspace_id = $1 AND i.${owner.column} = ${owner.parameter} AND i.repository_item_id = CAST($3 AS BIGINT)`, [actor.workspaceId, owner.value, id])
+        WHERE i.${owner.column} = ${owner.parameter} AND i.repository_item_id = CAST($2 AS BIGINT)`, [owner.value, id])
       if (!row) throw new StoreError('NOT_FOUND', 404)
       return row.sources
     })
@@ -217,12 +216,12 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
 
   async uninstall(actor: Actor, reference: string, projectId?: string) {
     const result = await this.database.transaction(async tx => {
-      await lockInstallWorkspace(tx, actor.workspaceId)
+      await lockInstallCatalog(tx)
       await authorize(tx, actor, projectId)
-      const id = await resolveMarketItemId(tx, actor.workspaceId, reference)
+      const id = await resolveMarketItemId(tx, reference)
       if (!id) return
-      const [card] = await tx.rows(`SELECT 1 FROM market_items WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
-        AND kind = 'skill' AND source_type = 'repository'`, [actor.workspaceId, id])
+      const [card] = await tx.rows(`SELECT 1 FROM market_items WHERE id = CAST($1 AS BIGINT)
+        AND kind = 'skill' AND source_type = 'repository'`, [id])
       if (!card) return
       const location = await this.location(tx, actor, id, projectId)
       return { id, operationId: await this.coordinator().planRemove(tx, location) }

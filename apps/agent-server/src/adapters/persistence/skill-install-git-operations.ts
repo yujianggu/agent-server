@@ -1,10 +1,8 @@
 import { insertWithIdentity, type IdentityRow } from './generated-identity.js'
-import { StoreError } from './model.js'
 import type { Transaction } from './database.js'
 
 export type GitOperationInput = {
-  workspaceId: string
-  ownerUserId: string
+    ownerUserId: string
   scopeType: 'user' | 'project'
   scopeId: string
   skillKey: string
@@ -23,26 +21,26 @@ export type GitOperation = GitOperationInput & {
   status: 'pending' | 'complete' | 'superseded'
 }
 
-type Location = Pick<GitOperationInput, 'workspaceId' | 'scopeType' | 'scopeId' | 'skillKey'>
+type Location = Pick<GitOperationInput, 'scopeType' | 'scopeId' | 'skillKey'>
 type OperationRow = {
-  id: number | string; workspace_id: string; owner_user_id: string
+  id: number | string; owner_user_id: string
   scope_type: GitOperationInput['scopeType']; scope_id: string; skill_key: string
   kind: GitOperationInput['kind']; source: GitOperationInput['source']; source_commit: string | null
   version_number: number | null; release_request_id: string | null; old_path: string | null
   target_path: string | null; payload: Record<string, unknown>; status: GitOperation['status']
 }
 
-const locationPredicate = '(workspace_id, scope_type, scope_id, skill_key) = ($1, $2, $3, $4)'
+const locationPredicate = '(scope_type, scope_id, skill_key) = ($1, $2, $3)'
 
 function locationValues(location: Location) {
-  return [location.workspaceId, location.scopeType, location.scopeId, location.skillKey]
+  return [location.scopeType, location.scopeId, location.skillKey]
 }
 
-// The same workspace owns every mutable install path and every installation referring to it.
-// SQLite's BEGIN IMMEDIATE already serializes these operations; other engines take this row lock.
-export async function lockInstallWorkspace(tx: Transaction, workspaceId: string): Promise<void> {
-  const [workspace] = await tx.rows('SELECT id FROM workspaces WHERE workspace_id = $1 FOR UPDATE', [workspaceId])
-  if (!workspace) throw new StoreError('FORBIDDEN', 403)
+// Serialize database intents and their Git side effects across instances.
+export async function lockInstallCatalog(tx: Transaction): Promise<void> {
+  // Initialization guarantees exactly one schema marker in every configured database.
+  const [marker] = await tx.rows('SELECT id FROM schema_migrations FOR UPDATE')
+  if (!marker) throw new Error('Missing database schema version')
 }
 
 export async function latestGitOperationId(tx: Transaction, location: Location): Promise<string | null> {
@@ -53,17 +51,17 @@ export async function latestGitOperationId(tx: Transaction, location: Location):
 
 async function insert(tx: Transaction, input: GitOperationInput): Promise<string> {
   const id = await insertWithIdentity(tx, `INSERT INTO skill_install_git_operations
-    (workspace_id, owner_user_id, scope_type, scope_id, skill_key, kind, source, source_commit,
+    (owner_user_id, scope_type, scope_id, skill_key, kind, source, source_commit,
      version_number, release_request_id, old_path, target_path, payload, next_attempt_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14)`,
-    [input.workspaceId, input.ownerUserId, input.scopeType, input.scopeId, input.skillKey,
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)`,
+    [input.ownerUserId, input.scopeType, input.scopeId, input.skillKey,
       input.kind, input.source, input.sourceCommit, input.versionNumber, input.releaseRequestId, input.oldPath,
       input.targetPath, JSON.stringify(input.payload), new Date()])
   if (!id) throw new Error('Expected new skill Git operation ID')
   return id
 }
 
-/** Call under lockInstallWorkspace in the transaction recording the business intent. */
+/** Call under lockInstallCatalog in the transaction recording the business intent. */
 export async function insertGitOperation(tx: Transaction, input: GitOperationInput): Promise<string> {
   if (input.kind === 'cleanup') return insert(tx, input)
   const pending = await tx.rows<{ old_path: string | null; target_path: string | null }>(
@@ -83,7 +81,7 @@ export async function getGitOperation(tx: Transaction, operationId: string): Pro
   const [row] = await tx.rows<OperationRow>('SELECT * FROM skill_install_git_operations WHERE id = CAST($1 AS BIGINT)', [operationId])
   if (!row) return undefined
   return {
-    id: String(row.id), workspaceId: row.workspace_id, ownerUserId: row.owner_user_id,
+    id: String(row.id), ownerUserId: row.owner_user_id,
     scopeType: row.scope_type, scopeId: row.scope_id, skillKey: row.skill_key, kind: row.kind,
     source: row.source, sourceCommit: row.source_commit, versionNumber: row.version_number,
     releaseRequestId: row.release_request_id, oldPath: row.old_path, targetPath: row.target_path,
@@ -97,7 +95,7 @@ async function queueCleanups(tx: Transaction, input: GitOperationInput, paths: (
   }
 }
 
-/** Cancel an invalidated intent under the same workspace lock as a new intent. */
+/** Cancel an invalidated intent under the same catalog lock as a new intent. */
 export async function cancelGitOperation(tx: Transaction, operationId: string): Promise<void> {
   const operation = await getGitOperation(tx, operationId)
   if (!operation || operation.status !== 'pending' || operation.kind === 'cleanup') return

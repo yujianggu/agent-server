@@ -6,24 +6,20 @@ import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { createPlatformUser } from './adapters/persistence/create-platform-user.js'
 import { openDatabase, type Database, type Transaction } from './adapters/persistence/database.js'
 import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
-import { ensureOfficialMarketSources } from './adapters/persistence/official-market-sources.js'
 import { ensurePersonalProject } from './adapters/persistence/personal-project.js'
-import { authConfig, configuredIdentityProviders, defaultDataDirectory } from './auth-config.js'
+import { authConfig, configuredIdentityProviders, runtimeStorage } from './auth-config.js'
 import { createSessionAuth } from './auth-runtime.js'
 import { IdentityProviderConfigurationError } from './modules/auth/identity-provider-error.js'
 
 const usage = `Commands:
-  workspace-create NAME
-  invite EMAIL WORKSPACE_ID [DISPLAY_NAME] [EXISTING_USER_ID]
+  invite EMAIL [DISPLAY_NAME] [EXISTING_USER_ID]
   password-reset EMAIL
-  sso-allow [--provider CODE] SUBJECT WORKSPACE_ID [DISPLAY_NAME]
+  sso-allow [--provider CODE] SUBJECT [DISPLAY_NAME]
   sso-bind [--provider CODE] USER_ID SUBJECT
   user-set-role USER_ID member|admin
   user-disable USER_ID
   user-enable USER_ID
-  members WORKSPACE_ID
-  member-add WORKSPACE_ID USER_ID
-  member-remove WORKSPACE_ID USER_ID
+  users
   sessions-revoke USER_ID`
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -52,7 +48,7 @@ async function ssoOwner(tx: Transaction, issuer: string, sub: string) {
   return owner
 }
 
-async function allowSso(database: Database, issuer: string, sub: string, workspaceId: string, displayName?: string) {
+async function allowSso(database: Database, issuer: string, sub: string, displayName?: string) {
   return database.transaction(async tx => {
     const [provider] = await tx.rows('SELECT id FROM auth_identity_providers WHERE issuer = $1 AND enabled FOR SHARE', [issuer])
     if (!provider) throw new Error('The identity provider is unavailable')
@@ -71,11 +67,7 @@ async function allowSso(database: Database, issuer: string, sub: string, workspa
       if (!created && !owner) throw new Error('The display name is already in use')
     }
     if (!owner?.active) throw new Error('The OIDC identity is unavailable')
-    await tx.run(`
-      INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
-      ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
-    `, [workspaceId, owner.user_id])
-    await ensurePersonalProject(tx, { workspaceId, userId: owner.user_id })
+    await ensurePersonalProject(tx, { userId: owner.user_id })
     return owner.user_id
   })
 }
@@ -89,28 +81,18 @@ export async function runAuthAdmin(argv: string[], env: NodeJS.ProcessEnv, print
   const config = authConfig(env)
   if (config.mode !== 'managed' || !config.publicOrigin) throw new Error('Set AGENT_AUTH_MODE=managed and AGENT_PUBLIC_ORIGIN')
   const hasProvider = (command === 'sso-allow' || command === 'sso-bind') && args[0] === '--provider'
-  const [first, second, third, fourth] = hasProvider ? args.slice(2) : args
+  const [first, second, third, ...extra] = hasProvider ? args.slice(2) : args
   const origin = config.publicOrigin
-  const dataDir = resolve(repoRoot, env.AGENT_DATA_DIR ?? defaultDataDirectory(config.mode, 'mock'))
-  const database = await openDatabase({ databaseUrl: env.DATABASE_URL, dataDir })
+  const database = await openDatabase(runtimeStorage(repoRoot, env))
   const accounts = createDatabaseAccounts(database)
   try {
     switch (command) {
-      case 'workspace-create': {
-        const workspaceId = randomUUID()
-        await database.transaction(async tx => {
-          await tx.run('INSERT INTO workspaces (workspace_id, name) VALUES ($1, $2)', [workspaceId, text(first)])
-          await ensureOfficialMarketSources(tx, workspaceId)
-        })
-        print(workspaceId)
-        break
-      }
       case 'invite': {
+        if (extra.length) throw new Error(usage)
         const result = await accounts.createInvite({
-          email: text(first, 254), workspaceId: id(second),
-          displayName: third ? text(third) : undefined, userId: fourth ? id(fourth) : undefined,
+          email: text(first, 254), displayName: second ? text(second) : undefined, userId: third ? id(third) : undefined,
         })
-        if (!result) throw new Error('Could not issue the invitation. Check the account, workspace, email and display name.')
+        if (!result) throw new Error('Could not issue the invitation. Check the account, email and display name.')
         print(origin + '/login#invite=' + result.token)
         break
       }
@@ -122,6 +104,7 @@ export async function runAuthAdmin(argv: string[], env: NodeJS.ProcessEnv, print
       }
       case 'sso-allow':
       case 'sso-bind': {
+        if (third !== undefined) throw new Error(usage)
         const providers = configuredIdentityProviders(config)
         const defaultCode = config.oidc?.providerCode ?? (providers.length === 1 ? providers[0]?.providerCode : undefined)
         const code = hasProvider ? args[1] : defaultCode
@@ -129,11 +112,11 @@ export async function runAuthAdmin(argv: string[], env: NodeJS.ProcessEnv, print
         if (!provider) throw new Error('Specify a configured identity provider using --provider CODE')
         const allow = command === 'sso-allow'
         const externalSubject = subject(allow ? first : second)
-        const targetId = id(allow ? second : first)
-        const displayName = allow && third ? text(third) : undefined
+        const targetId = allow ? undefined : id(first)
+        const displayName = allow && second ? text(second) : undefined
         await accounts.syncIdentityProviders([provider], { disableMissing: false })
-        if (allow) {
-          print(await allowSso(database, provider.issuer, externalSubject, targetId, displayName))
+        if (targetId === undefined) {
+          print(await allowSso(database, provider.issuer, externalSubject, displayName))
         } else if (!await accounts.bindExternalIdentity({ issuer: provider.issuer, userId: targetId, subject: externalSubject })) {
           throw new Error('The OIDC identity could not be bound to this user')
         }
@@ -149,38 +132,19 @@ export async function runAuthAdmin(argv: string[], env: NodeJS.ProcessEnv, print
         if (!await accounts.setUserActive(id(first), command === 'user-enable')) throw new Error('Could not update the user')
         break
       }
-      case 'members': {
-        const members = await database.transaction(tx => {
+      case 'users': {
+        if (first !== undefined) throw new Error(usage)
+        const users = await database.transaction(tx => {
           const lastLogin = tx.engine === 'postgres' ? "(u.last_login_at AT TIME ZONE 'UTC')" : 'u.last_login_at'
           return tx.rows(`
             SELECT u.user_id AS id, u.username, u.display_name AS "displayName", u.platform_role AS "platformRole",
-              ${lastLogin} AS last_login_at, c.email, u.active AND m.active AS active
-            FROM workspace_memberships m JOIN users u ON u.user_id = m.user_id
+              ${lastLogin} AS last_login_at, c.email, u.active
+            FROM users u
             LEFT JOIN local_credentials c ON c.user_id = u.user_id
-            WHERE m.workspace_id = $1 ORDER BY u.display_name, u.user_id
-          `, [id(first)])
+            ORDER BY u.display_name, u.user_id
+          `)
         })
-        print(JSON.stringify(members.map(({ last_login_at, ...member }) => ({ ...member, lastLoginAt: last_login_at })), null, 2))
-        break
-      }
-      case 'member-add': {
-        const workspaceId = id(first)
-        const userId = id(second)
-        await database.transaction(async tx => {
-          const [user] = await tx.rows('SELECT user_id FROM users WHERE user_id = $1 AND active FOR UPDATE', [userId])
-          if (!user) throw new Error('Could not add the user to this workspace')
-          await tx.run(`
-            INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
-            ON CONFLICT (workspace_id, user_id) DO UPDATE SET active = true
-          `, [workspaceId, userId])
-          await ensurePersonalProject(tx, { workspaceId, userId })
-        })
-        break
-      }
-      case 'member-remove': {
-        await database.transaction(tx => tx.run(
-          'UPDATE workspace_memberships SET active = false WHERE workspace_id = $1 AND user_id = $2', [id(first), id(second)],
-        ))
+        print(JSON.stringify(users.map(({ last_login_at, ...user }) => ({ ...user, lastLoginAt: last_login_at })), null, 2))
         break
       }
       case 'sessions-revoke': {

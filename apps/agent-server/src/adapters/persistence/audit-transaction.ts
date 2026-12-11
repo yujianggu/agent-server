@@ -6,7 +6,6 @@ import { tokens, type Token } from './audit-sql.js'
 import type { Database, Engine, Transaction } from './database.js'
 
 const tables = new Set(schemaTables.map(table => table.name))
-const utcTimestampTables = new Set(schemaTables.filter(table => table.utcTimestamps).map(table => table.name))
 const parameter = /^\$\d+$/
 
 // Discard bindings for protected fields that were replaced by audit expressions.
@@ -47,7 +46,7 @@ export function prepareAudit(engine: Engine, userId: string, source: string, val
   const table = parts[insert ? 2 : 1]?.text.toLowerCase()
   if ((!insert && verb !== 'UPDATE') || !table || !tables.has(table)) throw new Error('Unsupported audit write')
   validateBindings(parts, values.length)
-  const utcClock = (clock: string) => engine === 'postgres' && utcTimestampTables.has(table)
+  const utcClock = (clock: string) => engine === 'postgres'
     ? `(${clock} AT TIME ZONE 'UTC')` : clock
   const now = utcClock(engine === 'postgres' ? 'statement_timestamp()' : 'now()')
   const context = { engine, table, actor: `$${values.length + 1}::text`, now }

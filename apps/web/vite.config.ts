@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { conversationIdFromPath } from '@agent-server/protocol'
 import { createInstrumenter } from 'istanbul-lib-instrument'
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 
@@ -25,7 +26,18 @@ function browserCoverage(): Plugin {
 }
 
 export default defineConfig({
-  plugins: process.env.AGENT_E2E_COVERAGE_DIR ? [browserCoverage()] : [],
+  plugins: [
+    {
+      name: 'conversation-page-routes',
+      configureServer({ middlewares }) {
+        middlewares.use('/c', (request, response, next) => {
+          if (conversationIdFromPath('/c' + request.url)) return next()
+          response.writeHead(404).end('Not Found')
+        })
+      },
+    },
+    ...(process.env.AGENT_E2E_COVERAGE_DIR ? [browserCoverage()] : []),
+  ],
   build: { outDir: process.env.AGENT_WEB_ROOT, emptyOutDir: process.env.AGENT_WEB_ROOT ? false : undefined },
   server: {
     host: '127.0.0.1',

@@ -45,7 +45,7 @@ export function LoginPage({ route, providers, onLogin, onClearToken, close }: {
         setNotice(invite ? '密码已设置，现在可以登录。' : '密码已重置，现在可以登录。')
         onClearToken()
       } else {
-        await sessionApi.login(String(form.get('email') ?? ''), password)
+        await sessionApi.login(String(form.get('identifier') ?? ''), password)
         onLogin()
       }
     } catch (failure) {
@@ -56,16 +56,18 @@ export function LoginPage({ route, providers, onLogin, onClearToken, close }: {
   }
 
   return <Modal title={title} close={close} className="workspace-login" dismissible={!busy}>
-    {!token && <p className="login-intro">登录后即可继续工作区中的任务。</p>}
+    {!token && <p className="login-intro">登录后即可继续你的任务。</p>}
     {!token && providers.length > 0 && <>
       <div className="auth-providers">{providers.map(({ providerCode, displayName }) =>
         <a key={providerCode} className="auth-sso" aria-disabled={busy || undefined}
           href={busy ? undefined : sessionApi.startSso(route.returnTo, providerCode)}><Building2 size={18} />{displayName} 登录</a>
       )}</div>
-      <div className="login-divider">或使用邮箱</div>
+      <div className="login-divider">或使用账号密码</div>
     </>}
     <form key={token?.mode ?? 'login'} className="auth-form" method="post" onSubmit={(event) => void submit(event)}>
-      {!token && <label>邮箱<input name="email" type="email" autoComplete="username" required /></label>}
+      {!token && <label>用户名或邮箱
+        <input name="identifier" type="text" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required />
+      </label>}
       <label>{token ? '新密码' : '密码'}
         <input name="password" type="password" autoComplete={token ? 'new-password' : 'current-password'}
           minLength={token ? minimumPasswordLength : undefined} aria-describedby={token ? 'password-length' : undefined} required />

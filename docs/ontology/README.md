@@ -22,7 +22,7 @@
 
 | 主题 | 核心对象 | 能力核对入口 |
 | --- | --- | --- |
-| [身份与项目](identity-projects/README.md) | 平台用户、工作区、工作区成员、登录会话、私有项目 | [账号管理、身份与项目](identity-projects/capability-catalog.md) |
+| [身份与项目](identity-projects/README.md) | 平台用户、登录会话、私有项目 | [账号管理、身份与项目](identity-projects/capability-catalog.md) |
 | [会话与执行](conversation-execution/README.md) | 会话、消息、回合、执行任务、Provider 线程 | [对话、附件、执行与恢复](conversation-execution/capability-catalog.md) |
 | [专家、技能与插件](expertise-capabilities/README.md) | 专家、技能、插件、版本、发布、安装和市场条目 | [专家目录、能力开发、市场与安装](expertise-capabilities/capability-catalog.md) |
 | [资料空间](library/README.md) | 资料来源、空间、条目、版本、空间成员 | [空间与条目、查询、项目和飞书](library/capability-catalog.md) |
@@ -38,24 +38,23 @@
 
 ```mermaid
 flowchart LR
-    User[平台用户] --> Membership[工作区成员]
-    Workspace[工作区] --> Membership
-    Membership -->|拥有| Project[项目]
+    User[平台用户] -->|拥有| Project[项目]
     Project -->|归组| Conversation[会话]
     Conversation -->|包含| Turn[回合]
     Expert[专家] -->|为回合提供配置| Turn
     Task[定时任务] -->|关联| Conversation
     Space[资料空间] -->|提供资料范围| Conversation
+    User -->|通过成员关系访问| Space
     Item[资料条目] -->|拥有| Version[资料版本]
     Version -->|被选为输入| Turn
 ```
 
 ## 建模原则
 
-1. **从用例选对象。** 先写清要回答的问题，例如「谁能继续这个会话」「这次回合读取的是哪个版本」。给有身份或生命周期的实体建对象类型。多对多关联能表达归类时就用链接。关系自身带角色、有效期等业务属性时，可以建成对象，例如工作区成员关系。
-2. **把身份和关系落到实现。** 对象定义列出主键、业务标识和关键属性，关系声明方向、基数、可选性以及工作区等作用域。显示名称、旧链接别名、上游线程 ID 与平台主键分别解释。数据库结构以共享模型经 `schema/index.mjs` 组合后的现行定义为准，API 字段及其表示以共享协议为准。 [现行 Schema 入口](../../apps/agent-server/schema/index.mjs) · [共享协议](../../packages/protocol/src/index.ts)
+1. **从用例选对象。** 先写清要回答的问题，例如「谁能继续这个会话」「这次回合读取的是哪个版本」。给有身份或生命周期的实体建对象类型。多对多关联能表达归类时就用链接。关系自身带角色、有效期等业务属性时，可以建成对象，例如资料空间成员关系。
+2. **把身份和关系落到实现。** 对象定义列出主键、业务标识和关键属性，关系声明方向、基数、可选性及用户、项目或平台等适用范围。显示名称、旧链接别名、上游线程 ID 与平台主键分别解释。数据库结构以共享模型经 `schema/index.mjs` 组合后的现行定义为准，API 字段及其表示以共享协议为准。 [现行 Schema 入口](../../apps/agent-server/schema/index.mjs) · [共享协议](../../packages/protocol/src/index.ts)
 3. **从动作追到对象、逻辑和结果。** 记录入口、前置校验、对象或关系变化、事务、幂等或异步副作用。动作引用参与的业务对象、实际执行的函数和适用规则。用于查询、权限判断、解析标识或组装执行上下文的逻辑在 `functions` 中定位。 [Palantir 动作类型](https://www.palantir.com/docs/foundry/action-types/overview)
-4. **把授权写成可追溯的规则。** 记录谁在什么条件下能查、能改或能把资料交给模型。区分工作区、所有者、平台管理员、空间成员和源端授权等实际适用条件，引用服务端执行点。实际授权由服务端按当前身份和对象状态判定。 [Palantir 对象权限](https://www.palantir.com/docs/foundry/object-permissioning/overview)
+4. **把授权写成可追溯的规则。** 记录谁在什么条件下能查、能改或能把资料交给模型。区分所有者、平台管理员、资料空间成员和源端授权等实际适用条件，引用服务端执行点。实际授权由服务端按当前身份和对象状态判定。 [Palantir 对象权限](https://www.palantir.com/docs/foundry/object-permissioning/overview)
 5. **按具体页面或功能记录系统事实。** 写明发生在哪个页面或功能、什么操作触发、当前系统怎样响应，并链接能验证该行为的源码、协议或测试。各页面是否采用某个方案，以该页面的实现和证据为准。
 6. **提炼可复用的建议方案。** 记录建议的适用范围、使用理由和依据。具体页面可以按任务选择适合的方案。已确认的业务决策可提炼进本体，实际执行情况在实现验证后记录。
 

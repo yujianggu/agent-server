@@ -9,8 +9,8 @@ import { openStore, Store, StoreError } from '../src/adapters/persistence/index.
 import { MockProvider } from '../src/adapters/providers/mock.js'
 import { createRunner } from '../src/modules/turns/application/runner.js'
 
-const actor = { workspaceId: 'workspace', userId: 'owner' }
-const other = { workspaceId: 'workspace', userId: 'other' }
+const actor = { userId: 'owner' }
+const other = { userId: 'other' }
 const project = { id: '10001', name: 'Agent Server' }
 const newConversation = { text: '测试回合', providerId: 'codex' as const, projectId: project.id }
 
@@ -18,24 +18,20 @@ function matchesCode(code: string) {
   return (error: unknown) => error instanceof StoreError && error.code === code
 }
 
-test('creates one private default project per user and workspace and reuses it for first sends', async (t) => {
+test('creates one private default project per user and reuses it for first sends', async (t) => {
   const database = await openDatabase({})
   const store = new Store(database)
   t.onTestFinished(() => store.close())
-  const anotherWorkspace = { ...actor, workspaceId: 'another-workspace' }
   await store.ensureLocalActor(actor, [project])
   await store.ensureLocalActor(other)
-  await store.ensureLocalActor(anotherWorkspace)
   const personal = await store.personalProject(actor)
   assert.equal(personal.name, '个人聊天')
   assert.notEqual((await store.personalProject(other)).id, personal.id)
-  assert.notEqual((await store.personalProject(anotherWorkspace)).id, personal.id)
   assert.deepEqual(await store.projects(actor), [project])
   assert.deepEqual(await store.projectManagement.list(other), [])
 
   const input = { text: '个人会话', providerId: 'codex' as const }
   await assert.rejects(store.submit(other, 'foreign', { ...input, projectId: personal.id }), matchesCode('FORBIDDEN'))
-  await assert.rejects(store.submit(anotherWorkspace, 'foreign', { ...input, projectId: personal.id }), matchesCode('FORBIDDEN'))
   await assert.rejects(store.projectManagement.remove(actor, personal.id), matchesCode('FORBIDDEN'))
 
   const sameName = await store.projectManagement.create(actor, 'same-name', {
@@ -52,8 +48,8 @@ test('creates one private default project per user and workspace and reuses it f
   const jobs = await Promise.all(submitted.concat(explicit).map(() => store.claim('worker', 10_000)))
   assert.equal(jobs.filter(job => job?.projectId === personal.id).length, 2)
   const defaults = await database.transaction(tx => tx.rows(
-    'SELECT id FROM projects WHERE workspace_id = $1 AND personal_owner_id = $2',
-    [actor.workspaceId, actor.userId],
+    'SELECT id FROM projects WHERE personal_owner_id = $1',
+    [actor.userId],
   ))
   assert.deepEqual(defaults.map(({ id }) => String(id)), [personal.id])
 })
@@ -65,7 +61,6 @@ test('claimed jobs carry the conversation owner and project across submission, c
   const chat = await store.submit(other, 'owner-chat', newConversation)
   const first = (await store.claim('worker', 10_000))!
   assert.equal(first.projectId, project.id)
-  assert.equal(first.workspaceId, other.workspaceId)
   assert.equal(first.userId, other.userId)
   const personal = await store.personalProject(other)
   await assert.rejects(store.authorizeExecution({ ...first, projectId: personal.id }), matchesCode('FORBIDDEN'))
@@ -77,6 +72,27 @@ test('claimed jobs carry the conversation owner and project across submission, c
   await assert.rejects(store.authorizeExecution(queued), matchesCode('PROJECT_CHAT_READ_ONLY'))
   await store.submit(other, 'personal', { text: '个人聊天', providerId: 'codex' })
   assert.equal((await store.claim('worker', 10_000))!.projectId, personal.id)
+})
+
+test('isolates request keys per user while enforcing one provider binding for the platform', async t => {
+  const store = await openStore()
+  t.onTestFinished(() => store.close())
+  await store.ensureLocalActor(actor)
+  await store.ensureLocalActor(other)
+  const input = { text: '新会话', providerId: 'codex' as const }
+  const first = await store.submit(actor, 'same-request-key', input)
+  const second = await store.submit(other, 'same-request-key', input)
+  assert.notEqual(first.conversationId, second.conversationId)
+  assert.deepEqual(await store.submit(actor, 'same-request-key', input), first)
+  assert.deepEqual(await store.submit(other, 'same-request-key', input), second)
+
+  const firstJob = await store.claim('first-worker', 10_000)
+  const secondJob = await store.claim('second-worker', 10_000)
+  assert.ok(firstJob && secondJob)
+  assert.notEqual(firstJob.userId, secondJob.userId)
+  await store.bindThread(firstJob, 'platform-thread')
+  await assert.rejects(store.bindThread(secondJob, 'platform-thread'), matchesCode('PROVIDER_THREAD_CONFLICT'))
+  await store.bindThread(secondJob, 'second-thread')
 })
 
 test('submissions are atomic and idempotent, even across concurrent requests', async (t) => {
@@ -355,7 +371,7 @@ test('removed project chats remain readable and cannot dispatch or continue in a
   await assert.rejects(store.submit(actor, 'retry', { retryOfTurnId: submitted.turnId }, submitted.conversationId), matchesCode('PROJECT_CHAT_READ_ONLY'))
 })
 
-test('a workspace member who no longer owns the project cannot dispatch or replay an existing claimed turn', async (t) => {
+test('a disabled account cannot dispatch or replay an existing claimed turn', async (t) => {
   const database = await openDatabase({})
   const store = new Store(database)
   t.onTestFinished(() => store.close())
@@ -364,14 +380,10 @@ test('a workspace member who no longer owns the project cannot dispatch or repla
   const first = await store.submit(actor, 'first', newConversation)
   const job = (await store.claim('worker', 10_000))!
   await store.bindThread(job, 'bound-thread')
-  await database.transaction(tx => tx.run(`UPDATE projects SET owner_user_id = $3
-    WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)`, [actor.workspaceId, project.id, other.userId]))
+  await database.transaction(tx => tx.run('UPDATE users SET active = false WHERE user_id = $1', [actor.userId]))
   await assert.rejects(store.authorizeExecution(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.submit(actor, 'continue', { text: '继续' }, first.conversationId), matchesCode('NOT_FOUND'))
-  await store.projectManagement.remove(other, project.id)
-  await assert.rejects(store.authorizeExecution(job), matchesCode('FORBIDDEN'))
-  await assert.rejects(store.beginDispatch(job), matchesCode('FORBIDDEN'))
   await assert.rejects(store.events(actor, first.conversationId, 0), matchesCode('NOT_FOUND'))
   assert.equal((await store.list(actor, { limit: 10 })).items.length, 0)
 })

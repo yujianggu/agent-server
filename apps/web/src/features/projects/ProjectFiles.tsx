@@ -27,7 +27,7 @@ export function ProjectFiles({ id, startChat }: { id: string; startChat: (file: 
           <FileText size={19} /><span className="project-list-label"><strong>{file.name}</strong></span><ChevronRight size={17} aria-hidden="true" />
         </button>
       </li>)}
-    </ul> : <div className="project-empty"><p>{request.data.available ? '项目中还没有关联资料。' : '当前工作区未启用资料库。'}</p></div>)}
+    </ul> : <div className="project-empty"><p>{request.data.available ? '项目中还没有关联资料。' : '平台未启用资料库。'}</p></div>)}
     {linkOpen && request.data && <LinkFileDialog id={id} linked={request.data.items}
       catalogAvailable={request.data.catalogAvailable ?? false} legacyAvailable={request.data.legacyAvailable ?? request.data.available}
       close={() => setLinkOpen(false)}

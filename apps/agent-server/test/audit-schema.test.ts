@@ -43,27 +43,23 @@ test.for(engines)('preserves audit metadata across no-op and real changes ($name
     })
     expect(marker?.updated_at).toEqual(marker?.created_at)
   })
-  const workspace = randomUUID()
   const owner = randomUUID()
   const message = randomUUID()
   const turn = randomUUID()
   const before = await withAuditUser(owner, () => db.transaction(async (tx) => {
     await tx.rows("INSERT INTO users (user_id, display_name, created_by_user_id) VALUES ($1, 'Member', 'forged')", [owner])
-    await tx.rows('INSERT INTO workspaces (workspace_id) VALUES ($1)', [workspace])
-    await tx.rows('INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)', [workspace, owner])
-    await tx.run(`INSERT INTO projects (workspace_id, name, owner_user_id, personal_owner_id)
-      VALUES ($1, '个人聊天', $2, $2)`, [workspace, owner])
-    const [project] = await tx.rows('SELECT id FROM projects WHERE workspace_id = $1 AND personal_owner_id = $2',
-      [workspace, owner])
+    await tx.run(`INSERT INTO projects (name, owner_user_id, personal_owner_id)
+      VALUES ('个人聊天', $1, $1)`, [owner])
+    const [project] = await tx.rows('SELECT id FROM projects WHERE personal_owner_id = $1', [owner])
     expect(project).toBeDefined()
-    await tx.rows(`INSERT INTO conversations (workspace_id, owner_id, project_id, title, provider_id)
-      VALUES ($1, $2, $3, 'Title', 'codex')`, [workspace, owner, project!.id])
-    const [conversation] = await tx.rows('SELECT id FROM conversations WHERE workspace_id = $1 AND owner_id = $2', [workspace, owner])
+    await tx.rows(`INSERT INTO conversations (owner_id, project_id, title, provider_id)
+      VALUES ($1, $2, 'Title', 'codex')`, [owner, project!.id])
+    const [conversation] = await tx.rows('SELECT id FROM conversations WHERE owner_id = $1', [owner])
     expect(conversation).toBeDefined()
-    await tx.rows(`INSERT INTO messages (message_id, workspace_id, conversation_id, message_seq, role, body)
-      VALUES ($1, $2, $3, 1, 'user', 'Hello')`, [message, workspace, conversation!.id])
-    await tx.rows(`INSERT INTO turns (turn_id, workspace_id, conversation_id, user_message_id, status)
-      VALUES ($1, $2, $3, $4, 'queued')`, [turn, workspace, conversation!.id, message])
+    await tx.rows(`INSERT INTO messages (message_id, conversation_id, message_seq, role, body)
+      VALUES ($1, $2, 1, 'user', 'Hello')`, [message, conversation!.id])
+    await tx.rows(`INSERT INTO turns (turn_id, conversation_id, user_message_id, status)
+      VALUES ($1, $2, $3, 'queued')`, [turn, conversation!.id, message])
     return readAudit(tx, 'users', owner)
   }))
   expect(before).toMatchObject({
@@ -110,9 +106,10 @@ test('requires an empty database for the preceding schema version and preserves 
   const db = await openPgliteConnection()
   t.onTestFinished(() => db.close())
   const previous = schemaVersion - 1
-  await initialize(db, 'postgres')
   await db.transaction(tx => tx.exec(`
-    UPDATE schema_migrations SET version = ${previous};
+    CREATE TABLE schema_migrations (version integer PRIMARY KEY);
+    INSERT INTO schema_migrations VALUES (${previous});
+    CREATE TABLE workspaces (workspace_id text PRIMARY KEY, name text);
     INSERT INTO workspaces (workspace_id, name) VALUES ('existing', 'Existing workspace');
   `))
 
@@ -132,12 +129,12 @@ test('accepts the standalone CLI schema and rejects v33 without modifying data',
   await initialize(db, 'postgres')
   await db.transaction(tx => tx.exec(`
     UPDATE schema_migrations SET version = 33;
-    INSERT INTO workspaces (workspace_id, name) VALUES ('example', 'Existing workspace');
+    INSERT INTO users (user_id, display_name) VALUES ('example', 'Existing user');
   `))
   await expect(initialize(db, 'postgres')).rejects.toThrow(/Incompatible database schema.*empty database/)
   expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 33 }])
-  expect(await db.transaction(tx => tx.rows('SELECT workspace_id, name FROM workspaces')))
-    .toEqual([{ workspace_id: 'example', name: 'Existing workspace' }])
+  expect(await db.transaction(tx => tx.rows('SELECT user_id, display_name FROM users')))
+    .toEqual([{ user_id: 'example', display_name: 'Existing user' }])
 })
 
 test('rejects a current schema missing required columns or allowing unassigned conversations', async (t) => {

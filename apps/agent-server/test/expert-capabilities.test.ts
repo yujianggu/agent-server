@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createExpertCapabilityCatalog } from '../src/modules/experts/application/capabilities.js'
 
-const actor = { workspaceId: 'quality', userId: 'owner' }
+const actor = { userId: 'owner' }
 const skillFile = 'quality/skills/intake/SKILL.md'
 const skill = [
   '---', 'name: intake', 'description: Walk through quality report intake', '---', '',
@@ -16,11 +16,11 @@ const digest = (content: string) => createHash('sha256').update(content).digest(
 const manifest = JSON.stringify({ name: 'quality', version: '1.0.0', skills: './skills/' })
 const plugin = {
   id: 'quality', name: '质量受理', version: '1.0.0', directory: 'quality', manifestSha256: digest(manifest),
-  workspaceIds: ['quality'], userIds: ['owner'],
+  userIds: ['owner'],
   skills: [{ id: 'intake', version: '1.0.0', file: 'skills/intake/SKILL.md', sha256: digest(skill) }],
 }
 const standalone = {
-  id: 'intake', name: '受理规范', version: '1.0.0', file: skillFile, sha256: digest(skill), workspaceIds: ['quality'],
+  id: 'intake', name: '受理规范', version: '1.0.0', file: skillFile, sha256: digest(skill), userIds: ['owner'],
 }
 const binding = { skillIds: ['intake'], pluginIds: ['quality'] }
 
@@ -54,8 +54,7 @@ describe('expert capability catalog', () => {
       skills: [{ id: 'intake', name: '受理规范', version: '1.0.0' }],
       plugins: [{ id: 'quality', name: '质量受理', version: '1.0.0' }],
     })
-    await expect(catalog.list({ ...actor, userId: 'member' })).resolves.toMatchObject({ plugins: [] })
-    await expect(catalog.list({ ...actor, workspaceId: 'engineering' })).resolves.toEqual({ skills: [], plugins: [] })
+    await expect(catalog.list({ userId: 'member' })).resolves.toEqual({ skills: [], plugins: [] })
   })
 
   it('loads verified skill guidance once and records each binding source and version', async () => {

@@ -1,17 +1,17 @@
 import { z } from 'zod'
 import { minimumPasswordLength } from '@agent-server/protocol'
 import { ServiceError } from '../../service-error.js'
+import { normalizeUsername } from './username.js'
 
 export type PlatformRole = 'member' | 'admin'
 export type Account = { id: string; username: string; displayName: string; avatarKey: string | null; platformRole: PlatformRole; authVersion: number }
-export type AccountWorkspace = { id: string; name: string }
 export type AccountIdentity = { userId: string; authVersion: number }
 export type PasswordIdentity = AccountIdentity & { version: number }
 export type ExternalIdentity = { issuer: string; subject: string }
 export type IdentityProviderConfig = { providerCode: string; displayName: string; issuer: string; adapterType: 'oidc' }
 export type BoundExternalIdentity = { id: string; providerCode: string; displayName: string; subject: string }
 export type AccountToken = { token: string; expiresAt: Date }
-export type AccountInvite = { email: string; workspaceId: string; displayName?: string; userId?: string }
+export type AccountInvite = { email: string; displayName?: string; userId?: string }
 
 export const accountProfileSchema = z.strictObject({
   displayName: z.string().trim().min(1).refine(name => [...name].length <= 255 && !/\p{Cc}/u.test(name)),
@@ -22,12 +22,10 @@ export type AccountProfile = z.infer<typeof accountProfileSchema>
 export interface AuthAccounts {
   updateProfile(userId: string, authVersion: number, profile: AccountProfile): Promise<boolean>
   activeUser(userId: string): Promise<Account | null>
-  workspaces(userId: string): Promise<AccountWorkspace[]>
-  hasWorkspace(userId: string, workspaceId: string): Promise<boolean>
   hasLocalPassword(userId: string): Promise<boolean>
   isPlatformAdmin(userId: string): Promise<boolean>
   recordSuccessfulLogin(userId: string, authVersion: number): Promise<boolean>
-  authenticatePassword(email: string, password: string): Promise<PasswordIdentity | null>
+  authenticatePassword(identifier: string, password: string, beforeVerify?: (userId: string | null) => void): Promise<PasswordIdentity | null>
   passwordVersionMatches(userId: string, version: number, authVersion?: number): Promise<boolean>
   verifyUserPassword(userId: string, password: string): Promise<boolean>
   createInvite(input: AccountInvite): Promise<AccountToken | null>
@@ -48,6 +46,10 @@ const loginEmail = z.email().max(254)
 export function normalizeLoginEmail(value: string): string | null {
   const email = loginEmail.safeParse(value.trim().toLowerCase())
   return email.success ? email.data : null
+}
+
+export function normalizeLoginIdentifier(value: string): string | null {
+  return value.includes('@') ? normalizeLoginEmail(value) : normalizeUsername(value)
 }
 
 export function normalizeAccountPassword(value: string): string | null {

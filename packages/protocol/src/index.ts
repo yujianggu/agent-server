@@ -5,7 +5,7 @@ import { directoryIcons as projectIcons } from './directory-icons.js'
 import { expertSourceSchema } from './experts.js'
 import { managedSkillIdSchema } from './managed-skills.js'
 
-export { conversationIdSchema, conversationReferenceSchema, expertIdSchema, idSchema, libraryIdSchema, libraryReferenceSchema, projectIdSchema, turnStatusSchema } from './primitives.js'
+export { conversationIdSchema, expertIdSchema, idSchema, libraryIdSchema, libraryReferenceSchema, projectIdSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
 
 export * from './library.js'
@@ -19,6 +19,12 @@ export * from './work-directories.js'
 export * from './models.js'
 export * from './directory-icons.js'
 export { projectIcons }
+
+export function conversationIdFromPath(path: string): string | undefined {
+  const pathname = path.split('?', 1)[0] ?? ''
+  const id = /^\/c\/([^/]+)\/?$/.exec(pathname)?.[1]
+  return id && conversationIdSchema.safeParse(id).success ? id : undefined
+}
 
 export const minimumPasswordLength = 8
 

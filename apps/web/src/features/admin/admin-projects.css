@@ -1,5 +1,3 @@
-.admin-project-nav + .admin-sidebar-group { margin-block-start: 20px; }
-.admin-project-nav[aria-current="page"] { color: var(--accent-dark); font-weight: 650; }
 .admin-projects-workspace { container: admin-projects / inline-size; }
 .admin-projects-workspace .admin-market-search-fields {
   grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);

@@ -197,7 +197,7 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
     }
   }
   await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
-  const unlisted = await request.delete(`${endpoint}/publication`)
+  const unlisted = await request.delete(`${endpoint}/publication`, { maxRetries: 1 })
   await expect(unlisted).toBeOK()
   await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)
   await expect(card).toHaveCount(0)

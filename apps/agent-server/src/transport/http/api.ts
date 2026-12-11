@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  completeHomeWorkItemSchema, conversationReferenceSchema, createHomeWorkItemSchema, continueSchema, homeWorkItemReferenceSchema, idSchema, libraryReferenceSchema, newConversationSchema, renameConversationSchema,
+  completeHomeWorkItemSchema, conversationIdSchema, createHomeWorkItemSchema, continueSchema, homeWorkItemReferenceSchema, idSchema, libraryReferenceSchema, newConversationSchema, renameConversationSchema,
   projectIdSchema, turnFeedbackUpdateSchema, uploadAttachmentSchema, viewStateSchema,
   type FileRef,
 } from '@agent-server/protocol'
@@ -48,7 +48,6 @@ type RouteContext = {
     businessSystems: BusinessSystemRepository
   }
   modelProvider: Pick<TurnProvider, 'listModels' | 'simulatedExecution'>
-  executionUserId?: string
   marketAdminUserIds?: readonly string[]
   canAccessAdmin?: (userId: string) => Promise<boolean>
   userAccess?: UserAccess
@@ -74,12 +73,12 @@ const listCursorSchema = z.string().min(1).max(512)
 const providerSchema = z.literal('codex')
 const emptyObject = z.strictObject({})
 
-export function createApi({ store, modelProvider, executionUserId, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills, managedPlugins,
+export function createApi({ store, modelProvider, marketAdminUserIds, expertCapabilities, attachments, library, managedSkills, managedPlugins,
   businessDashboardAdminUserIds, canAccessAdmin, userAccess, dictionaries, workDirectories, publicOrigin, allowLibraryExecution = false, feishuOAuth, shutdown, pollMs, onStop }: RouteContext) {
   const stream = createEventStream(store, shutdown, pollMs)
   const adminProjects = createAdminProjectApi(store.adminProjects)
   const projects = createProjectApi(store.projectManagement, store, attachments, library, allowLibraryExecution)
-  const tasks = createTaskApi(store.schedules, requireExecution)
+  const tasks = createTaskApi(store.schedules)
   const experts = createExpertApi(store.expertManagement, expertCapabilities, store)
   const libraryApi = library ? createLibraryApi(library) : undefined
   const market = createMarketApi(store.market, marketAdminUserIds)
@@ -87,14 +86,6 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
   const dashboards = createBusinessDashboardApi(store.businessDashboards, businessDashboardAdminUserIds, publicOrigin)
   const skills = createManagedSkillApi(managedSkills, 'skills', actor => store.listSystemSkillInstallations(actor))
   const plugins = createManagedSkillApi(managedPlugins, 'plugins')
-
-  function canExecute(actor: Actor) {
-    return executionUserId === undefined || actor.userId === executionUserId
-  }
-
-  function requireExecution(actor: Actor) {
-    if (!canExecute(actor)) throw new HttpError('FORBIDDEN', 403)
-  }
 
   async function verifyLocalFiles(actor: Actor, refs: FileRef[] = []) {
     const local = refs.filter(({ kind }) => kind !== 'library-version')
@@ -203,16 +194,15 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
       const projectId = parse(projectIdSchema.nullable(), params.get('projectId'))
       const librarySpaceId = parse(libraryReferenceSchema.nullable(), params.get('librarySpaceId'))
       await store.authorize(actor, projectId, librarySpaceId)
-      const executionAllowed = canExecute(actor)
       const [personalProject, projectOptions, expertOptions, models] = await Promise.all([
         store.personalProject(actor), store.projects(actor), store.expertManagement.list(actor),
-        executionAllowed ? availableModels(modelProvider) : { models: [] },
+        availableModels(modelProvider),
       ])
       await requireActiveSession()
       return success(response, {
         ...models,
         simulatedExecution: modelProvider.simulatedExecution,
-        providerId: 'codex', available: executionAllowed && (!librarySpaceId || Boolean(library && allowLibraryExecution)),
+        providerId: 'codex', available: !librarySpaceId || Boolean(library && allowLibraryExecution),
         personalProject, projects: projectOptions,
         experts: expertOptions.filter(expert => expert.enabled).map(({ id, name }) => ({ id, name })), plugins: [],
         capabilities: {
@@ -235,7 +225,6 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
       return success(response, await store.list(actor, { view, projectId, librarySpaceId, q, cursor, limit }))
     }
     if (route === 'POST /conversations') {
-      requireExecution(actor)
       const key = idempotencyKey(request)
       const body = parse(newConversationSchema, await readJson(request))
       const hasLibrary = body.librarySpaceId || body.fileRefs?.some(({ kind }) => kind === 'library-version')
@@ -267,13 +256,11 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
 
     const conversation = /^\/conversations\/([^/]+)(\/[^/]+(?:\/[^/]+\/[^/]+)?)?$/.exec(path)
     if (!conversation) throw new HttpError('NOT_FOUND', 404)
-    const reference = parse(conversationReferenceSchema, conversation[1])
+    const conversationId = parse(conversationIdSchema, conversation[1])
     const action = `${request.method} ${conversation[2] ?? ''}`
     if (action === 'POST /turns') {
-      requireExecution(actor)
       const key = idempotencyKey(request)
       const input = parse(continueSchema, await readJson(request))
-      const conversationId = await store.resolveConversationId(actor, reference)
       const context = await store.libraryContext(actor, conversationId)
       await prepareLibrarySubmission(actor, context.spaceId, 'text' in input ? input.fileRefs ?? [] : [], context.refs)
       const modelId = 'text' in input ? input.modelId : undefined
@@ -286,7 +273,6 @@ export function createApi({ store, modelProvider, executionUserId, marketAdminUs
       })
       return success(response, result, 202)
     }
-    const conversationId = await store.resolveConversationId(actor, reference)
     const authorizeHistory = async () => {
       const context = await store.libraryContext(actor, conversationId)
       await verifyLibraryFiles(actor, context.refs, context.spaceId)

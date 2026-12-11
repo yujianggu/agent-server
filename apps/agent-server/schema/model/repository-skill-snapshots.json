@@ -1,10 +1,8 @@
 [
   {
     "name": "repository_skill_snapshots",
-    "utcTimestamps": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"workspace_id","type":"text","nullable":false,"limit":128},
       {"name":"item_id","type":"bigint","nullable":false},
       {"name":"commit_sha","type":"text","nullable":false,"limit":64},
       {"name":"source_code","type":"text","nullable":false,"limit":64},
@@ -20,9 +18,9 @@
     ],
     "constraints": [
       {"name":"repo_skill_snapshot_pkey","kind":"primary","columns":["id"]},
-      {"name":"repo_skill_snapshot_revision_key","kind":"unique","columns":["workspace_id","item_id","commit_sha"]},
+      {"name":"repo_skill_snapshot_revision_key","kind":"unique","columns":["item_id","commit_sha"]},
       {"name":"repo_skill_snapshot_commit_check","kind":"check","expression":"char_length(commit_sha) IN (40, 64)"},
-      {"name":"repo_skill_snapshot_item_fkey","kind":"foreign","columns":["workspace_id","item_id"],"references":{"table":"market_items","columns":["workspace_id","id"]}}
+      {"name":"repo_skill_snapshot_item_fkey","kind":"foreign","columns":["item_id"],"references":{"table":"market_items","columns":["id"]}}
     ],
     "indexes": []
   }

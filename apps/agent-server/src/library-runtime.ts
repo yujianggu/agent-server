@@ -37,14 +37,13 @@ export function readBosSettings(env: NodeJS.ProcessEnv, namespace: string): BosC
   return { endpoint, bucket, prefix, accessKeyId, secretAccessKey, securityToken }
 }
 
-export function bosReaderPolicy(workspaceId: string | undefined, readerIds: string | undefined) {
-  const workspace = idSchema.safeParse(workspaceId)
+export function bosReaderPolicy(readerIds: string | undefined) {
   const readers = (readerIds ?? '').split(',').map((value) => value.trim()).filter(Boolean)
-  if (!workspace.success || !readers.length || readers.some((reader) => !idSchema.safeParse(reader).success)) {
-    throw new Error('BOS requires a workspace and an explicit reader allowlist')
+  if (!readers.length || readers.some((reader) => !idSchema.safeParse(reader).success)) {
+    throw new Error('BOS requires an explicit reader allowlist')
   }
   const allowed = new Set(readers)
-  return (actor: Actor) => actor.workspaceId === workspace.data && allowed.has(actor.userId)
+  return (actor: Actor) => allowed.has(actor.userId)
 }
 
 const mountSchema = z.array(z.strictObject({
@@ -63,7 +62,7 @@ export function readBosMounts(env: NodeJS.ProcessEnv): BosMount[] {
     const namespace = 'AGENT_LIBRARY_BOS_' + id.toUpperCase().replaceAll('-', '_')
     const settings = readBosSettings(env, namespace)
     if (!settings) throw new Error('Missing settings for ' + namespace)
-    const authorize = bosReaderPolicy(env[namespace + '_WORKSPACE_ID'], env[namespace + '_READER_IDS'])
+    const authorize = bosReaderPolicy(env[namespace + '_READER_IDS'])
     return { id, label, options: { ...settings, authorize } }
   })
 }
@@ -74,7 +73,7 @@ export function libraryRuntime(env: NodeJS.ProcessEnv, filesystemRoot?: string, 
   const mounts = readBosMounts(env)
   const hasNamedMounts = mounts.length > 0
   if (readBos) {
-    const authorize = bosReaderPolicy(env.AGENT_LIBRARY_BOS_WORKSPACE_ID, env.AGENT_LIBRARY_BOS_READER_IDS)
+    const authorize = bosReaderPolicy(env.AGENT_LIBRARY_BOS_READER_IDS)
     mounts.unshift({ id: 'default', label: '默认挂载', options: { ...readBos, authorize } })
   }
   const asFolder = (prefix: string) => prefix.endsWith('/') ? prefix : `${prefix}/`

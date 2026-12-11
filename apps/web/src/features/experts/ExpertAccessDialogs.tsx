@@ -28,7 +28,7 @@ export function ExpertShareDialog({ expert, close, changed }: ExpertDialogProps)
     {request.error && <ExpertSettingsError error={request.error} retry={request.reload} />}
     {!request.data && !request.error && <p className="expert-empty" role="status">正在加载分享设置…</p>}
     {members && <div className="expert-settings">
-      <label className="expert-field">查找工作区成员
+      <label className="expert-field">查找平台用户
         <input type="search" value={query} placeholder="输入成员名称" onChange={event => setQuery(event.target.value)} />
       </label>
       {members.length === 0 ? <p className="expert-no-resources">

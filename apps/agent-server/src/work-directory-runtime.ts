@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { overlaps, resolvedPath } from './adapters/providers/codex/named-root.js'
-import { managedGitCacheName } from './modules/managed-skills/git-repository.js'
+import { managedGitCacheDirectory, managedGitCacheName } from './modules/managed-skills/git-repository.js'
 import { ServiceError } from './service-error.js'
 
 const run = promisify(execFile)
@@ -105,9 +105,9 @@ async function validateStoragePath(code: RepoCode, path: string, forbidden: read
     if (physical === dirname(physical) || physical === await resolvedPath(homedir())
       || protectedPaths.some(other => overlaps(other, physical))) throw invalid(code, 'overlap')
     // Git writes below cache; a link in a previously prepared directory must not redirect its root.
-    const cache = await resolvedPath(join(path, 'cache'))
+    const cache = await resolvedPath(join(path, managedGitCacheDirectory))
     const cacheName = managedGitCacheName(remote || join(path, 'remote.git'))
-    if (cache !== join(physical, 'cache') || await resolvedPath(join(cache, cacheName)) !== join(cache, cacheName)) {
+    if (cache !== join(physical, managedGitCacheDirectory) || await resolvedPath(join(cache, cacheName)) !== join(cache, cacheName)) {
       throw invalid(code, 'overlap')
     }
     const local = localRemote(remote)

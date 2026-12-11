@@ -54,6 +54,45 @@ async function confirmTrial(page: Page, dialog: ReturnType<Page['getByRole']>) {
   await dialog.getByRole('checkbox', { name: /试跑.*通过/ }).check()
 }
 
+test('我的技能在目录为空时显示创建引导，头部没有分隔线', async ({ page }) => {
+  let releaseDirectory!: () => void
+  const directoryGate = new Promise<void>(resolve => { releaseDirectory = resolve })
+  await page.route('**/api/v1/skills/mine', async route => {
+    await directoryGate
+    await route.fulfill({ json: { success: true, data: { items: [] } } })
+  })
+  await page.goto('/plugins?view=my-skills')
+  const main = page.getByRole('main')
+  const empty = main.getByRole('region', { name: '还没有开发中的技能' })
+  const create = empty.getByRole('button', { name: '创建技能', exact: true })
+  const createActions = main.getByRole('button', { name: '创建技能', exact: true })
+  const search = main.getByRole('searchbox', { name: '搜索开发中的技能' })
+
+  try {
+    await expect(main.getByText('正在读取技能…')).toBeVisible()
+    await expect(empty).toHaveCount(0)
+    await expect(createActions).toHaveCount(0)
+    await expect(search).toHaveCount(0)
+  } finally {
+    releaseDirectory()
+  }
+
+  for (const width of [1440, 768, 375]) {
+    await page.setViewportSize({ width, height: 800 })
+    const backdrop = page.getByRole('button', { name: '关闭二级菜单' })
+    if (await backdrop.isVisible()) await backdrop.click({ position: { x: width - 50, y: 400 } })
+    await expect(main.locator('header').filter({ has: page.getByRole('heading', { name: '我的技能', exact: true }) }))
+      .toHaveCSS('border-bottom-width', '0px')
+    await expect(empty).toBeVisible()
+    await expect(create).toBeInViewport()
+    expect(await main.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await expect(createActions).toHaveCount(1)
+  await expect(search).toHaveCount(0)
+  await create.click()
+  await expect(page.getByRole('dialog', { name: '创建技能' })).toBeVisible()
+})
+
 test('创建技能时通过代号旁的图标查看说明', async ({ page }) => {
   await page.goto('/plugins?view=my-skills')
   await page.getByRole('main').getByRole('button', { name: '创建技能', exact: true }).click()
@@ -282,6 +321,9 @@ test('我的技能可编写源文件，返回列表保留筛选，安装后同�
   await expect(mirror.getByText('没有匹配的已安装技能')).toBeVisible()
 
   const filter = main.getByRole('searchbox', { name: '搜索开发中的技能' })
+  await filter.fill('未匹配的技能名称')
+  await expect(main.getByText('没有匹配的技能', { exact: true })).toBeVisible()
+  await expect(main.getByRole('region', { name: '还没有开发中的技能' })).toHaveCount(0)
   await filter.fill('校对摘要')
   const skill = main.getByRole('button', { name: /^校对摘要/ })
   await skill.click()

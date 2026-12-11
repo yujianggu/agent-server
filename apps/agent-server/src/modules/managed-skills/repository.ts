@@ -3,7 +3,7 @@ import type {
   ManagedSkillInstallation, ManagedSkillMarketItem, ManagedSkillPublication, ManagedSkillPublishInput, ManagedSkillUpdateInput,
   ManagedSkillVersion, ProjectSkillInstallation,
 } from '@agent-server/protocol'
-import { lockInstallWorkspace } from '../../adapters/persistence/skill-install-git-operations.js'
+import { lockInstallCatalog } from '../../adapters/persistence/skill-install-git-operations.js'
 import { requireProjectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
 import type { SkillInstallSync } from './install-sync.js'
 import { checkAccess } from '../../adapters/persistence/model.js'
@@ -15,6 +15,7 @@ import {
   type MarketRow, type OwnedSkill, type PackageKind, type PackageMetadata, type SkillRow, type InstallableVersionRow,
 } from './records.js'
 import { ensureDraftSpace, migrateDraftSpaces, type MoveDraftSpace } from './draft-spaces.js'
+import { marketBranch } from './draft-branch.js'
 
 export { managedSkillMarketPath } from './draft-spaces.js'
 export type { OwnedSkill } from './records.js'
@@ -47,20 +48,19 @@ function requiredPackageMetadata({ packageVersion, packageDigest }: VersionAppro
 }
 
 async function publishOfficialCard(tx: Transaction, skill: SkillRow, version: InstallableVersionRow,
-  category: { name: string; key: string }, requestId: string, publishedAt: Date, exists: boolean) {
-  const fields = [skill.workspace_id, skill.skill_id, requestId, version.name, version.summary,
+  category: { name: string; key: string }, requestId: string, publishedAt: Date, newCardSource?: string) {
+  const fields = [skill.skill_id, requestId, version.name, version.summary,
     skill.author_name, category.name, category.key, publishedAt]
-  if (exists) {
-    await tx.run(`UPDATE market_items SET request_id = $3, title = $4, summary = $5, author_name = substr($6::text, 1, 128),
-      category = $7, category_key = $8, published_at = $9, status = 'published'
-      WHERE workspace_id = $1 AND skill_id = $2 AND source_type = 'official'`, fields)
+  if (newCardSource === undefined) {
+    await tx.run(`UPDATE market_items SET request_id = $2, title = $3, summary = $4, author_name = substr($5::text, 1, 128),
+      category = $6, category_key = $7, published_at = $8, status = 'published'
+      WHERE skill_id = $1 AND source_type = 'official'`, fields)
     return
   }
-  await tx.run(`INSERT INTO market_items (workspace_id, skill_id, request_id, title, summary, author_name,
+  await tx.run(`INSERT INTO market_items (skill_id, request_id, title, summary, author_name,
     category, category_key, published_at, tags, source_code, source_type, kind, status, repo_path, repo_path_type)
-    VALUES ($1, $2, $3, $4, $5, substr($6::text, 1, 128), $7, $8, $9, $10,
-      (SELECT source_code FROM market_sources WHERE workspace_id = $1 AND kind = 'skill' AND source_type = 'official'),
-      'official', 'skill', 'published', NULL, NULL)`, [...fields, []])
+    VALUES ($1, $2, $3, $4, substr($5::text, 1, 128), $6, $7, $8, $9, $10,
+      'official', 'skill', 'published', NULL, NULL)`, [...fields, [], newCardSource])
 }
 
 export class ManagedPackageRepository {
@@ -74,13 +74,13 @@ export class ManagedPackageRepository {
 
   private transaction<T>(actor: Actor, operation: (tx: Transaction) => Promise<T>, projectId?: string, projectInstalledFiles = false): Promise<T> {
     return this.database.transaction(async tx => {
-      if (projectInstalledFiles) await lockInstallWorkspace(tx, actor.workspaceId)
+      if (projectInstalledFiles) await lockInstallCatalog(tx)
       if (projectId !== undefined) {
         if (this.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
-        // Serialize with project removal before taking workspace membership or skill locks.
-        const rows = await tx.rows(`SELECT 1 FROM projects WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)
-          AND owner_user_id = $3 AND personal_owner_id IS NULL AND removed_at IS NULL FOR SHARE`,
-        [actor.workspaceId, projectId, actor.userId])
+        // Serialize with project removal before taking account or skill locks.
+        const rows = await tx.rows(`SELECT 1 FROM projects WHERE id = CAST($1 AS BIGINT)
+          AND owner_user_id = $2 AND personal_owner_id IS NULL AND removed_at IS NULL FOR SHARE`,
+        [projectId, actor.userId])
         if (!rows.length) throw new ServiceError('FORBIDDEN', 403)
       }
       await checkAccess(tx, actor, projectId ?? null)
@@ -95,9 +95,9 @@ export class ManagedPackageRepository {
   create(actor: Actor, input: ManagedSkillCreateInput): Promise<OwnedSkill> {
     return this.transaction(actor, async tx => {
       await ensureDraftSpace(tx, actor)
-      const inserted = await tx.run(`INSERT INTO ${this.tables.items} (workspace_id, ${this.tables.id}, owner_user_id, name, summary, icon)
-        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (${this.tables.id}) DO NOTHING`,
-      [actor.workspaceId, input.id, actor.userId, input.name, input.summary, input.icon ?? null])
+      const inserted = await tx.run(`INSERT INTO ${this.tables.items} (${this.tables.id}, owner_user_id, name, summary, icon)
+        VALUES ($1, $2, $3, $4, $5) ON CONFLICT (${this.tables.id}) DO NOTHING`,
+      [input.id, actor.userId, input.name, input.summary, input.icon ?? null])
       if (!inserted) throw new ServiceError(`${this.kind.toUpperCase()}_ID_TAKEN`, 409)
       return ownedView(await this.records.itemRow(tx, actor, input.id), this.kind)
     })
@@ -116,8 +116,8 @@ export class ManagedPackageRepository {
     return this.transaction(actor, async tx => {
       const rows = await tx.rows<SkillRow>(`SELECT s.*, s.${this.tables.id} AS skill_id, u.display_name AS author_name FROM ${this.tables.items} s
         JOIN users u ON u.user_id = s.owner_user_id
-        WHERE s.workspace_id = $1 AND s.owner_user_id = $2 AND s.archived_at IS NULL
-        ORDER BY s.updated_at DESC, s.${this.tables.id}`, [actor.workspaceId, actor.userId])
+        WHERE s.owner_user_id = $1 AND s.archived_at IS NULL
+        ORDER BY s.updated_at DESC, s.${this.tables.id}`, [actor.userId])
       return rows.map(skillView)
     })
   }
@@ -130,8 +130,9 @@ export class ManagedPackageRepository {
     return this.transaction(actor, async tx => {
       await this.records.itemRow(tx, actor, id, true)
       if ((await this.records.marketListingStateRow(tx, id))?.enabled) throw new ServiceError(`${this.kind.toUpperCase()}_STILL_PUBLISHED`, 409)
+      const userInstallations = this.kind === 'skill' ? "AND scope_type <> 'system'" : ''
       const [installation] = await tx.rows(`SELECT 1 FROM ${this.tables.installations}
-        WHERE ${this.tables.id} = $1 AND workspace_id = $2 LIMIT 1`, [id, actor.workspaceId])
+        WHERE ${this.tables.id} = $1 ${userInstallations} LIMIT 1`, [id])
       if (installation) throw new ServiceError(`${this.kind.toUpperCase()}_STILL_INSTALLED`, 409)
       await tx.run(`UPDATE ${this.tables.items} SET archived_at = now() WHERE ${this.tables.id} = $1`, [id])
     })
@@ -244,6 +245,13 @@ export class ManagedPackageRepository {
       if (!version) throw new ServiceError('SKILL_INSTALL_REQUIRED', 409)
       if (version.version_number !== input.version) throw new ServiceError('SKILL_LATEST_VERSION_REQUIRED', 409)
       if (this.kind === 'skill' && !version.first_installed_at) throw new ServiceError('SKILL_INSTALL_REQUIRED', 409)
+      let newCardSource: string | undefined
+      if (this.kind === 'skill' && !listingState) {
+        const [source] = await tx.rows<{ source_code: string }>(
+          "SELECT source_code FROM market_sources WHERE kind = 'skill' AND source_type = 'official' FOR SHARE")
+        if (!source) throw new ServiceError('MARKET_OFFICIAL_SOURCE_UNCONFIGURED', 409)
+        newCardSource = source.source_code
+      }
       const reusablePublication = this.kind === 'skill' && listingState?.enabled && listingState.version_number === version.version_number
         && listingState.category_id === category.id && (!('commit' in input) || listingState.market_commit === input.commit) ? listingState : undefined
       const commit = reusablePublication?.market_commit ?? ('commit' in input ? input.commit : await mirror!(ownedView(owned, this.kind), installableVersionView(version)))
@@ -254,13 +262,13 @@ export class ManagedPackageRepository {
       // A second request ID remembers its result without moving the listing or writing to Git again.
       if (reusablePublication) return marketPublicationView(reusablePublication)
       if (this.kind === 'skill') {
-        await publishOfficialCard(tx, owned, version, category, input.requestId, publishedAt, !!listingState)
+        await publishOfficialCard(tx, owned, version, category, input.requestId, publishedAt, newCardSource)
       } else if (listingState) {
         await tx.run(`UPDATE managed_plugin_listings SET request_id = $2, enabled = true, published_at = $3::timestamptz
           WHERE plugin_id = $1`, [id, input.requestId, publishedAt])
       } else {
-        await tx.run(`INSERT INTO managed_plugin_listings (workspace_id, plugin_id, request_id, enabled, published_at)
-          VALUES ($1, $2, $3, true, $4::timestamptz)`, [actor.workspaceId, id, input.requestId, publishedAt])
+        await tx.run(`INSERT INTO managed_plugin_listings (plugin_id, request_id, enabled, published_at)
+          VALUES ($1, $2, true, $3::timestamptz)`, [id, input.requestId, publishedAt])
       }
       return marketPublicationView({ ...version, request_id: input.requestId, market_commit: commit, category: category.name, category_id: category.id,
         enabled: true, published_at: publishedAt })
@@ -275,7 +283,7 @@ export class ManagedPackageRepository {
       if (listingState.enabled) {
         if (this.kind === 'skill') {
           await tx.run(`UPDATE market_items SET status = 'unlisted'
-            WHERE workspace_id = $1 AND skill_id = $2 AND source_type = 'official'`, [actor.workspaceId, id])
+            WHERE skill_id = $1 AND source_type = 'official'`, [id])
         } else {
           await tx.run('UPDATE managed_plugin_listings SET enabled = false WHERE plugin_id = $1', [id])
         }
@@ -289,14 +297,14 @@ export class ManagedPackageRepository {
     const requested = Number.isSafeInteger(query.limit) ? Math.max(query.limit, 1) : 20
     const limit = Math.min(requested, 100)
     return this.transaction(actor, async tx => {
-      const predicate = `l.workspace_id = $1 AND ${this.records.listingEnabled} AND s.archived_at IS NULL
-        AND ($2::text IS NULL OR strpos(lower(v.name), lower($2)) > 0 OR strpos(lower(v.summary), lower($2)) > 0
-          OR strpos(lower(s.${this.tables.id}), lower($2)) > 0 OR strpos(lower(u.display_name), lower($2)) > 0)`
-      const base = [actor.workspaceId, query.q?.trim() || null]
+      const predicate = `${this.records.listingEnabled} AND s.archived_at IS NULL
+        AND ($1::text IS NULL OR strpos(lower(v.name), lower($1)) > 0 OR strpos(lower(v.summary), lower($1)) > 0
+          OR strpos(lower(s.${this.tables.id}), lower($1)) > 0 OR strpos(lower(u.display_name), lower($1)) > 0)`
+      const base = [query.q?.trim() || null]
       const rows = await tx.rows<MarketRow>(`SELECT r.*, r.${this.tables.id} AS skill_id, ${this.records.listingEnabled} AS enabled, v.name, v.summary, v.icon, u.display_name AS author_name${this.records.marketFields}
-        ${this.records.marketFrom} WHERE ${predicate} AND ($3::text IS NULL OR ${this.records.categoryNameKey} = $3)
-        AND ($4::timestamptz IS NULL OR (l.published_at, l.${this.tables.id}) < ($4::timestamptz, $5))
-        ORDER BY l.published_at DESC, l.${this.tables.id} DESC LIMIT $6`,
+        ${this.records.marketFrom} WHERE ${predicate} AND ($2::text IS NULL OR ${this.records.categoryNameKey} = $2)
+        AND ($3::timestamptz IS NULL OR (l.published_at, l.${this.tables.id}) < ($3::timestamptz, $4))
+        ORDER BY l.published_at DESC, l.${this.tables.id} DESC LIMIT $5`,
       [...base, query.category ? categoryKey(query.category) : null, time, id, limit + 1])
       const categories = await tx.rows<{ category: string }>(`SELECT MIN(${this.records.categoryName}) AS category ${this.records.marketFrom}
         WHERE ${predicate} GROUP BY ${this.records.categoryNameKey} ORDER BY category`, base)
@@ -314,8 +322,8 @@ export class ManagedPackageRepository {
   market(actor: Actor, id: string): Promise<PackageMarketItem> {
     return this.transaction(actor, async tx => {
       const [row] = await tx.rows<MarketRow>(`SELECT r.*, r.${this.tables.id} AS skill_id, ${this.records.listingEnabled} AS enabled, v.name, v.summary, v.icon, u.display_name AS author_name${this.records.marketFields}
-        ${this.records.marketFrom} WHERE l.workspace_id = $1 AND l.${this.tables.id} = $2 AND ${this.records.listingEnabled} AND s.archived_at IS NULL`,
-      [actor.workspaceId, id])
+        ${this.records.marketFrom} WHERE l.${this.tables.id} = $1 AND ${this.records.listingEnabled} AND s.archived_at IS NULL`,
+      [id])
       if (!row) throw new ServiceError('NOT_FOUND', 404)
       const [installation] = await this.records.installedRows(tx, actor, [id])
       return { skill: skillView(row), publication: marketPublicationView(row), installation: installation ? installationView(installation) : null }
@@ -349,7 +357,7 @@ export class ManagedPackageRepository {
       const item = ownedView(await this.records.itemRow(tx, actor, id, false, false), this.kind)
       const location = row.source === 'mine'
         ? { branch: item.draftBranch, path: item.draftPath, legacyPath: item.legacyDraftPath }
-        : { branch: 'market', path: item.marketPath }
+        : { branch: marketBranch, path: item.marketPath }
       return { ...location, version: row.version_number, commit: row.source_commit }
     }, projectId)
   }
@@ -365,7 +373,7 @@ export class ManagedPackageRepository {
       const version = await this.resolveInstallableVersion(tx, owned, input, checkDraft)
       const commit = listingState?.market_commit ?? version.draft_commit
       if (sync) {
-        const location = { workspaceId: actor.workspaceId, ownerUserId, projectId, skillKey: id }
+        const location = { ownerUserId, projectId, skillKey: id }
         const skill = ownedView(owned, this.kind)
         const pin = { source: input.source, version: version.version_number, commit, requestId: listingState?.request_id ?? null,
           ...(input.source === 'mine' ? { draftPath: skill.draftPath, legacyDraftPath: skill.legacyDraftPath } : {}) }
@@ -378,17 +386,16 @@ export class ManagedPackageRepository {
           WHERE skill_id = $1 AND version_number = $2`, [id, version.version_number])
       }
       if (existing?.version_number === version.version_number) return installationView(existing)
-      const keys = [actor.workspaceId, target.value, id, version.version_number, input.source, commit, listingState?.request_id ?? null]
+      const keys = [target.value, id, version.version_number, input.source, commit, listingState?.request_id ?? null]
       const scoped = this.kind === 'skill'
       const now = scoped && tx.engine === 'postgres' ? "(now() AT TIME ZONE 'UTC')" : 'now()'
       if (existing) {
-        await tx.run(`UPDATE ${this.tables.installations} SET version_number = $4, source = $5, source_commit = $6,
-          release_request_id = $7, installed_at = ${now} WHERE workspace_id = $1
-          AND ${target.column} = ${target.parameter} AND ${this.tables.id} = $3`, keys)
+        await tx.run(`UPDATE ${this.tables.installations} SET version_number = $3, source = $4, source_commit = $5,
+          release_request_id = $6, installed_at = ${now} WHERE ${target.column} = ${target.parameter} AND ${this.tables.id} = $2`, keys)
       } else {
-        await tx.run(`INSERT INTO ${this.tables.installations} (workspace_id, ${target.column}, ${this.tables.id}, version_number,
+        await tx.run(`INSERT INTO ${this.tables.installations} (${target.column}, ${this.tables.id}, version_number,
           source, source_commit, release_request_id, installed_at${scoped ? ', scope_type' : ''})
-          VALUES ($1, ${target.parameter}, $3, $4, $5, $6, $7, ${now}${scoped ? ', $8' : ''})`, scoped ? [...keys, target.scope] : keys)
+          VALUES (${target.parameter}, $2, $3, $4, $5, $6, ${now}${scoped ? ', $7' : ''})`, scoped ? [...keys, target.scope] : keys)
       }
       const [installed] = await this.records.installedRows(tx, actor, [id], projectId)
       if (!installed) throw new Error('Managed package installation could not be read after writing')
@@ -406,14 +413,14 @@ export class ManagedPackageRepository {
     const operationId = await this.transaction(actor, async tx => {
       if (sync) {
         const ownerUserId = projectId ? await requireProjectSkillStorageOwner(tx, actor, projectId) : actor.userId
-        return sync.planRemove(tx, { workspaceId: actor.workspaceId, ownerUserId, projectId, skillKey: id })
+        return sync.planRemove(tx, { ownerUserId, projectId, skillKey: id })
       }
       const target = this.records.installationTarget(actor, projectId)
       const [existing] = await this.records.installedRows(tx, actor, [id], projectId)
       if (!existing) return
       await this.records.itemRow(tx, actor, id, true, false)
-      await tx.run(`DELETE FROM ${this.tables.installations} WHERE workspace_id = $1 AND ${target.column} = ${target.parameter} AND ${this.tables.id} = $3`,
-        [actor.workspaceId, target.value, id])
+      await tx.run(`DELETE FROM ${this.tables.installations} WHERE ${target.column} = ${target.parameter} AND ${this.tables.id} = $2`,
+        [target.value, id])
     }, projectId, !!sync)
     if (operationId) await sync!.run(operationId)
   }

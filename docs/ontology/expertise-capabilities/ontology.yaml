@@ -5,7 +5,7 @@ status: source_verified
 
 imports:
   - topic: identity-projects
-    objects: [Project, Workspace, WorkspaceMembership]
+    objects: [Project, User]
 
 valueTypes:
   - id: MarketItemKind
@@ -28,13 +28,13 @@ interfaces:
 
 objectTypes:
   - id: Expert
-    description: 工作区成员创建的执行角色，保留当前修订、可用状态与移除时间。
+    description: 平台用户创建的执行角色，保留当前修订、可用状态与移除时间。
     primaryKey: id
     tables: [experts]
     properties:
       - { name: id, type: bigint, description: 数据库生成的专家 ID，API 使用十进制字符串。 }
-      - { name: code, type: text, description: 工作区内未移除专家的唯一代号。 }
-      - { name: folder_id, type: bigint, description: 专家所属工作区分类，可为空。 }
+      - { name: code, type: text, description: 平台内未移除专家的唯一代号。 }
+      - { name: folder_id, type: bigint, description: 专家所属的平台分类，可为空。 }
       - { name: enabled, type: boolean, description: 控制能否用于新回合和待派发回合。 }
       - { name: version, type: integer, description: 当前修订号。 }
       - { name: availability_generation, type: integer, description: 可用性代次，用于重新核验待派发回合。 }
@@ -61,12 +61,12 @@ objectTypes:
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
       - { name: expert_id, type: bigint, description: 发生状态变化的专家。 }
-      - { name: actor_id, type: text, description: 执行变更的工作区成员。 }
+      - { name: actor_id, type: text, description: 执行变更的平台用户。 }
       - { name: enabled, type: boolean, description: 变更后的启用状态。 }
       - { name: reason, type: text, description: 操作者填写的变更原因，可为空。 }
     evidence: [EExpertModel, EExpertWrites]
   - id: ExpertFolder
-    description: 工作区的专家业务分类，含系统初始化分类及用户创建分类。
+    description: 平台的专家业务分类，含系统初始化分类及用户创建分类。
     primaryKey: id
     tables: [expert_folders]
     properties:
@@ -87,7 +87,7 @@ objectTypes:
       - { name: user_id, type: text, description: 设置置顶的成员。 }
     evidence: [EExpertModel, EExpertWrites]
   - id: ExpertShare
-    description: 专家所有者向同一工作区内特定成员授予直接使用权限的记录。
+    description: 专家所有者向指定平台用户授予直接使用权限的记录。
     primaryKey: id
     tables: [expert_shares]
     properties:
@@ -125,7 +125,7 @@ objectTypes:
       - { name: enabled, type: boolean, description: 领域也启用时可用于专家市场归类。 }
     evidence: [EExpertModel, EExpertTaxonomy]
   - id: ExpertInstallation
-    description: 工作区成员安装专家市场修订后取得的使用记录。
+    description: 平台用户安装专家市场修订后取得的使用记录。
     primaryKey: id
     tables: [expert_market_installs]
     properties:
@@ -134,23 +134,22 @@ objectTypes:
       - { name: version, type: integer, description: 已安装修订号，同一成员可保留多个修订。 }
     evidence: [EExpertModel, EExpertDistribution, EExpertAccess]
   - id: ManagedPackageDraftSpace
-    description: 工作区成员的托管技能和插件共用一个个人草稿空间，记录共享草稿分支内的目录前缀。
+    description: 平台用户的托管技能和插件共用一个个人草稿空间，记录共享草稿分支内的目录前缀。
     primaryKey: id
     tables: [managed_skill_spaces]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: workspace_id, type: text, description: 空间归属的工作区。 }
-      - { name: user_id, type: text, description: 与 workspace_id 共同唯一标识空间所属成员。 }
+      - { name: user_id, type: text, description: 唯一标识空间所属用户。 }
       - { name: user_path, type: text, description: 全局唯一的个人草稿目录前缀。 }
     evidence: [ESkillModel, EPluginModel, EPackageDraftSpace]
   - id: ManagedSkill
-    description: 工作区成员在平台维护、确认和分发的技能作品。
+    description: 平台用户维护、确认和分发的技能作品。
     primaryKey: id
     tables: [managed_skills]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
       - { name: skill_id, type: text, description: 全平台唯一的技能业务代号，也是托管技能 API 中的 id。 }
-      - { name: owner_user_id, type: text, description: 作者标识，与工作区共同定位草稿空间。 }
+      - { name: owner_user_id, type: text, description: 作者标识，用于定位其个人草稿空间。 }
       - { name: name, type: text, description: 当前作品名称。 }
       - { name: summary, type: text, description: 当前作品摘要。 }
       - { name: icon, type: text, description: 当前作品图标，可为空。 }
@@ -209,23 +208,22 @@ objectTypes:
       - { name: next_attempt_at, type: instant, description: 恢复时可执行的最早时间。 }
     evidence: [EInstallProjection]
   - id: ManagedPlugin
-    description: 工作区成员管理的托管插件作品。
+    description: 平台用户管理的托管插件作品。
     primaryKey: id
     tables: [managed_plugins]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
       - { name: plugin_id, type: text, description: 全平台唯一的插件业务代号，也是托管插件 API 中的 id。 }
-      - { name: owner_user_id, type: text, description: 当前工作区的作者标识。 }
+      - { name: owner_user_id, type: text, description: 作者的平台用户标识。 }
       - { name: name, type: text, description: 当前作品名称。 }
       - { name: summary, type: text, description: 当前作品摘要。 }
       - { name: icon, type: text, description: 当前作品图标，可为空。 }
       - { name: archived_at, type: instant, description: 归档时间，可为空。 }
     evidence: [EPluginModel, EPackageApi]
   - id: ManagedPackageDraft
-    description: 由工作区、作品类型和作品代号定位的共享草稿分支源码。保存结果由 Git 提供。
-    primaryKey: [workspaceId, kind, packageId]
+    description: 由作品类型和全局唯一作品代号定位的共享草稿分支源码。保存结果由 Git 提供。
+    primaryKey: [kind, packageId]
     properties:
-      - { name: workspaceId, type: text, description: 作品拥有者所在工作区。 }
       - { name: kind, type: text, description: 技能或插件。 }
       - { name: packageId, type: text, description: 托管技能或插件的业务代号。 }
       - { name: commit, type: text, description: 当前草稿源文件的 Git 提交。 }
@@ -253,7 +251,7 @@ objectTypes:
       - { name: version_number, type: integer, description: 本次发布的插件版本号。 }
     evidence: [EPluginModel, EPackageFlow]
   - id: PluginListing
-    description: 当前工作区内托管插件的上架状态和发布引用。
+    description: 托管插件的上架状态和发布引用。
     primaryKey: id
     tables: [managed_plugin_listings]
     properties:
@@ -262,7 +260,7 @@ objectTypes:
       - { name: enabled, type: boolean, description: 是否在托管插件市场启用。 }
     evidence: [EPluginModel, EPackageFlow]
   - id: PluginInstallation
-    description: 工作区成员选择的托管插件版本，同一成员对同一插件保留一条记录。
+    description: 平台用户选择的托管插件版本，同一用户对同一插件保留一条记录。
     primaryKey: id
     tables: [managed_plugin_installations]
     properties:
@@ -272,28 +270,28 @@ objectTypes:
       - { name: source_commit, type: text, description: 实际安装的 Git 提交。 }
     evidence: [EPluginModel, EPackageFlow, EExpertCapability]
   - id: MarketSource
-    description: 工作区内按技能与插件划分的官方或仓库分发来源。
+    description: 平台共用的按技能与插件划分的官方或仓库分发来源。
     primaryKey: id
     tables: [market_sources]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: source_code, type: text, description: 全局唯一的来源业务标识。 }
+      - { name: source_code, type: text, description: 全局唯一的来源业务标识。本地开发脚本写入官方技能与官方插件时使用的编码为 official-skill 和 official-plugin。 }
       - { name: kind, type: text, valueType: MarketItemKind, description: 来源分发的能力种类。 }
       - { name: source_type, type: text, description: "取值为 official 或 repository。" }
       - { name: enabled, type: boolean, description: 来源是否对普通市场查询可见。 }
-      - { name: name, type: text, description: 来源名称。 }
-      - { name: repo_url, type: text, description: 外部仓库规范化 URL。 }
-      - { name: default_branch, type: text, description: 来源配置的默认分支。 }
-      - { name: git_provider, type: text, description: 仓库托管服务标识。 }
+      - { name: name, type: text, description: 来源显示名称，按保存值全局唯一且区分大小写。 }
+      - { name: repo_url, type: text, description: 外部仓库规范化 URL 或官方来源只读展示的仓库地址。 }
+      - { name: default_branch, type: text, description: 外部仓库来源的默认分支。本地开发脚本新建官方来源时留空。 }
+      - { name: git_provider, type: text, description: 仓库托管服务标识。官方来源可为空。 }
       - { name: sort_order, type: integer, description: 市场来源的排序值。 }
-    evidence: [EMarketModel, EMarketApi, EMarketQuery]
+    evidence: [EMarketModel, EMarketApi, EMarketQuery, EOfficialMarketSources]
   - id: MarketItem
     description: 在统一来源目录中展示的市场卡片。
     primaryKey: id
     tables: [market_items]
     properties:
       - { name: id, type: bigint, description: 卡片数据库主键，API 使用十进制字符串。 }
-      - { name: source_code, type: text, description: 与工作区及卡片类型共同定位来源。 }
+      - { name: source_code, type: text, description: 平台唯一的市场来源编码。 }
       - { name: kind, type: text, valueType: MarketItemKind, description: 卡片所属的能力种类。 }
       - { name: status, type: text, valueType: MarketItemStatus, description: 市场卡片的生命周期状态。 }
       - { name: request_id, type: text, description: 官方技能当前发布请求，外部卡片为空。 }
@@ -317,45 +315,43 @@ objectTypes:
     evidence: [EMarketModel, ERepositoryInstall]
 
 linkTypes:
-  - { id: MembershipOwnsExperts, from: WorkspaceMembership, to: Expert, cardinality: "1:N", description: 一个有效专家记录归同一工作区中的一个所有者成员。, evidence: [EExpertModel, EExpertAccess] }
+  - { id: UserOwnsExperts, from: User, to: Expert, cardinality: "1:N", description: 一个有效专家记录归一个平台用户所有。, evidence: [EExpertModel, EExpertAccess] }
   - { id: ExpertHasRevisions, from: Expert, to: ExpertRevision, cardinality: "1:N", description: 每个专家的当前版本指向其一个修订。, evidence: [EExpertModel] }
-  - { id: ExpertHasAvailabilityEvents, from: Expert, to: ExpertAvailabilityEvent, cardinality: "1:N", description: 专家可有多条启停记录，每条记录归于同一工作区的一个专家。, evidence: [EExpertModel, EExpertWrites] }
-  - { id: ExpertAvailabilityEventRecordsActor, from: ExpertAvailabilityEvent, to: WorkspaceMembership, cardinality: "N:1", description: 启停记录关联一名同工作区操作者。, evidence: [EExpertModel, EExpertWrites] }
-  - { id: ExpertFolderGroupsExperts, from: ExpertFolder, to: Expert, cardinality: "1:N", description: 专家可归入当前工作区的一个业务分类，也可无分类。, evidence: [EExpertModel] }
-  - { id: WorkspaceHasExpertFolders, from: Workspace, to: ExpertFolder, cardinality: "1:N", description: 业务分类只归一个工作区。, evidence: [EExpertModel, EExpertCategories] }
-  - { id: MembershipHasExpertPins, from: WorkspaceMembership, to: ExpertPin, cardinality: "1:N", description: 每条置顶由单一成员维护。, evidence: [EExpertModel, EExpertWrites] }
+  - { id: ExpertHasAvailabilityEvents, from: Expert, to: ExpertAvailabilityEvent, cardinality: "1:N", description: 专家可有多条启停记录，每条记录归于同一个专家。, evidence: [EExpertModel, EExpertWrites] }
+  - { id: ExpertAvailabilityEventRecordsActor, from: ExpertAvailabilityEvent, to: User, cardinality: "N:1", description: 启停记录关联一名平台操作者。, evidence: [EExpertModel, EExpertWrites] }
+  - { id: ExpertFolderGroupsExperts, from: ExpertFolder, to: Expert, cardinality: "1:N", description: 专家可归入平台的一个业务分类，也可无分类。, evidence: [EExpertModel] }
+  - { id: UserHasExpertPins, from: User, to: ExpertPin, cardinality: "1:N", description: 每条置顶由单一成员维护。, evidence: [EExpertModel, EExpertWrites] }
   - { id: ExpertHasPins, from: Expert, to: ExpertPin, cardinality: "0..1:N", description: 自建专家可有多名成员置顶。内置专家的置顶无持久化专家对象。, evidence: [EExpertModel, EExpertWrites] }
-  - { id: ExpertHasDirectShares, from: Expert, to: ExpertShare, cardinality: "1:N", description: 可向工作区中多位其他成员分享。, evidence: [EExpertModel, EExpertDistribution] }
-  - { id: ExpertShareGrantsMember, from: ExpertShare, to: WorkspaceMembership, cardinality: "N:1", description: 每条分享授予同一工作区的一个接收成员。, evidence: [EExpertModel, EExpertDistribution] }
+  - { id: ExpertHasDirectShares, from: Expert, to: ExpertShare, cardinality: "1:N", description: 可向其他有效平台用户分享。, evidence: [EExpertModel, EExpertDistribution] }
+  - { id: ExpertShareGrantsMember, from: ExpertShare, to: User, cardinality: "N:1", description: 每条分享授予一个接收用户。, evidence: [EExpertModel, EExpertDistribution] }
   - { id: ExpertHasMarketListing, from: Expert, to: ExpertListing, cardinality: "1:0..1", description: 托管专家至多保留一条市场上架记录，下架时保留其分发修订和分类。, evidence: [EExpertModel, EExpertDistribution] }
   - { id: ExpertListingPinsRevision, from: ExpertListing, to: ExpertRevision, cardinality: "1:1", description: 专家至多一条上架记录，每条记录指向该专家的一个修订。, evidence: [EExpertModel, EExpertDistribution] }
   - { id: ExpertMarketDomainGroupsCategories, from: ExpertMarketDomain, to: ExpertMarketCategory, cardinality: "1:N", description: 每个专家市场分类归于一个固定领域。, evidence: [EExpertModel, EExpertTaxonomy] }
   - { id: ExpertListingUsesMarketCategory, from: ExpertListing, to: ExpertMarketCategory, cardinality: "N:0..1", description: 上架须选有效市场分类，历史未归类记录允许分类为空。, evidence: [EExpertModel, EExpertDistribution, EExpertTaxonomy] }
   - { id: ExpertInstallationPinsRevision, from: ExpertInstallation, to: ExpertRevision, cardinality: "N:1", description: 每条安装固定一个专家修订，卸载移除该成员对此专家的安装记录。, evidence: [EExpertModel, EExpertDistribution] }
-  - { id: MemberInstallsExpert, from: WorkspaceMembership, to: ExpertInstallation, cardinality: "1:N", description: 每次安装限定在安装成员当前的工作区。, evidence: [EExpertModel, EExpertDistribution] }
-  - { id: MembershipHasPackageDraftSpace, from: WorkspaceMembership, to: ManagedPackageDraftSpace, cardinality: "1:0..1", description: 每个工作区成员最多有一个草稿空间。, evidence: [ESkillModel, EPackageDraftSpace] }
-  - { id: PackageDraftSpaceHoldsSkills, from: ManagedPackageDraftSpace, to: ManagedSkill, cardinality: "1:N", description: 技能通过工作区和所有者引用草稿空间。, evidence: [ESkillModel, EPackageDraftSpace] }
-  - { id: PackageDraftSpaceHoldsPlugins, from: ManagedPackageDraftSpace, to: ManagedPlugin, cardinality: "1:N", description: 插件通过工作区和所有者定位草稿空间。, evidence: [EPluginModel, EPackageDraftSpace] }
+  - { id: MemberInstallsExpert, from: User, to: ExpertInstallation, cardinality: "1:N", description: 每次安装归安装用户所有。, evidence: [EExpertModel, EExpertDistribution] }
+  - { id: UserHasPackageDraftSpace, from: User, to: ManagedPackageDraftSpace, cardinality: "1:0..1", description: 每个用户最多有一个草稿空间。, evidence: [ESkillModel, EPackageDraftSpace] }
+  - { id: PackageDraftSpaceHoldsSkills, from: ManagedPackageDraftSpace, to: ManagedSkill, cardinality: "1:N", description: 技能通过所有者引用草稿空间。, evidence: [ESkillModel, EPackageDraftSpace] }
+  - { id: PackageDraftSpaceHoldsPlugins, from: ManagedPackageDraftSpace, to: ManagedPlugin, cardinality: "1:N", description: 插件通过所有者定位草稿空间。, evidence: [EPluginModel, EPackageDraftSpace] }
   - { id: ManagedSkillHasVersions, from: ManagedSkill, to: SkillVersion, cardinality: "1:N", description: 同一技能可确认多个源码版本。, evidence: [ESkillModel] }
   - { id: ManagedSkillHasDraft, from: ManagedSkill, to: ManagedPackageDraft, cardinality: "1:0..1", description: 托管技能从专属目录读取当前 Git 草稿。, evidence: [EPackageFlow] }
   - { id: SkillPublicationUsesVersion, from: SkillPublication, to: SkillVersion, cardinality: "N:1", description: 发布固定一个已确认技能版本。, evidence: [ESkillModel, EPackageFlow] }
   - { id: SkillPublicationUsesCategory, from: SkillPublication, to: SkillMarketCategory, cardinality: "N:1", description: 发布引用分类标识并保留分类名快照。, evidence: [ESkillModel, EPackageFlow] }
   - { id: SkillInstallationPinsVersion, from: SkillInstallation, to: SkillVersion, cardinality: "N:0..1", description: 从作者或官方市场安装时固定托管版本，外部技能和系统预装省略此关系。, evidence: [ESkillModel] }
   - { id: SkillInstallationPinsPublication, from: SkillInstallation, to: SkillPublication, cardinality: "N:0..1", description: 官方市场渠道安装带发布请求引用。, evidence: [ESkillModel, EPackageFlow] }
-  - { id: ProjectHasSkillInstallations, from: Project, to: SkillInstallation, cardinality: "1:N", description: 项目作用域的安装引用同一工作区的项目，项目所有者管理。, evidence: [ESkillModel, EPackageApi, EInstallProjection] }
-  - { id: MembershipHasSkillInstallations, from: WorkspaceMembership, to: SkillInstallation, cardinality: "1:N", description: 个人作用域安装引用同一工作区的当前成员。, evidence: [ESkillModel, EPackageApi] }
+  - { id: ProjectHasSkillInstallations, from: Project, to: SkillInstallation, cardinality: "1:N", description: 项目作用域的安装引用已验证所有权的项目，项目所有者管理。, evidence: [ESkillModel, EPackageApi, EInstallProjection] }
+  - { id: UserHasSkillInstallations, from: User, to: SkillInstallation, cardinality: "1:N", description: 个人作用域安装引用当前用户。, evidence: [ESkillModel, EPackageApi] }
   - { id: ManagedPluginHasVersions, from: ManagedPlugin, to: PluginVersion, cardinality: "1:N", description: 每个托管插件可确认多个版本。, evidence: [EPluginModel] }
   - { id: ManagedPluginHasDraft, from: ManagedPlugin, to: ManagedPackageDraft, cardinality: "1:0..1", description: 托管插件从专属目录读取当前 Git 草稿。, evidence: [EPackageFlow] }
   - { id: PluginPublicationUsesVersion, from: PluginPublication, to: PluginVersion, cardinality: "N:1", description: 发布固定一个已确认插件版本。, evidence: [EPluginModel, EPackageFlow] }
   - { id: ManagedPluginHasListing, from: ManagedPlugin, to: PluginListing, cardinality: "1:0..1", description: 每个托管插件至多保留一条当前上架记录。, evidence: [EPluginModel] }
   - { id: PluginListingPointsToPublication, from: PluginListing, to: PluginPublication, cardinality: "1:1", description: 托管插件上架记录指向该插件当前的一次发布。, evidence: [EPluginModel, EPackageFlow] }
   - { id: PluginInstallationPinsVersion, from: PluginInstallation, to: PluginVersion, cardinality: "N:1", description: 安装指向具体插件版本，发布新版时已有安装仍指向原版本。, evidence: [EPluginModel, EPackageFlow] }
-  - { id: MembershipHasPluginInstallations, from: WorkspaceMembership, to: PluginInstallation, cardinality: "1:N", description: 托管插件按当前账号和工作区安装。, evidence: [EPluginModel, EPackageApi] }
-  - { id: WorkspaceHasMarketSources, from: Workspace, to: MarketSource, cardinality: "1:N", description: 每条来源归属于一个工作区。, evidence: [EMarketModel, EMarketQuery] }
-  - { id: MarketSourceHasItems, from: MarketSource, to: MarketItem, cardinality: "1:N", description: 卡片与来源的工作区、能力类型和来源类型一致。, evidence: [EMarketModel] }
+  - { id: UserHasPluginInstallations, from: User, to: PluginInstallation, cardinality: "1:N", description: 托管插件按当前账号安装。, evidence: [EPluginModel, EPackageApi] }
+  - { id: MarketSourceHasItems, from: MarketSource, to: MarketItem, cardinality: "1:N", description: 卡片与来源的能力类型和来源类型一致。, evidence: [EMarketModel] }
   - { id: OfficialSkillCardPointsToPublication, from: MarketItem, to: SkillPublication, cardinality: "0..1:0..1", description: 官方技能卡片可指向当前发布，历史发布及仓库卡片允许无此链接。, evidence: [EMarketModel, EPackageFlow] }
   - { id: MarketItemHasRepositorySnapshots, from: MarketItem, to: RepositorySkillSnapshot, cardinality: "1:N", description: 外部技能卡片可按不同仓库提交保留多个快照。, evidence: [EMarketModel, ERepositoryInstall] }
-  - { id: SkillInstallationPinsRepositorySnapshot, from: SkillInstallation, to: RepositorySkillSnapshot, cardinality: "N:0..1", description: 外部技能安装引用同一工作区、同一卡片和同一提交的快照。, evidence: [ESkillModel, EMarketModel, ERepositoryInstall] }
+  - { id: SkillInstallationPinsRepositorySnapshot, from: SkillInstallation, to: RepositorySkillSnapshot, cardinality: "N:0..1", description: 外部技能安装引用同一卡片和同一提交的快照。, evidence: [ESkillModel, EMarketModel, ERepositoryInstall] }
 
 actionTypes:
   - id: CreateExpert
@@ -367,12 +363,12 @@ actionTypes:
       - { name: idempotency-key, source: header, type: text, required: false }
     logic: [WriteExpertConfiguration, ValidateExpertCapabilityBindings]
     policies: [ExpertOwnerWrites, ValidateBindingsForActor, ExpertFolderGovernance]
-    linkEffects: [MembershipOwnsExperts, ExpertHasRevisions, ExpertFolderGroupsExperts, WorkspaceHasExpertFolders]
+    linkEffects: [UserOwnsExperts, ExpertHasRevisions, ExpertFolderGroupsExperts]
     changes:
       - { object: Expert, operation: create, properties: [code, version, folder_id], when: 非幂等重放 }
       - { object: ExpertRevision, operation: create, properties: [name, icon, description, instruction, skill_ids, plugin_ids], when: 非幂等重放 }
-      - { object: ExpertFolder, operation: upsert, when: 按分类首次初始化工作区默认分类或旧版分类名需要新建 }
-    preconditions: [同工作区内有效专家代号唯一且不能占用内置代号, 能力绑定通过校验]
+      - { object: ExpertFolder, operation: upsert, when: 按分类首次初始化平台默认分类或旧版分类名需要新建 }
+    preconditions: [平台内有效专家代号唯一且不能占用内置代号, 能力绑定通过校验]
     effects: [创建归当前成员所有的专家和首个配置修订, 幂等重放返回已创建的专家]
     evidence: [EExpertModel, EExpertApi, EExpertWrites, EExpertCategories]
   - id: EditExpertConfiguration
@@ -384,24 +380,24 @@ actionTypes:
       - { name: body, source: body, type: expertUpdateSchema, required: true }
     logic: [WriteExpertConfiguration, ValidateExpertCapabilityBindings]
     policies: [ExpertOwnerWrites, ValidateBindingsForActor, ExpertFolderGovernance]
-    linkEffects: [ExpertHasRevisions, ExpertFolderGroupsExperts, WorkspaceHasExpertFolders, ExpertHasAvailabilityEvents, ExpertAvailabilityEventRecordsActor]
+    linkEffects: [ExpertHasRevisions, ExpertFolderGroupsExperts, ExpertHasAvailabilityEvents, ExpertAvailabilityEventRecordsActor]
     changes:
       - { object: Expert, operation: update, properties: [version, folder_id, enabled, availability_generation], when: 配置或分类或启停状态实际变化 }
       - { object: ExpertRevision, operation: create, properties: [name, icon, description, instruction, skill_ids, plugin_ids], when: 配置内容变化 }
-      - { object: ExpertFolder, operation: upsert, when: 按分类首次初始化工作区默认分类或旧版分类名需要新建 }
+      - { object: ExpertFolder, operation: upsert, when: 按分类首次初始化平台默认分类或旧版分类名需要新建 }
       - { object: ExpertAvailabilityEvent, operation: create, properties: [expert_id, actor_id, enabled, reason], when: 启停状态实际变化 }
-    preconditions: [编辑由专家所有者提交, 新分类属于当前工作区, 能力绑定变更或恢复启用时重校验]
+    preconditions: [编辑由专家所有者提交, 所选分类存在, 能力绑定变更或恢复启用时重校验]
     effects: [更新配置或分类, 单独修改分类不增加修订, 启停字段沿用可用性状态规则并记录实际变化]
     evidence: [EExpertModel, EExpertApi, EExpertWrites, EExpertCategories]
   - id: RemoveExpert
-    description: 所有者软移除专家并清理其工作区内的置顶。
+    description: 所有者软移除专家并清理该专家的置顶记录。
     entryPoint: "DELETE /api/v1/experts/{id}"
     targets: [Expert, ExpertPin]
     parameters:
       - { name: id, source: path, type: expertIdSchema, required: true }
     logic: [RemoveOwnedExpert]
     policies: [ExpertOwnerWrites]
-    linkEffects: [ExpertFolderGroupsExperts, MembershipHasExpertPins, ExpertHasPins]
+    linkEffects: [ExpertFolderGroupsExperts, UserHasExpertPins, ExpertHasPins]
     changes:
       - { object: Expert, operation: update, properties: [removed_at, folder_id], when: 首次移除 }
       - { object: ExpertPin, operation: delete, when: 首次移除且有对应置顶记录 }
@@ -417,7 +413,7 @@ actionTypes:
       - { name: pinned, source: body, type: boolean, required: true }
     logic: [WriteExpertPin]
     policies: [ExpertPinVisibility]
-    linkEffects: [MembershipHasExpertPins, ExpertHasPins]
+    linkEffects: [UserHasExpertPins, ExpertHasPins]
     changes:
       - { object: ExpertPin, operation: create, properties: [expert_id, user_id], when: 设置置顶且当前无记录 }
       - { object: ExpertPin, operation: delete, when: 取消已有置顶 }
@@ -425,18 +421,17 @@ actionTypes:
     effects: [只修改当前成员的置顶记录]
     evidence: [EExpertApi, EExpertModel, EExpertWrites, EExpertAccess]
   - id: CreateExpertFolder
-    description: 为当前工作区创建专家业务分类。
+    description: 创建平台专家业务分类。
     entryPoint: "POST /api/v1/experts/folders"
     targets: [ExpertFolder]
     parameters:
       - { name: body, source: body, type: expertFolderInputSchema, required: true }
     logic: [WriteExpertFolders]
     policies: [ExpertFolderGovernance]
-    linkEffects: [WorkspaceHasExpertFolders]
     changes:
       - { object: ExpertFolder, operation: create, properties: [name, owner_id, icon, description] }
-      - { object: ExpertFolder, operation: upsert, properties: [default_kind], when: 工作区首次初始化默认分类 }
-    preconditions: [有效工作区成员, 当前工作区分类标准化名称唯一]
+      - { object: ExpertFolder, operation: upsert, properties: [default_kind], when: 平台首次初始化默认分类 }
+    preconditions: [有效平台用户, 分类标准化名称在平台内唯一]
     effects: [保证默认分类完成初始化, 保存归当前成员管理的自定义分类]
     evidence: [EExpertApi, EExpertCategories]
   - id: EditExpertFolder
@@ -450,18 +445,18 @@ actionTypes:
     policies: [ExpertFolderGovernance]
     changes:
       - { object: ExpertFolder, operation: update, properties: [name, icon, description] }
-    preconditions: [拥有分类管理权, 当前工作区分类标准化名称唯一]
+    preconditions: [拥有分类管理权, 分类标准化名称在平台内唯一]
     effects: [保持分类标识与专家归类关系, 按输入修改分类名称与显示属性]
     evidence: [EExpertApi, EExpertCategories]
   - id: RemoveExpertFolder
-    description: 删除当前工作区业务分类并解除专家归类。
+    description: 删除平台专家业务分类并解除专家归类。
     entryPoint: "DELETE /api/v1/experts/folders/{id}"
     targets: [ExpertFolder, Expert]
     parameters:
       - { name: id, source: path, type: expertFolderReferenceSchema, required: true }
     logic: [WriteExpertFolders]
     policies: [ExpertFolderGovernance]
-    linkEffects: [WorkspaceHasExpertFolders, ExpertFolderGroupsExperts]
+    linkEffects: [ExpertFolderGroupsExperts]
     changes:
       - { object: Expert, operation: update, properties: [folder_id], when: 专家属于被删除分类 }
       - { object: ExpertFolder, operation: delete }
@@ -469,19 +464,19 @@ actionTypes:
     effects: [在同一事务内清除所属专家的分类标识后删除分类]
     evidence: [EExpertApi, EExpertCategories, EExpertWrites]
   - id: ShareExpert
-    description: 对当前工作区成员增减直接分享。
+    description: 对平台用户增减直接分享。
     entryPoint: "PATCH /api/v1/experts/{id}/shares"
     targets: [Expert, ExpertShare]
     parameters:
       - { name: id, source: path, type: expertIdSchema, required: true }
       - { name: body, source: body, type: expertShareInputSchema, required: true }
     logic: [WriteExpertSharing]
-    policies: [ExpertOwnerWrites, DirectSharesWithinWorkspace]
+    policies: [ExpertOwnerWrites, DirectSharesToActiveUsers]
     linkEffects: [ExpertHasDirectShares, ExpertShareGrantsMember]
     changes:
       - { object: ExpertShare, operation: create, properties: [expert_id, user_id], when: 新增未登记的分享 }
       - { object: ExpertShare, operation: delete, when: 撤回已有分享 }
-    preconditions: [操作者为专家所有者, 新增的接收人是同工作区的有效成员]
+    preconditions: [操作者为专家所有者, 新增的接收人是其他有效用户]
     effects: [写入或移除分享记录]
     evidence: [EExpertApi, EExpertDistribution]
   - id: PublishExpert
@@ -557,12 +552,12 @@ actionTypes:
       - { name: body, source: body, type: managedPluginCreateSchema, required: true, when: 创建插件 }
     logic: [CreateOrUpdatePackageRecord]
     policies: [OwnedPackageWrites]
-    linkEffects: [MembershipHasPackageDraftSpace, PackageDraftSpaceHoldsSkills, PackageDraftSpaceHoldsPlugins]
+    linkEffects: [UserHasPackageDraftSpace, PackageDraftSpaceHoldsSkills, PackageDraftSpaceHoldsPlugins]
     changes:
-      - { object: ManagedPackageDraftSpace, operation: create, properties: [workspace_id, user_id, user_path], when: 当前工作区成员尚无草稿空间 }
+      - { object: ManagedPackageDraftSpace, operation: create, properties: [user_id, user_path], when: 当前用户尚无草稿空间 }
       - { object: ManagedSkill, operation: create, properties: [skill_id, owner_user_id, name, summary, icon], when: 创建技能 }
       - { object: ManagedPlugin, operation: create, properties: [plugin_id, owner_user_id, name, summary, icon], when: 创建插件 }
-    preconditions: [当前工作区成员和会话有效, 代号在相同作品类型中全局唯一]
+    preconditions: [当前账号和会话有效, 代号在相同作品类型中全局唯一]
     effects: [在同一事务中按需创建个人草稿空间并写入技能或插件元数据]
     evidence: [EPackageApi, EPackageFlow, ESkillModel, EPluginModel, EPackageDraftSpace]
   - id: EditManagedPackageMetadata
@@ -591,7 +586,7 @@ actionTypes:
     changes:
       - { object: ManagedSkill, operation: update, properties: [archived_at], when: 归档技能 }
       - { object: ManagedPlugin, operation: update, properties: [archived_at], when: 归档插件 }
-    preconditions: [操作者为作品所有者, 作品已下架且所属工作区内已卸载]
+    preconditions: [操作者为作品所有者, 作品已下架且平台内已无安装]
     effects: [写入归档时间, 保留历史版本和发布记录]
     evidence: [EPackageApi, EPackageFlow]
   - id: SavePackageDraft
@@ -642,7 +637,7 @@ actionTypes:
       - { object: PluginPublication, operation: create, properties: [request_id, version_number, market_commit], when: 新的插件发布请求 }
       - { object: MarketItem, operation: upsert, properties: [status, request_id], when: 推进官方技能当前分发记录 }
       - { object: PluginListing, operation: upsert, properties: [enabled, request_id], when: 推进托管插件当前分发记录 }
-    preconditions: [操作者为作品所有者, 技能上架须选择启用分类并使用已成功安装的最新确认版本]
+    preconditions: [操作者为作品所有者, 技能首次上架须已导入官方技能来源, 技能上架须选择启用分类并使用已成功安装的最新确认版本]
     effects: [固化市场提交并按请求去重, 推进当前上架记录, 保留现有安装]
     sideEffects: [向 Git 市场分支镜像对应版本源码, 插件镜像后核对包摘要与清单版本]
     evidence: [EPackageApi, EPackageFlow, EMarketModel]
@@ -671,7 +666,7 @@ actionTypes:
       - { name: body, source: body, type: managedPackageVersionInstallSchema, required: true, when: 安装插件 }
     logic: [WriteManagedPackageInstallation, ReconcileInstalledSkillProjection]
     policies: [ScopeProjectSkillWrites, SeparateInstallationFromListing]
-    linkEffects: [ManagedSkillHasVersions, SkillInstallationPinsVersion, SkillInstallationPinsPublication, ProjectHasSkillInstallations, MembershipHasSkillInstallations, PluginInstallationPinsVersion, MembershipHasPluginInstallations]
+    linkEffects: [ManagedSkillHasVersions, SkillInstallationPinsVersion, SkillInstallationPinsPublication, ProjectHasSkillInstallations, UserHasSkillInstallations, PluginInstallationPinsVersion, UserHasPluginInstallations]
     changes:
       - { object: SkillVersion, operation: create, properties: [version_number, draft_commit], when: 安装时同时确认新技能草稿 }
       - { object: SkillVersion, operation: update, properties: [first_installed_at], when: 托管技能版本首次成功安装 }
@@ -685,7 +680,7 @@ actionTypes:
     sideEffects: [技能安装在启用同步时写入或修复 Git 投影, 卸载安排清理，临时同步失败可恢复]
     evidence: [EPackageApi, EPackageFlow, EInstallProjection]
   - id: ManageMarketSource
-    description: 授权管理员在工作区新建或编辑仓库市场来源。
+    description: 授权管理员新建或编辑平台仓库市场来源。
     entryPoint: ["POST /api/v1/admin/skills/sources", "PATCH /api/v1/admin/skills/sources/{code}", "POST /api/v1/market/admin/sources", "PATCH /api/v1/market/admin/sources/{code}"]
     targets: [MarketSource]
     parameters:
@@ -694,7 +689,6 @@ actionTypes:
       - { name: body, source: body, type: updateMarketSourceSchema, required: true, when: 修改来源 }
     logic: [WriteMarketSource]
     policies: [ManageSourceAccessByApi, ProtectMarketRepositoryOrigin]
-    linkEffects: [WorkspaceHasMarketSources]
     changes:
       - { object: MarketSource, operation: create, properties: [source_code, kind, source_type, enabled, name, repo_url, default_branch, git_provider, sort_order], when: 新建仓库来源 }
       - { object: MarketSource, operation: update, properties: [kind, enabled, name, repo_url, default_branch, git_provider, sort_order], when: 修改已有仓库来源 }
@@ -702,7 +696,7 @@ actionTypes:
     effects: [写入仓库来源配置, 来源启用状态影响普通成员的目录可见性]
     evidence: [EMarketApi, EMarketModel, EMarketQuery]
   - id: ManageMarketItem
-    description: 授权管理员新建或维护工作区仓库市场卡片。
+    description: 授权管理员新建或维护平台仓库市场卡片。
     entryPoint: ["POST /api/v1/admin/skills/items", "PATCH /api/v1/admin/skills/items/{id}", "POST /api/v1/market/admin/items", "PATCH /api/v1/market/admin/items/{id}"]
     targets: [MarketSource, MarketItem, RepositorySkillSnapshot]
     parameters:
@@ -728,7 +722,7 @@ actionTypes:
       - { name: projectId, source: query, type: projectIdSchema, required: false }
     logic: [WriteRepositorySkillInstallation, ResolveRepositorySnapshot, ReconcileInstalledSkillProjection]
     policies: [ScopeProjectSkillWrites, SeparateInstallationFromListing]
-    linkEffects: [MarketItemHasRepositorySnapshots, SkillInstallationPinsRepositorySnapshot, ProjectHasSkillInstallations, MembershipHasSkillInstallations]
+    linkEffects: [MarketItemHasRepositorySnapshots, SkillInstallationPinsRepositorySnapshot, ProjectHasSkillInstallations, UserHasSkillInstallations]
     changes:
       - { object: RepositorySkillSnapshot, operation: create, properties: [item_id, commit_sha, sources], when: 仓库内容更新且没有可复用快照 }
       - { object: SkillInstallation, operation: upsert, properties: [scope_type, source, source_commit, repository_item_id], when: 外部技能安装或刷新完成 }
@@ -759,9 +753,9 @@ actionTypes:
 
 functions:
   - id: WriteExpertConfiguration
-    description: 校验工作区访问与分类归属，由当前成员创建专家或由所有者更新配置及可用状态。配置变化时写入新修订，停用时递增可用性代次。
+    description: 校验用户状态和分类引用，由当前成员创建专家或由所有者更新配置及可用状态。配置变化时写入新修订，停用时递增可用性代次。
     implementation: ExpertQueries.create / ExpertQueries.update
-    objects: [WorkspaceMembership, Expert, ExpertRevision, ExpertFolder, ExpertAvailabilityEvent]
+    objects: [User, Expert, ExpertRevision, ExpertFolder, ExpertAvailabilityEvent]
     evidence: [EExpertApi, EExpertWrites]
   - id: RemoveOwnedExpert
     description: 校验专家归属，首次移除时写入移除时间并清空归类与成员置顶。
@@ -771,22 +765,22 @@ functions:
   - id: WriteExpertPin
     description: 读取当前成员可见的专家，对当前成员幂等写入或清除置顶记录。
     implementation: ExpertQueries.pin
-    objects: [WorkspaceMembership, Expert, ExpertPin]
+    objects: [User, Expert, ExpertPin]
     evidence: [EExpertApi, EExpertWrites, EExpertAccess]
   - id: WriteExpertFolders
-    description: 在分类写入锁下创建、修改或移除工作区业务分类，删除前清除专家归类。
+    description: 在分类写入锁下创建、修改或移除平台业务分类，删除前清除专家归类。
     implementation: ExpertQueries.createFolder / ExpertQueries.renameFolder / ExpertQueries.removeFolder
-    objects: [Workspace, ExpertFolder, Expert]
+    objects: [ExpertFolder, Expert]
     evidence: [EExpertApi, EExpertCategories, EExpertWrites]
   - id: ReadExpertDirectory
-    description: 查询内置或可访问的工作区专家与成员置顶，按访问权限返回详情。部分查询会按需初始化默认分类。
+    description: 查询内置或可访问的专家与成员置顶，按访问权限返回详情。部分查询会按需初始化默认分类。
     implementation: ExpertQueries.list / ExpertQueries.detail
     objects: [Expert, ExpertRevision, ExpertPin, ExpertFolder, ExpertShare, ExpertInstallation]
     evidence: [EExpertApi, EExpertAccess, EExpertCategories]
   - id: ReadExpertFolders
-    description: 查询工作区分类并按当前成员投影分类管理权限。列表查询会按需初始化默认分类。
+    description: 查询平台分类并按当前成员投影分类管理权限。列表查询会按需初始化默认分类。
     implementation: ExpertQueries.listFolders / ExpertQueries.detailFolder / presentFolder
-    objects: [Workspace, WorkspaceMembership, ExpertFolder]
+    objects: [User, ExpertFolder]
     evidence: [EExpertApi, EExpertCategories, EExpertWrites]
   - id: ReadExpertMarket
     description: 查询已上架且未移除的专家与启用的市场分类，并按当前成员过滤可见能力名称。
@@ -804,9 +798,9 @@ functions:
     objects: [ExpertRevision, PluginInstallation, PluginVersion]
     evidence: [EExpertApi, EExpertWrites, EExpertDistribution, EExpertCapability]
   - id: WriteExpertSharing
-    description: 校验专家所有者，向同工作区的其他有效成员幂等授予分享，或移除原分享。
+    description: 校验专家所有者，向其他有效用户幂等授予分享，或移除原分享。
     implementation: setExpertShare
-    objects: [WorkspaceMembership, Expert, ExpertShare]
+    objects: [User, Expert, ExpertShare]
     evidence: [EExpertDistribution]
   - id: SetExpertMarketPublication
     description: 上架时核验专家状态、当前修订、市场分类与能力绑定，下架时更新上架状态。
@@ -821,12 +815,12 @@ functions:
   - id: SetExpertMarketInstallation
     description: 安装时核验当前上架修订及安装成员可用能力并保存修订号，卸载时移除当前成员对此专家的安装。
     implementation: setExpertInstallation
-    objects: [WorkspaceMembership, Expert, ExpertRevision, ExpertListing, ExpertInstallation]
+    objects: [User, Expert, ExpertRevision, ExpertListing, ExpertInstallation]
     evidence: [EExpertDistribution, EExpertAccess]
   - id: ResolveExpertAccess
-    description: 在当前工作区按拥有、分享或实际安装解析可用修订。
+    description: 按拥有、分享或实际安装解析可用修订。
     implementation: resolveExpert
-    objects: [WorkspaceMembership, Expert, ExpertRevision, ExpertShare, ExpertInstallation]
+    objects: [User, Expert, ExpertRevision, ExpertShare, ExpertInstallation]
     evidence: [EExpertAccess, EExpertTurn]
   - id: ResolveExpertCapabilities
     description: 读取部署允许的能力和已安装托管插件，校验 ID、版本、摘要并合成技能指导。
@@ -836,10 +830,10 @@ functions:
   - id: CreateOrUpdatePackageRecord
     description: 创建作品及作者草稿空间，或按所有者权限更新尚未归档作品的元数据。
     implementation: ManagedPackageRepository.create / ensureDraftSpace / ManagedPackageRepository.update
-    objects: [WorkspaceMembership, ManagedSkill, ManagedPlugin, ManagedPackageDraftSpace]
+    objects: [User, ManagedSkill, ManagedPlugin, ManagedPackageDraftSpace]
     evidence: [EPackageApi, EPackageFlow, EPackageDraftSpace]
   - id: ArchiveOwnedPackage
-    description: 锁定当前作品，检查市场上架记录和工作区安装记录，满足归档条件后设置归档时间。
+    description: 锁定当前作品，检查市场上架记录和平台安装记录，满足归档条件后设置归档时间。
     implementation: ManagedPackageRepository.remove
     objects: [ManagedSkill, ManagedPlugin, MarketItem, PluginListing, SkillInstallation, PluginInstallation]
     evidence: [EPackageApi, EPackageFlow]
@@ -876,27 +870,27 @@ functions:
   - id: WriteManagedPackageInstallation
     description: 按当前账号或所选项目定位安装。市场安装固定有效发布版本，作者可选择确认版本，技能作者还可随安装确认草稿。技能在配置 Git 投影时记录同步操作。
     implementation: ManagedPackageRepository.install / ManagedPackageRepository.uninstall
-    objects: [WorkspaceMembership, Project, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, PluginListing, SkillInstallation, PluginInstallation, SkillInstallGitOperation]
+    objects: [User, Project, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, PluginListing, SkillInstallation, PluginInstallation, SkillInstallGitOperation]
     evidence: [EPackageFlow, EPackageApi, EInstallProjection]
   - id: WriteMarketSource
-    description: 新建或编辑工作区仓库来源，卡片使用中的来源保护仓库绑定和来源类型。
+    description: 新建或编辑平台仓库来源，由数据库按名称保存值判重。卡片使用中的来源保护仓库绑定和来源类型。
     implementation: MarketQueries.createSource / MarketQueries.updateSource
-    objects: [Workspace, MarketSource, MarketItem]
+    objects: [MarketSource, MarketItem]
     evidence: [EMarketApi, EMarketQuery, EMarketModel]
   - id: WriteMarketItem
-    description: 新建或更新工作区仓库卡片，核验上架状态和安装对来源或目录变更的限制。
+    description: 新建或更新平台仓库卡片，核验上架状态和安装对来源或目录变更的限制。
     implementation: MarketQueries.createItem / MarketQueries.updateItem / protectInstalledDirectory
-    objects: [Workspace, MarketSource, MarketItem, RepositorySkillSnapshot, SkillInstallation, SkillInstallGitOperation]
+    objects: [MarketSource, MarketItem, RepositorySkillSnapshot, SkillInstallation, SkillInstallGitOperation]
     evidence: [EMarketApi, EMarketQuery, EMarketModel]
   - id: ReadMarketDirectory
-    description: 按工作区、来源和作品类型返回统一市场来源及卡片，技能后台支持页码且可查看平时隐藏的条目。
+    description: 按来源和作品类型返回统一市场来源及卡片。来源查询返回官方记录的只读仓库展示信息。技能后台支持页码且可查看平时隐藏的条目。
     implementation: MarketQueries.sources / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage
-    objects: [Workspace, MarketSource, MarketItem]
+    objects: [MarketSource, MarketItem]
     evidence: [EMarketApi, EMarketQuery, EMarketModel]
   - id: WriteRepositorySkillInstallation
     description: 校验所选安装位置和卡片来源，安装或刷新时保存或复用固定提交快照，再通过 Git 操作更新或清理所选位置的安装。
     implementation: RepositorySkillInstallationQueries.install / RepositorySkillInstallationQueries.refresh / RepositorySkillInstallationQueries.uninstall
-    objects: [WorkspaceMembership, Project, MarketSource, MarketItem, RepositorySkillSnapshot, SkillInstallation, SkillInstallGitOperation]
+    objects: [User, Project, MarketSource, MarketItem, RepositorySkillSnapshot, SkillInstallation, SkillInstallGitOperation]
     evidence: [ERepositoryInstall, EInstallProjection]
   - id: ResolveRepositorySnapshot
     description: 按市场卡片的仓库路径和引用读取源码，生成可固定到安装位置的快照内容。
@@ -906,12 +900,12 @@ functions:
   - id: ReadRepositorySkillInstallation
     description: 查询当前个人或项目安装，读取安装所固定的仓库快照。
     implementation: RepositorySkillInstallationQueries.list / RepositorySkillInstallationQueries.sources
-    objects: [Project, WorkspaceMembership, SkillInstallation, RepositorySkillSnapshot]
+    objects: [Project, User, SkillInstallation, RepositorySkillSnapshot]
     evidence: [EMarketApi, ERepositoryInstall]
   - id: ListSkillMarketCatalog
-    description: 查询本工作区可浏览的官方及仓库技能卡片，按来源、分类和关键字过滤。
+    description: 查询可浏览的官方及仓库技能卡片，按来源、分类和关键字过滤。
     implementation: MarketQueries.skillCatalog
-    objects: [Workspace, MarketSource, MarketItem]
+    objects: [MarketSource, MarketItem]
     evidence: [EMarketApi, EMarketQuery]
   - id: ReconcileInstalledSkillProjection
     description: 推进待处理 Git 操作，按操作顺序提交、清理或恢复安装投影。
@@ -921,16 +915,16 @@ functions:
 
 governance:
   - id: ExpertOwnerWrites
-    description: 有效工作区成员可创建归自己所有的专家。自建专家的配置、可用状态、直接分享、市场发布与移除由所有者管理。内置专家不可编辑或移除。
+    description: 有效平台用户可创建归自己所有的专家。自建专家的配置、可用状态、直接分享、市场发布与移除由所有者管理。内置专家不可编辑或移除。
     evidence: [EExpertWrites, EExpertDistribution]
   - id: ExpertPinVisibility
-    description: 成员只修改自己的置顶记录，目标必须是内置专家或当前成员可见的工作区专家。
+    description: 成员只修改自己的置顶记录，目标必须是内置专家或当前用户可见的专家。
     evidence: [EExpertApi, EExpertWrites, EExpertAccess]
   - id: ExpertFolderGovernance
-    description: 业务分类标准化名称在工作区内唯一。自定义分类仅所有者可改删，无所有者的默认分类由有效工作区成员管理。归类变更与目录写入使用同一工作区锁。
+    description: 业务分类标准化名称在平台内唯一。自定义分类仅所有者可改删，无所有者的默认分类由有效平台用户管理。归类变更与目录写入使用同一分类写入锁。
     evidence: [EExpertWrites, EExpertCategories, EExpertModel]
-  - id: DirectSharesWithinWorkspace
-    description: 新增直接分享的接收人必须为同工作区的其他有效成员，专家所有者可撤回已有分享。
+  - id: DirectSharesToActiveUsers
+    description: 新增直接分享的接收人必须为其他有效用户，专家所有者可撤回已有分享。
     evidence: [EExpertDistribution]
   - id: ValidateBindingsForActor
     description: 变更能力绑定、新上架、安装或恢复启用时，按当前操作者可用的能力校验对应修订。恢复启用时还会核验已上架修订。
@@ -945,22 +939,22 @@ governance:
     description: 上架记录控制新安装和浏览，已安装版本由安装记录固定。对专家执行还须核验专家启用状态。
     evidence: [EExpertAccess, EExpertDistribution, EPackageFlow, ERepositoryInstall]
   - id: ScopeProjectSkillWrites
-    description: 项目安装由项目所有者在项目所属工作区操作。系统预装由初始化维护，个人与项目安装各自固定版本。
+    description: 项目安装由项目所有者操作。系统预装由初始化维护，个人与项目安装各自固定版本。
     evidence: [ESkillModel, EPackageApi, EInstallProjection]
   - id: OwnedPackageWrites
-    description: 当前成员可创建归自己的托管作品。编辑元数据、归档、保存草稿、确认版本及管理发布要求当前操作者为该工作区的作品所有者。
+    description: 当前成员可创建归自己的托管作品。编辑元数据、归档、保存草稿、确认版本及管理发布要求当前操作者为作品所有者。
     evidence: [EPackageFlow]
   - id: PackageArchiveEligibility
-    description: 作品上架或在当前工作区仍有安装时禁止归档。归档保留作品记录、历史版本和发布。
+    description: 作品上架或仍有安装时禁止归档。归档保留作品记录、历史版本和发布。
     evidence: [EPackageFlow]
   - id: ManageSourceAccessByApi
     description: 技能后台走平台管理员入口，通用市场管理入口保留服务端管理员名单核验。
     evidence: [EMarketApi]
   - id: ProtectMarketRepositoryOrigin
-    description: 官方来源由托管版本发布维护。手工维护的仓库卡片须使用相同能力类型的仓库来源。已被卡片使用的来源不能改变类型或仓库绑定。技能安装或待安装时禁止改变卡片的仓库来源及规范化目录。
-    evidence: [EMarketApi, EMarketQuery, ERepositoryInstall]
+    description: 官方来源由部署方导入，管理接口将其作为只读记录。手工维护的仓库卡片须使用相同能力类型的仓库来源。已被卡片使用的仓库来源不能改变类型或仓库绑定。技能安装或待安装时禁止改变卡片的仓库来源及规范化目录。
+    evidence: [EMarketApi, EMarketQuery, ERepositoryInstall, EOfficialMarketSources]
   - id: GuardSkillGitProjection
-    description: Git 投影重试遵循同一作用域的最新有效意图，生效前复核授权与来源。清理前重新检查路径引用，短暂 Git 故障保留原有有效安装或等待重试。
+    description: 通过 schema_migrations 中的当前版本记录串行化安装与清理。Git 投影重试遵循同一作用域的最新有效意图，生效前复核授权与来源。清理前重新检查路径引用，短暂 Git 故障保留原有有效安装或等待重试。
     evidence: [EInstallProjection]
 
 knownGaps:

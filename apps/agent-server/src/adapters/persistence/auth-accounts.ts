@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { hash, verify } from '@node-rs/argon2'
 import { withAuditUser } from '../../audit-actor.js'
 import {
-  normalizeAccountPassword, normalizeLoginEmail, parseNewAccountPassword,
-  type Account, type AccountIdentity, type AccountInvite, type AccountToken, type AccountWorkspace,
+  normalizeAccountPassword, normalizeLoginEmail, normalizeLoginIdentifier, parseNewAccountPassword,
+  type Account, type AccountIdentity, type AccountInvite, type AccountToken,
   type AuthAccounts, type BoundExternalIdentity, type ExternalIdentity, type PasswordIdentity, type PlatformRole,
 } from '../../modules/auth/accounts.js'
 import type { Database, Transaction } from './database.js'
@@ -19,8 +19,9 @@ const inviteLifetimeMs = 48 * 60 * 60 * 1000
 const resetLifetimeMs = 30 * 60 * 1000
 
 type GrantKind = 'invite' | 'reset'
-type Grant = { email: string; user_id: string | null; workspace_id: string | null; display_name: string }
-type Credential = PasswordIdentity & { passwordHash: string }
+type Grant = { email: string; user_id: string | null; display_name: string }
+type Credential = PasswordIdentity & { passwordHash: string | null }
+const credentialColumns = { email: 'c.email', username: 'u.username', userId: 'c.user_id' } as const
 
 class InviteConflict extends Error {}
 
@@ -73,6 +74,47 @@ async function changeAccountAccess(tx: Transaction, userId: string, actorUserId:
   return true
 }
 
+export const localAdminEmail = 'admin@example.test'
+
+async function issueInvitation(tx: Transaction, email: string, name: string, userId: string | undefined, now: Date) {
+  const grant = grantDetails(now, inviteLifetimeMs)
+  if (userId !== undefined && !(await lockActiveAccount(tx, userId))) return null
+  const issued = await tx.run(`
+    INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, display_name, expires_at)
+    SELECT $1, 'invite', $2, $3, $4, $5
+    WHERE NOT EXISTS (SELECT 1 FROM local_credentials WHERE email = $2 OR user_id = $3)
+      AND NOT EXISTS (
+        SELECT 1 FROM users WHERE display_name = $4 AND ($3 IS NULL OR EXISTS (
+          SELECT 1 FROM users WHERE user_id = $3 AND display_name = ''
+        ))
+      )
+  `, [tokenDigest(grant.token), email, userId ?? null, name, grant.expiresAt])
+  return issued ? grant : null
+}
+
+export async function bootstrapLocalAdmin(database: Database, onInvite: (grant: AccountToken) => Promise<void>): Promise<boolean> {
+  return withAuditUser('system', () => database.transaction(async tx => {
+    await tx.rows('SELECT id FROM schema_migrations ORDER BY id LIMIT 1 FOR UPDATE')
+    const userId = randomUUID()
+    const created = await tx.run(`
+      INSERT INTO users (user_id, username, display_name, platform_role)
+      SELECT $1, 'admin', 'admin', 'admin' WHERE NOT EXISTS (SELECT 1 FROM users)
+    `, [userId])
+    if (!created) return false
+
+    // A pending invitation from before bootstrap must not claim the default administrator email.
+    const now = new Date()
+    await tx.run(`
+      UPDATE auth_account_tokens SET consumed_at = $2
+      WHERE email = $1 AND kind = 'invite' AND user_id IS NULL AND consumed_at IS NULL
+    `, [localAdminEmail, now])
+    const grant = await issueInvitation(tx, localAdminEmail, 'admin', userId, now)
+    if (!grant) throw new Error('Could not issue the initial local administrator invitation')
+    await onInvite(grant)
+    return true
+  }))
+}
+
 export function createDatabaseAccounts(database: Database, options: { now?: () => Date } = {}): AuthAccounts {
   const now = options.now ?? (() => new Date())
   let dummyPasswordHash: Promise<string> | undefined
@@ -86,55 +128,37 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
     return Boolean(match)
   }
 
-  async function verifiedPassword(password: string, lookup: { email: string } | { userId: string }): Promise<PasswordIdentity | null> {
+  async function verifiedPassword(password: string, field: keyof typeof credentialColumns, identifier: string,
+    beforeVerify?: (userId: string | null) => void): Promise<PasswordIdentity | null> {
+    const [row] = await database.transaction((tx) => tx.rows<Credential>(`
+      SELECT c.user_id AS "userId", CASE WHEN u.active THEN c.password_hash END AS "passwordHash",
+        c.version, u.auth_version AS "authVersion"
+      FROM local_credentials c JOIN users u ON u.user_id = c.user_id
+      WHERE ${credentialColumns[field]} = $1
+    `, [identifier]))
+    beforeVerify?.(row?.userId ?? null)
     const normalized = normalizeAccountPassword(password)
     if (!normalized) return null
-    const [row] = await database.transaction((tx) => tx.rows<Credential>(`
-      SELECT c.user_id AS "userId", c.password_hash AS "passwordHash", c.version, u.auth_version AS "authVersion"
-      FROM local_credentials c JOIN users u ON u.user_id = c.user_id
-      WHERE (c.email = $1 OR c.user_id = $2) AND u.active
-    `, 'email' in lookup ? [lookup.email, null] : [null, lookup.userId]))
     dummyPasswordHash ??= hash(randomBytes(32), passwordHashOptions)
     const fallback = await dummyPasswordHash
     const passwordMatches = await verify(row?.passwordHash ?? fallback, normalized)
-    if (!row || !passwordMatches || !(await passwordVersionMatches(row.userId, row.version, row.authVersion))) return null
+    if (!row?.passwordHash || !passwordMatches || !(await passwordVersionMatches(row.userId, row.version, row.authVersion))) return null
     return { userId: row.userId, version: row.version, authVersion: row.authVersion }
   }
 
   async function pendingGrant(tx: Transaction, digest: string, kind: GrantKind) {
     const [grant] = await tx.rows<Grant>(`
-      SELECT email, user_id, workspace_id, display_name FROM auth_account_tokens
+      SELECT email, user_id, display_name FROM auth_account_tokens
       WHERE token_digest = $1 AND kind = $2 AND consumed_at IS NULL AND expires_at > $3
     `, [digest, kind, now()])
     return grant
-  }
-
-  async function createInvite({ email: input, workspaceId, userId, displayName }: AccountInvite) {
-    const email = normalizeLoginEmail(input)
-    if (!email || (displayName?.trim().length ?? 0) > 100) return null
-    const name = displayName?.trim() || email.slice(0, email.indexOf('@'))
-    const grant = grantDetails(now(), inviteLifetimeMs)
-    return database.transaction(async (tx) => {
-      if (userId !== undefined && !(await lockActiveAccount(tx, userId))) return null
-      const issued = await tx.run(`
-        INSERT INTO auth_account_tokens (token_digest, kind, email, user_id, workspace_id, display_name, expires_at)
-        SELECT $1, 'invite', $2, $3, w.workspace_id, $5, $6 FROM workspaces w
-        WHERE w.workspace_id = $4 AND NOT EXISTS (SELECT 1 FROM local_credentials WHERE email = $2 OR user_id = $3)
-          AND NOT EXISTS (
-            SELECT 1 FROM users WHERE display_name = $5 AND ($3 IS NULL OR EXISTS (
-              SELECT 1 FROM users WHERE user_id = $3 AND display_name = ''
-            ))
-          )
-      `, [tokenDigest(grant.token), email, userId ?? null, workspaceId, name, grant.expiresAt])
-      return issued ? grant : null
-    })
   }
 
   async function acceptInvite(token: string, password: string) {
     if (!oneTimeTokenPattern.test(token)) return null
     const digest = tokenDigest(token)
     const pending = await database.transaction((tx) => pendingGrant(tx, digest, 'invite'))
-    if (!pending?.workspace_id) return null
+    if (!pending) return null
     const userId = pending.user_id ?? randomUUID()
     const passwordHash = await hash(parseNewAccountPassword(password), passwordHashOptions)
     try {
@@ -147,9 +171,9 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
         `, [digest, now(), pending.user_id])
         if (!claimed) return null
         const [grant] = await tx.rows<Grant>(`
-          SELECT email, user_id, workspace_id, display_name FROM auth_account_tokens WHERE token_digest = $1
+          SELECT email, user_id, display_name FROM auth_account_tokens WHERE token_digest = $1
         `, [digest])
-        if (!grant?.workspace_id) throw new InviteConflict()
+        if (!grant) throw new InviteConflict()
         const displayName = grant.display_name || grant.email.slice(0, grant.email.indexOf('@'))
         try {
           if (!grant.user_id) {
@@ -166,15 +190,7 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
           ON CONFLICT DO NOTHING
         `, [userId, grant.email, passwordHash])
         if (!credential) throw new InviteConflict()
-        await tx.run(`
-          INSERT INTO workspace_memberships (workspace_id, user_id) VALUES ($1, $2)
-          ON CONFLICT (workspace_id, user_id) DO NOTHING
-        `, [grant.workspace_id, userId])
-        const [membership] = await tx.rows(`
-          SELECT 1 FROM workspace_memberships WHERE workspace_id = $1 AND user_id = $2 AND active
-        `, [grant.workspace_id, userId])
-        if (!membership) throw new InviteConflict()
-        await ensurePersonalProject(tx, { workspaceId: grant.workspace_id, userId })
+        await ensurePersonalProject(tx, { userId })
         return { userId }
       }))
     } catch (error) {
@@ -242,19 +258,6 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
         throw error
       }
     },
-    workspaces(userId) {
-      return database.transaction((tx) => tx.rows<AccountWorkspace>(`
-        SELECT w.workspace_id AS id, w.name FROM workspaces w JOIN workspace_memberships m ON m.workspace_id = w.workspace_id
-        JOIN users u ON u.user_id = m.user_id WHERE m.user_id = $1 AND m.active AND u.active ORDER BY w.name, w.workspace_id
-      `, [userId]))
-    },
-    async hasWorkspace(userId, workspaceId) {
-      const [membership] = await database.transaction((tx) => tx.rows(`
-        SELECT 1 FROM workspace_memberships m JOIN users u ON u.user_id = m.user_id
-        WHERE m.user_id = $1 AND m.workspace_id = $2 AND m.active AND u.active
-      `, [userId, workspaceId]))
-      return Boolean(membership)
-    },
     async hasLocalPassword(userId) {
       const [credential] = await database.transaction((tx) => tx.rows(`
         SELECT 1 FROM local_credentials c JOIN users u ON u.user_id = c.user_id WHERE c.user_id = $1 AND u.active
@@ -272,15 +275,20 @@ export function createDatabaseAccounts(database: Database, options: { now?: () =
         return true
       })
     },
-    async authenticatePassword(email, password) {
-      const normalized = normalizeLoginEmail(email)
-      return normalized ? verifiedPassword(password, { email: normalized }) : null
+    async authenticatePassword(identifier, password, beforeVerify) {
+      const normalized = normalizeLoginIdentifier(identifier)
+      return normalized ? verifiedPassword(password, normalized.includes('@') ? 'email' : 'username', normalized, beforeVerify) : null
     },
     passwordVersionMatches,
     async verifyUserPassword(userId, password) {
-      return Boolean(await verifiedPassword(password, { userId }))
+      return Boolean(await verifiedPassword(password, 'userId', userId))
     },
-    createInvite,
+    async createInvite({ email: input, userId, displayName }: AccountInvite) {
+      const email = normalizeLoginEmail(input)
+      if (!email || (displayName?.trim().length ?? 0) > 100) return null
+      const name = displayName?.trim() || email.slice(0, email.indexOf('@'))
+      return database.transaction(tx => issueInvitation(tx, email, name, userId, now()))
+    },
     acceptInvite,
     createReset,
     resetPassword,

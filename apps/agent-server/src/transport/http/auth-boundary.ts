@@ -1,10 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
-import { businessDashboardPagePath, isExpertPagePath, isLibraryPagePath, taskPagePath } from '@agent-server/protocol'
+import { businessDashboardPagePath, conversationIdFromPath, isExpertPagePath, isLibraryPagePath, taskPagePath } from '@agent-server/protocol'
 import { HttpError } from './boundary.js'
 
 export const sessionCookie = '__Host-agent_session'
-export const workspaceCookie = '__Host-agent_workspace'
 export const flowCookie = '__Host-agent_oidc'
 
 export function readCookie(request: IncomingMessage, key: string) {
@@ -36,7 +35,7 @@ export function returnPath(value: string | null) {
     || businessDashboardPagePath(url.pathname) || taskPagePath(url.pathname)) return url.pathname + url.search
   if (/^\/(?:chat|plugins|business-systems|auto-skill|vision-processing|intent-recognition(?:\/trigger-history)?)\/?$/.test(url.pathname)) return url.pathname + url.search
   if (/^\/admin(?:\/skills(?:\/(?:sources|overview))?|\/projects(?:\/[1-9]\d{0,18})?|\/(?:dictionaries|work-directories|settings\/overview|overview))?\/?$/.test(url.pathname)) return url.pathname + url.search
-  if (url.pathname === '/' || /^\/c\/[0-9a-f-]{36}$/.test(url.pathname)
+  if (url.pathname === '/' || conversationIdFromPath(url.pathname)
     || /^\/projects(?:\/(?:pinned|[1-9]\d{0,18}))?\/?$/.test(url.pathname)) return url.pathname + url.search
   return '/'
 }
@@ -61,11 +60,17 @@ export function createAuthLimits(trustProxyIp: boolean) {
     buckets.set(key, { attempts: 1, expiresAt: now + periodMs })
   }
 
-  return (request: IncomingMessage, action: string, account?: string) => {
+  function chargeAccount(action: string, account: string) {
+    charge(action + ':account:' + account, 10, 15 * 60_000)
+  }
+
+  function chargeRequest(request: IncomingMessage, action: string, account?: string) {
     const forwarded = request.headers['x-real-ip']
     const remote = trustProxyIp && typeof forwarded === 'string' && isIP(forwarded)
       ? forwarded : request.socket.remoteAddress ?? 'unknown'
     charge(action + ':ip:' + remote, 60, 60_000)
-    if (account) charge(action + ':account:' + account, 10, 15 * 60_000)
+    if (account) chargeAccount(action, account)
   }
+
+  return { chargeRequest, chargeAccount }
 }

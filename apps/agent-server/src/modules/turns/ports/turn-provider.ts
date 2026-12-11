@@ -1,7 +1,6 @@
 import type { ModelCatalog } from '@agent-server/protocol'
 
 export interface ExecutionScope {
-  workspaceId: string
   userId: string
   username: string
   projectId: string

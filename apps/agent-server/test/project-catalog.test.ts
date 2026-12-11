@@ -15,10 +15,9 @@ test('links catalog versions for the project owner and rejects other users with 
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
   const store = new Store(database)
   t.onTestFinished(() => store.close())
-  const workspaceId = randomUUID()
-  const owner = { workspaceId, userId: randomUUID() }
-  const member = { workspaceId, userId: randomUUID() }
-  const outsider = { workspaceId, userId: randomUUID() }
+  const owner = { userId: randomUUID() }
+  const member = { userId: randomUUID() }
+  const outsider = { userId: randomUUID() }
   for (const actor of [owner, member, outsider]) await store.ensureLocalActor(actor)
   const project = await store.projectManagement.create(owner, randomUUID(), {
     name: '质量项目', description: '项目所有权与资料权限分别校验', icon: 'folder',
@@ -26,13 +25,15 @@ test('links catalog versions for the project owner and rejects other users with 
   const legacyId = randomUUID()
   const itemName = '质量巡检.md'
   const { sourceId, itemId } = await database.transaction(async tx => {
-    const sourceId = await insertWithIdentity(tx, "INSERT INTO library_sources (workspace_id,kind) VALUES ($1,'model')", [workspaceId])
-    assert.ok(sourceId)
-    const itemId = await insertWithIdentity(tx, "INSERT INTO library_items (workspace_id,source_id,name,item_type) VALUES ($1,$2,$3,'markdown')",
-      [workspaceId, sourceId, itemName])
+    await tx.run("INSERT INTO library_sources (kind) VALUES ('model') ON CONFLICT DO NOTHING")
+    const [source] = await tx.rows<{ id: number | string }>("SELECT id FROM library_sources WHERE kind = 'model'")
+    assert.ok(source)
+    const sourceId = String(source.id)
+    const itemId = await insertWithIdentity(tx, "INSERT INTO library_items (source_id,name,item_type) VALUES ($1,$2,'markdown')",
+      [sourceId, itemName])
     assert.ok(itemId)
-    await tx.run(`INSERT INTO library_legacy_ids (workspace_id,resource_type,legacy_id,resource_id)
-      VALUES ($1,'item',$2,$3)`, [workspaceId, legacyId, itemId])
+    await tx.run(`INSERT INTO library_legacy_ids (resource_type,legacy_id,resource_id)
+      VALUES ('item',$1,$2)`, [legacyId, itemId])
     return { sourceId, itemId }
   })
   let item: LibraryItem = {
@@ -42,7 +43,7 @@ test('links catalog versions for the project owner and rejects other users with 
   const allowed = new Set<string>([owner.userId, member.userId, outsider.userId])
   let detailReads = 0
   async function authorizedItem(actor: Actor, fileId: string) {
-    if (actor.workspaceId !== workspaceId || !allowed.has(actor.userId) || (fileId !== item.id && fileId !== legacyId)) {
+    if (!allowed.has(actor.userId) || (fileId !== item.id && fileId !== legacyId)) {
       throw new ServiceError('NOT_FOUND', 404)
     }
     return item

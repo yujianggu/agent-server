@@ -4,17 +4,15 @@ import { openDatabase, type Database, type Transaction } from '../src/adapters/p
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
 
 const commit = 'a'.repeat(40)
-const location = { workspaceId: 'ws', ownerUserId: 'owner', skillKey: 'report' }
-const pin = { source: 'mine' as const, version: 1, commit, draftPath: 'skills/ws/Owner/report' }
+const location = { ownerUserId: 'owner', skillKey: 'report' }
+const pin = { source: 'mine' as const, version: 1, commit, draftPath: 'skills/Owner/report' }
 const files = { directories: [], files: [{ path: 'SKILL.md', content: 'c2tpbGw=' }] }
 
 async function seed(db: Database) {
   await db.transaction(async tx => {
-    await tx.run("INSERT INTO workspaces (workspace_id) VALUES ('ws')")
     await tx.run("INSERT INTO users (user_id, display_name) VALUES ('owner', 'Owner')")
-    await tx.run("INSERT INTO workspace_memberships (workspace_id,user_id) VALUES ('ws','owner')")
-    await tx.run("INSERT INTO managed_skill_spaces (workspace_id,user_id,user_path) VALUES ('ws','owner','skills/ws/Owner')")
-    await tx.run("INSERT INTO managed_skills (workspace_id,skill_id,owner_user_id,name,summary) VALUES ('ws','report','owner','Report','Summary')")
+    await tx.run("INSERT INTO managed_skill_spaces (user_id,user_path) VALUES ('owner','skills/Owner')")
+    await tx.run("INSERT INTO managed_skills (skill_id,owner_user_id,name,summary) VALUES ('report','owner','Report','Summary')")
     for (const version of [1, 2]) {
       await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,scenario,
         trial_result,confirmed_by,confirmed_at) VALUES ('report',$1,$2,'Report','Summary','test','passed','owner',now())`,
@@ -39,7 +37,7 @@ test.for(engines)('queues before visibility, preserves the old version on failur
   expect(await current()).toEqual([])
   await sync.run(initial)
   expect(await current()).toEqual([{ version_number: 1 }])
-  expect(Array.from(paths)).toEqual(['workspaces/ws/users/owner/report/v1/report'])
+  expect(Array.from(paths)).toEqual(['users/owner/report/v1/report'])
   expect(await sync.backfill()).toMatchObject({ enqueued: 0 })
 
   const next = await db.transaction(tx => sync.planInstall(tx, location, { ...pin, version: 2, commit: 'b'.repeat(40) }))
@@ -96,7 +94,7 @@ test.for(['install', 'remove'] as const)('reconciles a late Git %s even when a s
   const db = await openDatabase({})
   t.onTestFinished(() => db.close())
   await seed(db)
-  const path = 'workspaces/ws/users/owner/report/v1/report'
+  const path = 'users/owner/report/v1/report'
   const paths = new Set<string>()
   const git = { async read(_branch: string, _path: string, sha?: string) { return { ...files, commit: sha! } },
     async ensureInstalled(target: string) { paths.add(target) }, async removeInstalled(target: string) { paths.delete(target) } }

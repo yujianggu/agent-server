@@ -2,7 +2,7 @@ import type { Database, Transaction } from '../../adapters/persistence/database.
 import { checkAccess } from '../../adapters/persistence/model.js'
 import { projectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
 import { cancelGitOperation, failGitOperation, finishGitOperation, getGitOperation, insertGitOperation, latestGitOperationId,
-  lockInstallWorkspace, pendingGitOperations, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
+  lockInstallCatalog, pendingGitOperations, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
 import { withAuditUser } from '../../audit-actor.js'
 import { ServiceError } from '../../service-error.js'
 import { GitSkillConflict, GitSkillInvalid } from './git-repository.js'
@@ -14,7 +14,7 @@ export type { InstallLocation, InstallPin, InstalledProjectionGit }
 const superseded = () => new ServiceError('MARKET_INSTALLATION_CHANGED', 409)
 
 function effectiveLocation(op: GitOperation): InstallLocation {
-  return { workspaceId: op.workspaceId, ownerUserId: op.ownerUserId, skillKey: op.skillKey,
+  return { ownerUserId: op.ownerUserId, skillKey: op.skillKey,
     ...(op.scopeType === 'project' ? { projectId: op.scopeId } : {}) }
 }
 
@@ -35,26 +35,26 @@ async function planSkillRemoval(tx: Transaction, location: InstallLocation): Pro
     targetPath: null, payload: {} })
 }
 
-export async function planProjectSkillRemoval(tx: Transaction, workspaceId: string, projectId: string): Promise<string[]> {
-  const owner = await projectSkillStorageOwner(tx, workspaceId, projectId)
+export async function planProjectSkillRemoval(tx: Transaction, projectId: string): Promise<string[]> {
+  const owner = await projectSkillStorageOwner(tx, projectId)
   const pending = await tx.rows<{ skill_key: string; owner_user_id: string }>(`SELECT skill_key, owner_user_id
-    FROM skill_install_git_operations WHERE workspace_id=$1 AND scope_type='project' AND scope_id=$2
-    AND status='pending' AND kind='install'`, [workspaceId, projectId])
+    FROM skill_install_git_operations WHERE scope_type='project' AND scope_id=$1
+    AND status='pending' AND kind='install'`, [projectId])
   const targets = new Map(pending.map(row => [row.skill_key, row.owner_user_id]))
   if (owner) {
-    const current = await tx.rows<EffectiveRow>('SELECT * FROM managed_skill_installations WHERE workspace_id=$1 AND project_id=CAST($2 AS BIGINT)',
-      [workspaceId, projectId])
+    const current = await tx.rows<EffectiveRow>('SELECT * FROM managed_skill_installations WHERE project_id=CAST($1 AS BIGINT)',
+      [projectId])
     for (const row of current) targets.set(await effectiveKey(tx, row), owner)
   }
   const operations = []
-  for (const [skillKey, ownerUserId] of targets) operations.push(await planSkillRemoval(tx, { workspaceId, projectId, skillKey, ownerUserId }))
+  for (const [skillKey, ownerUserId] of targets) operations.push(await planSkillRemoval(tx, { projectId, skillKey, ownerUserId }))
   return operations
 }
 
 export class SkillInstallSync {
   constructor(private readonly database: Database, private readonly git: InstalledProjectionGit) {}
 
-  /** The caller has locked this workspace before validating the action and resolving its source. */
+  /** The caller has locked the installation catalog before validating the action and resolving its source. */
   async planInstall(tx: Transaction, location: InstallLocation, pin: InstallPin): Promise<string> {
     const current = await effective(tx, location)
     const oldPath = current ? storedPath(location, current) : null
@@ -77,8 +77,8 @@ export class SkillInstallSync {
     const location = effectiveLocation(op)
     const current = await effective(tx, location)
     try {
-      await checkAccess(tx, { workspaceId: op.workspaceId, userId: op.ownerUserId }, location.projectId ?? null)
-      if (location.projectId && await projectSkillStorageOwner(tx, op.workspaceId, location.projectId) !== op.ownerUserId) {
+      await checkAccess(tx, { userId: op.ownerUserId }, location.projectId ?? null)
+      if (location.projectId && await projectSkillStorageOwner(tx, location.projectId) !== op.ownerUserId) {
         throw new ServiceError('FORBIDDEN', 403)
       }
       if (!samePin(current, op) && !await sourceStillPublished(tx, op)) throw superseded()
@@ -120,7 +120,7 @@ export class SkillInstallSync {
 
   private async recordFailure(op: GitOperation, error: ServiceError, touched: string | undefined) {
     await this.database.transaction(async tx => {
-      await lockInstallWorkspace(tx, op.workspaceId)
+      await lockInstallCatalog(tx)
       await failGitOperation(tx, op.id, error.code)
       if (!touched) return
       const latest = await getGitOperation(tx, op.id)
@@ -128,7 +128,7 @@ export class SkillInstallSync {
       // A verification request is never superseded and will itself retry.
       if (latest?.status === 'pending' && (op.kind === 'install' || op.payload.verify === true)) return
       const candidates = await tx.rows<{ payload: Record<string, unknown> }>(`SELECT payload FROM skill_install_git_operations
-        WHERE workspace_id=$1 AND old_path=$2 AND kind='cleanup' AND status='pending'`, [op.workspaceId, touched])
+        WHERE old_path=$1 AND kind='cleanup' AND status='pending'`, [touched])
       if (!candidates.some(row => row.payload.verify === true)) {
         await insertGitOperation(tx, { ...op, kind: 'cleanup', oldPath: touched, targetPath: null, payload: { verify: true } })
       }
@@ -143,10 +143,10 @@ export class SkillInstallSync {
     let touched: string | undefined
     const writing = (path: string) => { touched = path }
     try {
-      // Hold the same cross-instance workspace lock across the Git operation and the effective
+      // Hold the same cross-instance catalog lock across the Git operation and the effective
       // state write. A crash after Git leaves a pending, idempotent intent for another worker.
       result = await withAuditUser(first.ownerUserId, () => this.database.transaction(async tx => {
-        await lockInstallWorkspace(tx, first.workspaceId)
+        await lockInstallCatalog(tx)
         const op = await getGitOperation(tx, operationId)
         if (!op || op.status === 'superseded') return superseded()
         if (op.status === 'complete') return
@@ -184,11 +184,11 @@ export class SkillInstallSync {
       if (!rows.length) return counts
       for (const row of rows) {
         const result = await this.database.transaction(async tx => {
-          await lockInstallWorkspace(tx, row.workspace_id)
+          await lockInstallCatalog(tx)
           const projectId = row.project_id === null ? undefined : String(row.project_id)
-          const ownerUserId = projectId ? await projectSkillStorageOwner(tx, row.workspace_id, projectId) : row.user_id
+          const ownerUserId = projectId ? await projectSkillStorageOwner(tx, projectId) : row.user_id
           if (!ownerUserId) return 'unresolved'
-          const location = { workspaceId: row.workspace_id, ownerUserId, skillKey: await effectiveKey(tx, row), projectId }
+          const location = { ownerUserId, skillKey: await effectiveKey(tx, row), projectId }
           const current = await effective(tx, location)
           if (!current || current.id !== row.id) return 'skipped'
           const latest = await latestGitOperationId(tx, scopeFields(location))

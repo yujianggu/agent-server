@@ -14,11 +14,10 @@ const env = {
   ...managed, AGENT_CODEX_CONTAINER_IMAGE: image, AGENT_CODEX_CONTAINER_NETWORK: config.network,
   AGENT_CODEX_GATEWAY_URL: config.gatewayUrl, AGENT_CODEX_GATEWAY_TOKEN: config.gatewayToken, AGENT_CODEX_MODEL: config.model,
 }
-const workspaceId = '76655413-8e84-42e2-8d82-2e32f340bd6c'
 const userId = 'f79ea7ec-d39c-4575-9f5e-f5f34cd0dec1'
 const projectId = '10001'
-const conversationId = '63e78979-8e88-4f5a-8ea4-eb90e38de871'
-const chat = { scope: { workspaceId, userId, username: 'zhang.san', projectId, projectName: '报告, 归档' }, conversationId }
+const conversationId = '9007199254740992'
+const chat = { scope: { userId, username: 'zhang.san', projectId, projectName: '报告, 归档' }, conversationId }
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { while (cleanups.length) await cleanups.pop()!() })
 
@@ -37,7 +36,6 @@ test.each([
   { AGENT_CODEX_GATEWAY_URL: 'http://gateway.example/v1' },
   { AGENT_CODEX_GATEWAY_URL: 'https://user:password@gateway.example/v1' },
   { AGENT_CODEX_GATEWAY_TOKEN: '' },
-  { AGENT_LOCAL_CODEX_USER_ID: userId },
 ])('rejects ambiguous or incomplete managed configuration (%#)', (change) => {
   expect(() => codexRuntimeConfig(authConfig(env), { ...env, ...change })).toThrow()
 })
@@ -112,13 +110,13 @@ test('two owners of identically named private projects use separate containers a
     signal: new AbortController().signal, beforeDispatch: vi.fn(), bindThread: vi.fn(), bindTurn: vi.fn(), replace: vi.fn(), delta: vi.fn(),
   })
   await Promise.all([invoke(first, null), invoke(next, null)])
-  const scopePath = join(workspaceId, first.username, first.projectId)
+  const scopePath = join('users', first.username, first.projectId)
   const workPath = await realpath(work)
   expect(await realpath(join(namedRoot, '张三', '张三', first.projectName))).toBe(join(workPath, scopePath))
   expect(await realpath(join(namedRoot, '李四', '李四', next.projectName)))
-    .toBe(join(workPath, workspaceId, next.username, next.projectId))
+    .toBe(join(workPath, 'users', next.username, next.projectId))
   await invoke(first, 'thread')
-  await invoke(first, null, 'db1bf048-fba4-4bce-8dce-eb6acf789ab8')
+  await invoke(first, null, '9007199254740993')
   const replace = vi.fn()
   await provider.reconcile({ scope: first, conversationId, threadId: 'thread', providerTurnId: 'turn',
     clientUserMessageId: 'attempt', bindTurn: vi.fn(), replace })

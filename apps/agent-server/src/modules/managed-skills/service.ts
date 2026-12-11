@@ -1,6 +1,7 @@
 import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillInstallation, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView, SystemSkillInstallation } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
+import { marketBranch } from './draft-branch.js'
 import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, type GitSkillFiles, type ManagedSkillGit } from './git-repository.js'
 import { managedSkillMarketPath, type ManagedSkillRepository, type OwnedSkill, type PackagePublishInput } from './repository.js'
 import { prepareManagedSkillImport, validateManagedSkillSource } from './validate-source.js'
@@ -13,11 +14,10 @@ export type ManagedSkills = {
   git: Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive'>
   ensureDraftSpace?: (actor: Actor) => Promise<void>
 }
-const marketBranch = 'market'
 
 type SourcePolicy = {
   kind: 'skill' | 'plugin'
-  marketPath(workspaceId: string, id: string): string
+  marketPath(id: string): string
   checkFiles?(source: GitSkillFiles): void
   validate(id: string, source: GitSkillFiles, ready: boolean): { packageVersion: string; packageDigest: string } | void
 }
@@ -53,7 +53,7 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
   }
 
   async function installedSources(actor: Actor, id: string, installation: ManagedSkillInstallation) {
-    if (installation.source === 'market') return read(marketBranch, policy.marketPath(actor.workspaceId, id), installation.commit)
+    if (installation.source === 'market') return read(marketBranch, policy.marketPath(id), installation.commit)
     const owned = await ownedDraft(actor, id)
     return read(owned.draftBranch, owned.draftPath, installation.commit, owned.legacyDraftPath)
   }
@@ -72,7 +72,7 @@ export function createManagedSkillService({ repository, git, ensureDraftSpace }:
     if (view === 'market') {
       const { publication } = await repository.market(actor, id)
       if (expectedVersion !== undefined && expectedVersion !== publication.version) throw new ServiceError(`${errorPrefix}_MARKET_VERSION_CHANGED`, 409)
-      return read(marketBranch, policy.marketPath(actor.workspaceId, id), publication.commit)
+      return read(marketBranch, policy.marketPath(id), publication.commit)
     }
     if (view === 'installed') {
       const installation = await repository.installation(actor, id)

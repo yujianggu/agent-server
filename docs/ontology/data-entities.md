@@ -19,8 +19,6 @@
 | `project_pins` | `ProjectPin` |
 | `projects` | `Project` |
 | `users` | `User` |
-| `workspace_memberships` | `WorkspaceMembership` |
-| `workspaces` | `Workspace` |
 
 ## 会话与执行
 
@@ -80,7 +78,7 @@
 | `library_feishu_flows` | `LibraryFeishuFlow` |
 | `library_feishu_grants` | `LibraryFeishuGrant` |
 | `library_item_recents` | `LibraryItemRecent` |
-| `library_item_saves` | `WorkspaceMembershipSavesLibraryItem` |
+| `library_item_saves` | `UserSavesLibraryItem` |
 | `library_item_versions` | `LibraryItemVersion` |
 | `library_items` | `LibraryItem` |
 | `library_sources` | `LibrarySource` |
@@ -114,13 +112,12 @@
 
 | 数据表 | 本体对象或关系 | 用途与实现证据 |
 | --- | --- | --- |
-| `business_dashboard_legacy_ids` | — | 按工作区及资源类型映射旧看板文件夹或报表 ID。 [看板标识解析](../../apps/agent-server/src/adapters/persistence/business-dashboards.ts) |
-| `conversation_legacy_ids` | — | 映射旧会话 UUID，解析时仍核验调用者当前可见性。 [会话标识解析](../../apps/agent-server/src/adapters/persistence/model.ts) |
-| `expert_category_initializations` | — | 每个工作区最多一条默认专家分类初始化标记。 [专家分类初始化](../../apps/agent-server/src/adapters/persistence/expert-categories.ts) |
-| `expert_folder_legacy_ids` | — | 按工作区映射旧专家分类 UUID。 [专家分类标识解析](../../apps/agent-server/src/adapters/persistence/expert-categories.ts) |
-| `home_work_item_legacy_ids` | — | 按工作区和用户映射旧工作项 ID。 [工作项标识解析](../../apps/agent-server/src/adapters/persistence/home-work-items.ts) |
-| `idempotency_requests` | — | 按工作区、用户、作用域、操作和请求键保存输入摘要及回执，用于重放与冲突判定。 [幂等请求持久化](../../apps/agent-server/src/adapters/persistence/idempotency.ts) |
-| `library_legacy_ids` | — | 按工作区及资源类型映射旧资料来源、空间、条目或版本 ID。 [资料标识解析](../../apps/agent-server/src/adapters/persistence/library-identity.ts) |
-| `market_item_legacy_ids` | — | 按工作区映射旧市场卡片 ID，并为仍使用旧键的外部技能路径提供反查。 [市场卡片标识解析](../../apps/agent-server/src/adapters/persistence/market-item-identity.ts) |
-| `scheduled_task_legacy_ids` | — | 按工作区映射旧定时任务 UUID。 [定时任务标识解析](../../apps/agent-server/src/adapters/persistence/tasks.ts) |
-| `schema_migrations` | — | 初始化时保存一条数据库结构版本记录，后续启动时校验版本与现行模型是否兼容。 [数据库初始化与校验](../../apps/agent-server/src/adapters/persistence/initialize.ts) |
+| `business_dashboard_legacy_ids` | — | 按资源类型映射旧看板文件夹或报表 ID。 [看板标识解析](../../apps/agent-server/src/adapters/persistence/business-dashboards.ts) |
+| `expert_category_initializations` | — | 平台默认专家分类初始化标记。 [专家分类初始化](../../apps/agent-server/src/adapters/persistence/expert-categories.ts) |
+| `expert_folder_legacy_ids` | — | 映射旧专家分类 UUID。 [专家分类标识解析](../../apps/agent-server/src/adapters/persistence/expert-categories.ts) |
+| `home_work_item_legacy_ids` | — | 按所有者映射旧工作项 ID。 [工作项标识解析](../../apps/agent-server/src/adapters/persistence/home-work-items.ts) |
+| `idempotency_requests` | — | 按用户、作用域、操作和请求键保存输入摘要及回执，用于重放与冲突判定。 [幂等请求持久化](../../apps/agent-server/src/adapters/persistence/idempotency.ts) |
+| `library_legacy_ids` | — | 按资源类型映射旧资料来源、空间、条目或版本 ID。 [资料标识解析](../../apps/agent-server/src/adapters/persistence/library-identity.ts) |
+| `market_item_legacy_ids` | — | 映射旧市场卡片 ID，并为仍使用旧键的外部技能路径提供反查。 [市场卡片标识解析](../../apps/agent-server/src/adapters/persistence/market-item-identity.ts) |
+| `scheduled_task_legacy_ids` | — | 映射旧定时任务 UUID，读取时核验所有权。 [定时任务标识解析](../../apps/agent-server/src/adapters/persistence/tasks.ts) |
+| `schema_migrations` | — | 初始化时保存一条数据库结构版本记录，后续启动时校验版本与现行模型是否兼容。默认本地 PGlite 按现行版本选择数据目录。 [数据库初始化与校验](../../apps/agent-server/src/adapters/persistence/initialize.ts) · [本地目录选择](../../apps/agent-server/src/auth-config.ts) |

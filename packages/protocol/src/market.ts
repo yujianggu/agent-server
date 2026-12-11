@@ -57,8 +57,8 @@ export const marketSourceSchema = z.discriminatedUnion('sourceType', [
   z.object({
     ...registeredSourceFields,
     sourceType: z.literal('official'),
-    gitProvider: z.null(),
-    repoUrl: z.null(),
+    gitProvider: sourceFields.gitProvider.nullable(),
+    repoUrl: sourceFields.repoUrl.nullable(),
     defaultBranch: z.null(),
   }),
 ])

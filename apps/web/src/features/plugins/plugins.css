@@ -1,5 +1,3 @@
-.plugin-side-section + .plugin-side-section { margin-top: var(--sidebar-group-spacing); }
-.plugin-side-links { padding-inline-start: var(--sidebar-group-indent); }
 .workspace-main.plugin-main { background: #fff; overflow: auto; color: #171717; container-type: inline-size; }
 .plugin-page { width: min(100%, 1000px); margin-inline: auto; padding: 46px clamp(18px, 4.8cqw, 62px) 55px; }
 .workspace:not(.sidebar-open) .plugin-page { padding-top: 63px; }

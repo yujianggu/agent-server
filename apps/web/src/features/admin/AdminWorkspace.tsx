@@ -1,7 +1,9 @@
-import { useId, useRef, type ReactNode } from 'react'
+import { useId, useRef, useState } from 'react'
 import { projectIdSchema } from '@agent-server/protocol'
-import { BookText, ChevronRight, FolderCog, FolderKanban, GitFork, LayoutList, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react'
+import { BookText, ChevronRight, FolderCog, FolderKanban, GitFork, LayoutList, PanelLeftClose, ShieldCheck } from 'lucide-react'
 import { InternalLink, type Navigate } from '../../app/navigation'
+import { SidebarGroup } from '../../app/SidebarGroup'
+import { SidebarRestore } from '../../app/SidebarRestore'
 import { MarketAdminWorkspace } from '../plugins/MarketAdmin'
 import { AdminProjectsWorkspace, adminProjectsPath } from './AdminProjectsWorkspace'
 import { DictionaryWorkspace } from './DictionaryWorkspace'
@@ -13,7 +15,8 @@ export const adminUrl = () => '/admin'
 const adminOverview = { url: '/admin/overview', title: '后台管理', icon: ShieldCheck }
 const skillsOverview = { url: '/admin/skills/overview', title: '技能管理', icon: LayoutList }
 const settingsOverview = { url: '/admin/settings/overview', title: '系统配置', icon: FolderCog }
-const projectsPage = { id: 'projects', url: adminProjectsPath, title: '项目管理', icon: FolderKanban } as const
+const projectsEntry = { url: adminProjectsPath, title: '项目管理', icon: FolderKanban }
+const projectsPage = { id: 'projects', url: adminProjectsPath, title: '项目列表', icon: LayoutList } as const
 const skillPages = [
   { id: 'items', url: adminUrl(), title: '市场卡片', icon: LayoutList },
   { id: 'sources', url: '/admin/skills/sources', title: '来源配置', icon: GitFork },
@@ -22,16 +25,16 @@ const dictionaryPage = { id: 'dictionaries', url: '/admin/dictionaries', title: 
 const workDirectoriesPage = { id: 'work-directories', url: '/admin/work-directories', title: '工作目录', icon: FolderCog } as const
 const settingsPages = [dictionaryPage, workDirectoriesPage] as const
 const adminGroups = [
-  { id: 'skills', title: skillsOverview.title, pages: skillPages },
-  { id: 'settings', title: settingsOverview.title, pages: settingsPages },
+  { ...projectsEntry, id: 'projects', pages: [projectsPage] },
+  { ...skillsOverview, id: 'skills', pages: skillPages },
+  { ...settingsOverview, id: 'settings', pages: settingsPages },
 ] as const
-const adminPages = [projectsPage, ...adminGroups.map(group => group.pages).flat()]
+const adminPages = adminGroups.map(group => group.pages).flat()
 
-function AdminPageHeading({ title, parents, menuControl, navigate }: {
-  title: string; parents: readonly { title: string; url: string }[]; menuControl: ReactNode; navigate: Navigate
+function AdminPageHeading({ title, parents, navigate }: {
+  title: string; parents: readonly { title: string; url: string }[]; navigate: Navigate
 }) {
   return <header className="admin-workspace-heading">
-    {menuControl}
     <nav className="admin-workspace-breadcrumb" aria-label="面包屑">
       <ol>
         {parents.map(parent => <li key={parent.url}>
@@ -56,6 +59,7 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
   setSidebarOpen: (open: boolean) => void
 }) {
   const sidebarId = useId()
+  const [groupsOpen, setGroupsOpen] = useState({ projects: false, skills: false, settings: false })
   const collapseButton = useRef<HTMLButtonElement>(null)
   const expandButton = useRef<HTMLButtonElement>(null)
   const main = useRef<HTMLElement>(null)
@@ -64,7 +68,7 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
   const projectId = projectIdSchema.safeParse(project).data
   const page = projectId ? projectsPage : adminPages.find(entry => entry.url === path || (entry.id === 'items' && path === '/admin/skills'))
   const overview = [adminOverview, skillsOverview, settingsOverview].find(entry => entry.url === path)
-  const entries = overview === settingsOverview ? settingsPages : overview === skillsOverview ? skillPages : [projectsPage, skillsOverview, ...settingsPages]
+  const entries = overview === settingsOverview ? settingsPages : overview === skillsOverview ? skillPages : [projectsEntry, skillsOverview, ...settingsPages]
 
   function toggleSidebar(open: boolean) {
     setSidebarOpen(open)
@@ -105,50 +109,42 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
     </div>
   </main>
 
-  const menuControl = !sidebarOpen && <button type="button" className="icon-button admin-menu-control" ref={expandButton}
-    aria-expanded="false" aria-label="展开二级菜单" aria-controls={sidebarId} title="展开二级菜单" onClick={() => toggleSidebar(true)}>
-    <PanelLeftOpen size={19} aria-hidden="true" />
-  </button>
-
   return <>
-    <aside id={sidebarId} className="sidebar admin-sidebar" hidden={!sidebarOpen} aria-label="后台管理菜单">
+    <aside id={sidebarId} className="sidebar" aria-label="后台管理菜单">
       <header className="sidebar-header">
-        <ShieldCheck size={17} aria-hidden="true" />
         <h2>后台管理</h2>
-        <button className="icon-button" type="button" ref={collapseButton} aria-label="收起二级菜单" title="收起二级菜单"
-          aria-expanded="true" aria-controls={sidebarId} onClick={() => toggleSidebar(false)}>
-          <PanelLeftClose size={18} aria-hidden="true" />
-        </button>
+        <div className="sidebar-actions">
+          <button className="icon-button" type="button" ref={collapseButton} aria-label="收起二级菜单" title="收起二级菜单"
+            aria-expanded="true" aria-controls={sidebarId} onClick={() => toggleSidebar(false)}>
+            <PanelLeftClose size={18} aria-hidden="true" />
+          </button>
+        </div>
       </header>
       <nav className="sidebar-scroll" aria-label="后台管理导航">
-        <InternalLink className="sidebar-item admin-project-nav" href={projectsPage.url}
-          navigate={selectPage} aria-current={page?.id === projectsPage.id ? 'page' : undefined}>
-          <FolderKanban size={17} aria-hidden="true" />{projectsPage.title}
-        </InternalLink>
-        {adminGroups.map(group => <section className="admin-sidebar-group" key={group.id} aria-labelledby={`${sidebarId}-${group.id}`}>
-          <h3 id={`${sidebarId}-${group.id}`}>{group.title}</h3>
+        {adminGroups.map(group => <SidebarGroup key={group.id} title={group.title} icon={group.icon} expanded={groupsOpen[group.id]}
+          onToggle={() => setGroupsOpen(previous => ({ ...previous, [group.id]: !previous[group.id] }))}>
           {group.pages.map(({ id, url, title, icon: Icon }) => <InternalLink key={id} className="sidebar-item" href={url}
             navigate={selectPage} aria-current={page?.id === id ? 'page' : undefined}>
             <Icon size={17} aria-hidden="true" />{title}
           </InternalLink>)}
-        </section>)}
+        </SidebarGroup>)}
       </nav>
     </aside>
     {sidebarOpen && <button className="mobile-backdrop" type="button" aria-label="关闭二级菜单" onClick={() => toggleSidebar(false)} />}
     <main className="workspace-main admin-workspace" ref={main} tabIndex={-1}>
+      {!sidebarOpen && <SidebarRestore buttonRef={expandButton} controls={sidebarId} open={() => toggleSidebar(true)} />}
       {page?.id === 'projects' ? <AdminProjectsWorkspace projectId={projectId} openDetail={openProjectDetail} closeDetail={closeProjectDetail} header={
-        <AdminPageHeading title={page.title} parents={[adminOverview]} menuControl={menuControl} navigate={followAdminLink} />
+        <AdminPageHeading title={projectsEntry.title} parents={[adminOverview]} navigate={followAdminLink} />
       } />
-        : page?.id === 'dictionaries' ? <DictionaryWorkspace menuControl={menuControl} />
+        : page?.id === 'dictionaries' ? <DictionaryWorkspace />
         : page?.id === 'work-directories' ? <WorkDirectoriesWorkspace header={
-          <AdminPageHeading title={page.title} parents={[adminOverview, settingsOverview]} menuControl={menuControl} navigate={followAdminLink} />
+          <AdminPageHeading title={page.title} parents={[adminOverview, settingsOverview]} navigate={followAdminLink} />
         } />
         : page ? <MarketAdminWorkspace key={page.id} section={page.id} header={
-          <AdminPageHeading title={page.title} parents={[adminOverview, skillsOverview]} menuControl={menuControl} navigate={followAdminLink} />
+          <AdminPageHeading title={page.title} parents={[adminOverview, skillsOverview]} navigate={followAdminLink} />
         } />
         : overview ? <section className="admin-market-workspace admin-index">
-          <AdminPageHeading title={overview.title} parents={overview === adminOverview ? [] : [adminOverview]}
-            menuControl={menuControl} navigate={followAdminLink} />
+          <AdminPageHeading title={overview.title} parents={overview === adminOverview ? [] : [adminOverview]} navigate={followAdminLink} />
           <nav className="admin-index-links" aria-label="管理入口">
             {entries.map(({ title, url, icon: Icon }) =>
               <InternalLink key={url} href={url} navigate={followAdminLink}>
@@ -157,7 +153,7 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
           </nav>
         </section>
         : <section className="admin-market-workspace">
-          <header className="admin-workspace-heading">{menuControl}<h1>页面不存在</h1></header>
+          <header className="admin-workspace-heading"><h1>页面不存在</h1></header>
           <InternalLink className="text-button" href={adminUrl()} navigate={selectPage}>返回市场卡片</InternalLink>
         </section>}
     </main>

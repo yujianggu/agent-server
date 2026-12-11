@@ -43,7 +43,7 @@ export function ExpertDeleteDialog({ target, close, removed }: {
     <p className="expert-delete-description">
       {category
         ? `删除「${target.name}」后，分类下的专家会移到「${defaultExpertFolder.name}」。`
-        : `删除「${target.name}」后，工作区成员将无法再选择该专家。历史会话仍可查看。`}
+        : `删除「${target.name}」后，平台用户将无法再选择该专家。历史会话仍可查看。`}
     </p>
     {error && <p className="expert-error" role="alert">{error}</p>}
     <div className="modal-footer expert-actions">

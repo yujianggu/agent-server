@@ -7,7 +7,7 @@ import { createAuthLimits, readCookie, redirect, sessionCookie } from './auth-bo
 import { HttpError, success } from './boundary.js'
 
 export function createFeishuOAuthHttp(oauth: FeishuOAuth, sessions: SessionAuth, trustProxyIp = false) {
-  const limit = createAuthLimits(trustProxyIp)
+  const { chargeRequest: limit } = createAuthLimits(trustProxyIp)
 
   async function sessionFor(request: IncomingMessage) {
     const credential = readCookie(request, sessionCookie)

@@ -12,7 +12,7 @@ const databases = [
 ]
 
 test.each(databases.filter(({ name }) => name !== 'external'))('$name preserves project IDs above the safe integer limit', async ({ databaseUrl }) => {
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
   const store = new Store(await openDatabase({ databaseUrl }))
   const projects = [{ id: '9007199254740992', name: '项目甲' }, { id: '9007199254740993', name: '项目乙' }]
   try {
@@ -42,7 +42,7 @@ async function claimProjectTurn(store: Store, actor: Actor, db: Database) {
   assert.deepEqual(await store.projects(actor), [project])
   await db.transaction(tx => tx.run('UPDATE users SET display_name = $2, username = $3 WHERE user_id = $1', [actor.userId, '张宁', 'zhang.ning']))
   const projectKeys = await db.transaction(tx => tx.rows(
-    'SELECT id FROM projects WHERE (workspace_id, id) = ($1, $2)', [actor.workspaceId, project.id],
+    'SELECT id FROM projects WHERE id = $1', [project.id],
   ))
   assert.equal(String(projectKeys[0]?.id), project.id)
   assert.match(project.id, /^[1-9]\d*$/)
@@ -153,9 +153,9 @@ async function runScheduledTask(store: Store, actor: Actor) {
 }
 
 test.each(databases)('$name persists a complete project chat and runs scheduled tasks atomically', async ({ databaseUrl }) => {
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
   const db = await openDatabase({ databaseUrl })
-  const store = new Store(db, actor.userId)
+  const store = new Store(db)
   try {
     const chatId = await runProjectChat(store, actor, db)
     const taskChatId = await runScheduledTask(store, actor)
@@ -168,9 +168,9 @@ test.each(databases)('$name persists a complete project chat and runs scheduled 
 })
 
 test.each(databases)('$name permanently deletes chat history and keeps the creation key spent', async ({ databaseUrl }) => {
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
   const db = await openDatabase({ databaseUrl })
-  const store = new Store(db, actor.userId)
+  const store = new Store(db)
   try {
     const chatId = await runProjectChat(store, actor, db)
     const taskChatId = await runScheduledTask(store, actor)
@@ -188,15 +188,15 @@ test.each(databases)('$name permanently deletes chat history and keeps the creat
 
     await store.deleteConversation(actor, chatId)
     await db.transaction(async tx => {
-      assert.deepEqual(await tx.rows('SELECT 1 FROM conversations WHERE workspace_id = $1 AND id = CAST($2 AS BIGINT)',
-        [actor.workspaceId, chatId]), [])
+      assert.deepEqual(await tx.rows('SELECT 1 FROM conversations WHERE id = CAST($1 AS BIGINT)',
+        [chatId]), [])
       for (const table of ['messages', 'turns', 'conversation_events', 'conversation_user_states',
         'execution_jobs', 'message_files', 'provider_threads', 'provider_turn_refs', 'turn_library_inputs']) {
-        assert.deepEqual(await tx.rows(`SELECT 1 FROM ${table} WHERE workspace_id = $1 AND conversation_id = CAST($2 AS BIGINT)`,
-          [actor.workspaceId, chatId]), [], table)
+        assert.deepEqual(await tx.rows(`SELECT 1 FROM ${table} WHERE conversation_id = CAST($1 AS BIGINT)`,
+          [chatId]), [], table)
       }
-      assert.deepEqual(await tx.rows('SELECT 1 FROM idempotency_requests WHERE workspace_id = $1 AND scope_id = $2',
-        [actor.workspaceId, chatId]), [])
+      assert.deepEqual(await tx.rows('SELECT 1 FROM idempotency_requests WHERE scope_id = $1',
+        [chatId]), [])
     })
     assert.equal((await store.detail(actor, taskChatId, 1)).conversation.id, taskChatId)
   } finally {
@@ -205,35 +205,30 @@ test.each(databases)('$name permanently deletes chat history and keeps the creat
 })
 
 test.each(databases.filter(({ name }) => name !== 'external'))('$name preserves full bigint conversation IDs through chat operations', async ({ databaseUrl }) => {
-  const actor = { workspaceId: randomUUID(), userId: randomUUID() }
+  const actor = { userId: randomUUID() }
   const db = await openDatabase({ databaseUrl })
   const store = new Store(db)
   const ids = ['9007199254740992', '9007199254740993']
-  const legacyId = randomUUID()
   try {
     await store.ensureLocalActor(actor)
     const project = await store.personalProject(actor)
     await db.transaction(async tx => {
       for (const id of ids) {
-        await tx.run(`INSERT INTO conversations (id, workspace_id, owner_id, project_id, title, provider_id, last_activity_at)
-          VALUES (CAST($1 AS BIGINT), $2, $3, CAST($4 AS BIGINT), $1, 'codex', $5)`,
-        [id, actor.workspaceId, actor.userId, project.id, new Date('2025-01-01T00:00:00.000Z')])
+        await tx.run(`INSERT INTO conversations (id, owner_id, project_id, title, provider_id, last_activity_at)
+          VALUES (CAST($1 AS BIGINT), $2, CAST($3 AS BIGINT), $1, 'codex', $4)`,
+        [id, actor.userId, project.id, new Date('2025-01-01T00:00:00.000Z')])
       }
-      await tx.run(`INSERT INTO conversation_legacy_ids (workspace_id, legacy_conversation_id, conversation_id)
-        VALUES ($1, $2, CAST($3 AS BIGINT))`, [actor.workspaceId, legacyId, ids[1]])
     })
     const recent = await store.list(actor, { limit: 1 })
     assert.equal(recent.items[0]?.id, ids[1])
     const older = await store.list(actor, { limit: 1, cursor: recent.nextCursor! })
     assert.equal(older.items[0]?.id, ids[0])
-    assert.equal(await store.resolveConversationId(actor, legacyId), ids[1])
     const result = await store.submit(actor, 'precise-chat', { text: '会话精度' }, ids[1])
     assert.equal(result.conversationId, ids[1])
     assert.equal((await store.detail(actor, ids[0]!, 1)).messages.length, 0)
     const job = await store.claim('precision-worker', 30_000)
     assert.ok(job)
     assert.equal(job.conversationId, ids[1])
-    assert.equal(job.legacyConversationId, legacyId)
     assert.equal((await store.events(actor, ids[1]!, 0)).at(-1)?.conversationId, ids[1])
   } finally {
     await store.close()

@@ -31,9 +31,9 @@ export class Store extends ConversationQueries implements TurnRepository {
   readonly businessSystems: BusinessSystemQueries
   readonly schedules: TaskQueries
 
-  constructor(private readonly adapter: Database, executionUserId?: string, installedSync?: SkillInstallSync) {
+  constructor(private readonly adapter: Database, installedSync?: SkillInstallSync) {
     super(adapter)
-    this.jobs = new ExecutionJobs(adapter, executionUserId)
+    this.jobs = new ExecutionJobs(adapter)
     this.adminProjects = new AdminProjectQueries(adapter)
     this.projectManagement = new ProjectQueries(adapter, installedSync)
     this.expertManagement = new ExpertQueries(adapter)
@@ -41,7 +41,7 @@ export class Store extends ConversationQueries implements TurnRepository {
     this.workItems = new HomeWorkItemQueries(adapter)
     this.businessDashboards = new BusinessDashboardQueries(adapter)
     this.businessSystems = new BusinessSystemQueries(adapter)
-    this.schedules = new TaskQueries(adapter, executionUserId)
+    this.schedules = new TaskQueries(adapter)
   }
 
   listSystemSkillInstallations(actor: Actor): Promise<SystemSkillInstallation[]> {

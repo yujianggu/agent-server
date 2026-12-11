@@ -14,15 +14,14 @@ it('requires a current platform administrator to change one user access setting 
   const accounts = createDatabaseAccounts(database)
   const sessions = createDatabaseSessionAuth(database)
   const store = new Store(database)
-  const workspaceId = randomUUID()
   const adminId = randomUUID()
   const memberId = randomUUID()
   const publicOrigin = 'https://agent.example'
   const managedAuth = createManagedAuth({ publicOrigin, sessions, accounts })
   const app = createAgentServer({ store, managedAuth, userAccess: accounts, provider: new MockProvider() })
   t.onTestFinished(() => app.close())
-  await store.ensureLocalActor({ userId: adminId, workspaceId })
-  await store.ensureLocalActor({ userId: memberId, workspaceId })
+  await store.ensureLocalActor({ userId: adminId })
+  await store.ensureLocalActor({ userId: memberId })
   await accounts.setPlatformRole(adminId, 'admin')
   const origin = await app.start(0)
 

@@ -3,13 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createDatabaseAccounts } from '../src/adapters/persistence/auth-accounts.js'
 import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
 
-const workspaceId = randomUUID()
+const fixtureId = randomUUID()
 const verifiedPassword = 'correct horse battery staple'
 const resetPassword = 'a separate memorable password'
-const issuer = `https://identity.example.test/${workspaceId}`
-const primary = { providerCode: 'company-' + workspaceId, displayName: 'Company', issuer, adapterType: 'oidc' as const }
-const secondary = { ...primary, providerCode: 'partner-' + workspaceId, displayName: 'Partner', issuer: issuer + '/partner' }
-const address = (name: string) => `${name}+${workspaceId}@example.test`
+const issuer = `https://identity.example.test/${fixtureId}`
+const primary = { providerCode: 'company-' + fixtureId, displayName: 'Company', issuer, adapterType: 'oidc' as const }
+const secondary = { ...primary, providerCode: 'partner-' + fixtureId, displayName: 'Partner', issuer: issuer + '/partner' }
+const address = (name: string) => `${name}+${fixtureId}@example.test`
 
 describe('database accounts', () => {
   let database: Database
@@ -17,14 +17,13 @@ describe('database accounts', () => {
 
   beforeAll(async () => {
     database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
-    await database.transaction((tx) => tx.rows('INSERT INTO workspaces (workspace_id, name) VALUES ($1, $2)', [workspaceId, 'Engineering']))
     accounts = createDatabaseAccounts(database)
   })
 
   afterAll(async () => database?.close())
 
   async function onboard(email: string) {
-    const invite = await accounts.createInvite({ email, workspaceId, displayName: email.split('@')[0] })
+    const invite = await accounts.createInvite({ email, displayName: email.split('@')[0] })
     expect(invite).not.toBeNull()
     const user = await accounts.acceptInvite(invite!.token, verifiedPassword)
     expect(user).not.toBeNull()
@@ -33,7 +32,7 @@ describe('database accounts', () => {
 
   it('enforces an eight-character minimum for invitations and resets', async () => {
     const email = address('length')
-    const invite = await accounts.createInvite({ email, workspaceId })
+    const invite = await accounts.createInvite({ email })
     const seven = '🔑'.repeat(7)
     const eight = seven + 'A'
     await expect(accounts.acceptInvite(invite!.token, seven)).rejects.toMatchObject({ code: 'INVALID_PASSWORD' })
@@ -48,7 +47,7 @@ describe('database accounts', () => {
   })
 
   it('accepts an invitation once and checks a normalized verified email and password', async () => {
-    const invite = await accounts.createInvite({ email: ` ${address('Engineer').toUpperCase()} `, workspaceId, displayName: 'Engineer' })
+    const invite = await accounts.createInvite({ email: ` ${address('Engineer').toUpperCase()} `, displayName: 'Engineer' })
     expect(invite?.token).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(await accounts.authenticatePassword(address('engineer'), verifiedPassword)).toBeNull()
     await expect(accounts.acceptInvite(invite!.token, 'short')).rejects.toMatchObject({ code: 'INVALID_PASSWORD' })
@@ -60,8 +59,6 @@ describe('database accounts', () => {
     expect(await accounts.authenticatePassword(address('ENGINEER'), verifiedPassword)).toEqual({ userId: user!.userId, version: 1, authVersion: 1 })
     expect(await accounts.activeUser(user!.userId)).toEqual({ id: user!.userId, username: 'engineer', avatarKey: null, displayName: 'Engineer', authVersion: 1, platformRole: 'member' })
     expect(await accounts.hasLocalPassword(user!.userId)).toBe(true)
-    expect(await accounts.workspaces(user!.userId)).toEqual([{ id: workspaceId, name: 'Engineering' }])
-    expect(await accounts.hasWorkspace(user!.userId, randomUUID())).toBe(false)
     const [stored] = await database.transaction((tx) => tx.rows<{ password_hash: string; email: string; verified_at: Date }>(
       'SELECT password_hash, email, verified_at FROM local_credentials WHERE user_id = $1', [user!.userId],
     ))
@@ -71,10 +68,10 @@ describe('database accounts', () => {
 
   it('accepts only one concurrent invitation per address and avoids orphan users', async () => {
     const email = address('parallel')
-    const displayName = `Parallel Invite Test ${workspaceId}`
+    const displayName = `Parallel Invite Test ${fixtureId}`
     const invites = await Promise.all([
-      accounts.createInvite({ email, workspaceId, displayName }),
-      accounts.createInvite({ email, workspaceId, displayName }),
+      accounts.createInvite({ email, displayName }),
+      accounts.createInvite({ email, displayName }),
     ])
     expect(invites[0]).not.toBeNull()
     expect(invites[1]).not.toBeNull()
@@ -84,20 +81,16 @@ describe('database accounts', () => {
     expect(rows).toHaveLength(1)
   })
 
-  it('accepts only one concurrent invitation for the same display name across workspaces', async () => {
-    const otherWorkspace = randomUUID()
-    await database.transaction(tx => tx.run('INSERT INTO workspaces (workspace_id) VALUES ($1)', [otherWorkspace]))
-    const displayName = `Shared name ${workspaceId}`
+  it('accepts only one concurrent invitation for the same display name', async () => {
+    const displayName = `Shared name ${fixtureId}`
     const emails = [address('shared-one'), address('shared-two')]
-    const invites = await Promise.all([workspaceId, otherWorkspace].map((target, index) =>
-      accounts.createInvite({ email: emails[index]!, workspaceId: target, displayName })))
+    const invites = await Promise.all(emails.map(email => accounts.createInvite({ email, displayName })))
     expect(invites.every(Boolean)).toBe(true)
-
     const accepted = await Promise.all(invites.map(invite => accounts.acceptInvite(invite!.token, verifiedPassword)))
     expect(accepted.filter(Boolean)).toHaveLength(1)
     const rejectedEmail = emails[accepted.indexOf(null)]!
     expect(await accounts.authenticatePassword(rejectedEmail, verifiedPassword)).toBeNull()
-    expect(await accounts.createInvite({ email: rejectedEmail, workspaceId: otherWorkspace, displayName })).toBeNull()
+    expect(await accounts.createInvite({ email: rejectedEmail, displayName })).toBeNull()
     const [user] = await database.transaction(tx => tx.rows(
       'SELECT user_id FROM users WHERE display_name = $1', [displayName]))
     expect(user?.user_id).toBe(accepted.find(Boolean)?.userId)
@@ -106,18 +99,17 @@ describe('database accounts', () => {
   it('binds a pre-existing user ID when an operator explicitly requests it', async () => {
     const userId = randomUUID()
     await database.transaction((tx) => tx.rows('INSERT INTO users (user_id, display_name) VALUES ($1, $2)', [userId, 'Existing Member']))
-    const invite = await accounts.createInvite({ email: address('existing'), workspaceId, userId })
+    const invite = await accounts.createInvite({ email: address('existing'), userId })
     expect(await accounts.acceptInvite(invite!.token, verifiedPassword)).toEqual({ userId })
     expect(await accounts.activeUser(userId)).toMatchObject({ id: userId, displayName: 'Existing Member', authVersion: 1, platformRole: 'member' })
   })
 
-  it('provisions a private personal project when an invitation creates the workspace membership', async () => {
+  it('provisions a private personal project when a user accepts an invitation', async () => {
     const { userId } = await onboard(address('personal-project'))
     const rows = await database.transaction(tx => tx.rows(`
-      SELECT p.name, p.owner_user_id, w.active FROM projects p
-      JOIN workspace_memberships w ON (w.workspace_id, w.user_id) = (p.workspace_id, p.owner_user_id)
-      WHERE p.workspace_id = $1 AND p.personal_owner_id = $2
-    `, [workspaceId, userId]))
+      SELECT p.name, p.owner_user_id, u.active FROM projects p
+      JOIN users u ON u.user_id = p.owner_user_id WHERE p.personal_owner_id = $1
+    `, [userId]))
     expect(rows).toEqual([{ name: '个人聊天', owner_user_id: userId, active: true }])
   })
 
@@ -175,8 +167,6 @@ describe('database accounts', () => {
     expect(await accounts.setUserActive(user.userId, false)).toBe(true)
     expect(await accounts.setUserActive(user.userId, false)).toBe(true)
     expect(await accounts.activeUser(user.userId)).toBeNull()
-    expect(await accounts.hasWorkspace(user.userId, workspaceId)).toBe(false)
-    expect(await accounts.workspaces(user.userId)).toEqual([])
     expect(await accounts.resolveExternalIdentity(identity)).toBeNull()
     expect(await accounts.authenticatePassword(address('alice'), verifiedPassword)).toBeNull()
     expect(await accounts.setUserActive(user.userId, true)).toBe(true)
@@ -250,7 +240,7 @@ describe('database accounts', () => {
   it('rejects an expired grant without creating an account', async () => {
     let now = new Date('2026-01-01T00:00:00Z')
     const expiring = createDatabaseAccounts(database, { now: () => now })
-    const grant = await expiring.createInvite({ email: address('expired'), workspaceId })
+    const grant = await expiring.createInvite({ email: address('expired') })
     now = grant!.expiresAt
     expect(await expiring.acceptInvite(grant!.token, verifiedPassword)).toBeNull()
     expect(await accounts.authenticatePassword(address('expired'), verifiedPassword)).toBeNull()

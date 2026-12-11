@@ -33,7 +33,7 @@ function assignment(sql: string, parts: Token[], { table, engine }: AuditContext
   if (engine === 'mysql' && (column.type === 'json' || column.type === 'text-list')) {
     comparison = `CAST(${value} AS JSON)`
   } else if (engine === 'postgres' && column.type === 'instant' && column.precision !== undefined) {
-    comparison = `CAST(${value} AS TIMESTAMPTZ(${column.precision}))`
+    comparison = `CAST(${value} AS TIMESTAMP(${column.precision}))`
   }
   const changed = engine === 'mysql'
     ? `NOT (${original} <=> ${comparison})`
