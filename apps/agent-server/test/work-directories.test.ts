@@ -1,9 +1,8 @@
 import { expect, test } from 'vitest'
-import { schemaStatementsV52, schemaStatementsV53, schemaStatementsV59 } from '../schema/index.mjs'
 import { DataDictionaryRepository } from '../src/adapters/persistence/data-dictionaries.js'
 import { auditDatabase } from '../src/adapters/persistence/audit-transaction.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
-import { initialize, initializeLegacySchemaToV59 } from '../src/adapters/persistence/initialize.js'
+import { initialize } from '../src/adapters/persistence/initialize.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
 import { WorkDirectoryRepository } from '../src/adapters/persistence/work-directories.js'
@@ -91,52 +90,25 @@ for (const engine of ['postgres', 'sqlite'] as const) {
     expect((await dirs.get(firstId)).directoryPath).toBe('c')
     await expect(dirs.get(secondId)).rejects.toMatchObject({ code: 'NOT_FOUND' })
   })
-}
 
-test('v52 upgrade preserves existing dictionary values and seeds only once', async t => {
-  const db = await openSqliteConnection(':memory:')
-  t.onTestFinished(() => db.close())
-  await db.transaction(tx => tx.exec(schemaStatementsV52('sqlite').join('\n')))
-  const dict = new DataDictionaryRepository(auditDatabase(db))
-  await dict.create({ code: type, name: '自定义目录', structure: 'flat' })
-  await dict.addValue(type, { code: skill, name: '自定义技能', sortOrder: 5, enabled: false })
-  await initializeLegacySchemaToV59(db, 'sqlite')
-  expect((await dict.detail(type)).values).toEqual(expect.arrayContaining([
-    expect.objectContaining({ code: skill, name: '自定义技能', enabled: false }),
-    expect.objectContaining({ code: plugin }),
-    expect.objectContaining({ code: projectRoot, name: '项目根目录' }),
-  ]))
-  await dict.deleteValue(type, plugin)
-  await dict.deleteValue(type, projectRoot)
-  await initializeLegacySchemaToV59(db, 'sqlite')
-  expect((await dict.detail(type)).values.map(v => v.code)).toEqual([skill])
-  expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 59 }])
-})
-
-for (const engine of ['postgres', 'sqlite'] as const) {
-  test('v58 upgrade adds only the project root type and preserves existing customization on ' + engine, async t => {
+  test('keeps configured paths and customized directory types on restart on ' + engine, async t => {
     const raw = engine === 'postgres' ? await openPgliteConnection() : await openSqliteConnection(':memory:')
     t.onTestFinished(() => raw.close())
-    await raw.transaction(tx => tx.exec(schemaStatementsV59(engine).join('\n')))
+    await initialize(raw, engine)
     const db = auditDatabase(raw)
     const dirs = new WorkDirectoryRepository(db)
     const dict = new DataDictionaryRepository(db)
-    await raw.transaction(async tx => {
-      await tx.run(`DELETE FROM data_dictionary_values WHERE code = $1`, [projectRoot])
-      await tx.run('UPDATE schema_migrations SET version = 58')
-    })
-    await initializeLegacySchemaToV59(raw, engine)
-    expect((await dirs.list()).types).toContainEqual({ code: projectRoot, name: '项目根目录' })
-    expect(await dirs.configured()).toEqual({})
-
     await dict.updateValue(type, projectRoot, { name: '已有项目存储' })
+    await dict.deleteValue(type, plugin)
     const existing = await dirs.create(projectRoot, '/srv/projects')
-    await raw.transaction(tx => tx.run('UPDATE schema_migrations SET version = 58'))
-    await initializeLegacySchemaToV59(raw, engine)
-    expect((await dirs.list()).types).toContainEqual({ code: projectRoot, name: '已有项目存储' })
+
+    await initialize(raw, engine)
+
+    const { types } = await dirs.list()
+    expect(types).toContainEqual({ code: projectRoot, name: '已有项目存储' })
+    expect(types.map(entry => entry.code)).not.toContain(plugin)
     expect(await dirs.get(existing.id)).toEqual(existing)
     expect(await dirs.configured()).toEqual({ [projectRoot]: '/srv/projects' })
-    expect(await raw.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 59 }])
   })
 }
 
@@ -158,39 +130,3 @@ test('preserves configured children when deleting or disabling a directory categ
   await expect(dict.previewImport(disabled)).rejects.toMatchObject(inUse)
   expect((await dirs.list()).items).toContainEqual({ id: saved.id, dirTypeCode: skill, name: '技能', directoryPath: '/srv/skills' })
 })
-
-for (const engine of ['postgres', 'sqlite'] as const) {
-  for (const version of [53, 54, 55]) {
-    test('preserves v' + version + ' configuration and audit data on ' + engine, async t => {
-      const db = engine === 'postgres' ? await openPgliteConnection() : await openSqliteConnection(':memory:')
-      t.onTestFinished(() => db.close())
-      await db.transaction(tx => tx.exec(schemaStatementsV53(engine).join('\n')))
-      if (version === 54) {
-        await db.transaction(async tx => {
-          await tx.exec('ALTER TABLE server_work_directories ADD COLUMN write_token ' + (engine === 'postgres' ? 'UUID' : 'TEXT'))
-          await tx.exec('UPDATE schema_migrations SET version = 54')
-        })
-      }
-      if (version === 55) await db.transaction(tx => tx.exec('UPDATE schema_migrations SET version = 55'))
-      const audited = auditDatabase(db)
-      await audited.transaction(tx => tx.run('INSERT INTO server_work_directories (dir_type_code, directory_path) VALUES ($1, $2)', [skill, '/old']))
-      if (version === 54) await db.transaction(tx => tx.run('UPDATE server_work_directories SET write_token = $1',
-        ['7f30ec75-e881-42ef-9397-0fd4d388825b']))
-      const readData = () => db.transaction(tx => tx.rows(`SELECT id, dir_type_code, directory_path, created_at, updated_at,
-        created_by_user_id, updated_by_user_id FROM server_work_directories`))
-      const before = await readData()
-      await initializeLegacySchemaToV59(db, engine)
-      await initializeLegacySchemaToV59(db, engine)
-      expect(await readData()).toEqual(before)
-      await expect(db.transaction(tx => tx.rows('SELECT write_token FROM server_work_directories'))).rejects.toThrow()
-      const dirs = new WorkDirectoryRepository(audited)
-      const initial = (await dirs.list()).items[0]!
-      const duplicate = await dirs.create(skill, '/new')
-      expect(duplicate.id).not.toBe(initial.id)
-      expect(await dirs.configured()).toEqual({ [skill]: '/new' })
-      await dirs.remove(duplicate.id)
-      expect(await dirs.configured()).toEqual({ [skill]: '/old' })
-      expect(await db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).toEqual([{ version: 59 }])
-    })
-  }
-}

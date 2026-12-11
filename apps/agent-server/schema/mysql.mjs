@@ -104,6 +104,11 @@ END;`
   })
 }
 
+// The expert revision pointer must start NULL and be set in the same transaction.
+export function mysqlStagedColumns(table) {
+  return new Set(table.constraints.filter(key => key.kind === 'foreign' && key.deferred).map(key => key.columns.at(-1)))
+}
+
 export function mysqlStatements(tables) {
   const create = []
   const indexes = []
@@ -112,8 +117,7 @@ export function mysqlStatements(tables) {
   for (const table of tables) {
     const columns = new Map(table.columns.map(column => [column.name, column]))
     const foreign = table.constraints.filter(key => key.kind === 'foreign')
-    // The expert revision pointer must start NULL, then be set to the new revision in the same transaction.
-    const staged = new Set(foreign.filter(key => key.deferred).map(key => key.columns.at(-1)))
+    const staged = mysqlStagedColumns(table)
     const tableIndexes = table.indexes.map(index => indexSql(table, index, columns))
     const parts = [
       ...table.columns.map(column => columnSql(column, staged.has(column.name))),

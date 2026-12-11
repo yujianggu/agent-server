@@ -84,25 +84,17 @@ export async function openSqliteConnection(filename: string): Promise<Database> 
   const db = await openFile(filename)
   let queue = Promise.resolve()
   let closing = false
-  function transaction<T>(use: (tx: Transaction) => Promise<T>, schema = false): Promise<T> {
+  function transaction<T>(use: (tx: Transaction) => Promise<T>): Promise<T> {
     if (closing) return Promise.reject(new Error('Database is closed'))
     const pending = queue.then(async () => {
-      // Rebuilding referenced tables needs enforcement disabled before BEGIN.
-      // Validate all references before commit, then restore connection enforcement.
-      if (schema) db.exec('PRAGMA foreign_keys=OFF')
+      await acquire(db, 'BEGIN IMMEDIATE')
       try {
-        await acquire(db, 'BEGIN IMMEDIATE')
-        try {
-          const result = await use(transactionApi(db))
-          if (schema && db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Schema foreign key check failed')
-          db.exec('COMMIT')
-          return result
-        } catch (error) {
-          db.exec('ROLLBACK')
-          throw normalize(error)
-        }
-      } finally {
-        if (schema) db.exec('PRAGMA foreign_keys=ON')
+        const result = await use(transactionApi(db))
+        db.exec('COMMIT')
+        return result
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw normalize(error)
       }
     })
     queue = pending.then(() => {}, () => {})
@@ -110,7 +102,6 @@ export async function openSqliteConnection(filename: string): Promise<Database> 
   }
   return {
     transaction,
-    schemaTransaction(use) { return transaction(use, true) },
     async close() {
       if (closing) return
       closing = true

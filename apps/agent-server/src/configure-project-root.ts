@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { databaseTarget, openDatabase, type Database } from './adapters/persistence/database.js'
 import { DataDictionaryRepository } from './adapters/persistence/data-dictionaries.js'
+import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
 import { WorkDirectoryRepository } from './adapters/persistence/work-directories.js'
 import { defaultDataDirectory } from './auth-config.js'
 import { ServiceError } from './service-error.js'
@@ -44,10 +45,14 @@ export async function configureProjectRoot(path: string | undefined, env: NodeJS
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void configureProjectRoot(process.argv[2], process.env).catch(error => {
+    process.exitCode = 1
+    if (error instanceof IncompatibleDatabaseSchemaError) {
+      console.error(error.message)
+      return
+    }
     const reason = error instanceof ServiceError ? error.details?.workDirectory?.reason ?? error.code : undefined
     const help = reason === 'WORK_DIRECTORY_TYPE_INVALID' ? `Check that ${dictionaryCode} and ${projectRootCode} are enabled.`
       : 'Usage: npm run config:project-root -- /absolute/path'
     console.error(`Could not save ${projectRootCode}${reason ? ` (${reason})` : ''}. ${help}`)
-    process.exitCode = 1
   })
 }

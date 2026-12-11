@@ -12,8 +12,7 @@ import { createFeishuOAuth } from './adapters/library-auth/service.js'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { databaseTarget, openDatabase } from './adapters/persistence/database.js'
 import { Store } from './adapters/persistence/index.js'
-import { DisplayNameMigrationError } from './adapters/persistence/initialize.js'
-import { UserProfileMigrationError } from './adapters/persistence/migrate-user-profiles.js'
+import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
 import { authConfig, codexRuntimeConfig, configuredIdentityProviders, defaultDataDirectory } from './auth-config.js'
 import { IdentityProviderConfigurationError } from './modules/auth/identity-provider-error.js'
 import { createSessionAuth } from './auth-runtime.js'
@@ -137,7 +136,7 @@ async function main() {
       } catch (error) {
         if (error instanceof IdentityProviderConfigurationError) throw error
         throw new IdentityProviderConfigurationError(
-          'Could not synchronize login providers. Check database availability, schema migrations and the configured provider codes.',
+          'Could not synchronize login providers. Check database availability, the current schema and the configured provider codes.',
           { cause: error },
         )
       }
@@ -208,7 +207,7 @@ async function main() {
 }
 
 void main().catch(error => {
-  if (error instanceof DisplayNameMigrationError || error instanceof UserProfileMigrationError || error instanceof IdentityProviderConfigurationError) console.error(error.message)
+  if (error instanceof IncompatibleDatabaseSchemaError || error instanceof IdentityProviderConfigurationError) console.error(error.message)
   else if (error instanceof ServiceError && error.details?.workDirectory) {
     const { code, reason } = error.details.workDirectory
     const help = code === projectRootCode ? 'Configure an enabled record in server_work_directories or run npm run config:project-root -- /absolute/path.'

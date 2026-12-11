@@ -2,8 +2,8 @@ import { deepStrictEqual, doesNotMatch, equal, match, rejects, throws } from 'no
 import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
-import { expertIdentitySchemaStatements, renderDatabaseSchema, schemaStatements, schemaStatementsV59,
-  schemaTables, schemaTablesV61, schemaTablesV62, schemaTablesV63, schemaTablesV65, workspaceRecordIdentitySchemaStatements } from './index.mjs'
+import { renderDatabaseSchema, schemaStatements, schemaTables } from './index.mjs'
+import { postgresStatements } from './postgres.mjs'
 
 const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_by_user_id']
 const tables = schemaTables.map(({ name }) => name).sort()
@@ -53,8 +53,6 @@ test('conversation relationships use the generated bigint identity within their 
   deepStrictEqual(alias.columns.find(column => column.name === 'legacy_conversation_id'),
     { name: 'legacy_conversation_id', type: 'text', nullable: false, limit: 36 })
   equal(alias.constraints.find(key => key.references?.table === 'conversations').onDelete, 'cascade')
-  equal(schemaTablesV61.find(table => table.name === 'conversations').columns.find(column => column.name === 'conversation_id').type, 'uuid')
-  equal(schemaTablesV61.some(table => table.name === 'conversation_legacy_ids'), false)
 })
 
 test('expert relationships reference the generated bigint identity within their workspace', () => {
@@ -84,16 +82,14 @@ test('expert relationships reference the generated bigint identity within their 
   equal(tables.includes('expert_legacy_ids'), false)
 })
 
-test('expert schema keeps v62 UUID fixtures and emits portable UTC timestamps for v63 expert tables', () => {
-  const legacyExpert = schemaTablesV62.find(table => table.name === 'experts')
-  equal(legacyExpert.columns.find(column => column.name === 'expert_id').type, 'uuid')
-  const legacyTurn = schemaTablesV62.find(table => table.name === 'turns')
-  equal(legacyTurn.columns.find(column => column.name === 'expert_id').type, 'text')
-
-  const postgres = expertIdentitySchemaStatements('postgres').join('\n')
+test('expert tables use portable UTC timestamps', () => {
+  const portableTables = new Set(['expert_pins', 'expert_revisions', 'experts', 'expert_shares',
+    'expert_market_listings', 'expert_market_installs', 'expert_availability_events'])
+  const expertTables = schemaTables.filter(table => portableTables.has(table.name))
+  const postgres = postgresStatements(expertTables).join('\n')
   doesNotMatch(postgres, /TIMESTAMPTZ/)
   match(postgres, /"removed_at" TIMESTAMP\(3\)/)
-  const mysqlExperts = expertIdentitySchemaStatements('mysql').find(sql => sql.includes('CREATE TABLE `experts`'))
+  const mysqlExperts = schemaStatements('mysql').find(sql => sql.includes('CREATE TABLE `experts`'))
   match(mysqlExperts, /`version` INT,\n/)
   match(mysqlExperts, /`removed_at` DATETIME\(3\)/)
 })
@@ -108,8 +104,6 @@ test('library relationships reference numeric resource primary keys and keep fil
     equal(resource.columns.some(column => column.name === legacyColumn), false, name)
     equal(resource.sqliteAutoincrement, true, name)
     equal(resource.constraints.some(key => key.kind === 'unique' && key.columns.join() === 'workspace_id,id'), true, name)
-    const previous = schemaTablesV63.find(table => table.name === name)
-    equal(previous.columns.find(column => column.name === legacyColumn).type, 'uuid', name)
   }
   for (const table of schemaTables) {
     for (const key of table.constraints.filter(key => libraryResources[key.references?.table])) {
@@ -127,7 +121,6 @@ test('library relationships reference numeric resource primary keys and keep fil
     { name: 'blob_key', type: 'text', nullable: true, limit: 36 })
   const alias = schemaTables.find(table => table.name === 'library_legacy_ids')
   equal(alias.constraints.some(key => key.kind === 'unique' && key.columns.join() === 'workspace_id,resource_type,legacy_id'), true)
-  equal(schemaTablesV63.some(table => table.name === 'library_legacy_ids'), false)
 })
 
 test('business dashboards use generated folder and report identities with scoped aliases', () => {
@@ -170,15 +163,16 @@ test('scheduled tasks and Git operations use their generated primary keys', () =
   equal(reference.onDelete, 'cascade')
 })
 
-test('v65 workspace records store UTC milliseconds in portable PostgreSQL timestamps', () => {
-  const ddl = workspaceRecordIdentitySchemaStatements('postgres').join('\n')
+test('dashboards, scheduled tasks and skill installation operations store UTC milliseconds', () => {
+  const records = schemaTables.filter(table => /^(business_dashboard_|scheduled_task)|^skill_install_git_operations$/.test(table.name))
+  const ddl = postgresStatements(records).join('\n')
   doesNotMatch(ddl, /TIMESTAMPTZ|WITH TIME ZONE/i)
   for (const column of ['created_at', 'updated_at', 'started_at', 'start_at', 'next_run_at', 'next_attempt_at']) {
     match(ddl, new RegExp(`"${column}" TIMESTAMP\\(3\\)`))
   }
 })
 
-test('v66 identifies work items, expert folders and market items by their generated bigint keys', () => {
+test('work items, expert folders and market items use their generated bigint keys', () => {
   const model = name => schemaTables.find(table => table.name === name)
   for (const [name, removed, aliases] of [
     ['home_work_items', 'work_item_id', 'home_work_item_legacy_ids'],
@@ -187,7 +181,6 @@ test('v66 identifies work items, expert folders and market items by their genera
   ]) {
     equal(model(name).columns.some(column => column.name === removed), false)
     equal(model(name).sqliteAutoincrement, true)
-    equal(schemaTablesV65.find(table => table.name === name).columns.find(column => column.name === removed).type, 'uuid')
     const mapping = model(aliases).constraints.find(key => key.references?.table === name)
     equal(mapping.references.columns.at(-1), 'id')
     equal(mapping.onDelete, 'cascade')
@@ -198,7 +191,7 @@ test('v66 identifies work items, expert folders and market items by their genera
   }
   const changed = new Set(['home_work_items', 'home_work_item_legacy_ids', 'expert_folders', 'expert_folder_legacy_ids',
     'experts', 'market_items', 'market_item_legacy_ids', 'repository_skill_snapshots', 'managed_skill_installations'])
-  doesNotMatch(workspaceRecordIdentitySchemaStatements('postgres', schemaTables.filter(table => changed.has(table.name))).join('\n'),
+  doesNotMatch(postgresStatements(schemaTables.filter(table => changed.has(table.name))).join('\n'),
     /TIMESTAMPTZ|WITH TIME ZONE/i)
 })
 
@@ -366,12 +359,6 @@ test('SQLite deletes a conversation alias and allocates a different ID for the n
     encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
   })
   deepStrictEqual(JSON.parse(output), [{ id: 2, aliases: 0 }])
-})
-
-test('v59 schema fixtures retain text project identifiers and their original foreign keys', () => {
-  const mysql = schemaStatementsV59('mysql').join('\n')
-  match(mysql, /`project_id` VARCHAR\(128\) NOT NULL/)
-  match(mysql, /FOREIGN KEY \(`workspace_id`, `project_id`\) REFERENCES `projects` \(`workspace_id`, `project_id`\)/)
 })
 
 function marketFixtures(engine) {

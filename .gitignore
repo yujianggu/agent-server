@@ -6,3 +6,6 @@ coverage/
 playwright-report/
 test-results/
 *.tsbuildinfo
+/schema-postgres.sql
+/schema-mysql.sql
+/schema-sqlite.sql

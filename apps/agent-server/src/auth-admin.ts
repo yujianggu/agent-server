@@ -5,8 +5,7 @@ import { idSchema } from '@agent-server/protocol'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { createPlatformUser } from './adapters/persistence/create-platform-user.js'
 import { openDatabase, type Database, type Transaction } from './adapters/persistence/database.js'
-import { DisplayNameMigrationError } from './adapters/persistence/initialize.js'
-import { UserProfileMigrationError } from './adapters/persistence/migrate-user-profiles.js'
+import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
 import { ensureOfficialMarketSources } from './adapters/persistence/official-market-sources.js'
 import { ensurePersonalProject } from './adapters/persistence/personal-project.js'
 import { authConfig, configuredIdentityProviders, defaultDataDirectory } from './auth-config.js'
@@ -197,7 +196,7 @@ export async function runAuthAdmin(argv: string[], env: NodeJS.ProcessEnv, print
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void runAuthAdmin(process.argv.slice(2), process.env, console.log).catch(error => {
-    const knownError = error instanceof DisplayNameMigrationError || error instanceof UserProfileMigrationError || error instanceof IdentityProviderConfigurationError
+    const knownError = error instanceof IncompatibleDatabaseSchemaError || error instanceof IdentityProviderConfigurationError
       || (error instanceof Error && error.constructor === Error)
     const message = knownError ? error.message : 'The supplied arguments or database operation failed'
     console.error(message)

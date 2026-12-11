@@ -9,7 +9,19 @@
 - 涉及页面入口、展示、表单和交互时，从 [产品交互索引](docs/ontology/product-interaction/README.md) 按页面或功能查阅当前事实及建议，再沿链接查阅相关领域规则。实现验证后同步变更影响到的页面事实和证据。
 - 本体文档变更后运行 `npm run test:ontology`，核对主题索引、结构化定义和证据引用。
 
+### 查询顺序
+
+1. 先用本体索引缩小范围。已知页面或功能名时查[产品交互索引](docs/ontology/product-interaction/README.md)，已知表名时查[数据实体索引](docs/ontology/data-entities.md)，已知领域对象或业务动作时查[主题索引](docs/ontology/README.md#主题索引)。沿索引进入相关主题，定位本体定义和实现证据。索引和证据不足时，再扩大搜索范围。
+2. 查询表结构时，定位到表后直接查[共享数据模型](apps/agent-server/schema/model/)，核对字段、类型、默认值和约束，先给出结构结论。需要确认具体数据库的物理类型时，用 `npm run --silent db:schema -- <方言>` 按需查看生成的 SQL。
+3. 需要实际记录时，在确认表名和查询范围后，只读查询用户指定或当前服务使用的数据库，并在结果中标明环境。多个实例的数据分别标注归属。
+
 ## 表结构设计
+
+### 开发期数据库变更
+
+- 平台上线前，表结构调整直接修改现行共享数据模型。变更与已有库不兼容时，递增[现行 Schema](apps/agent-server/schema/index.mjs)中的 `schemaVersion`。开发期无需编写数据库迁移、保留旧版模型或维护旧库升级测试。
+- 服务按现行模型初始化空库，启动时校验已有库的版本和结构。遇到不兼容的库时，改用新的专用空库，已有库及其数据由使用者自行保留。
+- 平台上线后，以本文件补充的数据库迁移要求为准。
 
 ### 五个基础字段
 
@@ -30,6 +42,6 @@
 ### 数据库字段类型
 
 - 数据库字段必须采用可在 PostgreSQL、MySQL 和 SQLite 间移植的类型，禁止使用 PostgreSQL 专有字段类型。`TIMESTAMPTZ`、`TIMESTAMPTZ(3)` 及同一 PostgreSQL 类型的其他写法均在禁用范围内。
-- 此约束适用于共享数据模型、各数据库方言生成的建表 SQL，以及迁移中新增或修改的字段。时间字段在共享模型中使用 `instant` 表达 UTC 时间点，各数据库的物理映射须保留时间点语义和字段声明的精度。
-- 修改表结构时，以 [共享数据模型](apps/agent-server/schema/model/)和对应的方言生成器为源头，同步更新受影响的根目录建表脚本，并运行 `npm run test:schema`。
+- 此约束适用于共享数据模型和各数据库方言生成的建表 SQL。时间字段在共享模型中使用 `instant` 表达 UTC 时间点，各数据库的物理映射须保留时间点语义和字段声明的精度。
+- 修改表结构时，更新[共享数据模型](apps/agent-server/schema/model/)及受影响的方言生成器，并运行 `npm run test:schema`。建表 SQL 按需生成，生成文件不纳入版本控制。
 - 新增、重命名或移除现行表时，同步更新[数据实体索引](docs/ontology/data-entities.md)和受影响的本体对象或关系，并运行 `npm run test:ontology`。

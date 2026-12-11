@@ -2,7 +2,7 @@
 
 [平台本体知识库](README.md) · [现行共享 Schema](../../apps/agent-server/schema/index.mjs) · [校验和维护](validation.md)
 
-按表名可查到对应的本体对象、业务关系或支撑记录。专题的本体定义记录业务关键属性、关系和作用域。完整列定义、主键、业务唯一键、外键与默认值以现行 `schemaTables` 为准。仅用于历史迁移的表版本可沿 Schema 入口查询。
+按表名可查到对应的本体对象、业务关系或支撑记录。专题的本体定义记录业务关键属性、关系和作用域。完整列定义、主键、业务唯一键、外键与默认值以现行 `schemaTables` 为准。
 
 ## 身份与项目
 
@@ -123,4 +123,4 @@
 | `library_legacy_ids` | — | 按工作区及资源类型映射旧资料来源、空间、条目或版本 ID。 [资料标识解析](../../apps/agent-server/src/adapters/persistence/library-identity.ts) |
 | `market_item_legacy_ids` | — | 按工作区映射旧市场卡片 ID，并为仍使用旧键的外部技能路径提供反查。 [市场卡片标识解析](../../apps/agent-server/src/adapters/persistence/market-item-identity.ts) |
 | `scheduled_task_legacy_ids` | — | 按工作区映射旧定时任务 UUID。 [定时任务标识解析](../../apps/agent-server/src/adapters/persistence/tasks.ts) |
-| `schema_migrations` | — | 保存当前数据库结构版本，启动时校验单条版本记录并按迁移进度更新。 [数据库初始化与迁移](../../apps/agent-server/src/adapters/persistence/initialize.ts) |
+| `schema_migrations` | — | 初始化时保存一条数据库结构版本记录，后续启动时校验版本与现行模型是否兼容。 [数据库初始化与校验](../../apps/agent-server/src/adapters/persistence/initialize.ts) |

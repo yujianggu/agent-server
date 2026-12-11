@@ -385,27 +385,6 @@
     "indexes": []
   },
   {
-    "name": "scheduled_task_legacy_ids",
-    "utcTimestamps": true,
-    "columns": [
-      {"name": "id","type": "bigint","nullable": false,"identity": true},
-      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
-      {"name": "legacy_task_id","type": "text","nullable": false,"limit": 36},
-      {"name": "task_id","type": "bigint","nullable": false},
-      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
-      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
-      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
-      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
-    ],
-    "constraints": [
-      {"name": "scheduled_task_legacy_ids_pkey","kind": "primary","columns": ["id"]},
-      {"name": "scheduled_task_legacy_ids_key","kind": "unique","columns": ["workspace_id","legacy_task_id"]},
-      {"name": "scheduled_task_legacy_ids_workspace_task_key","kind": "unique","columns": ["workspace_id","task_id"]},
-      {"name": "scheduled_task_legacy_ids_workspace_task_fkey","kind": "foreign","columns": ["workspace_id","task_id"],"references": {"table": "scheduled_tasks","columns": ["workspace_id","id"]},"onDelete": "cascade"}
-    ],
-    "indexes": []
-  },
-  {
     "name": "scheduled_task_runs",
     "utcTimestamps": true,
     "columns": [
@@ -468,6 +447,27 @@
       {"name": "scheduled_tasks_due","unique": false,"columns": ["next_run_at","id"],"where": "status = 'enabled'"},
       {"name": "scheduled_tasks_owner","unique": false,"columns": ["workspace_id","owner_id","created_at DESC","id DESC"]}
     ]
+  },
+  {
+    "name": "scheduled_task_legacy_ids",
+    "utcTimestamps": true,
+    "columns": [
+      {"name": "id","type": "bigint","nullable": false,"identity": true},
+      {"name": "workspace_id","type": "text","nullable": false,"limit": 128},
+      {"name": "legacy_task_id","type": "text","nullable": false,"limit": 36},
+      {"name": "task_id","type": "bigint","nullable": false},
+      {"name": "created_at","type": "instant","nullable": true,"precision": 3,"default": {"now": true}},
+      {"name": "updated_at","type": "instant","nullable": true,"precision": 3},
+      {"name": "created_by_user_id","type": "text","nullable": true,"limit": 128},
+      {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
+    ],
+    "constraints": [
+      {"name": "scheduled_task_legacy_ids_pkey","kind": "primary","columns": ["id"]},
+      {"name": "scheduled_task_legacy_ids_key","kind": "unique","columns": ["workspace_id","legacy_task_id"]},
+      {"name": "scheduled_task_legacy_ids_workspace_task_key","kind": "unique","columns": ["workspace_id","task_id"]},
+      {"name": "scheduled_task_legacy_ids_workspace_task_fkey","kind": "foreign","columns": ["workspace_id","task_id"],"references": {"table": "scheduled_tasks","columns": ["workspace_id","id"]},"onDelete": "cascade"}
+    ],
+    "indexes": []
   },
   {
     "name": "schema_migrations",

@@ -804,7 +804,7 @@ governance:
     description: 邀请和重置授权各有适用范围和有效期。消费时要求授权类型正确、未消费且未过期，目标为已有账号时再次确认有效状态。
     evidence: [E2, E4]
   - id: PreserveProviderIdentity
-    description: 同批来源编码和签发者分别唯一。已登记编号与签发者的对应关系保持稳定，迁移产生的占位编码可由真实配置接管。
+    description: 同批来源编码和签发者分别唯一。已登记编号与签发者的对应关系保持稳定，已有的旧占位编码可由真实配置接管。
     evidence: [E14]
   - id: ExternalIdentityBindingOwnership
     description: 绑定由已登录用户通过密码复核发起，回调必须匹配同一会话和已启用来源。签发者与主体标识的组合至多绑定一个平台账号。

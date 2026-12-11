@@ -1,8 +1,8 @@
 import { isBuiltin } from 'node:module'
 import { expect, test } from 'vitest'
-import { schemaStatementsV51, schemaVersion } from '../schema/index.mjs'
+import { schemaVersion } from '../schema/index.mjs'
 import { auditDatabase } from '../src/adapters/persistence/audit-transaction.js'
-import { initialize, initializeLegacySchemaToV59 } from '../src/adapters/persistence/initialize.js'
+import { initialize } from '../src/adapters/persistence/initialize.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
 import { cancelGitOperation, failGitOperation, finishGitOperation, getGitOperation, insertGitOperation, latestGitOperationId, lockInstallWorkspace,
@@ -18,17 +18,6 @@ const install: GitOperationInput = {
   source: 'mine', sourceCommit: 'a'.repeat(40), versionNumber: 1, releaseRequestId: null, oldPath: null,
   targetPath: 'workspaces/ws/users/user/demo/v1/demo', payload: { prior: null },
 }
-
-test.for(engines)('v51 adds the legacy Git queue by v59 ($engine)', async ({ engine, open }, t) => {
-  const raw = await open()
-  t.onTestFinished(() => raw.close())
-  await raw.transaction(tx => tx.exec(schemaStatementsV51(engine).join('\n')))
-  await initializeLegacySchemaToV59(raw, engine)
-  await raw.transaction(async tx => {
-    expect(await tx.rows('SELECT operation_id FROM skill_install_git_operations')).toEqual([])
-    expect(await tx.rows('SELECT version FROM schema_migrations')).toEqual([{ version: 59 }])
-  })
-})
 
 test.for(engines)('retains numeric Git queue operations across restart ($engine)', async ({ engine, open }, t) => {
   const raw = await open()

@@ -1,10 +1,7 @@
 import { expect, test } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { DataDictionaryRepository } from '../src/adapters/persistence/data-dictionaries.js'
-import { initializeLegacySchemaToV59 as initialize } from '../src/adapters/persistence/initialize.js'
-import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
 import { withAuditUser } from '../src/audit-actor.js'
-import { schemaStatementsV49 } from '../schema/index.mjs'
 
 for (const engine of ['pglite', 'sqlite'] as const) {
   test('keeps generic JSON, scoped hierarchies and audit data on ' + engine, async t => {
@@ -83,21 +80,4 @@ test('previews import changes, rejects stale previews and preserves retained row
   const result = await dictionaries.confirmImport(incoming, current.revision)
   expect(result.values).toContainEqual(expectedChild)
   expect(await ids()).toEqual(before)
-})
-
-test('adds dictionary tables when reopening a v47 SQLite schema', async t => {
-  const db = await openSqliteConnection(':memory:')
-  t.onTestFinished(() => db.close())
-  await db.transaction(tx => tx.exec(schemaStatementsV49('sqlite').join('\n')))
-  await db.transaction(tx => tx.exec(`
-    DROP TABLE data_dictionary_values;
-    DROP TABLE data_dictionary_types;
-    ALTER TABLE managed_skill_spaces ADD COLUMN draft_branch TEXT NOT NULL DEFAULT 'draft/02';
-    UPDATE schema_migrations SET version = 47;
-  `))
-  await initialize(db, 'sqlite')
-  await expect(db.transaction(tx => tx.rows('SELECT version FROM schema_migrations'))).resolves.toEqual([{ version: 59 }])
-  await expect(db.transaction(tx => tx.rows('SELECT code FROM data_dictionary_values ORDER BY code'))).resolves.toEqual([
-    { code: 'plugin_repo_dir' }, { code: 'project-root-dir' }, { code: 'skill_repo_dir' },
-  ])
 })
