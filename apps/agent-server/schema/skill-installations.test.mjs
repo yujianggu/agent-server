@@ -18,10 +18,8 @@ function fixtures(engine) {
   return {
     setup: `INSERT INTO users (user_id, display_name) VALUES ('member', '成员');
       INSERT INTO projects (name, owner_user_id) VALUES ('团队项目', 'member');
-      INSERT INTO managed_skill_spaces (user_id, user_path, ${audit})
-        VALUES ('member', 'user', ${actor});
-      INSERT INTO managed_skills (skill_id, owner_user_id, name, summary, ${audit})
-        VALUES ('skill-creator', 'member', '评审', '检查记录', ${actor});
+      INSERT INTO managed_skills (skill_id, name, summary, ${audit})
+        VALUES ('skill-creator', '评审', '检查记录', ${actor});
       INSERT INTO managed_skill_installable_versions (skill_id, version_number, draft_commit, name, summary,
         scenario, trial_result, confirmed_by, confirmed_at, ${audit})
         VALUES ('skill-creator', 1, ${commit}, '评审', '检查记录', '评审变更', '成功', 'member', ${now}, ${actor});

@@ -12,12 +12,12 @@ import { ServiceError } from '../../service-error.js'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import {
   categoryKey, cursorKey, installationView, ownedView, packageRecords, packageTables, marketPublicationView, skillView, installableVersionView,
-  type MarketRow, type OwnedSkill, type PackageKind, type PackageMetadata, type SkillRow, type InstallableVersionRow,
+  type MarketRow, type OwnedSkill, type PackageKind, type PackageMetadata, type SkillListRow, type SkillRow, type InstallableVersionRow,
 } from './records.js'
-import { ensureDraftSpace, migrateDraftSpaces, type MoveDraftSpace } from './draft-spaces.js'
+import { withAuditUser } from '../../audit-actor.js'
 import { marketBranch } from './draft-branch.js'
 
-export { managedSkillMarketPath } from './draft-spaces.js'
+export { managedSkillMarketPath } from './package-paths.js'
 export type { OwnedSkill } from './records.js'
 
 export type ManagedSkillMarketQuery = { q?: string; category?: string; cursor?: string; limit: number; projectId?: string }
@@ -88,19 +88,14 @@ export class ManagedPackageRepository {
     })
   }
 
-  migrateDraftSpaces(move: MoveDraftSpace, actor?: Actor) {
-    return migrateDraftSpaces(this.database, move, actor)
-  }
-
   create(actor: Actor, input: ManagedSkillCreateInput): Promise<OwnedSkill> {
-    return this.transaction(actor, async tx => {
-      await ensureDraftSpace(tx, actor)
-      const inserted = await tx.run(`INSERT INTO ${this.tables.items} (${this.tables.id}, owner_user_id, name, summary, icon)
+    return withAuditUser(actor.userId, () => this.transaction(actor, async tx => {
+      const inserted = await tx.run(`INSERT INTO ${this.tables.items} (${this.tables.id}, ${this.tables.author}, name, summary, icon)
         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (${this.tables.id}) DO NOTHING`,
       [input.id, actor.userId, input.name, input.summary, input.icon ?? null])
       if (!inserted) throw new ServiceError(`${this.kind.toUpperCase()}_ID_TAKEN`, 409)
       return ownedView(await this.records.itemRow(tx, actor, input.id), this.kind)
-    })
+    }))
   }
 
   update(actor: Actor, id: string, input: ManagedSkillUpdateInput): Promise<OwnedSkill> {
@@ -114,9 +109,10 @@ export class ManagedPackageRepository {
 
   mine(actor: Actor): Promise<ManagedSkill[]> {
     return this.transaction(actor, async tx => {
-      const rows = await tx.rows<SkillRow>(`SELECT s.*, s.${this.tables.id} AS skill_id, u.display_name AS author_name FROM ${this.tables.items} s
-        JOIN users u ON u.user_id = s.owner_user_id
-        WHERE s.owner_user_id = $1 AND s.archived_at IS NULL
+      const rows = await tx.rows<SkillListRow>(`SELECT s.${this.tables.id} AS skill_id, s.name, s.summary, s.icon, u.display_name AS author_name
+        FROM ${this.tables.items} s
+        JOIN users u ON u.user_id = s.${this.tables.author}
+        WHERE s.${this.tables.author} = $1 AND s.archived_at IS NULL
         ORDER BY s.updated_at DESC, s.${this.tables.id}`, [actor.userId])
       return rows.map(skillView)
     })
@@ -179,7 +175,7 @@ export class ManagedPackageRepository {
     await tx.run(`INSERT INTO ${this.tables.installableVersions} (${this.tables.id}, version_number, draft_commit, name, summary, icon,
       scenario, trial_result, confirmed_by, confirmed_at${plugin ? ', package_version, package_digest' : ''})
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()${plugin ? ', $10, $11' : ''})`,
-    [id, version, input.commit, skill.name, skill.summary, skill.icon, input.scenario, input.result, skill.owner_user_id,
+    [id, version, input.commit, skill.name, skill.summary, skill.icon, input.scenario, input.result, skill.author_user_id,
       ...(plugin ? [plugin.packageVersion, plugin.packageDigest] : [])])
     return this.records.installableVersionRow(tx, id, version)
   }
@@ -357,7 +353,7 @@ export class ManagedPackageRepository {
       if (!row) throw new ServiceError('NOT_FOUND', 404)
       const item = ownedView(await this.records.itemRow(tx, actor, id, false, false), this.kind)
       const location = row.source === 'mine'
-        ? { branch: item.draftBranch, path: item.draftPath, legacyPath: item.legacyDraftPath }
+        ? { branch: item.draftBranch, path: item.draftPath }
         : { branch: marketBranch, path: item.marketPath }
       return { ...location, version: row.version_number, commit: row.source_commit }
     }, projectId)
@@ -375,9 +371,7 @@ export class ManagedPackageRepository {
       const commit = listingState?.market_commit ?? version.draft_commit
       if (sync) {
         const location = { ownerUserId, projectId, skillKey: id }
-        const skill = ownedView(owned, this.kind)
-        const pin = { source: input.source, version: version.version_number, commit, requestId: listingState?.request_id ?? null,
-          ...(input.source === 'mine' ? { draftPath: skill.draftPath, legacyDraftPath: skill.legacyDraftPath } : {}) }
+        const pin = { source: input.source, version: version.version_number, commit, requestId: listingState?.request_id ?? null }
         return { operationId: await sync.planInstall(tx, location, pin), version: pin.version }
       }
       const target = this.records.installationTarget(actor, projectId)

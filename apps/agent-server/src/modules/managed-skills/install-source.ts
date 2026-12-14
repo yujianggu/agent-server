@@ -4,7 +4,7 @@ import type { Transaction } from '../../adapters/persistence/database.js'
 import type { GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
 import { ServiceError } from '../../service-error.js'
 import { marketBranch, sharedDraftBranch } from './draft-branch.js'
-import { legacySpacePath, managedSkillMarketPath } from './draft-spaces.js'
+import { managedSkillMarketPath, packageDraftPath } from './package-paths.js'
 import type { GitSkillFiles, ManagedSkillGit } from './git-repository.js'
 
 export type InstalledProjectionGit = Pick<ManagedSkillGit, 'read' | 'ensureInstalled' | 'removeInstalled'>
@@ -12,7 +12,7 @@ export type InstalledProjectionGit = Pick<ManagedSkillGit, 'read' | 'ensureInsta
 export async function sourceStillPublished(tx: Transaction, op: GitOperation) {
   if (op.source === 'mine') {
     const owned = await tx.rows(`SELECT 1 FROM managed_skills WHERE skill_id=$1
-      AND owner_user_id=$2 AND archived_at IS NULL FOR SHARE`, [op.skillKey, op.ownerUserId])
+      AND created_by_user_id=$2 AND archived_at IS NULL FOR SHARE`, [op.skillKey, op.ownerUserId])
     return owned.length > 0
   }
   const itemId = op.source === 'repository' ? await resolveMarketItemId(tx, op.skillKey.slice(5)) : undefined
@@ -40,20 +40,15 @@ export async function readInstallFiles(tx: Transaction, op: GitOperation, git: I
   }
   const market = op.source === 'market'
   let path: string
-  let legacy: string | undefined
   if (market) {
     path = managedSkillMarketPath(op.skillKey)
   } else {
-    // Snapshot paths can predate the conversion from UUID to named draft spaces.
-    const [space] = await tx.rows<{ user_path: string; owner_user_id: string }>(`SELECT d.user_path, m.owner_user_id
-      FROM managed_skills m JOIN managed_skill_spaces d ON d.user_id = m.owner_user_id
-      WHERE m.skill_id=$1`, [op.skillKey])
-    if (!space) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
-    path = typeof op.payload.draftPath === 'string' ? op.payload.draftPath : space.user_path + '/' + op.skillKey
-    legacy = typeof op.payload.legacyDraftPath === 'string' ? op.payload.legacyDraftPath :
-      legacySpacePath(space.owner_user_id) + '/' + op.skillKey
+    const [author] = await tx.rows<{ username: string }>(`SELECT u.username FROM managed_skills s
+      JOIN users u ON u.user_id = s.created_by_user_id WHERE s.skill_id=$1`, [op.skillKey])
+    if (!author) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
+    path = packageDraftPath('skill', author.username, op.skillKey)
   }
-  const files = await git.read(market ? marketBranch : sharedDraftBranch, path, op.sourceCommit, legacy)
+  const files = await git.read(market ? marketBranch : sharedDraftBranch, path, op.sourceCommit)
   if (files.commit !== op.sourceCommit) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
   return files
 }

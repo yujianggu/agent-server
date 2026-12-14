@@ -7,7 +7,7 @@ import { installedSkillPath } from './git-repository.js'
 
 export type InstallLocation = { ownerUserId: string; projectId?: string; skillKey: string }
 export type InstallPin = { source: GitOperation['source']; commit: string; version: number | null;
-  requestId?: string | null; draftPath?: string; legacyDraftPath?: string }
+  requestId?: string | null }
 export type EffectiveRow = {
   id: number | string; user_id: string | null; project_id: number | string | null; skill_id: string | null;
   repository_item_id: number | string | null; version_number: number | null; source: InstallPin['source']; source_commit: string;

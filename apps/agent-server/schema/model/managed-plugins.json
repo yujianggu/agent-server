@@ -17,7 +17,7 @@
     "constraints": [
       {"name":"managed_plugins_pkey","kind":"primary","columns":["id"]},
       {"name":"managed_plugins_code_key","kind":"unique","columns":["plugin_id"]},
-      {"name":"managed_plugins_space_fkey","kind":"foreign","columns":["owner_user_id"],"references":{"table":"managed_skill_spaces","columns":["user_id"]}},
+      {"name":"managed_plugins_owner_fkey","kind":"foreign","columns":["owner_user_id"],"references":{"table":"users","columns":["user_id"]}},
       {"name":"managed_plugins_code_check","kind":"check","expression":"plugin_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
     ],
     "indexes": [

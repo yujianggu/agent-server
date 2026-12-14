@@ -9,7 +9,7 @@ const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_
 const tables = schemaTables.map(({ name }) => name).sort()
 
 test('the single-platform model has no workspace storage and preserves direct ownership', () => {
-  equal(schemaVersion, 69)
+  equal(schemaVersion, 70)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     doesNotMatch(renderDatabaseSchema(engine), /\b(?:workspace_id|workspace_memberships|workspaces)\b/, engine)
   }
@@ -24,6 +24,18 @@ test('the single-platform model has no workspace storage and preserves direct ow
   const scheduledConversation = scheduledTask.constraints.find(key => key.references?.table === 'conversations')
   deepStrictEqual(scheduledConversation.columns, ['conversation_id', 'owner_id'])
   deepStrictEqual(scheduledConversation.references.columns, ['id', 'owner_id'])
+})
+
+test('managed skills belong directly to their creator and plugins to their owner', () => {
+  equal(tables.includes('managed_skill_spaces'), false)
+  const skills = schemaTables.find(table => table.name === 'managed_skills')
+  equal(skills.columns.some(column => column.name === 'owner_user_id'), false)
+  deepStrictEqual(skills.indexes[0].columns, ['created_by_user_id', 'archived_at', 'updated_at DESC', 'skill_id'])
+  for (const [name, field] of [['managed_skills', 'created_by_user_id'], ['managed_plugins', 'owner_user_id']]) {
+    const table = schemaTables.find(table => table.name === name)
+    const author = table.constraints.find(key => key.kind === 'foreign' && key.columns.includes(field))
+    deepStrictEqual(author?.references, { table: 'users', columns: ['user_id'] }, name)
+  }
 })
 
 test('PostgreSQL schema renders UTC timestamps and seeds them independently of session time zone', async () => {
@@ -232,8 +244,8 @@ INSERT INTO users (user_id, display_name) VALUES ('member', '市场成员');
 INSERT INTO business_system_categories (category_id, name) VALUES ('delivery', '交付');
 `
 
-test('PostgreSQL schema creates 76 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 76)
+test('PostgreSQL schema creates 75 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 75)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -262,7 +274,7 @@ test('PostgreSQL schema creates 76 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 76 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 75 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,

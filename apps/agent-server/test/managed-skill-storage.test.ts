@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
+import { sharedDraftBranch } from '../src/modules/managed-skills/draft-branch.js'
 import { createManagedSkillService } from '../src/modules/managed-skills/service.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
 import { ServiceError } from '../src/service-error.js'
@@ -27,8 +28,8 @@ async function fixture(databaseUrl?: string) {
   try {
     for (const actor of [author, member, outsider]) await store.ensureLocalActor(actor)
     await database.transaction(async tx => {
-      await tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', ['陈 明', author.userId])
-      await tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', ['陈 明 ', member.userId])
+      await tx.run('UPDATE users SET display_name = $1, username = $2 WHERE user_id = $3', ['陈 明', 'chen.ming', author.userId])
+      await tx.run('UPDATE users SET display_name = $1, username = $2 WHERE user_id = $3', ['陈 明 ', 'chen.ming-2', member.userId])
     })
   } catch (error) {
     await store.close()
@@ -37,7 +38,7 @@ async function fixture(databaseUrl?: string) {
   return { database, store, skills: new ManagedSkillRepository(database) }
 }
 
-test('keeps a fixed author space and protects globally unique immutable skill IDs', async t => {
+test('separates same-name creators by login username and protects globally unique immutable skill IDs', async t => {
   const { store, skills } = await fixture()
   t.onTestFinished(() => store.close())
 
@@ -49,12 +50,12 @@ test('keeps a fixed author space and protects globally unique immutable skill ID
   const first = await skills.create(author, { ...input, id: 'weekly-notes' })
   const second = await skills.create(author, { ...input, id: 'daily-notes' })
   assert.equal(first.draftBranch, second.draftBranch)
-  assert.equal(first.draftBranch, 'draft/v67')
-  assert.equal(first.draftPath, 'skills/陈 明/weekly-notes')
+  assert.equal(first.draftBranch, sharedDraftBranch)
+  assert.equal(first.draftPath, 'skills/chen.ming/weekly-notes')
   assert.equal(first.marketPath, 'skills/weekly-notes')
   const otherOwner = await skills.create(member, { ...input, id: 'member-notes' })
   assert.equal(otherOwner.draftBranch, first.draftBranch)
-  assert.equal(otherOwner.draftPath, 'skills/陈 明-2/member-notes')
+  assert.equal(otherOwner.draftPath, 'skills/chen.ming-2/member-notes')
   await assert.rejects(skills.owned(member, 'weekly-notes'), errorCode('NOT_FOUND'))
   await assert.rejects(skills.owned(outsider, 'weekly-notes'), errorCode('NOT_FOUND'))
   await assert.rejects(skills.create(member, { ...input, id: 'weekly-notes' }), errorCode('SKILL_ID_TAKEN'))
@@ -65,31 +66,24 @@ test('keeps a fixed author space and protects globally unique immutable skill ID
   await assert.rejects(skills.create(outsider, { ...input, id: 'weekly-notes' }), errorCode('SKILL_ID_TAKEN'))
 })
 
-test('moves legacy author paths after Git succeeds and keeps the original path for pinned commits', async t => {
+test('keeps drafts and write access tied to the creator after a display name change', async t => {
   const { database, store, skills } = await fixture()
   t.onTestFinished(() => store.close())
   const original = await skills.create(author, input)
-  await skills.create(author, { ...input, id: 'archived' })
-  await skills.remove(author, 'archived')
-  const old = 'skills/skill-author'
-  const named = 'skills/陈 明'
-  await database.transaction(tx => tx.run('UPDATE managed_skill_spaces SET user_path = $1 WHERE user_id = $2',
-    [old, author.userId]))
-  await assert.rejects(skills.migrateDraftSpaces(async () => { throw new Error('Git unavailable') }, author), /Git unavailable/)
-  assert.equal((await skills.owned(author, input.id)).draftPath, old + '/' + input.id)
-  let moved = 0
-  await skills.migrateDraftSpaces(async (branch, from, to, ids) => {
-    assert.equal(branch, original.draftBranch)
-    assert.equal(from, old)
-    assert.equal(to, named)
-    assert.deepEqual(ids, ['archived', input.id])
-    moved++
-  }, author)
-  await skills.migrateDraftSpaces(async () => { moved++ }, author)
-  assert.equal(moved, 1)
-  const migrated = await skills.owned(author, input.id)
-  assert.equal(migrated.draftPath, named + '/' + input.id)
-  assert.equal(migrated.legacyDraftPath, old + '/' + input.id)
+  await database.transaction(tx => tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2',
+    ['新显示名', author.userId]))
+  const updated = { name: '更新的纪要', summary: input.summary }
+  await assert.rejects(skills.update(member, input.id, updated), errorCode('NOT_FOUND'))
+  await assert.rejects(skills.remove(member, input.id), errorCode('NOT_FOUND'))
+  await skills.update(author, input.id, updated)
+  assert.deepEqual(await skills.mine(member), [])
+  assert.deepEqual((await skills.mine(author)).map(skill => skill.id), [input.id])
+  const owned = await skills.owned(author, input.id)
+  assert.equal(owned.draftPath, original.draftPath)
+  assert.equal(owned.draftPath, 'skills/chen.ming/meeting-notes')
+  const creators = await database.transaction(tx => tx.rows(
+    'SELECT created_by_user_id FROM managed_skills WHERE skill_id = $1', [input.id]))
+  assert.deepEqual(creators, [{ created_by_user_id: author.userId }])
 })
 
 test('requires a configured official skill source before mirroring a publication', async t => {

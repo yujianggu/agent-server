@@ -25,13 +25,17 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   const skills = new ManagedSkillRepository(database)
   const plugins = new ManagedPluginRepository(database)
   for (const actor of [author, member, outsider]) await store.ensureLocalActor(actor)
+  await database.transaction(tx => tx.run('UPDATE users SET username = $1, display_name = $2 WHERE user_id = $3',
+    ['weekly.reviewer', '审核人', author.userId]))
   const skill = await skills.create(author, plugin)
   const owned = await plugins.create(author, plugin)
   expect(owned).toMatchObject({
     id: plugin.id, draftBranch: skill.draftBranch, draftPath: skill.draftPath.replace(/^skills\//, 'plugins/'),
     marketPath: `plugins/${plugin.id}`,
   })
-  expect(owned.legacyDraftPath).toBeUndefined()
+  expect(owned.draftPath).toBe('plugins/weekly.reviewer/weekly-review')
+  await database.transaction(tx => tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', ['新审核人', author.userId]))
+  expect((await plugins.owned(author, plugin.id)).draftPath).toBe(owned.draftPath)
   await expect(plugins.create(outsider, plugin)).rejects.toMatchObject({ code: 'PLUGIN_ID_TAKEN' })
   await expect(plugins.owned(member, plugin.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
   await expect(plugins.install(member, plugin.id, { source: 'mine', version: 1 })).rejects.toMatchObject({ code: 'NOT_FOUND' })

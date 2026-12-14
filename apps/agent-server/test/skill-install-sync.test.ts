@@ -1,24 +1,25 @@
 import { expect, test } from 'vitest'
 import { isBuiltin } from 'node:module'
 import { openDatabase, type Database, type Transaction } from '../src/adapters/persistence/database.js'
+import { withAuditUser } from '../src/audit-actor.js'
+import { sharedDraftBranch } from '../src/modules/managed-skills/draft-branch.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
 
 const commit = 'a'.repeat(40)
 const location = { ownerUserId: 'owner', skillKey: 'report' }
-const pin = { source: 'mine' as const, version: 1, commit, draftPath: 'skills/Owner/report' }
+const pin = { source: 'mine' as const, version: 1, commit }
 const files = { directories: [], files: [{ path: 'SKILL.md', content: 'c2tpbGw=' }] }
 
 async function seed(db: Database) {
-  await db.transaction(async tx => {
-    await tx.run("INSERT INTO users (user_id, display_name) VALUES ('owner', 'Owner')")
-    await tx.run("INSERT INTO managed_skill_spaces (user_id,user_path) VALUES ('owner','skills/Owner')")
-    await tx.run("INSERT INTO managed_skills (skill_id,owner_user_id,name,summary) VALUES ('report','owner','Report','Summary')")
+  await withAuditUser('owner', () => db.transaction(async tx => {
+    await tx.run("INSERT INTO users (user_id, username, display_name) VALUES ('owner', 'report.author', 'Owner')")
+    await tx.run("INSERT INTO managed_skills (skill_id,name,summary) VALUES ('report','Report','Summary')")
     for (const version of [1, 2]) {
       await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,scenario,
         trial_result,confirmed_by,confirmed_at) VALUES ('report',$1,$2,'Report','Summary','test','passed','owner',now())`,
       [version, version === 1 ? commit : 'b'.repeat(40)])
     }
-  })
+  }))
 }
 
 const engines = [undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])]
@@ -28,7 +29,11 @@ test.for(engines)('queues before visibility, preserves the old version on failur
   await seed(db)
   const paths = new Set<string>()
   let offline = false
-  const projection = { async read(_branch: string, _path: string, sha?: string) { return { ...files, commit: sha! } },
+  const projection = { async read(branch: string, path: string, sha?: string) {
+    expect(branch).toBe(sharedDraftBranch)
+    expect(path).toBe('skills/report.author/report')
+    return { ...files, commit: sha! }
+  },
     async ensureInstalled(path: string) { if (offline) throw new Error('offline'); paths.add(path) },
     async removeInstalled(path: string) { paths.delete(path) } }
   const sync = new SkillInstallSync(db, projection)

@@ -4,7 +4,6 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { Database } from '../../adapters/persistence/database.js'
-import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ManagedSkillGit, managedGitCacheDirectory } from './git-repository.js'
 import { SkillInstallSync } from './install-sync.js'
 import { ManagedSkillRepository } from './repository.js'
@@ -49,12 +48,7 @@ export async function openManagedGit(storage: ReturnType<typeof managedPackageSt
   if (!storage) return undefined
   await mkdir(storage.storageDirectory, { recursive: true, mode: 0o700 })
   if (storage.initializeRemote) await initializeLocalRemote(storage.storageDirectory, storage.remote)
-  const git = new ManagedSkillGit({ remote: storage.remote,
-    cacheDirectory: join(storage.storageDirectory, managedGitCacheDirectory), consolidateDrafts: true })
-  void git.prepareSharedDraft().catch(() => {
-    console.error('Shared draft branch migration is incomplete. Accessing a draft will retry the migration.')
-  })
-  return git
+  return new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, managedGitCacheDirectory) })
 }
 
 export async function createManagedSkills(database: Database, storage: ReturnType<typeof managedPackageStorage>) {
@@ -62,18 +56,5 @@ export async function createManagedSkills(database: Database, storage: ReturnTyp
   if (!git) return undefined
   const installedSync = new SkillInstallSync(database, git)
   const repository = new ManagedSkillRepository(database, installedSync)
-  const move = git.moveDraftSpace.bind(git)
-  // Serve other modules while existing skill spaces are being renamed.
-  let migrationComplete = false
-  void repository.migrateDraftSpaces(move).then(() => {
-    migrationComplete = true
-  }).catch(() => {
-    console.error('Skill draft directory migration is incomplete. Opening a draft will retry its migration.')
-  })
-  return {
-    repository, git, installedSync,
-    async ensureDraftSpace(actor: Actor) {
-      if (!migrationComplete) await repository.migrateDraftSpaces(move, actor)
-    },
-  }
+  return { repository, git, installedSync }
 }

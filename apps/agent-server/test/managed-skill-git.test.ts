@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, ManagedSkillGit, installedSkillPath } from '../src/modules/managed-skills/git-repository.js'
+import { sharedDraftBranch as draft } from '../src/modules/managed-skills/draft-branch.js'
 import { openManagedGit } from '../src/modules/managed-skills/runtime.js'
 
-const draft = 'draft/v67'
 const authorPath = 'skills/author/meeting-notes'
 const secondPath = 'skills/member/review'
 const marketPath = 'skills/meeting-notes'
@@ -139,59 +139,20 @@ describe('managed skill Git storage', () => {
     expect(await repository.read('market-v67', marketPath)).toEqual(publication)
   })
 
-  it('leaves v66 draft, market and installation refs untouched on a shared remote', async () => {
-    const archived = await repository.write('draft/v67-02', authorPath, null, sources('archived content'), 'Archive fixture')
-    const oldRefs = ['draft/01', 'draft/02', 'market', 'installed']
+  it('leaves historical refs intact and never imports their private drafts', async () => {
+    const archived = await repository.write(draft, authorPath, null, sources('old private draft'), 'Old draft fixture')
+    const oldRefs = ['draft/v67', 'draft/v67-02', 'draft/01', 'draft/02', 'market', 'installed']
     for (const ref of oldRefs) git('update-ref', 'refs/heads/' + ref, archived.commit!)
-    git('update-ref', '-d', 'refs/heads/draft/v67-02')
+    git('update-ref', '-d', 'refs/heads/' + draft)
     const storage = { storageDirectory: directory, remote, initializeRemote: false, protectedPaths: [] }
     const active = (await openManagedGit(storage))!
-    await active.prepareSharedDraft()
-    await expect(active.read('draft/01', authorPath)).rejects.toBeInstanceOf(GitSkillInvalid)
-    await expect(active.read(draft, authorPath, archived.commit!)).rejects.toBeInstanceOf(GitSkillInvalid)
-    await expect(active.read('market-v67', marketPath)).resolves.toMatchObject({ commit: null })
+    expect(draft).toBe('draft/v70')
+    await expect(active.read('draft/v67', authorPath)).rejects.toBeInstanceOf(GitSkillInvalid)
+    await expect(active.read(draft, authorPath)).resolves.toMatchObject({ commit: null, files: [] })
     const written = await active.write(draft, authorPath, null, sources('new content'), 'Create current draft')
     expect(written.commit).not.toBe(archived.commit)
+    await expect(active.read(draft, authorPath, archived.commit!)).rejects.toBeInstanceOf(GitSkillInvalid)
     for (const ref of oldRefs) expect(git('rev-parse', ref)).toBe(archived.commit)
-  })
-
-  it('consolidates legacy drafts, preserves pinned commits and retires old branches', async () => {
-    const shared = await repository.write(draft, authorPath, null, sources('shared'), 'Save shared draft')
-    const formerBranch = 'draft/v67-02'
-    const approved = await repository.write(formerBranch, secondPath, null, sources('approved'), 'Approve old draft')
-    const current = await repository.write(formerBranch, secondPath, approved.commit, sources('current'), 'Edit old draft')
-
-    const other = new ManagedSkillGit({ remote, cacheDirectory: join(directory, 'other-cache') })
-    await Promise.all([repository.consolidateDraftBranches(), other.consolidateDraftBranches()])
-    expect(git('for-each-ref', '--format=%(refname:short)', 'refs/heads/draft/')).toBe(draft)
-    expect(await repository.read(draft, secondPath, approved.commit!)).toEqual(approved)
-    expect(await repository.read(draft, secondPath)).toEqual(current)
-    expect(await repository.read(draft, authorPath)).toEqual(shared)
-    const publication = await repository.publish(draft, secondPath, approved.commit!, 'skills/review', null, 'Publish approved draft')
-    expect(publication.files).toEqual(approved.files)
-    expect((await repository.archive(draft, secondPath, approved.commit!)).length).toBeGreaterThan(0)
-    const edited = await repository.write(draft, secondPath, current.commit, sources('edited'), 'Edit shared draft')
-    await repository.consolidateDraftBranches()
-    expect(await repository.read(draft, secondPath)).toEqual(edited)
-    expect(await repository.read(draft, secondPath, approved.commit!)).toEqual(approved)
-  })
-
-  it('prepares the shared plugin branch before the first draft read', async () => {
-    const path = 'plugins/author/weekly-review'
-    const draftFromOldBranch = await repository.write('draft/v67-08', path, null, sources('plugin'), 'Save plugin draft')
-    const runtime = await openManagedGit({ remote, storageDirectory: directory, initializeRemote: false, protectedPaths: [] })
-    expect(await runtime!.read(draft, path, draftFromOldBranch.commit!)).toEqual(draftFromOldBranch)
-    expect(git('for-each-ref', '--format=%(refname:short)', 'refs/heads/draft/')).toBe(draft)
-  })
-
-  it('preserves both branch heads if they contain conflicting drafts', async () => {
-    const shared = await repository.write(draft, authorPath, null, sources('shared'), 'Save shared draft')
-    const formerBranch = 'draft/v67-02'
-    const original = await repository.write(formerBranch, authorPath, null, sources('legacy'), 'Save old draft')
-
-    await expect(repository.consolidateDraftBranches()).rejects.toBeInstanceOf(GitSkillConflict)
-    expect(git('rev-parse', draft)).toBe(shared.commit)
-    expect(git('rev-parse', formerBranch)).toBe(original.commit)
   })
 
   it('rejects out-of-scope and colliding paths before writing', async () => {
@@ -206,13 +167,12 @@ describe('managed skill Git storage', () => {
     expect(await repository.read(draft, authorPath)).toEqual({ commit: null, directories: [], files: [] })
   })
 
-  it('preserves the exact spelling of encoded user identities', async () => {
-    const firstPath = 'skills/~YQ/meeting-notes'
-    const secondPath = 'skills/~yQ/meeting-notes'
-    const first = await repository.write(draft, firstPath, null, sources('A'), 'Save A')
-    const second = await repository.write(draft, secondPath, null, sources('B'), 'Save B')
-    expect(await repository.read(draft, firstPath)).toEqual(first)
-    expect(await repository.read(draft, secondPath)).toEqual(second)
+  it('accepts login usernames containing dots in both package directories', async () => {
+    for (const collection of ['skills', 'plugins']) {
+      const path = collection + '/chen.ming/meeting-notes'
+      const written = await repository.write(draft, path, null, sources(collection), 'Save draft')
+      expect(await repository.read(draft, path)).toEqual(written)
+    }
   })
 
   it('recovers concurrent writes to unrelated skills across caches', async () => {

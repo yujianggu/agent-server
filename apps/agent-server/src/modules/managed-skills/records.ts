@@ -5,16 +5,16 @@ import { directoryNameKey } from '../../adapters/persistence/directory-names.js'
 import { ServiceError } from '../../service-error.js'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { sharedDraftBranch } from './draft-branch.js'
-import { legacySpacePath, managedSkillMarketPath } from './draft-spaces.js'
+import { managedSkillMarketPath, packageDraftPath } from './package-paths.js'
 
-export type OwnedSkill = ManagedSkill & { draftBranch: string; draftPath: string; legacyDraftPath?: string; marketPath: string }
+export type OwnedSkill = ManagedSkill & { draftBranch: string; draftPath: string; marketPath: string }
 export type PackageKind = 'skill' | 'plugin'
 export type PackageMetadata = { packageVersion: string; packageDigest: string }
 type PackageRow = { package_version?: string; package_digest?: string }
 
 type MetadataRow = { name: string; summary: string; icon: NonNullable<ManagedSkill['icon']> | null }
-export type SkillRow = MetadataRow & { skill_id: string; owner_user_id: string;
-  user_path: string; author_name: string }
+export type SkillListRow = MetadataRow & { skill_id: string; author_name: string }
+export type SkillRow = SkillListRow & { author_user_id: string; username: string }
 export type InstallableVersionRow = MetadataRow & { version_number: number; draft_commit: string; scenario: string;
   trial_result: string; confirmed_at: Date; first_installed_at?: Date | null } & PackageRow
 export type MarketPublicationRow = { request_id: string; version_number: number; market_commit: string;
@@ -27,14 +27,14 @@ export type InstallationRow = MetadataRow & { project_id?: number | string | nul
 // The repository interpolates only these fixed identifiers, never caller input.
 export const packageTables = {
   skill: {
-    items: 'managed_skills', id: 'skill_id',
+    items: 'managed_skills', id: 'skill_id', author: 'created_by_user_id',
     installableVersions: 'managed_skill_installable_versions',
     marketPublications: 'managed_skill_market_publications',
     marketListings: 'market_items',
     installations: 'managed_skill_installations',
   },
   plugin: {
-    items: 'managed_plugins', id: 'plugin_id',
+    items: 'managed_plugins', id: 'plugin_id', author: 'owner_user_id',
     installableVersions: 'managed_plugin_versions',
     marketPublications: 'managed_plugin_releases',
     marketListings: 'managed_plugin_listings',
@@ -46,7 +46,7 @@ function metadata(row: MetadataRow): Pick<ManagedSkill, 'name' | 'summary' | 'ic
   return { name: row.name, summary: row.summary, ...(row.icon === null ? {} : { icon: row.icon }) }
 }
 
-export function skillView(row: MetadataRow & { skill_id: string; author_name: string }): ManagedSkill {
+export function skillView(row: SkillListRow): ManagedSkill {
   return { id: row.skill_id, ...metadata(row), ...(row.author_name ? { authorName: row.author_name } : {}) }
 }
 
@@ -55,14 +55,8 @@ export function managedPluginMarketPath(id: string): string {
 }
 
 export function ownedView(row: SkillRow, kind: PackageKind): OwnedSkill {
-  if (kind === 'plugin') {
-    const userPath = row.user_path.replace(/^skills\//, 'plugins/')
-    return { ...skillView(row), draftBranch: sharedDraftBranch, draftPath: `${userPath}/${row.skill_id}`,
-      marketPath: managedPluginMarketPath(row.skill_id) }
-  }
-  return { ...skillView(row), draftBranch: sharedDraftBranch, draftPath: `${row.user_path}/${row.skill_id}`,
-    legacyDraftPath: `${legacySpacePath(row.owner_user_id)}/${row.skill_id}`,
-    marketPath: managedSkillMarketPath(row.skill_id) }
+  return { ...skillView(row), draftBranch: sharedDraftBranch, draftPath: packageDraftPath(kind, row.username, row.skill_id),
+    marketPath: kind === 'skill' ? managedSkillMarketPath(row.skill_id) : managedPluginMarketPath(row.skill_id) }
 }
 
 function packageView(row: PackageRow): Partial<PackageMetadata> {
@@ -87,7 +81,7 @@ export function installationView(row: InstallationRow): ManagedSkillInstallation
 }
 
 export function packageRecords(kind: PackageKind) {
-  const { items, installableVersions, marketPublications, marketListings, installations, id: key } = packageTables[kind]
+  const { items, installableVersions, marketPublications, marketListings, installations, id: key, author } = packageTables[kind]
   const packageSelect = kind === 'plugin' ? ', v.package_version, v.package_digest' : ''
   const categoryJoin = kind === 'skill' ? 'JOIN skill_market_categories c ON c.category_id = r.category_id' : ''
   const categorySelect = kind === 'skill' ? ', c.name AS category_name' : ''
@@ -96,19 +90,18 @@ export function packageRecords(kind: PackageKind) {
   const installableVersionJoin = (alias: 'r' | 'i') => `JOIN ${installableVersions} v ON (v.${key}, v.version_number) = (${alias}.${key}, ${alias}.version_number)`
   const installationFields = `i.*, i.${key} AS skill_id, v.name, v.summary, v.icon, u.display_name AS author_name${packageSelect}`
   const installationFrom = `FROM ${installations} i ${installableVersionJoin('i')}
-    JOIN ${items} s ON s.${key} = i.${key} JOIN users u ON u.user_id = s.owner_user_id`
+    JOIN ${items} s ON s.${key} = i.${key} JOIN users u ON u.user_id = s.${author}`
   const listingEnabled = kind === 'skill' ? "(l.status = 'published')" : 'l.enabled'
   const officialSkill = kind === 'skill' ? " AND l.kind = 'skill' AND l.source_type = 'official'" : ''
   const marketListingStateJoin = `FROM ${marketListings} l JOIN ${marketPublications} r ON (r.${key}, r.request_id) = (l.${key}, l.request_id)${officialSkill} ${categoryJoin}`
   const marketFrom = `${marketListingStateJoin} ${installableVersionJoin('r')}
-    JOIN ${items} s ON s.${key} = l.${key} JOIN users u ON u.user_id = s.owner_user_id`
+    JOIN ${items} s ON s.${key} = l.${key} JOIN users u ON u.user_id = s.${author}`
 
   async function itemRow(tx: Transaction, actor: Actor, id: string, write = false, owned = true): Promise<SkillRow> {
-    const [row] = await tx.rows<SkillRow>(`SELECT s.*, s.${key} AS skill_id, d.user_path, u.display_name AS author_name
-      FROM ${items} s JOIN managed_skill_spaces d ON d.user_id = s.owner_user_id
-      JOIN users u ON u.user_id = s.owner_user_id
+    const [row] = await tx.rows<SkillRow>(`SELECT s.*, s.${key} AS skill_id, u.user_id AS author_user_id, u.username, u.display_name AS author_name
+      FROM ${items} s JOIN users u ON u.user_id = s.${author}
       WHERE s.${key} = $1 AND s.archived_at IS NULL
-      AND ($2::text IS NULL OR s.owner_user_id = $2) ${write ? 'FOR UPDATE OF s' : ''}`,
+      AND ($2::text IS NULL OR s.${author} = $2) ${write ? 'FOR UPDATE OF s' : ''}`,
       [id, owned ? actor.userId : null])
     if (!row) throw new ServiceError('NOT_FOUND', 404)
     return row

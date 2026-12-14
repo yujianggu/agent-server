@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { zipSync, type Zippable } from 'fflate'
 import { marketItemReferenceSchema, repositorySkillMaxEntries } from '@agent-server/protocol'
+import { normalizeUsername } from '../auth/username.js'
 import { pathPart } from './git-path-part.js'
 import { installedBranch, marketBranch, sharedDraftBranch } from './draft-branch.js'
 
@@ -24,7 +25,7 @@ export class GitSkillInvalid extends Error {
   constructor(message = '源文件、目录或提交无效。') { super(message) }
 }
 
-type GitOptions = { remote: string; cacheDirectory: string; consolidateDrafts?: boolean }
+type GitOptions = { remote: string; cacheDirectory: string }
 type CommandResult = { status: number; stdout: Buffer; stderr: string }
 type Entry = { mode: string; type: string; oid: string; name: string; size?: number }
 type Folder = Map<string, SourceNode>
@@ -35,11 +36,9 @@ const maxFileBytes = 1024 * 1024
 const maxTotalBytes = 8 * maxFileBytes
 const maxEntries = 220
 const marker = '.gitkeep'
-const moveSubject = 'Move skill drafts to username directory'
 const oidPattern = /^[a-f0-9]{40}$/
 const componentPattern = /^(?:[A-Za-z0-9_-]{1,128}|~[A-Za-z0-9_-]{1,239})$/
 const skillIdPattern = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
-const legacyDraftRef = /^refs\/heads\/(draft\/v67-(0[2-9]|[1-9][0-9]{1,3}))$/
 const stalePush = /\[(?:rejected|remote rejected)\].*\((?:fetch first|stale info|non-fast-forward|failed to update ref)\)/
 const sourceCollections = new Set(['skills', 'plugins'])
 const utf8 = new TextDecoder('utf-8', { fatal: true })
@@ -100,25 +99,14 @@ function remoteAllowed(remote: string) {
   } catch { return false }
 }
 
-function draftSpaceParts(branch: string, path: string) {
-  const parts = path.replace(/\/$/, '').split('/')
-  const user = parts[1]
-  if (!/^draft\/v67(?:-(?:0[2-9]|[1-9][0-9]{1,3}))?$/.test(branch) || parts.length !== 2
-    || !sourceCollections.has(parts[0]!) || !user || Buffer.byteLength(user) > 255
-    || user === '.' || user === '..' || /^(?:\.git|git~1)[. ]*$/i.test(user)
-    || /[\\:\p{Cc}\p{Cf}]/u.test(user) || Buffer.from(user).toString('utf8') !== user) throw new GitSkillInvalid()
-  return parts
-}
-
 function scope(branch: string, target: string) {
   const parts = target.replace(/\/$/, '').split('/')
   const id = parts.pop()
-  if (!id || !skillIdPattern.test(id)) throw new GitSkillInvalid()
+  if (!id || !skillIdPattern.test(id) || !sourceCollections.has(parts[0]!)) throw new GitSkillInvalid()
   if (branch === marketBranch) {
-    if (parts.length !== 1 || !sourceCollections.has(parts[0]!)) throw new GitSkillInvalid()
-  } else {
-    if (parts.length !== 2) throw new GitSkillInvalid()
-    draftSpaceParts(branch, parts.join('/'))
+    if (parts.length !== 1) throw new GitSkillInvalid()
+  } else if (branch !== sharedDraftBranch || parts.length !== 2 || normalizeUsername(parts[1]!) !== parts[1]) {
+    throw new GitSkillInvalid()
   }
   return [...parts, id]
 }
@@ -217,15 +205,12 @@ export function managedGitCacheName(remote: string) {
 export class ManagedSkillGit {
   private readonly repository: string
   private readonly remote: string
-  private readonly consolidateDrafts: boolean
   private readonly pendingWrites = new Map<string, Promise<void>>()
   private ready?: Promise<void>
-  private draftReady?: Promise<void>
 
-  constructor({ remote, cacheDirectory, consolidateDrafts = false }: GitOptions) {
+  constructor({ remote, cacheDirectory }: GitOptions) {
     if (!remoteAllowed(remote)) throw new GitSkillUnavailable()
     this.remote = remote
-    this.consolidateDrafts = consolidateDrafts
     this.repository = resolve(cacheDirectory, managedGitCacheName(remote))
   }
 
@@ -263,19 +248,6 @@ export class ManagedSkillGit {
     return result.stdout
   }
 
-  prepareSharedDraft() {
-    this.draftReady ??= this.consolidateDraftBranches().catch(error => {
-      this.draftReady = undefined
-      throw error
-    })
-    return this.draftReady
-  }
-
-  private async withHead<T>(branch: string, action: (head: string | null) => Promise<T>) {
-    if (this.consolidateDrafts && branch === sharedDraftBranch) await this.prepareSharedDraft()
-    return this.fetchHead(branch, action)
-  }
-
   private async fetchHead<T>(branch: string, action: (head: string | null) => Promise<T>) {
     const remoteRef = `refs/heads/${branch}`
     const fetchRef = `refs/managed-skill-cache/${randomUUID()}`
@@ -300,15 +272,6 @@ export class ManagedSkillGit {
     const [entry] = entries(await this.checked(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', path]))
     if (entry && (entry.type !== 'tree' || entry.name !== path)) throw new GitSkillInvalid('技能目标路径已被其他文件占用。')
     return entry?.oid ?? null
-  }
-
-  private async snapshotTree(branch: string, parts: string[], revision: string | null, legacyDraftPath?: string) {
-    const target = parts.join('/')
-    const current = await this.treeAt(revision, target)
-    if (current || !legacyDraftPath || legacyDraftPath === target) return current
-    const legacy = scope(branch, legacyDraftPath)
-    if (branch === marketBranch || legacy[0] !== parts[0] || legacy[2] !== parts[2]) throw new GitSkillInvalid()
-    return this.treeAt(revision, legacy.join('/'))
   }
 
   private async includes(head: string | null, commit: string) {
@@ -380,11 +343,11 @@ export class ManagedSkillGit {
     return { commit, directories: directories.sort(), files: files.sort((a, b) => a.path < b.path ? -1 : a.path === b.path ? 0 : 1) }
   }
 
-  async archive(branch: string, path: string, commit: string, legacyDraftPath?: string): Promise<Buffer> {
+  async archive(branch: string, path: string, commit: string): Promise<Buffer> {
     const parts = scope(branch, path)
-    return this.withHead(branch, async head => {
+    return this.fetchHead(branch, async head => {
       if (!await this.includes(head, commit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
-      const tree = await this.snapshotTree(branch, parts, commit, legacyDraftPath)
+      const tree = await this.treeAt(commit, parts.join('/'))
       if (!tree) throw new GitSkillInvalid('技能版本没有源文件。')
       const { directories, files } = await this.treeContents(tree)
       const prefix = parts.at(-1)! + '/'
@@ -399,12 +362,12 @@ export class ManagedSkillGit {
     })
   }
 
-  async read(branch: string, path: string, commit?: string, legacyDraftPath?: string): Promise<GitSkillSnapshot> {
+  async read(branch: string, path: string, commit?: string): Promise<GitSkillSnapshot> {
     const parts = scope(branch, path)
-    return this.withHead(branch, async head => {
+    return this.fetchHead(branch, async head => {
       if (commit && !await this.includes(head, commit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
       const revision = commit ?? head
-      const tree = await this.snapshotTree(branch, parts, revision, commit ? legacyDraftPath : undefined)
+      const tree = await this.treeAt(revision, parts.join('/'))
       return tree && revision ? this.readFiles(tree, commit ?? await this.lastChanged(revision, parts.join('/'))) : emptySnapshot()
     })
   }
@@ -412,52 +375,6 @@ export class ManagedSkillGit {
   private async makeTree(nodes: Entry[]) {
     const input = nodes.map(entry => `${entry.mode} ${entry.type} ${entry.oid}\t${entry.name}\0`).join('')
     return (await this.checked(['mktree', '-z'], input)).toString('utf8').trim()
-  }
-
-  private async combineDraftTrees(current: string, legacy: string, depth = 0): Promise<string> {
-    const left = entries(await this.checked(['ls-tree', '-z', current]))
-    const right = entries(await this.checked(['ls-tree', '-z', legacy]))
-    const byName = new Map(left.map(entry => [entry.name, entry]))
-    for (const entry of right) {
-      const other = byName.get(entry.name)
-      if (!other) byName.set(entry.name, entry)
-      else if (other.oid !== entry.oid || other.mode !== entry.mode) {
-        // Only merge collection and author directories. A conflicting package needs review.
-        if (depth >= 2 || other.type !== 'tree' || entry.type !== 'tree') throw new GitSkillConflict()
-        const oid = await this.combineDraftTrees(other.oid, entry.oid, depth + 1)
-        byName.set(entry.name, treeEntry(entry.name, oid))
-      }
-    }
-    return this.makeTree([...byName.values()])
-  }
-
-  async consolidateDraftBranches(): Promise<void> {
-    const refs = await this.checked(['ls-remote', '--heads', this.remote, 'refs/heads/draft/v67-*'])
-    const branches = refs.toString().trimEnd().split('\n').flatMap(line => {
-      const ref = legacyDraftRef.exec(line.split('\t')[1] ?? '')
-      return ref && Number(ref[2]) <= 4096 ? [ref[1]!] : []
-    })
-    for (const branch of branches) {
-      await this.changeBranch(sharedDraftBranch, head => this.fetchHead(branch, async legacy => {
-        if (!legacy) return true
-        const merged = !head || await this.includes(legacy, head) ? legacy
-          : await this.includes(head, legacy) ? head : await this.mergeDraftHeads(head, legacy, branch)
-        const targetRef = `refs/heads/${sharedDraftBranch}`
-        const legacyRef = `refs/heads/${branch}`
-        const result = await this.git(['push', '--atomic', '--porcelain', '--recurse-submodules=no',
-          `--force-with-lease=${targetRef}:${head ?? ''}`, `--force-with-lease=${legacyRef}:${legacy}`,
-          this.remote, `${merged}:${targetRef}`, `:${legacyRef}`])
-        if (result.status === 0) return true
-        if (stalePush.test(result.stdout.toString())) return null
-        throw new GitSkillUnavailable()
-      }))
-    }
-  }
-
-  private async mergeDraftHeads(head: string, legacy: string, branch: string) {
-    const root = await this.combineDraftTrees(head, legacy)
-    return (await this.checked(['commit-tree', root, '-p', head, '-p', legacy, '-F', '-'],
-      `Consolidate skill drafts from ${branch}`)).toString('utf8').trim()
   }
 
   private async writeFolder(folder: Folder, executables: Set<string>, prefix = '') {
@@ -530,123 +447,17 @@ export class ManagedSkillGit {
   }
 
   async publish(draftBranch: string, draftPath: string, draftCommit: string, marketPath: string, baseCommit: string | null,
-    message: string, legacyDraftPath?: string): Promise<GitSkillSnapshot> {
+    message: string): Promise<GitSkillSnapshot> {
     const draft = scope(draftBranch, draftPath)
     const market = scope(marketBranch, marketPath)
     if (draftBranch === marketBranch || draft[0] !== market[0] || draft[2] !== market[1]
       || (baseCommit && !oidPattern.test(baseCommit))) throw new GitSkillInvalid()
-    return this.withHead(draftBranch, async head => {
+    return this.fetchHead(draftBranch, async head => {
       if (!await this.includes(head, draftCommit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
-      const tree = await this.snapshotTree(draftBranch, draft, draftCommit, legacyDraftPath)
+      const tree = await this.treeAt(draftCommit, draft.join('/'))
       if (!tree) throw new GitSkillInvalid('技能版本没有源文件。')
       await this.readFiles(tree, draftCommit)
       return this.writeTree(marketBranch, market, baseCommit, message, async () => tree)
-    })
-  }
-
-  private async draftEntries(head: string, path: string) {
-    const tree = await this.treeAt(head, path)
-    return tree ? entries(await this.checked(['ls-tree', '-z', tree])) : []
-  }
-
-  // Follow only directory moves that preserved this exact skill's tree. A retry may
-  // compute a new destination if the author renamed their account before the DB commit.
-  private async recoverMovedSkill(branch: string, head: string, from: string, id: string) {
-    const collection = from.split('/')[0]!
-    const visited = new Set<string>()
-    let space = from
-    while (!visited.has(space)) {
-      visited.add(space)
-      const path = `${space}/${id}`
-      const history = (await this.checked(['--literal-pathspecs', 'log', '-1', '--format=%H%x00%P%x00%ae%x00%s%x00%b',
-        head, '--', path])).toString('utf8').trimEnd()
-      if (!history && space === from) return undefined
-      const [commit, parent, author, subject, trailer] = history.split('\0')
-      if (!commit || !parent || !oidPattern.test(parent) || author !== 'skills@agent-server.invalid' || subject !== moveSubject) {
-        throw new GitSkillConflict()
-      }
-      const original = await this.treeAt(parent, path)
-      if (!original || await this.treeAt(commit, path)) throw new GitSkillConflict()
-      let next: string
-      if (trailer?.startsWith('Skill-Draft-Destination: ')) {
-        next = trailer.slice('Skill-Draft-Destination: '.length)
-        const parts = draftSpaceParts(branch, next)
-        if (parts[0] !== collection || await this.treeAt(commit, `${next}/${id}`) !== original) {
-          throw new GitSkillConflict()
-        }
-      } else {
-        // Earlier service commits have no trailer. Recover their destination only
-        // when the immutable tree in the same collection and skill id is unambiguous.
-        const listed = entries(await this.checked(['--literal-pathspecs', 'ls-tree', '-r', '-d', '-z', commit, '--', collection]))
-        const matches = listed.filter(entry => entry.oid === original && entry.name.split('/').length === 3
-          && entry.name.endsWith('/' + id))
-        if (matches.length !== 1) throw new GitSkillConflict()
-        next = matches[0]!.name.split('/').slice(0, -1).join('/')
-        draftSpaceParts(branch, next)
-      }
-      if (await this.treeAt(head, `${next}/${id}`)) return next
-      space = next
-    }
-    throw new GitSkillConflict()
-  }
-
-  private async migrationSources(branch: string, head: string, from: string, ids: Set<string>, destination: Map<string, Entry>) {
-    const present = new Set((await this.draftEntries(head, from)).map(entry => entry.name))
-    const sources = new Map<string, Set<string>>([[from, new Set([...ids].filter(id => present.has(id)))]])
-    const missing = [...ids].filter(id => !present.has(id))
-    // Usually missing IDs are skills whose author has not initialized any files.
-    // Check them in batches so this case needs only one history lookup per batch.
-    for (let i = 0; i < missing.length; i += 128) {
-      const batch = missing.slice(i, i + 128)
-      const history = await this.checked(['--literal-pathspecs', 'rev-list', '-1', head, '--', ...batch.map(id => `${from}/${id}`)])
-      for (const id of batch) {
-        const actual = history.length ? await this.recoverMovedSkill(branch, head, from, id) : undefined
-        if (!actual) {
-          if (destination.has(id)) throw new GitSkillConflict()
-          continue
-        }
-        const selected = sources.get(actual) ?? new Set<string>()
-        selected.add(id)
-        sources.set(actual, selected)
-      }
-    }
-    return sources
-  }
-
-  async moveDraftSpace(branch: string, from: string, to: string, skillIds: string[]): Promise<void> {
-    const oldSpace = draftSpaceParts(branch, from)
-    const newSpace = draftSpaceParts(branch, to)
-    if (oldSpace[0] !== newSpace[0] || skillIds.some(id => !skillIdPattern.test(id))) throw new GitSkillInvalid()
-    if (!skillIds.length) return
-    const origin = oldSpace.join('/')
-    const target = newSpace.join('/')
-    const collection = oldSpace.slice(0, 1)
-    if (this.consolidateDrafts && branch === sharedDraftBranch) await this.prepareSharedDraft()
-    await this.changeBranch(branch, async head => {
-      if (!head) return true
-      const destination = new Map((await this.draftEntries(head, target)).map(entry => [entry.name, entry]))
-      const sources = await this.migrationSources(branch, head, origin, new Set(skillIds), destination)
-      sources.delete(target)
-      if (![...sources.values()].some(selected => selected.size)) return true
-
-      const users = new Map((await this.draftEntries(head, collection.join('/'))).map(entry => [entry.name, entry]))
-      for (const [source, selected] of sources) {
-        if (!selected.size) continue
-        const existing = await this.draftEntries(head, source)
-        for (const entry of existing.filter(entry => selected.has(entry.name))) {
-          const other = destination.get(entry.name)
-          if (entry.type !== 'tree' || (other && (other.type !== 'tree' || other.oid !== entry.oid))) throw new GitSkillConflict()
-          destination.set(entry.name, entry)
-        }
-        const remaining = existing.filter(entry => !selected.has(entry.name))
-        const user = source.split('/')[1]!
-        if (remaining.length) users.set(user, treeEntry(user, await this.makeTree(remaining)))
-        else users.delete(user)
-      }
-      users.set(newSpace[1]!, treeEntry(newSpace[1]!, await this.makeTree([...destination.values()])))
-      const root = await this.putTree(head, collection, await this.makeTree([...users.values()]))
-      const commit = await this.pushCommit(branch, head, root, `${moveSubject}\n\nSkill-Draft-Destination: ${target}`)
-      return commit ? true : null
     })
   }
 
@@ -679,7 +490,6 @@ export class ManagedSkillGit {
 
   private async writeTree(branch: string, parts: string[], baseCommit: string | null, message: string,
     prepare: (base: string | null) => Promise<string>) {
-    if (this.consolidateDrafts && branch === sharedDraftBranch) await this.prepareSharedDraft()
     let prepared: string | undefined
     const target = parts.join('/')
     return this.changeBranch(branch, async head => {

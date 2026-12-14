@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { createWorkDirectoryRuntime, projectRootCode, projectRootPath, validateProjectRoot } from '../src/work-directory-runtime.js'
-import { installedBranch } from '../src/modules/managed-skills/draft-branch.js'
+import { installedBranch, sharedDraftBranch } from '../src/modules/managed-skills/draft-branch.js'
 import { managedGitCacheDirectory } from '../src/modules/managed-skills/git-repository.js'
 import { managedPackageStorage, openManagedGit } from '../src/modules/managed-skills/runtime.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
@@ -149,7 +149,7 @@ test('real installs after restart write through the new skill cache while the pl
   const active = await createWorkDirectoryRuntime({ ...settings(), skillRemote, pluginRemote }, configured)
   const skillGit = await openManagedGit(managedPackageStorage(dataDir, 'skills', skillRemote, false, active.effectivePaths[skill]))
   const pluginGit = await openManagedGit(managedPackageStorage(dataDir, 'plugins', pluginRemote, false, active.effectivePaths[plugin]))
-  await Promise.all([skillGit!.prepareSharedDraft(), pluginGit!.prepareSharedDraft()])
+  await pluginGit!.read(sharedDraftBranch, 'plugins/user-a/report')
   const path = 'users/user-a/report/v1/report'
   await skillGit!.ensureInstalled(path, { directories: [], files: [{ path: 'SKILL.md', content: 'b2s=' }] })
   expect((await git('git', ['--git-dir=' + skillRemote, 'show', `${installedBranch}:${path}/SKILL.md`])).stdout).toBe('ok')

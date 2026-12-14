@@ -61,7 +61,6 @@
 | `managed_skill_installable_versions` | `SkillVersion` |
 | `managed_skill_installations` | `SkillInstallation` |
 | `managed_skill_market_publications` | `SkillPublication` |
-| `managed_skill_spaces` | `ManagedPackageDraftSpace` |
 | `managed_skills` | `ManagedSkill` |
 | `market_items` | `MarketItem` |
 | `market_sources` | `MarketSource` |

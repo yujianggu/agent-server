@@ -17,7 +17,7 @@
 
 | 能力 | 入口及范围 | 本体条目 | 证据 |
 | --- | --- | --- | --- |
-| 托管作品元数据 | `GET /{skills\|plugins}/mine`，`POST /{skills\|plugins}`，`PATCH` 或 `DELETE /{skills\|plugins}/{id}`。我的技能目录为空时，通过主内容区的创建按钮打开表单。创建时按需分配成员的个人草稿空间。归档检查上架和安装状态。 | `ReadManagedPackageDirectory`、`CreateManagedPackage`、`EditManagedPackageMetadata`、`ArchiveManagedPackage` | [EPackageApi、EPackageFlow、EPackageDraftSpace](sources.md#托管作品与市场) · [页面证据](../product-interaction/sources.md) |
+| 托管作品元数据 | `GET /{skills\|plugins}/mine`，`POST /{skills\|plugins}`，`PATCH` 或 `DELETE /{skills\|plugins}/{id}`。我的技能目录为空时，通过主内容区的创建按钮打开表单。创建技能时以创建人记录归属，创建插件时以所有者记录归属。归档检查上架和安装状态。 | `ReadManagedPackageDirectory`、`CreateManagedPackage`、`EditManagedPackageMetadata`、`ArchiveManagedPackage` | [EPackageApi、EPackageFlow、EPackageDraftPath](sources.md#托管作品与市场) · [页面证据](../product-interaction/sources.md) |
 | 草稿、确认版本和试跑 | `GET /{skills\|plugins}/{id}/detail`，`GET` 或 `PUT /{skills\|plugins}/{id}/sources`，`GET /{skills\|plugins}/{id}/trial-package`、`POST /{skills\|plugins}/{id}/versions`。草稿和试跑经作者路径，安装源码按有效安装读取。 | `ReadManagedPackageDirectory`、`ReadManagedPackageSources`、`SavePackageDraft`、`ConfirmPackageVersion` | [EPackageApi、EPackageFlow](sources.md#托管作品与市场) |
 | 托管发布和安装 | `GET /{skills\|plugins}/market`、`GET /skills/market/categories`、`GET /{skills\|plugins}/installations`，`PUT` 或 `DELETE /{skills\|plugins}/{id}/publication`、`/installation`。插件按个人安装，技能还支持项目安装及查询系统预装。 | `ReadManagedPackageDirectory`、`PublishManagedPackage`、`UnlistManagedPackage`、`ChangeManagedPackageInstallation` | [EPackageApi、EPackageFlow、EInstallProjection](sources.md#托管作品与市场) |
 | 统一市场目录 | `GET /market/sources`、`GET /market/items[/{id}]`、`GET /market/skills`。平台来源和卡片查询，普通结果受启用和发布状态限制。 | `ReadMarketDirectory`、`ListSkillMarketCatalog` | [EMarketApi、EMarketQuery](sources.md#托管作品与市场) |
@@ -28,4 +28,4 @@
 
 ## 证据与核验范围
 
-条目以当前源码为证据。托管仓库、部署目录、市场管理员名单及 Git 队列在运行环境中的启用状态和有效权限需按部署核验。一次性草稿空间迁移和系统预装初始化属于运维路径，本目录记录业务与常态恢复入口。 [结构化本体](ontology.yaml) · [部署和同步证据](sources.md#托管作品与市场)
+条目以当前源码为证据。托管仓库、部署目录、市场管理员名单及 Git 队列在运行环境中的启用状态和有效权限需按部署核验。系统预装初始化属于运维路径，本目录记录业务与常态恢复入口。 [结构化本体](ontology.yaml) · [部署和同步证据](sources.md#托管作品与市场)

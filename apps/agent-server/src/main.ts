@@ -166,8 +166,7 @@ async function main() {
     const managedSkills = await createManagedSkills(database, skillStorage)
     const store = new Store(database, managedSkills?.installedSync)
     const pluginGit = await openManagedGit(pluginStorage)
-    const managedPlugins = pluginGit && { git: pluginGit, repository: new ManagedPluginRepository(database),
-      ensureDraftSpace: managedSkills?.ensureDraftSpace }
+    const managedPlugins = pluginGit && { git: pluginGit, repository: new ManagedPluginRepository(database) }
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
       managedSkills, managedPlugins, installedSkills: managedSkills?.installedSync, dictionaries: createDictionaryApi(database),

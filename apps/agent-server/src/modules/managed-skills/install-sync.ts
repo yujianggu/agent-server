@@ -67,7 +67,7 @@ export class SkillInstallSync {
     }
     return insertGitOperation(tx, { ...scopeFields(location), kind: 'install', source: pin.source, versionNumber: pin.version,
       sourceCommit: pin.commit, releaseRequestId: pin.requestId ?? null, oldPath, targetPath: pinPath(location, pin),
-      payload: { ...(pin.draftPath ? { draftPath: pin.draftPath } : {}), ...(pin.legacyDraftPath ? { legacyDraftPath: pin.legacyDraftPath } : {}) } })
+      payload: {} })
   }
 
   readonly planRemove = planSkillRemoval
