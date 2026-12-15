@@ -541,3 +541,27 @@ test('keeps the repository directory pinned while its first Git installation is 
   await database.transaction(tx => cancelGitOperation(tx, pending))
   await error(await edit(), 409, 'MARKET_SKILL_DIRECTORY_INSTALLED')
 })
+
+test('plugin catalogs search by manifest name and keep roots, codes and replacements separate from skills', async t => {
+  const { request, owner, database, store } = await start(t, async () => 'release-check')
+  const repo = { ...source('plugin-catalog', '共享插件', 'github', 'plugin'), pluginsRoot: 'plugins' }
+  const pluginSource = await data<MarketSource>(await request('/admin/sources', 'owner', 'POST', repo), 201)
+  assert.equal(pluginSource.pluginsRoot, 'plugins')
+  await error(await request('/admin/sources/plugin-catalog', 'owner', 'PATCH', { skillsRoot: 'conflicting' }), 400, 'INVALID_INPUT')
+  const row = item(repo.sourceCode, 'plugins/release', { kind: 'plugin', status: 'published' })
+  const published = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', row), 201)
+  assert.equal(published.pluginCode, 'release-check')
+  assert.equal(published.skillCode, null)
+  await error(await request('/admin/items', 'owner', 'POST', { ...row, repoPath: 'plugins/second' }), 409, 'MARKET_PLUGIN_CODE_CONFLICT')
+  const catalog = skillMarketItemsSchema.parse(await data(await request('/plugins?q=release-check', 'member')))
+  assert.deepEqual(catalog.items, [{ sourceType: 'repository', item: published }])
+  assert.deepEqual((await data<MarketPage>(await request('/skills?q=release-check', 'member'))).items, [])
+  assert.deepEqual(await data(await request('/plugin-installations', 'member')), { items: [] })
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
+  const card = await store.market.updateItem(owner, published.id, { status: 'unlisted' }, 'plugin')
+  const { title, repoPath, sourceCode, repoPathType, repoRefType, repoRef, status } = card
+  const review = { title, repoPath, sourceCode, repoPathType, repoRefType, repoRef, status, pluginCode: 'release-check' }
+  await assert.rejects(store.market.deleteItem(owner, published.id, { ...review, pluginCode: 'old-name' }), { code: 'MARKET_ITEM_CHANGED' })
+  assert.equal(await store.market.deleteItem(owner, published.id, review), published.id)
+  assert.deepEqual((await data<MarketPage>(await request('/plugins', 'member'))).items, [])
+})

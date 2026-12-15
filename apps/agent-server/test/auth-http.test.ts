@@ -925,3 +925,28 @@ test('updates only the current account profile and preserves its login and audit
   expect(await database.transaction(tx => tx.rows('SELECT username, auth_version, platform_role, avatar_key, updated_by_user_id FROM users WHERE user_id = $1', [actor.userId])))
     .toEqual([{ ...before[0], avatar_key: null, updated_by_user_id: actor.userId }])
 })
+
+test('plugin admin pages scope reads and reviewed deletions to plugin cards only', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } = await fixture(t, undefined, undefined, undefined, true)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const headers = { ...await sessionHeaders(cookie), Origin: publicOrigin, 'Content-Type': 'application/json' }
+  const path = '/admin/plugins/items'
+  expect((await request(path, { headers })).status).toBe(403)
+  expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
+  expect((await post('/admin/plugins/sources', { sourceCode: 'repo', kind: 'plugin', name: '插件', gitProvider: 'github',
+    repoUrl: 'https://github.com/example/plugins', defaultBranch: 'main', pluginsRoot: 'plugins' }, cookie)).status).toBe(201)
+  const input = { sourceCode: 'repo', kind: 'plugin', title: '示例', repoPath: 'example', summary: '外部插件' }
+  const result = await post(path, input, cookie)
+  expect(result.status).toBe(201)
+  const { data: card } = await result.json() as { data: { id: string; pluginCode: string } }
+  expect((await request(path + '?kind=skill&page=1', { headers })).status).toBe(403)
+  expect(await (await request(path + '?page=1&q=example', { headers })).json()).toMatchObject({
+    data: { items: [{ id: card.id, pluginCode: 'example' }], total: 1 },
+  })
+  expect((await request('/admin/skills/items/' + card.id, { headers })).status).toBe(404)
+  const body = JSON.stringify({ sourceCode: 'repo', title: input.title, repoPath: input.repoPath, repoPathType: 'directory',
+    repoRefType: null, repoRef: null, pluginCode: card.pluginCode, status: 'draft' })
+  const response = await request(path + '/' + card.id, { method: 'DELETE', headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) }, body })
+  expect(response.status).toBe(200)
+})
