@@ -38,3 +38,12 @@ test('synchronized skill cards keep repository identity and Git reference read-o
   }
   expect(html).toContain('同步')
 })
+
+test('synced plugin cards show a read-only plugin code without treating it as a skill', () => {
+  const item = { ...card, kind: 'plugin' as const, skillCode: null, pluginCode: 'weekly-tools', syncManaged: true, version: 3 }
+  const html = renderToStaticMarkup(createElement(MarketItemForm, { ...props, kind: 'plugin', item }))
+  expect(html).toContain('插件代号')
+  expect(html).toContain('weekly-tools')
+  expect(html).not.toContain('技能代号')
+  expect(html).not.toContain('name="pluginCode"')
+})

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from './fixture'
 
-test('受管插件可初始化、编辑、试跑、安装和上架同一个版本', async ({ page, request }) => {
+test('受管插件可初始化、编辑、试跑、安装和上架同一个版本', async ({ page }) => {
   const id = `weekly-${crypto.randomUUID()}`
   const endpoint = `/api/v1/plugins/${id}`
   const name = '工作区周报助手'
@@ -13,6 +13,8 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await page.goto('/plugins?view=my-plugins')
   await main.getByRole('button', { name: '创建插件', exact: true }).click()
   const create = page.getByRole('dialog', { name: '创建插件' })
+  await create.getByRole('button', { name: '查看代号说明' }).click()
+  await expect(create.getByRole('tooltip')).toContainText('同一作者的插件代号须唯一')
   await create.getByLabel('插件名称').fill(name)
   await create.getByLabel('插件代号').fill(id)
   await create.getByLabel('插件说明').fill('将工作记录整理成周报。')
@@ -60,38 +62,35 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await directory.getByRole('button', { name: 'SKILL.md', exact: true }).click()
   await expect(editor).toContainText('先确认用户要处理的内容')
 
-  await main.getByRole('button', { name: '生成可用版本' }).click()
+  await expect(main.getByRole('button', { name: '生成可用版本' })).toHaveCount(0)
+  await main.getByRole('button', { name: '安装插件', exact: true }).click()
   releaseEdited()
-  const version = page.getByRole('dialog', { name: '生成可用版本' })
+  const version = page.getByRole('dialog', { name: '安装插件' })
   const downloading = page.waitForEvent('download')
-  await version.getByRole('button', { name: '下载试跑包' }).click()
+  await version.getByRole('button', { name: '下载插件文件包' }).click()
   const download = await downloading
   const zip = { name: download.suggestedFilename(), mimeType: 'application/zip', buffer: await readFile(await download.path()) }
   expect(zip.name).toContain('-' + saved.commit.slice(0, 12) + '.zip')
-  await version.getByLabel('代表性试跑场景').fill('根据三条工作记录生成周报。')
+  await version.getByLabel('试跑场景').fill('根据三条工作记录生成周报。')
   await version.getByLabel('试跑结果').fill('周报中的事项都能追溯到记录。')
-  await version.getByLabel('我确认该版本试跑通过').check()
-  await version.getByRole('button', { name: '生成版本', exact: true }).click()
+  await version.getByLabel('我已在本地试跑并确认通过').check()
+  await version.getByRole('button', { name: '确认安装', exact: true }).click()
   await expect(version).toBeHidden()
   const sourceVersion = main.getByLabel('源文件版本')
-  await sourceVersion.selectOption({ label: '1.2.0' })
+  await sourceVersion.selectOption({ label: 'v1' })
   await expect(main.getByRole('button', { name: '保存文件', exact: true })).toHaveCount(0)
 
-  await main.getByRole('button', { name: '安装插件', exact: true }).click()
-  const install = page.getByRole('dialog', { name: '安装插件' })
-  await expect(install.getByLabel('可用版本').locator('option:checked')).toHaveText('1.2.0')
-  await install.getByRole('button', { name: '确认安装' }).click()
-  await expect(main.getByText('已安装 1.2.0', { exact: true })).toBeVisible()
+  await expect(main.getByText('已安装 v1', { exact: true })).toBeVisible()
 
   await main.locator('summary[aria-label="更多操作"]').click()
   await main.getByRole('button', { name: '上架到市场' }).click()
   const publish = page.getByRole('dialog', { name: '上架到市场' })
-  await publish.getByLabel('分类').fill('业务协作')
+  await publish.getByLabel('分类').selectOption({ index: 1 })
   await publish.getByRole('button', { name: '发布到市场' }).click()
-  await expect(main.getByText('市场 1.2.0', { exact: true })).toBeVisible()
+  await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()
   await page.reload()
-  await expect(main.getByText('市场 1.2.0', { exact: true })).toBeVisible()
-  await expect(main.getByText('已安装 1.2.0', { exact: true })).toBeVisible()
+  await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()
+  await expect(main.getByText('已安装 v1', { exact: true })).toBeVisible()
   await expect(editor).toContainText('"version": "1.2.0"')
 
   let releaseReload!: () => void
@@ -121,6 +120,22 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await expect(replace).toBeHidden()
   await expect(editor).toContainText('"version": "1.2.0"')
 
-  await expect(await request.delete(`${endpoint}/publication`, { maxRetries: 1 })).toBeOK()
-  await expect(await request.delete(`${endpoint}/installation`, { maxRetries: 1 })).toBeOK()
+  const more = main.locator('summary[aria-label="更多操作"]')
+  await more.click()
+  await main.getByRole('button', { name: '下架插件' }).click()
+  await page.getByRole('dialog', { name: '下架插件' }).getByRole('button', { name: '确认下架' }).click()
+  await expect(main.getByText('已下架', { exact: true })).toBeVisible()
+  await more.click()
+  await main.getByRole('button', { name: '归档插件' }).click()
+  const archive = page.getByRole('dialog', { name: '归档插件' })
+  await expect(archive).toContainText('1 位用户和 0 个项目')
+  await archive.getByRole('button', { name: '确认归档' }).click()
+  await main.getByRole('button', { name: '已归档' }).click()
+  await main.getByRole('article', { name }).getByRole('button', { name: '恢复插件' }).click()
+  await expect(main.getByText(name + ' 已恢复，仍为下架状态。')).toBeAttached()
+  await main.getByRole('button', { name: '返回开发中' }).click()
+  await main.getByRole('article', { name }).getByRole('button', { name: '查看详情' }).click()
+  await expect(main.getByText('已安装 v1', { exact: true })).toBeVisible()
+  await main.getByRole('button', { name: '卸载插件' }).click()
+  await expect(main.getByText('未安装', { exact: true })).toBeVisible()
 })

@@ -36,16 +36,26 @@ test('market pages submit each filter and pagination cursor without changing the
   expect(options?.signal).toBe(signal)
 })
 
-test('unfiltered directory requests carry only the marketplace kind and optional page size', async () => {
+test('plugin directory uses one catalog endpoint for official and repository plugins', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(success({ items: [], nextCursor: null, categories: [] }))
   vi.stubGlobal('fetch', fetch)
 
   await marketApi.pluginItems({})
 
   const url = new URL(String(fetch.mock.calls[0]?.[0]), 'http://local.invalid')
-  expect(url.pathname).toBe('/api/v1/market/items')
-  expect(url.searchParams.get('kind')).toBe('plugin')
-  expect([...url.searchParams.keys()].filter(key => key !== 'limit')).toEqual(['kind'])
+  expect(url.pathname).toBe('/api/v1/market/plugins')
+  expect([...url.searchParams.keys()]).toEqual(['limit'])
+})
+
+test('plugin repository installations load by scope without reading skill installations', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => success({ items: [] }))
+  vi.stubGlobal('fetch', fetch)
+  const signal = new AbortController().signal
+  await marketApi.personalInstallations(signal, 'plugin')
+  await marketApi.projectInstallations(signal, 'plugin')
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/v1/market/plugin-installations', '/api/v1/market/plugin-installations?scope=project',
+  ])
 })
 
 test('market previews request the selected internal version and respect cancellation', async () => {

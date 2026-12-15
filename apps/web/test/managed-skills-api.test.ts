@@ -8,41 +8,43 @@ const id = 'release-check'
 const workId = '9007199254740997'
 const input = { name: '检查发布', summary: '核验工作区' }
 
-test('author mutations bind to the permanent work identity, including retrying an installation', async () => {
+test.each([['skills', managedSkillsApi, 'X-Skill-Id'], ['plugins', managedPluginsApi, 'X-Plugin-Id']] as const)(
+  '%s author mutations bind to the work ID, including retrying an installation', async (root, api, header) => {
   const failure = new Error('request captured')
   const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(failure)
   vi.stubGlobal('fetch', fetch)
   const approval = { commit: 'a'.repeat(40), scenario: '验收', result: '通过' }
   const requests = [
-    managedSkillsApi.update(id, input, workId),
-    managedSkillsApi.saveSources(id, { baseCommit: null, files: [], directories: [] }, workId),
-    managedSkillsApi.makeVersion(id, approval, workId),
-    managedSkillsApi.publish(id, { version: 1, categoryId: 'office', requestId: '123' }, workId),
-    managedSkillsApi.unlist(id, workId),
-    managedSkillsApi.install(id, { source: 'mine', approval }, undefined, workId),
-    managedSkillsApi.install(id, { source: 'mine', version: 1, replacementToken: 'c'.repeat(64) }, '521', workId),
-    managedSkillsApi.archive(id, workId),
-    managedSkillsApi.restore(id, workId),
-    managedSkillsApi.remove(id, workId),
+    api.update(id, input, workId),
+    api.saveSources(id, { baseCommit: null, files: [], directories: [] }, workId),
+    api.makeVersion(id, approval, workId),
+    api.publish(id, { version: 1, categoryId: 'office', requestId: '123' }, workId),
+    api.unlist(id, workId),
+    api.install(id, { source: 'mine', approval }, undefined, workId),
+    api.install(id, { source: 'mine', version: 1, replacementToken: 'c'.repeat(64) }, '521', workId),
+    api.archive(id, workId),
+    api.restore(id, workId),
+    api.remove(id, workId),
   ]
   for (const result of await Promise.allSettled(requests)) expect(result).toMatchObject({ status: 'rejected', reason: failure })
   expect(fetch.mock.calls).toHaveLength(requests.length)
-  for (const [, options] of fetch.mock.calls) expect(new Headers(options?.headers).get('X-Skill-Id')).toBe(workId)
+  for (const [, options] of fetch.mock.calls) expect(new Headers(options?.headers).get(header)).toBe(workId)
   expect(fetch.mock.calls.slice(-3).map(([url, options]) => [url, options?.method])).toEqual([
-    ['/api/v1/skills/release-check/archive', 'POST'], ['/api/v1/skills/release-check/restore', 'POST'],
-    ['/api/v1/skills/release-check', 'DELETE'],
+    [`/api/v1/${root}/release-check/archive`, 'POST'], [`/api/v1/${root}/release-check/restore`, 'POST'],
+    [`/api/v1/${root}/release-check`, 'DELETE'],
   ])
 })
 
-test('author writes fail closed without a work ID, while plugins and market installs do not need one', async () => {
+test('author writes fail closed without a work ID, while market installs do not need one', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
   vi.stubGlobal('fetch', fetch)
   await expect(async () => managedSkillsApi.remove(id, undefined)).rejects.toThrow()
+  await expect(async () => managedPluginsApi.remove(id, undefined)).rejects.toThrow()
   expect(fetch).not.toHaveBeenCalled()
-  await Promise.allSettled([managedPluginsApi.update(id, input), managedPluginsApi.remove(id), managedPluginsApi.uninstall(id),
+  await Promise.allSettled([managedPluginsApi.install(id, { source: 'market', version: 2 }),
     managedSkillsApi.install(id, { source: 'market', version: 2 })])
-  expect(fetch.mock.calls).toHaveLength(4)
-  expect(fetch.mock.calls[2]?.[1]?.body).toBeUndefined()
+  expect(fetch.mock.calls).toHaveLength(2)
+  for (const [, options] of fetch.mock.calls) expect(new Headers(options?.headers).has('X-Plugin-Id')).toBe(false)
   for (const [, options] of fetch.mock.calls) expect(new Headers(options?.headers).has('X-Skill-Id')).toBe(false)
 })
 

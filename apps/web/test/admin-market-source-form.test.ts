@@ -32,7 +32,7 @@ test('existing sources retain their kind when the dictionary has no currently en
   expect(create).toMatch(/<button[^>]*type="submit"[^>]*disabled/)
 })
 
-test('only external skill repositories expose the scan root and fixed internal branch', () => {
+test('external repositories expose their own scan root and fixed internal branch', () => {
   const source = { ...official, sourceType: 'repository' as const, sourceCode: 'team', defaultBranch: 'main',
     repoUrl: 'https://github.com/example/skills', gitProvider: 'github' as const, skillsRoot: 'group/skills' }
   const render = (item: MarketSource, readOnly = false) =>
@@ -42,5 +42,9 @@ test('only external skill repositories expose the scan root and fixed internal b
   expect(render(source, true)).toContain('external/team')
   expect(render(source, true)).toContain('group/skills')
   expect(render({ ...source, kind: 'plugin' })).not.toContain('name="skillsRoot"')
+  const plugin = { ...source, kind: 'plugin' as const, skillsRoot: undefined, pluginsRoot: 'group/plugins' }
+  expect(render(plugin)).toContain('name="pluginsRoot"')
+  expect(render(plugin, true)).toContain('group/plugins')
+  expect(render(plugin, true)).toContain('插件根目录')
   expect(render(official)).not.toContain('name="skillsRoot"')
 })

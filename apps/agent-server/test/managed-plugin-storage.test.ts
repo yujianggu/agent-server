@@ -37,22 +37,29 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   expect(owned.draftPath).toBe('plugins/weekly.reviewer/weekly-review')
   await database.transaction(tx => tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', ['新审核人', author.userId]))
   expect((await plugins.owned(author, plugin.id)).draftPath).toBe(owned.draftPath)
-  await expect(plugins.create(outsider, plugin)).rejects.toMatchObject({ code: 'PLUGIN_ID_TAKEN' })
+  const other = await plugins.create(outsider, plugin)
+  expect(other.workId).not.toBe(owned.workId)
+  await expect(plugins.create(author, plugin)).rejects.toMatchObject({ code: 'PLUGIN_ID_TAKEN' })
+  await plugins.remove(outsider, plugin.id, other.workId)
+  const replacement = await plugins.create(outsider, plugin)
+  expect(replacement.workId).not.toBe(other.workId)
+  await expect(plugins.remove(outsider, plugin.id, other.workId)).rejects.toMatchObject({ code: 'SKILL_WORK_CHANGED' })
   await expect(plugins.owned(member, plugin.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
   await expect(plugins.install(member, plugin.id, { source: 'mine', version: 1 })).rejects.toMatchObject({ code: 'NOT_FOUND' })
 
   const v1 = await plugins.createVersion(author, plugin.id, first)
   expect(v1).toMatchObject({ version: 1, packageVersion: first.packageVersion, packageDigest: first.packageDigest })
   expect(await plugins.createVersion(author, plugin.id, first)).toEqual(v1)
-  await expect(plugins.createVersion(author, plugin.id, { ...second, packageVersion: first.packageVersion }))
-    .rejects.toMatchObject({ code: 'PLUGIN_PACKAGE_VERSION_TAKEN' })
-  const v2 = await plugins.createVersion(author, plugin.id, second)
-  expect(v2.version).toBe(2)
-  expect(await plugins.createVersion(author, plugin.id, first)).toEqual(v1)
-  expect(await plugins.versions(author, plugin.id)).toEqual([v2, v1])
-  expect(await skills.versions(author, plugin.id)).toEqual([])
-
-  const release1 = { version: 1, category: '生产力', requestId: 'release-1' }
+  vi.stubEnv('AGENT_MARKET_TOKEN_KEY', randomBytes(32).toString('base64url'))
+  t.onTestFinished(() => { vi.unstubAllEnvs() })
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [author.userId]))
+  await store.market.createSource(author, {
+    credential: { username: 'service-user', token: randomBytes(28).toString('hex') },
+    sourceCode: 'local-official', sourceType: 'official', name: '官方插件', kind: 'plugin', sortOrder: 0, enabled: true,
+    repoUrl: 'https://git.example.org/team/plugins', gitProvider: 'gitlab', defaultBranch: null,
+  })
+  await plugins.install(author, plugin.id, { source: 'mine', version: 1 })
+  const release1 = { version: 1, categoryId: 'office', requestId: 'release-1' }
   const publish = await plugins.publish(author, plugin.id, release1, async () => firstMarketCommit)
   expect(publish).toMatchObject({ packageVersion: first.packageVersion, packageDigest: first.packageDigest })
   expect(await plugins.publish(author, plugin.id, release1, async () => { throw new Error('duplicate mirror') })).toEqual(publish)
@@ -63,20 +70,19 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   expect(await plugins.installation(outsider, plugin.id)).toBeNull()
 
   const release2 = { ...release1, version: 2, requestId: 'release-2' }
+  const v2 = await plugins.createVersion(author, plugin.id, { ...second, packageVersion: first.packageVersion })
+  expect(v2.version).toBe(2)
+  expect(await plugins.createVersion(author, plugin.id, first)).toMatchObject({ version: 1 })
+  expect(await plugins.versions(author, plugin.id)).toHaveLength(2)
+  expect(await skills.versions(author, plugin.id)).toEqual([])
+  await expect(plugins.publish(author, plugin.id, release2, async () => secondMarketCommit)).rejects.toMatchObject({ code: 'SKILL_INSTALL_REQUIRED' })
+  await plugins.install(author, plugin.id, { source: 'mine', version: 2 })
   await expect(plugins.publish(author, plugin.id, release2, async () => { throw new Error('mirror failed') })).rejects.toThrow('mirror failed')
   expect((await plugins.market(member, plugin.id)).publication).toEqual(publish)
   await plugins.publish(author, plugin.id, release2, async () => secondMarketCommit)
   expect(await plugins.installation(member, plugin.id)).toEqual(installed)
   await expect(plugins.install(member, plugin.id, { source: 'market', version: 1 }))
     .rejects.toMatchObject({ code: 'PLUGIN_VERSION_CHANGED' })
-  vi.stubEnv('AGENT_MARKET_TOKEN_KEY', randomBytes(32).toString('base64url'))
-  t.onTestFinished(() => { vi.unstubAllEnvs() })
-  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [author.userId]))
-  await store.market.createSource(author, {
-    credential: { username: 'service-user', token: randomBytes(28).toString('hex') },
-    sourceCode: 'local-official', sourceType: 'official', name: '官方插件', kind: 'plugin', sortOrder: 0, enabled: true,
-    repoUrl: 'https://git.example.org/team/plugins', gitProvider: 'gitlab', defaultBranch: null,
-  })
   await expect(store.market.deleteSource(author, 'local-official')).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
   await expect(store.market.updateSource(author, 'local-official', { kind: 'skill' }, 'allSources'))
     .rejects.toMatchObject({ code: 'MARKET_SOURCE_KIND_LOCKED' })
@@ -84,6 +90,12 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   await expect(store.market.deleteSource(author, 'local-official')).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
   await expect(plugins.install(member, plugin.id, { source: 'market', version: 2 })).rejects.toMatchObject({ code: 'NOT_FOUND' })
   expect(await plugins.installation(member, plugin.id)).toEqual(installed)
+  await plugins.archive(author, plugin.id, owned.workId!)
+  expect(await plugins.mine(author)).toEqual([])
+  expect(await plugins.mine(author, true)).toMatchObject([{ workId: owned.workId }])
+  expect(await plugins.installation(member, plugin.id)).toEqual(installed)
+  await plugins.restore(author, plugin.id, owned.workId!)
+  expect(await plugins.publication(author, plugin.id)).toMatchObject({ status: 'unlisted' })
   await plugins.uninstall(member, plugin.id)
   expect(await plugins.installations(member)).toEqual([])
 })

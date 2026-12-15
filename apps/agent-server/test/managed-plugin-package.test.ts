@@ -26,10 +26,11 @@ describe('managed pure skill plugin package', () => {
       .toThrowError(expect.objectContaining({ code: 'PLUGIN_PACKAGE_INVALID' }))
   })
 
-  it('allows preview files while requiring runtime instructions in the skill body', () => {
+  it('validates references against the skill subtree without crossing into other paths', () => {
     const files = [...packageFiles(manifest, entry + '\n[Checklist](references/checklist.md)'),
       file('skills/review/references/checklist.md', 'Review item A')]
-    expect(() => validateManagedPlugin(manifest.name, { directories: [], files }, true))
+    expect(validateManagedPlugin(manifest.name, { directories: [], files }, true).skills).toHaveLength(1)
+    expect(() => validateManagedPlugin(manifest.name, { directories: [], files: files.slice(0, 2) }, true))
       .toThrowError(expect.objectContaining({ code: 'PLUGIN_REFERENCE_UNAVAILABLE' }))
   })
 
@@ -41,5 +42,26 @@ describe('managed pure skill plugin package', () => {
     const empty = { directories: ['skills'], files: [file(manifestPath, JSON.stringify(manifest))] }
     expect(validateManagedPlugin(manifest.name, empty, false).skills).toEqual([])
     expect(() => validateManagedPlugin(manifest.name, empty, true)).toThrowError(expect.objectContaining({ code: 'PLUGIN_PACKAGE_INVALID' }))
+  })
+})
+
+describe('preview and execution boundaries', () => {
+  it('allows static previews without accepting mixed packages for execution', () => {
+    const files = [
+      file(manifestPath, JSON.stringify({ name: manifest.name, version: manifest.version, apps: './.app.json' })),
+      file('.app.json', '{}'), file('scripts/preview.sh', '#!/bin/sh'), file('ui/widget.html', '<html />'),
+    ]
+    const source = { files, directories: ['.codex-plugin', 'scripts', 'ui'] }
+    expect(validateManagedPlugin(manifest.name, source, false).skills).toEqual([])
+    expect(() => validateManagedPlugin(manifest.name, source, true)).toThrowError(expect.objectContaining({ code: 'PLUGIN_PACKAGE_INVALID' }))
+  })
+
+  it('accepts metadata and SVG logo assets while rejecting dangling declarations and executable bits', () => {
+    const config = { ...manifest, author: { name: 'Example' }, interface: { logo: './assets/logo.svg' } }
+    const files = [...packageFiles(config), file('assets/logo.svg', '<svg/>')]
+    expect(validateManagedPlugin(manifest.name, { directories: [], files }, true).skills).toHaveLength(1)
+    expect(() => validateManagedPlugin(manifest.name, { directories: [], files: packageFiles(config) }, false)).toThrow()
+    expect(() => validateManagedPlugin(manifest.name, { directories: [], files: [...files, file('../x', '')] }, false)).toThrow()
+    expect(() => validateManagedPlugin(manifest.name, { directories: ['.git'], files }, false)).toThrow()
   })
 })

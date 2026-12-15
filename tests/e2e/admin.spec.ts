@@ -133,7 +133,7 @@ test('桌面后台侧栏默认展开，三级菜单默认折叠并沿用插件�
     const nav = page.getByRole('navigation', { name: '后台管理导航' })
     await expect(nav).toBeVisible()
     const groups = nav.getByRole('button')
-    await expect(groups).toHaveText(['项目管理', '技能管理', '系统配置'])
+    await expect(groups).toHaveText(['项目管理', '技能管理', '插件管理', '系统配置'])
     for (const toggle of await groups.all()) await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(nav.getByRole('link')).toHaveCount(0)
 
@@ -1131,4 +1131,25 @@ test('外部技能来源展示同步明细、失败重试和排除名单', async
     await panel.getByRole('button', { name: '解除排除 weekly' }).click()
     await expect(panel.getByText('暂无排除项')).toBeVisible()
     expect(blocked).toBe(false)
+  }))
+
+test('插件市场卡片独立管理并在来源配置中提供插件同步', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    await page.goto(origin + '/admin')
+    const plugins = await openAdminGroup(page, '插件管理')
+    await plugins.getByRole('link', { name: '市场卡片' }).click()
+    await expect(page).toHaveURL(origin + '/admin/plugins')
+    await expect(page.getByRole('region', { name: '插件市场卡片管理' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '面包屑' }).getByRole('link', { name: '插件管理' })).toBeVisible()
+    const result = await page.request.post(origin + '/api/v1/admin/market/sources', {
+      headers: { Origin: origin }, data: { sourceCode: 'plugins-team', name: '团队插件源', sourceType: 'repository',
+        kind: 'plugin', gitProvider: 'github', repoUrl: 'https://github.com/openai/plugins', defaultBranch: 'main', pluginsRoot: 'plugins' },
+    })
+    await expect(result).toBeOK()
+    await page.goto(origin + '/admin/market/sources')
+    await page.getByRole('button', { name: '同步插件 团队插件源' }).click()
+    const sync = page.getByRole('dialog', { name: '同步插件 · 团队插件源' })
+    await expect(sync).toContainText('扫描 main · plugins')
+    await sync.getByRole('button', { name: '排除名单' }).click()
+    await expect(sync.getByLabel('插件代号', { exact: true })).toBeVisible()
   }))

@@ -7,7 +7,8 @@ test('a recreated skill never shares the local draft or event key of its predece
   const recreated = { ...original, workId: '101' }
   expect(managedDraftKey('skill', original)).not.toBe(managedDraftKey('skill', recreated))
   expect(managedDraftKey('skill', original)).not.toBe(original.id)
-  expect(managedDraftKey('plugin', original)).toBe('plugin:example')
+  expect(managedDraftKey('plugin', original)).not.toBe(managedDraftKey('plugin', recreated))
+  expect(managedDraftKey('plugin', original)).not.toBe(managedDraftKey('skill', original))
 })
 
 test('only never-published works without installations or pending changes can be permanently removed', () => {

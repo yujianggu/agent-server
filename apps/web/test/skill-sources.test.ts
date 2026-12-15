@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { importSkillArchive, readSkillSourceText, withSkillSourceDirectory, withSkillSourceFile } from '../src/features/plugins/skill-sources'
-import { importPluginArchive, initializePluginSources, pluginEntryPath } from '../src/features/plugins/plugin-sources'
+import { importPluginArchive, initializePluginSources, pluginEntryPath, inspectPluginSources, appendPluginSkill, createPluginSkill, removePluginSkill } from '../src/features/plugins/plugin-sources'
 
 type Entry = { path: string; text?: string; bytes?: Uint8Array; deflate?: boolean; descriptor?: boolean;
   attributes?: number; unpackedSize?: number; checksum?: number }
@@ -92,6 +92,55 @@ describe('managed plugin sources', () => {
       const result = await importPluginArchive(file, 'review')
       expect(result.files.map(entry => entry.path)).toEqual([pluginEntryPath, 'skills/review/SKILL.md'])
     }
+  })
+
+  it('retains hidden companion files for a connector-only package and rejects mixed roots', async () => {
+    const manifest = { name: 'mail', version: '1.0.0', apps: './.app.json', mcpServers: './.mcp.json' }
+    const entries = [{ path: 'package/' + pluginEntryPath, text: JSON.stringify(manifest) },
+      { path: 'package/.app.json', text: '{}' }, { path: 'package/.mcp.json', text: '{}' }]
+    const source = await importPluginArchive(archive(entries), 'mail')
+    expect(source.root).toBe('mail')
+    expect(source.files.map(file => file.path)).toEqual([pluginEntryPath, '.app.json', '.mcp.json'])
+    const report = await inspectPluginSources(source)
+    expect(report.executable).toBe(false)
+    expect(report.skills).toHaveLength(0)
+    expect(report.components.map(item => item.path)).toEqual(expect.arrayContaining(['.app.json', '.mcp.json']))
+    await expect(importPluginArchive(archive([...entries, { path: 'other/' + pluginEntryPath }]), 'mail'))
+      .rejects.toThrow('一个插件')
+  })
+
+  it('adds a complete skill snapshot, rejects conflicts and removes only that skill', async () => {
+    const source = initializePluginSources({ root: 'review', files: [] }, '周报', '整理周报')
+    const skill = await importSkillArchive(archive([
+      { path: 'SKILL.md', text: '---\nname: "review-plus"\ndescription: 新能力\n---\n\n内容' },
+      { path: 'assets/' }, { path: 'assets/guide.png', bytes: new Uint8Array([7, 8]) },
+    ], 'unrelated.zip'))
+    const added = await appendPluginSkill(source, skill)
+    expect(added.path).toBe('skills/review-plus/SKILL.md')
+    expect(added.sources.files.at(-1)?.contents).toBe(skill.files.at(-1)?.contents)
+    expect(added.sources.directories).toContain('skills/review-plus/assets')
+    expect((await inspectPluginSources(added.sources)).skills.map(item => item.id)).toContain('review-plus')
+    expect(source.files).toHaveLength(2)
+    await expect(appendPluginSkill(added.sources, skill)).rejects.toThrow('已存在')
+    expect(removePluginSkill(added.sources, 'skills/review/SKILL.md').files.map(file => file.path))
+      .toEqual([pluginEntryPath, 'skills/review-plus/SKILL.md', 'skills/review-plus/assets/guide.png'])
+    expect(() => removePluginSkill(added.sources, 'skills/../SKILL.md')).toThrow()
+  })
+
+  it('validates skill metadata and refuses to overwrite a custom skill root', async () => {
+    const source = initializePluginSources({ root: 'review', files: [] }, '周报', '周报')
+    expect(() => createPluginSkill('../outside', '说明')).toThrow()
+    expect(() => createPluginSkill('report', '  ')).toThrow()
+    const skill = createPluginSkill('report', '生成报告')
+    const next = await appendPluginSkill(source, skill)
+    expect(await next.sources.files.at(-1)?.contents.text()).toContain('name: "report"')
+    const broken = withSkillSourceFile(skill, 'SKILL.md', '---\nname: ../bad\n---', true)
+    await expect(appendPluginSkill(source, broken)).rejects.toThrow('SKILL.md')
+    const custom = withSkillSourceFile(source, pluginEntryPath, '{"name":"review","skills":"./tools/"}', true)
+    await expect(appendPluginSkill(custom, skill)).rejects.toThrow('skills/')
+    const noSkills = withSkillSourceFile(source, pluginEntryPath, '{"name":"review","version":"1.0.0","label":"keep"}', true)
+    const inserted = await appendPluginSkill(noSkills, skill)
+    expect(JSON.parse(await inserted.sources.files[0]!.contents.text())).toMatchObject({ skills: './skills/', label: 'keep' })
   })
 
   it('reports a missing manifest and a mismatched plugin identifier', async () => {

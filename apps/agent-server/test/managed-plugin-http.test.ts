@@ -1,3 +1,4 @@
+import { insertOfficialMarketSources } from './official-market-fixture.js'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -24,6 +25,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   const remote = join(directory, 'remote.git')
   execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
+  await insertOfficialMarketSources(database)
   const store = new Store(database)
   const owner = { userId: randomUUID() }
   const member = { userId: randomUUID() }
@@ -55,11 +57,13 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   })
   for (const actor of Object.values(identities)) await store.ensureLocalActor(actor)
   const origin = await app.start(0)
-  const id = `2fa-review-${randomUUID()}`
+  let workId: string | undefined
+  const id = `review-${randomUUID()}`
   const path = `/plugins/${id}`
 
   function request(route: string, actor: keyof typeof identities = 'owner', method = 'GET', body?: unknown) {
     return fetch(`${origin}/api/v1${route}`, { method, headers: { Authorization: actor,
+      ...(actor === 'owner' && workId ? { 'X-Plugin-Id': workId } : {}),
       ...(route === '/conversations' || route.endsWith('/turns') ? { 'Idempotency-Key': randomUUID() } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body) })
@@ -88,13 +92,16 @@ test('a pure skill plugin is published, installed, version-pinned and available 
     ] }
   }
 
-  await data(await request('/plugins', 'owner', 'POST', { id, name: 'Weekly Review', summary: 'Summarize updates' }), 201)
+  const created = await data<{workId: string}>(await request('/plugins', 'owner', 'POST', { id, name: 'Weekly Review', summary: 'Summarize updates' }), 201)
+  workId = created.workId
+  assert.ok(workId)
   assert.equal((await request(path + '/sources', 'member')).status, 404)
   const initial = source('1.0.0', 'Summarize version one.')
   assert.equal((await request(path + '/sources', 'owner', 'PUT', { ...initial, operation: 'import', renameFrom: 'review' })).status, 400)
   const invalid = { ...initial, operation: 'import', files: [...initial.files, file('.mcp.json', '{}')] }
-  assert.equal((await request(path + '/sources', 'owner', 'PUT', invalid)).status, 422)
-  const v1 = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', initial))
+  const preview = await data<{commit: string}>(await request(path + '/sources', 'owner', 'PUT', invalid))
+  assert.equal((await request(path + '/versions', 'owner', 'POST', { commit: preview.commit, scenario: 'mixed', result: 'blocked' })).status, 422)
+  const v1 = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', { ...initial, baseCommit: preview.commit }))
   const trial = await request(`${path}/trial-package?commit=${v1.commit}`)
   assert.equal(trial.status, 200)
   assert.equal(trial.headers.get('content-type'), 'application/zip')
@@ -104,16 +111,24 @@ test('a pure skill plugin is published, installed, version-pinned and available 
     { ...confirmation, commit: v1.commit }), 201)
   assert.equal(approved.packageVersion, '1.0.0')
   assert.match(approved.packageDigest, /^[a-f0-9]{64}$/)
-  const release = { version: 1, requestId: randomUUID(), category: '办公' }
+  const release = { version: 1, requestId: randomUUID(), categoryId: 'office' }
+  assert.equal((await request(path + '/publication', 'owner', 'PUT', release)).status, 409)
+  await data(await request(path + '/installation', 'owner', 'PUT', { source: 'mine', version: 1 }))
   await data(await request(path + '/publication', 'owner', 'PUT', release))
   await data(await request(path + '/publication', 'owner', 'PUT', release))
   assert.equal((await data<{ items: unknown[] }>(await request('/plugins/market', 'stranger'))).items.length, 1)
   await data(await request(path + '/installation', 'member', 'PUT', { source: 'market', version: 1 }))
+  const location = await store.projectManagement.create(member, randomUUID(), { name: '插件测试', description: '', icon: 'folder' })
+  const query = '?projectId=' + location.id
+  await data(await request(path + '/installation' + query, 'member', 'PUT', { source: 'market', version: 1 }))
+  assert.equal((await request('/plugins/installations' + query, 'stranger')).status, 403)
+  assert.equal((await data<{items: {scope:string}[]}>(await request('/plugins/installations' + query + '&scope=effective', 'member'))).items[0]?.scope, 'project')
+  await data(await request(path + '/installation' + query, 'member', 'DELETE'))
   const project = '?projectId=' + randomUUID()
   assert.equal((await request('/plugins/installations' + project, 'member')).status, 400)
   assert.equal((await request(path + '/installation' + project, 'member', 'DELETE')).status, 400)
   const capabilities = await data<{ plugins: Array<{ id: string; version: string }> }>(await request('/experts/capabilities', 'member'))
-  const capabilityId = `managed-plugin/${id}`
+  const capabilityId = `managed-plugin/${workId}/${id}`
   assert.deepEqual(capabilities.plugins.map(({ id, version }) => [id, version]), [[capabilityId, '1.0.0']])
   const expertInput = { code: 'weekly-review', name: 'Review expert', instruction: 'Report status.', pluginIds: [capabilityId] }
   assert.equal((await request('/experts', 'stranger', 'POST', expertInput)).status, 422)
@@ -121,6 +136,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
 
   const second = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', source('1.1.0', 'Summarize version two.', v1.commit)))
   await data(await request(path + '/versions', 'owner', 'POST', { ...confirmation, commit: second.commit }), 201)
+  await data(await request(path + '/installation', 'owner', 'PUT', { source: 'mine', version: 2 }))
   const nextRelease = { ...release, version: 2, requestId: randomUUID() }
   failAfterPublish = true
   assert.equal((await request(path + '/publication', 'owner', 'PUT', nextRelease)).status, 503)
