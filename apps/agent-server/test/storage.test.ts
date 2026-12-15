@@ -46,7 +46,8 @@ test('creates one private default project per user and reuses it for first sends
   assert.deepEqual((await store.list(actor, { view: 'project', projectId: sameName.id, limit: 10 })).items.map(({ id }) => id),
     [explicit.conversationId])
   const jobs = await Promise.all(submitted.concat(explicit).map(() => store.claim('worker', 10_000)))
-  assert.equal(jobs.filter(job => job?.projectId === personal.id).length, 2)
+  assert.equal(jobs.filter(job => job?.projectId === personal.id && job.projectKind === 'personal').length, 2)
+  assert.equal(jobs.find(job => job?.projectId === sameName.id)?.projectKind, 'project')
   const defaults = await database.transaction(tx => tx.rows(
     'SELECT id FROM projects WHERE personal_owner_id = $1',
     [actor.userId],

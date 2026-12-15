@@ -12,6 +12,7 @@ describe('managed pure skill plugin package', () => {
   it('locks every file and produces the same digest regardless of file order', () => {
     const files = [...packageFiles(), file('assets/readme.txt', 'Useful preview')]
     const first = validateManagedPlugin(manifest.name, { files, directories: [] }, true)
+    expect(first.pluginSkills).toEqual([{ id: 'review', path: skillPath }])
     expect(first.skills.map(({ body }) => body)).toEqual(['Summarize the updates.'])
     expect(validateManagedPlugin(manifest.name, { files: [...files].reverse(), directories: [] }, true)).toEqual(first)
     const changed = [...packageFiles(), file('assets/readme.txt', 'Updated preview')]
@@ -63,5 +64,33 @@ describe('preview and execution boundaries', () => {
     expect(() => validateManagedPlugin(manifest.name, { directories: [], files: packageFiles(config) }, false)).toThrow()
     expect(() => validateManagedPlugin(manifest.name, { directories: [], files: [...files, file('../x', '')] }, false)).toThrow()
     expect(() => validateManagedPlugin(manifest.name, { directories: ['.git'], files }, false)).toThrow()
+  })
+})
+
+describe('strict runtime checks', () => {
+  it('detects invalid UTF-8 and oversized manifest or instruction files', () => {
+    const invalid = { path: manifestPath, content: Buffer.from([255]).toString('base64') }
+    for (const files of [[invalid], [file(manifestPath, 'x'.repeat(16_385))], packageFiles(manifest, entry + 'x'.repeat(16_385))]) {
+      expect(() => validateManagedPlugin(manifest.name, { directories: [], files }, true)).toThrowError(
+        expect.objectContaining({ code: 'PLUGIN_PACKAGE_INVALID' }))
+    }
+  })
+
+  it('accepts explicit empty script folders and validates the exact skill name in each entry', () => {
+    const directories = ['skills', 'skills/review', 'skills/review/scripts']
+    expect(validateManagedPlugin(manifest.name, { directories, files: packageFiles() }, true).skills).toHaveLength(1)
+    const mismatched = packageFiles(manifest, entry.replace('name: review', 'name: another'))
+    expect(() => validateManagedPlugin(manifest.name, { directories, files: mismatched }, true)).toThrowError(
+      expect.objectContaining({ code: 'SKILL_ENTRY_NAME_MISMATCH' }))
+  })
+
+  it('cannot link to resources outside the current skill or execute an inactive preview', () => {
+    const files = [...packageFiles(manifest, entry + '\n[Secret](../other/file.md)'), file('skills/other/file.md', 'hidden'),
+      file('skills/other/SKILL.md', entry.replace('name: review', 'name: other'))]
+    expect(() => validateManagedPlugin(manifest.name, { directories: [], files }, true)).toThrowError(
+      expect.objectContaining({ code: 'PLUGIN_REFERENCE_UNAVAILABLE' }))
+    const inactive = { files: [...packageFiles(), { ...file('assets/doc.txt', 'preview'), executable: true }], directories: [] }
+    expect(validateManagedPlugin(manifest.name, inactive, false).skills).toEqual([])
+    expect(() => validateManagedPlugin(manifest.name, inactive, true)).toThrowError(expect.objectContaining({ code: 'PLUGIN_PACKAGE_INVALID' }))
   })
 })

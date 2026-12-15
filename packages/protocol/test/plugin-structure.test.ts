@@ -69,3 +69,22 @@ it('reports malformed manifests, conflicting names and incomplete declarations w
   expect(inspect([entry], { skills: 'skills', unknownRuntime: true }).executable).toBe(false)
   expect(inspect([entry], { skills: './skills/', hooks: {} }).executable).toBe(false)
 })
+
+it('distinguishes passive metadata from executable components in skills and previews', () => {
+  expect(inspect([entry, 'agents/openai.yaml', 'skills/builds/agents/openai.yaml'], { skills: 'skills' })).toMatchObject({
+    executable: true, components: [], reasons: [],
+  })
+  const active = inspect([entry, 'skills/builds/agents/task.md'], { skills: 'skills' })
+  expect(active.executable).toBe(false)
+  expect(active.components).toContainEqual({ label: '代理', path: 'skills/builds/agents' })
+  expect(inspect([entry, 'skills/builds/scripts/task.json'], { skills: 'skills' }).components)
+    .toContainEqual({ label: '脚本', path: 'skills/builds/scripts' })
+  expect(inspect([entry, 'skills/builds/commands/test.md'], { skills: 'skills' }).executable).toBe(false)
+})
+
+it('rejects lookalike paths and escaped relative paths including declaration targets', () => {
+  for (const path of ['skills/Builds/note.md', 'skills/builds/ SKILL.md', 'skills/../file', 'skills/\u0000file', entry]) {
+    expect(inspect([entry, path]).errors.length).toBeGreaterThan(0)
+  }
+  expect(inspect([entry], { skills: './skills/../../outside' }).errors.length).toBeGreaterThan(0)
+})
