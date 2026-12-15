@@ -88,3 +88,10 @@ it('rejects lookalike paths and escaped relative paths including declaration tar
   }
   expect(inspect([entry], { skills: './skills/../../outside' }).errors.length).toBeGreaterThan(0)
 })
+
+it('treats a README in the skills root as documentation, not a missing skill entry', () => {
+  const info = inspect([entry, 'skills/README.md'], { skills: './skills/' })
+  expect(info.skills).toEqual([{ id: 'builds', path: entry }])
+  expect(info.reasons).toEqual([])
+  expect(info.executable).toBe(true)
+})
