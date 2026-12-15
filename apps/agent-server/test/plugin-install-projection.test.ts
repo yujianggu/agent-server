@@ -56,9 +56,13 @@ test('plugin projections share a tree until the last scope removes it and valida
     file('.codex-plugin/plugin.json', manifest),
     file('skills/sample/SKILL.md', '---\nname: sample\ndescription: Summarize\n---\nSummarize the report.'),
   ] }, workId)
+  const [user] = await database.transaction(tx => tx.rows<{ username: string }>(
+    'SELECT username FROM users WHERE user_id = $1', [owner.userId]))
+  const skillPath = user.username + '/mine/' + id + '/v1'
+  await git.ensureInstalled(skillPath, { directories: [], files: [file('SKILL.md', 'Independent skill')] })
   const installed = await service.install(owner, id, { source: 'mine', approval: approval(draft.commit) }, undefined, workId)
   expect(installed.pluginSkills).toEqual([{ id: 'sample', path: 'skills/sample/SKILL.md' }])
-  const target = (source: string) => execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'installed/shared'],
+  const target = (source: string) => execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'installed/plugins'],
     { encoding: 'utf8' }).includes('/' + source + '/' + id + '/v1/.codex-plugin/plugin.json')
   expect(target('mine')).toBe(true)
   await service.install(owner, id, { source: 'mine', version: 1 }, project.id, workId)
@@ -67,6 +71,8 @@ test('plugin projections share a tree until the last scope removes it and valida
   await store.projectManagement.remove(owner, project.id)
   expect(await repository.projectInstallations(owner)).toEqual([])
   expect(target('mine')).toBe(false)
+  expect(execFileSync('git', ['--git-dir', remote, 'show', 'installed/shared:' + skillPath + '/SKILL.md'],
+    { encoding: 'utf8' })).toBe('Independent skill')
   await service.publish(owner, id, { version: 1, requestId: randomUUID(), categoryId: 'office' }, workId)
   await service.install(owner, id, { source: 'market', version: 1 })
   expect(target('official-plugin')).toBe(true)
