@@ -95,3 +95,17 @@ it('treats a README in the skills root as documentation, not a missing skill ent
   expect(info.reasons).toEqual([])
   expect(info.executable).toBe(true)
 })
+
+it('previews inline hooks as a manifest component without loading them', () => {
+  const report = inspect([entry], { skills: './skills/', hooks: {} })
+  expect(report).toMatchObject({ name: 'sample', errors: [], executable: false,
+    components: [{ label: '钩子', path: manifest }] })
+  expect(inspect([entry], { hooks: 42 }).errors.length).toBeGreaterThan(0)
+})
+
+it('preserves a Git placeholder in an external package without allowing a placeholder directory', () => {
+  const report = inspect([entry, 'assets/.gitkeep'], { skills: './skills/' })
+  expect(report).toMatchObject({ errors: [], executable: false, skills: [{ id: 'builds', path: entry }] })
+  expect(inspect(['assets/.gitkeep/file']).errors.length).toBeGreaterThan(0)
+  expect(inspect([entry], { apps: 'assets/.gitkeep' }).errors.length).toBeGreaterThan(0)
+})
