@@ -215,6 +215,20 @@ function attempt(overrides: Partial<ProviderInput> = {}) {
 }
 
 describe('Codex App Server provider over stdio', () => {
+  it('keeps the market encryption key out of the Codex process', async () => {
+    vi.stubEnv('AGENT_MARKET_TOKEN_KEY', 'test-only')
+    const { provider, spawner } = setup()
+    try {
+      await provider.run(attempt())
+      const options = spawner.mock.calls[0]![2]
+      expect((options.env ?? process.env).AGENT_MARKET_TOKEN_KEY).toBeUndefined()
+      expect(process.env.AGENT_MARKET_TOKEN_KEY).toBe('test-only')
+    } finally {
+      vi.unstubAllEnvs()
+      await provider.close()
+    }
+  })
+
   it('uses readable paths for turns and accepts the canonical directory and previous display names', async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'named-projects-')))
     roots.push(base)

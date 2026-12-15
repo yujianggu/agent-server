@@ -1,6 +1,7 @@
 import { insertOfficialMarketSources } from './official-market-fixture.js'
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
+import { withAuditUser } from '../src/audit-actor.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { sharedDraftBranch } from '../src/modules/managed-skills/draft-branch.js'
@@ -38,11 +39,11 @@ async function fixture(databaseUrl?: string) {
   return { database, store, skills: new ManagedSkillRepository(database) }
 }
 
-test('separates same-name creators by login username and protects globally unique immutable skill IDs', async t => {
+test('separates same-name creators by login username and reserves immutable codes per author', async t => {
   const { store, skills } = await fixture()
   t.onTestFinished(() => store.close())
 
-  const attempts = await Promise.allSettled([skills.create(author, input), skills.create(outsider, input)])
+  const attempts = await Promise.allSettled([skills.create(author, input), skills.create(author, input)])
   assert.equal(attempts.filter(({ status }) => status === 'fulfilled').length, 1)
   const rejected = attempts.find(result => result.status === 'rejected')
   assert.ok(rejected?.status === 'rejected' && errorCode('SKILL_ID_TAKEN')(rejected.reason))
@@ -58,12 +59,15 @@ test('separates same-name creators by login username and protects globally uniqu
   assert.equal(otherOwner.draftPath, 'skills/chen.ming-2/member-notes')
   await assert.rejects(skills.owned(member, 'weekly-notes'), errorCode('NOT_FOUND'))
   await assert.rejects(skills.owned(outsider, 'weekly-notes'), errorCode('NOT_FOUND'))
-  await assert.rejects(skills.create(member, { ...input, id: 'weekly-notes' }), errorCode('SKILL_ID_TAKEN'))
+  const duplicate = await skills.create(member, { ...input, id: 'weekly-notes' })
+  assert.equal(duplicate.draftPath, 'skills/chen.ming-2/weekly-notes')
   const renamed = await skills.update(author, 'weekly-notes', { name: '新周报名称', summary: first.summary })
   assert.equal(renamed.id, first.id)
   assert.equal(renamed.draftPath, first.draftPath)
-  await skills.remove(author, 'weekly-notes')
-  await assert.rejects(skills.create(outsider, { ...input, id: 'weekly-notes' }), errorCode('SKILL_ID_TAKEN'))
+  await skills.remove(author, 'weekly-notes', first.workId)
+  const recreated = await skills.create(author, { ...input, id: 'weekly-notes' })
+  assert.notEqual(recreated.workId, first.workId)
+  assert.deepEqual(await skills.owned(member, 'weekly-notes'), duplicate)
 })
 
 test('keeps drafts and write access tied to the creator after a display name change', async t => {
@@ -74,7 +78,7 @@ test('keeps drafts and write access tied to the creator after a display name cha
     ['新显示名', author.userId]))
   const updated = { name: '更新的纪要', summary: input.summary }
   await assert.rejects(skills.update(member, input.id, updated), errorCode('NOT_FOUND'))
-  await assert.rejects(skills.remove(member, input.id), errorCode('NOT_FOUND'))
+  await assert.rejects(skills.remove(member, input.id, original.workId), errorCode('NOT_FOUND'))
   await skills.update(author, input.id, updated)
   assert.deepEqual(await skills.mine(member), [])
   assert.deepEqual((await skills.mine(author)).map(skill => skill.id), [input.id])
@@ -82,7 +86,7 @@ test('keeps drafts and write access tied to the creator after a display name cha
   assert.equal(owned.draftPath, original.draftPath)
   assert.equal(owned.draftPath, 'skills/chen.ming/meeting-notes')
   const creators = await database.transaction(tx => tx.rows(
-    'SELECT created_by_user_id FROM managed_skills WHERE skill_id = $1', [input.id]))
+    'SELECT created_by_user_id FROM managed_skills WHERE skill_code = $1', [input.id]))
   assert.deepEqual(creators, [{ created_by_user_id: author.userId }])
 })
 
@@ -104,6 +108,51 @@ test('requires a configured official skill source before mirroring a publication
 })
 
 for (const engine of ['pglite', 'sqlite'] as const) {
+  test(`isolates authors sharing a code and reserves it on first publication on ${engine}`, async t => {
+    const { database, store, skills } = await fixture(engine === 'sqlite' ? 'sqlite::memory:' : undefined)
+    t.onTestFinished(() => store.close())
+    await insertOfficialMarketSources(database)
+    const permanentId = '9007199254740993'
+    await withAuditUser(author.userId, () => database.transaction(tx => tx.run(
+      'INSERT INTO managed_skills (id, skill_code, name, summary) VALUES (CAST($1 AS BIGINT), $2, $3, $4)',
+      [permanentId, input.id, input.name, input.summary])))
+    const other = await skills.create(member, { ...input, name: '同代号的其他技能' })
+    await skills.createVersion(author, input.id, { commit: draftOne, ...trial })
+    await skills.createVersion(member, input.id, { commit: draftTwo, ...trial })
+    assert.equal((await skills.version(member, input.id, 1)).commit, draftTwo)
+    assert.deepEqual((await skills.versions(author, input.id)).map(v => v.commit), [draftOne])
+    await skills.install(author, input.id, { source: 'mine', version: 1 })
+    await skills.install(member, input.id, { source: 'mine', version: 1 })
+    const release = { version: 1, categoryId: 'office', requestId: 'identical-id' }
+    await skills.publish(author, input.id, { ...release, commit: marketOne })
+    let mirrors = 0
+    const publishOther = () => skills.publish(member, input.id, release, async () => { mirrors++; return marketTwo })
+    await assert.rejects(publishOther(), { code: 'MARKET_SKILL_CODE_CONFLICT', status: 409 })
+    assert.equal((await skills.market(member, input.id)).installation, null)
+    assert.equal((await skills.catalog(member, { limit: 10 })).items[0]?.installation, null)
+    assert.equal(await skills.publication(member, input.id), null)
+    assert.equal(await skills.unlist(member, input.id), null)
+    const target = { source: 'market' as const, version: 1 }
+    const conflict: unknown = await skills.install(member, input.id, target).catch(error => error)
+    assert.ok(conflict instanceof ServiceError && conflict.code === 'SKILL_INSTALL_REPLACEMENT_REQUIRED')
+    const replacementToken = conflict.details?.skillReplacement?.replacementToken
+    assert.ok(replacementToken)
+    assert.equal((await skills.ownedInstallation(member, input.id))?.commit, draftTwo)
+    const market = await skills.install(member, input.id, { ...target, replacementToken })
+    const [stored] = await database.transaction(tx => tx.rows(`SELECT i.skill_id FROM managed_skill_installations i
+      JOIN market_items m ON m.skill_id = i.skill_id WHERE i.user_id = $1 AND m.skill_code = $2`, [member.userId, input.id]))
+    assert.equal(String(stored?.skill_id), permanentId)
+    assert.equal(market.skill.name, input.name)
+    assert.equal(market.commit, marketOne)
+    assert.equal(await skills.ownedInstallation(member, input.id), null)
+    assert.deepEqual(await skills.installation(member, input.id), market)
+    await skills.unlist(author, input.id)
+    await assert.rejects(publishOther(), { code: 'MARKET_SKILL_CODE_CONFLICT', status: 409 })
+    assert.equal(mirrors, 0)
+    await skills.remove(member, input.id, other.workId)
+    assert.deepEqual(await skills.installation(member, input.id), market)
+  })
+
   test(`preserves released snapshots and installations across updates and unlisting on ${engine}`, async t => {
     const { database, store, skills } = await fixture(engine === 'sqlite' ? 'sqlite::memory:' : undefined)
     await insertOfficialMarketSources(database)
@@ -111,7 +160,7 @@ for (const engine of ['pglite', 'sqlite'] as const) {
       `SELECT i.id, i.title, i.request_id, i.status FROM market_items i
        JOIN market_sources s ON s.source_code = i.source_code
        WHERE i.source_type = 'official' AND s.source_type = 'official' AND i.kind = 'skill'
-         AND i.skill_id = $1 AND i.repo_path IS NULL AND i.repo_path_type IS NULL`,
+         AND i.skill_code = $1 AND i.repo_path IS NULL AND i.repo_path_type IS NULL`,
       [input.id]))
     t.onTestFinished(() => store.close())
     await skills.create(author, input)
@@ -181,7 +230,8 @@ for (const databaseUrl of [undefined, 'sqlite::memory:']) {
     await insertOfficialMarketSources(database)
     const { id: projectId } = await store.projectManagement.create(author, 'project-request', { name: '私有项目', icon: 'folder', description: '' })
     const personalId = (await store.personalProject(author)).id
-    await skills.create(author, input)
+    const item = await skills.create(author, input)
+    assert.ok(item.workId)
     await skills.createVersion(author, input.id, { commit: draftOne, ...trial })
     await assert.rejects(skills.installations(member, projectId), errorCode('FORBIDDEN'))
     await assert.rejects(skills.installations(author, personalId), errorCode('FORBIDDEN'))
@@ -192,7 +242,7 @@ for (const databaseUrl of [undefined, 'sqlite::memory:']) {
     assert.deepEqual(await skills.projectInstallations(author), [{ ...install, projectName: '私有项目' }])
     assert.deepEqual(await skills.projectInstallations(member), [])
     assert.deepEqual(await skills.installations(author), [])
-    await assert.rejects(skills.remove(author, input.id), errorCode('SKILL_STILL_INSTALLED'))
+    await assert.rejects(skills.remove(author, input.id, item.workId), errorCode('SKILL_STILL_INSTALLED'))
 
     await skills.publish(author, input.id, { version: 1, categoryId: 'office', requestId: 'r1', commit: marketOne })
     assert.deepEqual((await skills.catalog(author, { limit: 10, projectId })).items[0]?.installation, install)
@@ -201,7 +251,7 @@ for (const databaseUrl of [undefined, 'sqlite::memory:']) {
     await skills.install(member, input.id, { source: 'market', version: 1 })
     const storedScopes = () => database.transaction(async tx => {
       const rows = await tx.rows(`SELECT scope_type, user_id, project_id, source_commit
-        FROM managed_skill_installations WHERE skill_id = $1 ORDER BY scope_type`, [input.id])
+        FROM managed_skill_installations WHERE skill_code = $1 ORDER BY scope_type`, [input.id])
       return rows.map(row => ({ ...row, project_id: row.project_id === null ? null : String(row.project_id) }))
     })
     const personalRow = { scope_type: 'user', user_id: member.userId, project_id: null, source_commit: marketOne }
@@ -222,7 +272,10 @@ for (const databaseUrl of [undefined, 'sqlite::memory:']) {
     await assert.rejects(skills.installations(author, projectId), errorCode('FORBIDDEN'))
     assert.deepEqual(await storedScopes(), [personalRow])
     await skills.uninstall(member, input.id)
-    await skills.remove(author, input.id)
+    await assert.rejects(skills.remove(author, input.id, item.workId), errorCode('SKILL_HAS_PUBLICATION_HISTORY'))
+    // Removing the project queued Git cleanup, which this storage-only fixture has not processed.
+    assert.deepEqual(await skills.usage(author, input.id), { users: 0, projects: 0, pending: true })
+    await assert.rejects(skills.archive(author, input.id, item.workId), errorCode('SKILL_SYNC_PENDING'))
   })
 }
 
@@ -235,7 +288,7 @@ test('rechecks project owner access before returning an installed author snapsho
   await skills.install(author, item.id, { source: 'mine', version: 1 }, undefined, projectId)
   const unexpected = async (): Promise<never> => { throw new Error('Unexpected Git write or archive') }
   const service = createManagedSkillService({ repository: skills, git: {
-    write: unexpected, publish: unexpected, archive: unexpected,
+    write: unexpected, publish: unexpected, archive: unexpected, removeDraft: unexpected,
     async read(branch, path, commit) {
       assert.equal(branch, item.draftBranch)
       assert.equal(path, item.draftPath)

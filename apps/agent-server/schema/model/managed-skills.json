@@ -1,12 +1,16 @@
 [
   {
     "name": "managed_skills",
+    "sqliteAutoincrement": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"skill_code","type":"text","nullable":false,"limit":64},
       {"name":"name","type":"text","nullable":false,"limit":80},
       {"name":"summary","type":"text","nullable":false,"limit":500},
       {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"draft_started_at","type":"instant","nullable":true,"precision":3},
+      {"name":"deleting_at","type":"instant","nullable":true,"precision":3},
+      {"name":"draft_commit","type":"text","nullable":true,"limit":64},
       {"name":"archived_at","type":"instant","nullable":true,"precision":3},
       {"name":"created_at","type":"instant","nullable":false,"precision":3},
       {"name":"updated_at","type":"instant","nullable":false,"precision":3},
@@ -15,19 +19,21 @@
     ],
     "constraints": [
       {"name":"managed_skills_pkey","kind":"primary","columns":["id"]},
-      {"name":"managed_skills_code_key","kind":"unique","columns":["skill_id"]},
+      {"name":"managed_skills_code_key","kind":"unique","columns":["created_by_user_id","skill_code"]},
+      {"name":"managed_skills_identity_key","kind":"unique","columns":["id","skill_code"]},
       {"name":"managed_skills_creator_fkey","kind":"foreign","columns":["created_by_user_id"],"references":{"table":"users","columns":["user_id"]}},
-      {"name":"managed_skills_code_check","kind":"check","expression":"skill_id REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
+      {"name":"managed_skills_lifecycle_check","kind":"check","expression":"archived_at IS NULL OR deleting_at IS NULL"},
+      {"name":"managed_skills_code_check","kind":"check","expression":"skill_code REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
     ],
     "indexes": [
-      {"name":"managed_skills_creator_list","unique":false,"columns":["created_by_user_id","archived_at","updated_at DESC","skill_id"]}
+      {"name":"managed_skills_creator_list","unique":false,"columns":["created_by_user_id","archived_at","updated_at DESC","skill_code"]}
     ]
   },
   {
     "name": "managed_skill_installable_versions",
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"skill_id","type":"bigint","nullable":false},
       {"name":"version_number","type":"integer","nullable":false},
       {"name":"draft_commit","type":"text","nullable":false,"limit":64},
       {"name":"name","type":"text","nullable":false,"limit":80},
@@ -46,7 +52,7 @@
     "constraints": [
       {"name":"managed_skill_versions_pkey","kind":"primary","columns":["id"]},
       {"name":"managed_skill_versions_number_key","kind":"unique","columns":["skill_id","version_number"]},
-      {"name":"managed_skill_versions_skill_fkey","kind":"foreign","columns":["skill_id"],"references":{"table":"managed_skills","columns":["skill_id"]}},
+      {"name":"managed_skill_versions_skill_fkey","kind":"foreign","columns":["skill_id"],"references":{"table":"managed_skills","columns":["id"]}},
       {"name":"managed_skill_versions_number_check","kind":"check","expression":"version_number > 0"},
       {"name":"managed_skill_versions_commit_check","kind":"check","expression":"(char_length(draft_commit) = 40 OR char_length(draft_commit) = 64)"}
     ],
@@ -56,7 +62,7 @@
     "name": "managed_skill_market_publications",
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
-      {"name":"skill_id","type":"text","nullable":false,"limit":64},
+      {"name":"skill_id","type":"bigint","nullable":false},
       {"name":"request_id","type":"text","nullable":false,"limit":128},
       {"name":"version_number","type":"integer","nullable":false},
       {"name":"market_commit","type":"text","nullable":false,"limit":64},
@@ -73,6 +79,7 @@
       {"name":"managed_skill_releases_pkey","kind":"primary","columns":["id"]},
       {"name":"managed_skill_releases_request_key","kind":"unique","columns":["skill_id","request_id"]},
       {"name":"managed_skill_releases_category_fkey","kind":"foreign","columns":["category_id"],"references":{"table":"skill_market_categories","columns":["category_id"]}},
+      {"name":"managed_skill_releases_skill_fkey","kind":"foreign","columns":["skill_id"],"references":{"table":"managed_skills","columns":["id"]}},
       {"name":"managed_skill_releases_version_fkey","kind":"foreign","columns":["skill_id","version_number"],"references":{"table":"managed_skill_installable_versions","columns":["skill_id","version_number"]}},
       {"name":"managed_skill_releases_commit_check","kind":"check","expression":"(char_length(market_commit) = 40 OR char_length(market_commit) = 64)"}
     ],
@@ -87,8 +94,10 @@
       {"name":"scope_type","type":"text","nullable":false,"limit":16},
       {"name":"user_id","type":"text","nullable":true,"limit":128},
       {"name":"project_id","type":"bigint","nullable":true},
-      {"name":"skill_id","type":"text","nullable":true,"limit":64},
+      {"name":"skill_id","type":"bigint","nullable":true},
+      {"name":"skill_code","type":"text","nullable":false,"limit":255},
       {"name":"repository_item_id","type":"bigint","nullable":true},
+      {"name":"installation_metadata","type":"json","nullable":true},
       {"name":"version_number","type":"integer","nullable":true},
       {"name":"source","type":"text","nullable":false,"limit":16},
       {"name":"source_commit","type":"text","nullable":true,"limit":64},
@@ -103,20 +112,24 @@
       {"name":"skill_install_pkey","kind":"primary","columns":["id"]},
       {"name":"skill_install_user_key","kind":"unique","columns":["user_id","skill_id"]},
       {"name":"skill_install_project_key","kind":"unique","columns":["project_id","skill_id"]},
+      {"name":"skill_install_user_code_key","kind":"unique","columns":["user_id","skill_code"]},
+      {"name":"skill_install_project_code_key","kind":"unique","columns":["project_id","skill_code"]},
       {"name":"skill_install_repo_user_key","kind":"unique","columns":["user_id","repository_item_id"]},
       {"name":"skill_install_repo_project_key","kind":"unique","columns":["project_id","repository_item_id"]},
-      {"name":"skill_install_snapshot_fkey","kind":"foreign","columns":["repository_item_id","source_commit"],"references":{"table":"repository_skill_snapshots","columns":["item_id","commit_sha"]}},
-      {"name":"skill_install_identity_check","kind":"check","expression":"(source = 'repository' AND skill_id IS NULL AND repository_item_id IS NOT NULL) OR (source <> 'repository' AND skill_id IS NOT NULL AND repository_item_id IS NULL)"},
+      {"name":"skill_install_skill_fkey","kind":"foreign","columns":["skill_id","skill_code"],"references":{"table":"managed_skills","columns":["id","skill_code"]}},
+      {"name":"skill_install_item_fkey","kind":"foreign","columns":["repository_item_id"],"references":{"table":"market_items","columns":["id"]}},
+      {"name":"skill_install_code_check","kind":"check","expression":"char_length(trim(skill_code)) > 0"},
+      {"name":"skill_install_identity_check","kind":"check","expression":"(source = 'repository' AND skill_id IS NULL AND repository_item_id IS NOT NULL) OR (source IN ('mine', 'market') AND skill_id IS NOT NULL AND repository_item_id IS NULL) OR (source = 'system' AND skill_id IS NULL AND repository_item_id IS NULL)"},
       {"name":"skill_install_scope_check","kind":"check","expression":"(scope_type = 'user' AND user_id IS NOT NULL AND project_id IS NULL) OR (scope_type = 'project' AND user_id IS NULL AND project_id IS NOT NULL) OR (scope_type = 'system' AND user_id IS NULL AND project_id IS NULL)","mysqlTrigger":true},
       {"name":"skill_install_project_fkey","kind":"foreign","columns":["project_id"],"references":{"table":"projects","columns":["id"]},"onDelete":"cascade"},
       {"name":"skill_install_member_fkey","kind":"foreign","columns":["user_id"],"references":{"table":"users","columns":["user_id"]}},
       {"name":"skill_install_version_fkey","kind":"foreign","columns":["skill_id","version_number"],"references":{"table":"managed_skill_installable_versions","columns":["skill_id","version_number"]}},
       {"name":"skill_install_release_fkey","kind":"foreign","columns":["skill_id","release_request_id"],"references":{"table":"managed_skill_market_publications","columns":["skill_id","request_id"]}},
       {"name":"skill_install_source_check","kind":"check","expression":"(scope_type = 'system' AND source = 'system' AND release_request_id IS NULL) OR (scope_type <> 'system' AND ((source IN ('mine', 'repository') AND release_request_id IS NULL) OR (source = 'market' AND release_request_id IS NOT NULL)))"},
-      {"name":"skill_install_commit_check","kind":"check","expression":"(scope_type = 'system' AND source_commit IS NULL AND version_number IS NULL) OR (scope_type <> 'system' AND ((source = 'repository' AND version_number IS NULL) OR (source <> 'repository' AND version_number IS NOT NULL)) AND source_commit IS NOT NULL AND char_length(source_commit) IN (40, 64))"}
+      {"name":"skill_install_commit_check","kind":"check","expression":"(scope_type = 'system' AND source_commit IS NULL AND version_number IS NULL) OR (scope_type <> 'system' AND version_number IS NOT NULL AND version_number > 0 AND source_commit IS NOT NULL AND char_length(source_commit) IN (40, 64))"}
     ],
     "indexes": [
-      {"name":"skill_install_system_key","unique":true,"columns":["skill_id"],"where":"scope_type = 'system'"},
+      {"name":"skill_install_system_key","unique":true,"columns":["skill_code"],"where":"scope_type = 'system'"},
       {"name":"skill_install_skill","unique":false,"columns":["skill_id"]}
     ]
   }

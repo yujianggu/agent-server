@@ -52,11 +52,20 @@ test('插件与技能市场分别显示对应来源并打开仓库位置', async
   await expect(source.locator('option').filter({ hasText: pluginSource.name })).toHaveCount(0)
   await main.getByRole('combobox', { name: '分类', exact: true }).selectOption({ label: category })
   const skillCard = main.getByRole('article', { name: skill })
+  await expect(skillCard).toContainText(skillSource.name)
+  await expect(skillCard.getByText('report', { exact: true })).toBeVisible()
   await expect(skillCard.getByRole('link', { name: '查看仓库' }))
     .toHaveAttribute('href', 'https://git.example.test/supply/catalog/-/blob/main/skills/report/SKILL.md?ref_type=heads')
   await expect.poll(() => skillCard.locator('img').first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(24)
   await expect(skillCard.getByText('验收', { exact: true })).toBeVisible()
   await expect(main.getByRole('article', { name: plugin })).toHaveCount(0)
+  const byCode = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/v1/market/skills' && url.searchParams.get('q') === 'report'
+  })
+  await main.getByRole('searchbox', { name: '搜索技能' }).fill('report')
+  expect((await (await byCode).json()).data.items).toMatchObject([{ item: { title: skill, skillCode: 'report' } }])
+  await expect(skillCard).toBeVisible()
   await main.getByRole('searchbox', { name: '搜索技能' }).fill('无匹配技能')
   await expect(skillCard).toHaveCount(0)
   await expect(main.getByText('没有符合条件的技能')).toBeVisible()
@@ -67,6 +76,7 @@ test('插件与技能市场分别显示对应来源并打开仓库位置', async
   await expect(dialog.getByText(skillSource.name, { exact: true })).toBeVisible()
   await expect(dialog.getByText(pluginSource.name, { exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: '市场卡片', exact: true }).click()
+  await expect(dialog.getByRole('listitem').filter({ hasText: skill })).toContainText('report')
   await dialog.getByRole('button', { name: '新建卡片', exact: true }).click()
   const formSource = dialog.getByRole('combobox', { name: '来源', exact: true })
   await expect(formSource.locator('option').filter({ hasText: skillSource.name })).toHaveCount(1)
@@ -128,7 +138,8 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
   const endpoint = `/api/v1/skills/${id}`
   const created = await request.post('/api/v1/skills', { data: { id, name: title, summary: '整理评审意见。' } })
   await expect(created).toBeOK()
-  const first = await request.put(`${endpoint}/sources`, { data: {
+  const headers = { 'X-Skill-Id': (await created.json()).data.workId }
+  const first = await request.put(`${endpoint}/sources`, { headers, data: {
     baseCommit: null,
     directories: ['references'],
     files: [
@@ -138,7 +149,7 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
   } })
   await expect(first).toBeOK()
   const { data: { commit, directories, files } } = await first.json()
-  const authorInstall = await request.put(`${endpoint}/installation`, { data: {
+  const authorInstall = await request.put(`${endpoint}/installation`, { headers, data: {
     source: 'mine', approval: { commit, scenario: '使用带待办项的评审纪要试跑', result: '正确提取意见和待办项' },
   } })
   await expect(authorInstall).toBeOK()
@@ -153,9 +164,9 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
   await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)
   await expect(main.getByText('没有符合条件的技能')).toBeVisible()
 
-  const published = await request.put(`${endpoint}/publication`, { data: { version, categoryId: 'review', requestId: randomUUID() } })
+  const published = await request.put(`${endpoint}/publication`, { headers, data: { version, categoryId: 'review', requestId: randomUUID() } })
   await expect(published).toBeOK()
-  const nextDraft = await request.put(`${endpoint}/sources`, { data: {
+  const nextDraft = await request.put(`${endpoint}/sources`, { headers, data: {
     baseCommit: commit, directories,
     files: files.map((file: { path: string; content: string }) => file.path === 'references/example.md'
       ? { ...file, content: Buffer.from('# 草稿中的修改\n').toString('base64') } : file),
@@ -174,6 +185,23 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
   await expect(detail.getByRole('button', { name: '保存文件' })).toHaveCount(0)
   await detail.getByRole('button', { name: '安装', exact: true }).click()
   await expect(detail.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
+
+  // Simulate another session switching to the author's copy while the original market dialog is open.
+  const installation = endpoint + '/installation'
+  const mine = { source: 'mine', version }
+  const conflict = await request.put(installation, { headers, data: mine })
+  expect(conflict.status()).toBe(409)
+  const { error: { details: { skillReplacement: { replacementToken } } } } = await conflict.json()
+  await expect(await request.put(installation, { headers, data: { ...mine, replacementToken } })).toBeOK()
+  const removal = page.waitForResponse(response => response.request().method() === 'DELETE' && new URL(response.url()).pathname === installation)
+  await detail.getByRole('button', { name: '卸载', exact: true }).click()
+  expect((await removal).status()).toBe(409)
+  await expect(detail.getByRole('alert')).toContainText('安装记录已变更')
+  await detail.getByRole('button', { name: '安装', exact: true }).click()
+  const restore = page.getByRole('dialog', { name: '覆盖安装技能' })
+  await expect(restore).toContainText('我的技能')
+  await restore.getByRole('button', { name: '确认覆盖安装' }).click()
+  await expect(detail.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(card.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
 
@@ -190,6 +218,16 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
     await card.getByRole('button', { name: '查看详情', exact: true }).click()
     if (view === '我的技能') {
       await expect(main.getByRole('heading', { level: 1, name: title })).toBeVisible()
+      await expect(main.getByText('草稿有修改', { exact: true })).toBeVisible()
+      await main.getByRole('button', { name: '安装技能', exact: true }).click()
+      const install = page.getByRole('dialog', { name: '安装技能', exact: true })
+      await install.getByLabel('源文件版本').selectOption(String(version))
+      await install.getByRole('button', { name: '确认安装' }).click()
+      const replace = page.getByRole('dialog', { name: '覆盖安装技能' })
+      await expect(replace).toContainText('官方技能市场')
+      await expect(replace).toContainText('当前账号')
+      await replace.getByRole('button', { name: '确认覆盖安装' }).click()
+      await expect(main.getByText(`已安装 v${version}`, { exact: true })).toBeVisible()
       await page.goBack()
     } else {
       await expect(detail.getByRole('button', { name: '移除技能' })).toBeVisible()
@@ -197,9 +235,15 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
     }
   }
   await sidebar.getByRole('button', { name: '技能市场', exact: true }).click()
-  const unlisted = await request.delete(`${endpoint}/publication`, { maxRetries: 1 })
-  await expect(unlisted).toBeOK()
   await main.getByRole('searchbox', { name: '搜索技能' }).fill(id)
+  await card.getByRole('button', { name: '安装', exact: true }).click()
+  const replace = page.getByRole('dialog', { name: '覆盖安装技能' })
+  await expect(replace).toContainText('我的技能')
+  await replace.getByRole('button', { name: '确认覆盖安装' }).click()
+  await expect(card.getByRole('button', { name: `已安装 v${version}`, exact: true })).toBeDisabled()
+  const unlisted = await request.delete(`${endpoint}/publication`, { headers, maxRetries: 1 })
+  await expect(unlisted).toBeOK()
+  await main.getByRole('searchbox', { name: '搜索技能' }).fill(title)
   await expect(card).toHaveCount(0)
   const installed = await request.get(`${endpoint}/sources?view=installed`)
   await expect(installed).toBeOK()

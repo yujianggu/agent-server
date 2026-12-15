@@ -24,25 +24,26 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
   const otherProject = 'agent-server'
   const created = await request.post('/api/v1/skills', { data: { id, name, summary: '复核项目记录。' } })
   await expect(created).toBeOK()
+  const headers = { 'X-Skill-Id': (await created.json()).data.workId }
 
   async function publish(body: string, baseCommit: string | null, projectId?: string) {
-    const saved = await request.put(path + '/sources', { data: {
+    const saved = await request.put(path + '/sources', { headers, data: {
       baseCommit, directories: [], files: [{ path: 'SKILL.md', content:
         Buffer.from(`---\nname: ${id}\ndescription: 评审\n---\n\n${body}\n`).toString('base64') }],
     } })
     await expect(saved).toBeOK()
     const { data: { commit } } = await saved.json()
     const installation = path + '/installation' + (projectId ? '?projectId=' + projectId : '')
-    const installed = await request.put(installation, { data: {
+    const installed = await request.put(installation, { headers, data: {
       source: 'mine', approval: { commit, scenario: '复核记录', result: '复核结果正确' },
     } })
     await expect(installed).toBeOK()
     const { data: { version } } = await installed.json()
-    const published = await request.put(path + '/publication', { data: {
+    const published = await request.put(path + '/publication', { headers, data: {
       version, categoryId: 'collaboration', requestId: randomUUID(),
     } })
     await expect(published).toBeOK()
-    if (projectId) await expect(await request.put(installation, { data: { source: 'mine', version: 1 } })).toBeOK()
+    if (projectId) await expect(await request.put(installation, { headers, data: { source: 'mine', version: 1 } })).toBeOK()
     else await expect(await request.delete(installation)).toBeOK()
     return commit as string
   }
@@ -57,7 +58,7 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
   const otherProjectId = await install.getByRole('option', { name: otherProject, exact: true }).getAttribute('value')
   expect(otherProjectId).toBeTruthy()
   await expect(await request.put(path + '/installation?projectId=' + otherProjectId, {
-    data: { source: 'mine', version: 1 },
+    headers, data: { source: 'mine', version: 1 },
   })).toBeOK()
   await install.getByRole('button', { name: '确认安装' }).click()
   await expect(install).toBeHidden()
@@ -94,7 +95,20 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
       expect(await previousCard!.evaluate(node => node.isConnected)).toBe(true)
       await expect(marketDetail.locator('.managed-market-footer .market-skill-install')).toBeDisabled()
     })
-  await marketDetail.getByRole('button', { name: '更新到 v2' }).click()
+  const installToProject = marketDetail.getByRole('button', { name: '安装', exact: true })
+  await installToProject.click()
+  const replace = page.getByRole('dialog', { name: '覆盖安装技能', exact: true })
+  await expect(replace).toContainText(id)
+  await expect(replace).toContainText('我的技能')
+  await expect(replace).toContainText('项目')
+  await replace.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(installToProject).toBeEnabled()
+  await installToProject.click()
+  await expect(replace).toBeVisible()
+  const confirmed = page.waitForResponse(response => response.ok() && response.request().method() === 'PUT'
+    && new URL(response.url()).pathname === path + '/installation')
+  await replace.getByRole('button', { name: '确认覆盖安装' }).click()
+  const { data: { projectId, commit } } = await (await confirmed).json()
   await expect(marketDetail.getByRole('button', { name: '已安装 v2' })).toBeDisabled()
   await marketLocation.selectOption('')
   await expect(marketDetail.getByRole('button', { name: '更新到 v2' })).toBeEnabled()
@@ -142,7 +156,10 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
   const detail = page.getByRole('dialog', { name, exact: true })
   await expect(detail).toContainText(project)
   await expect(detail.getByRole('article', { name: '文件预览' })).toContainText('第二版评审步骤')
+  const removal = page.waitForRequest(request => request.method() === 'DELETE' && new URL(request.url()).pathname === path + '/installation')
   await detail.getByRole('button', { name: '移除技能', exact: true }).click()
+  expect(new URL((await removal).url()).searchParams.get('projectId')).toBe(projectId)
+  expect((await removal).postDataJSON()).toEqual({ expectedSource: 'market', expectedCommit: commit })
   await expect(projectCard).toHaveCount(0)
   await expect(card).toHaveCount(2)
   await expect(card.filter({ hasText: otherProject })).toContainText('已安装 v1')
@@ -155,6 +172,10 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
 test('切换项目遇到读取错误时保留市场分页，重试后恢复安装操作', async ({ page }) => {
   const ownerProject = { id: '10001', name: '研发协作', description: '自有项目', pinned: false, role: 'owner' }
   const memberProject = { ...ownerProject, id: '10002', name: '仅成员可读的项目', role: 'member' }
+  const mine = {
+    source: 'mine', version: 2, installedAt: '2026-01-01T00:00:00Z', commit: 'b'.repeat(40),
+    skill: { id: 'second-skill', name: '我的同代号技能', authorName: '个人作者', summary: '同代号的个人作品' },
+  }
   await page.route('**/api/v1/projects', route => route.fulfill({ json: { success: true, data: [ownerProject, memberProject] } }))
   let failProjectRead = true
   await page.route('**/api/v1/skills/installations?projectId=*', async route => {
@@ -162,7 +183,7 @@ test('切换项目遇到读取错误时保留市场分页，重试后恢复安�
       failProjectRead = false
       await route.fulfill({ status: 503, json: { success: false, error: { message: '暂时无法读取项目安装记录' } } })
     } else {
-      await route.fulfill({ json: { success: true, data: { items: [] } } })
+      await route.fulfill({ json: { success: true, data: { items: [{ ...mine, projectId: ownerProject.id }] } } })
     }
   })
   await page.route('**/api/v1/skills/second-skill/sources?**', route => route.fulfill({ json: {
@@ -180,7 +201,7 @@ test('切换项目遇到读取错误时保留市场分页，重试后恢复安�
   })
   const repository = {
     sourceType: 'repository', item: {
-      id: '9007199254740997', kind: 'skill', sourceCode: 'examples', sourceName: '示例仓库', title: '第一页仓库技能',
+      id: '9007199254740997', kind: 'skill', sourceCode: 'examples', sourceName: '示例仓库', title: '第一页仓库技能', skillCode: 'first-skill',
       summary: '安装到项目', category: '协作', tags: [], status: 'published', publishedAt: '2026-01-01T00:00:00Z',
       authorName: null, authorAvatarUrl: null, iconUrl: null, browseUrl: 'https://github.com/example/catalog',
       repoPath: '', repoPathType: 'directory', repoRefType: null, repoRef: null,
@@ -188,7 +209,7 @@ test('切换项目遇到读取错误时保留市场分页，重试后恢复安�
   }
   const official = {
     sourceType: 'official', id: '9007199254740999', sourceCode: 'official', sourceName: '官方技能', item: {
-      skill: { id: 'second-skill', name: '第二页技能', summary: '项目安装示例' }, installation: null,
+      skill: { id: 'second-skill', name: '第二页技能', authorName: '市场作者', summary: '项目安装示例' }, installation: mine,
       publication: { commit: 'a'.repeat(40), version: 2, category: '协作', categoryId: 'collaboration',
         status: 'published', publishedAt: '2026-01-01T00:00:00Z' },
     },
@@ -207,6 +228,10 @@ test('切换项目遇到读取错误时保留市场分页，重试后恢复安�
     .toHaveAttribute('href', repository.item.browseUrl)
   await main.getByRole('button', { name: '加载更多' }).click()
   const card = main.getByRole('article', { name: '第二页技能' })
+  await expect(card).toContainText('second-skill')
+  await expect(card).toContainText('官方技能')
+  await expect(card).toContainText('市场作者')
+  await expect(card.getByRole('button', { name: '安装', exact: true })).toBeEnabled()
   const initial = await card.elementHandle()
   await card.getByRole('button', { name: '查看详情' }).click()
   const detail = page.getByRole('dialog', { name: '第二页技能' })

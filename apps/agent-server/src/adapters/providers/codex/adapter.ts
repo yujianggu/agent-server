@@ -141,7 +141,8 @@ export class CodexProvider implements TurnProvider {
 
   private async preflight(overrides: string[]) {
     if (this.closing) throw unavailable()
-    const { cwd, env, command = 'codex', spawn: start = spawn, requestTimeoutMs = 15_000 } = this.options
+    const { cwd, command = 'codex', spawn: start = spawn, requestTimeoutMs = 15_000 } = this.options
+    const { AGENT_MARKET_TOKEN_KEY: _marketKey, ...env } = this.options.env ?? process.env
     const child = start(command, [...args, ...overrides], { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
     const connection = new CodexConnection(child, requestTimeoutMs, Boolean(this.options.isolatedWorkspace))
     this.connecting = connection

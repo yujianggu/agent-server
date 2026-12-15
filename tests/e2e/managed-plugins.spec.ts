@@ -19,6 +19,18 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await create.getByRole('button', { name: '保存插件' }).click()
   await expect(main.getByRole('heading', { name, exact: true })).toBeVisible()
   await expect(main.getByRole('button', { name: '安装插件', exact: true })).toBeDisabled()
+  // Finish the initialization reload during the next save, then hold its follow-up reload.
+  const draftPath = `${endpoint}/sources?view=draft`
+  let releaseInitial!: () => void
+  const initialGate = new Promise<void>(resolve => { releaseInitial = resolve })
+  let releaseEdited!: () => void
+  const editedGate = new Promise<void>(resolve => { releaseEdited = resolve })
+  const initialReload = page.waitForResponse(response => response.url().endsWith(draftPath))
+  await page.route(`**${draftPath}`, async route => {
+    const response = await route.fetch()
+    await initialGate
+    await route.fulfill({ response })
+  }, { times: 1 })
   const initialized = waitForSourceSave()
   await main.getByRole('button', { name: '初始化插件' }).click()
   expect((await initialized).status()).toBe(200)
@@ -27,7 +39,19 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await expect(editor).toContainText('"version": "1.0.0"')
   const manifest = { name: id, description: '将工作记录整理成周报。', version: '1.2.0', skills: './skills/' }
   await editor.fill(JSON.stringify(manifest, null, 2))
+  await page.route(`**${draftPath}`, async route => {
+    await editedGate
+    await route.continue()
+  }, { times: 1 })
+  await page.route(`**${endpoint}/sources`, async route => {
+    releaseInitial()
+    await (await initialReload).finished()
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await route.continue()
+  }, { times: 1 })
+  const edited = waitForSourceSave()
   await editor.press('ControlOrMeta+s')
+  const saved = (await (await edited).json()).data
   await expect(source.getByText('已保存', { exact: true })).toBeVisible()
   const directory = main.getByRole('navigation', { name: '源文件目录' })
   await directory.getByRole('button', { name: 'skills', exact: true }).click()
@@ -37,12 +61,13 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await expect(editor).toContainText('先确认用户要处理的内容')
 
   await main.getByRole('button', { name: '生成可用版本' }).click()
+  releaseEdited()
   const version = page.getByRole('dialog', { name: '生成可用版本' })
   const downloading = page.waitForEvent('download')
   await version.getByRole('button', { name: '下载试跑包' }).click()
   const download = await downloading
   const zip = { name: download.suggestedFilename(), mimeType: 'application/zip', buffer: await readFile(await download.path()) }
-  expect(zip.name).toMatch(/-[a-f0-9]{12}\.zip$/)
+  expect(zip.name).toContain('-' + saved.commit.slice(0, 12) + '.zip')
   await version.getByLabel('代表性试跑场景').fill('根据三条工作记录生成周报。')
   await version.getByLabel('试跑结果').fill('周报中的事项都能追溯到记录。')
   await version.getByLabel('我确认该版本试跑通过').check()
@@ -71,7 +96,6 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
 
   let releaseReload!: () => void
   const reloadGate = new Promise<void>(resolve => { releaseReload = resolve })
-  const draftPath = `${endpoint}/sources?view=draft`
   await page.route(`**${draftPath}`, async route => {
     await reloadGate
     await route.continue()

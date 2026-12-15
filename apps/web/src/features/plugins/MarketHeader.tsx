@@ -1,11 +1,12 @@
 import type { ReactNode, Ref } from 'react'
 import { Search, type LucideIcon } from 'lucide-react'
 
-export function MarketHeader({ title, description, icon: Icon, searchLabel, searchRef, showSearch = true, query, onSearch, children }: {
+export function MarketHeader({ title, description, icon: Icon, searchLabel, searchPlaceholder, searchRef, showSearch = true, query, onSearch, children }: {
   title: string
   description?: string
   icon: LucideIcon
   searchLabel: string
+  searchPlaceholder?: string
   searchRef?: Ref<HTMLInputElement>
   showSearch?: boolean
   query: string
@@ -23,7 +24,7 @@ export function MarketHeader({ title, description, icon: Icon, searchLabel, sear
     {(showSearch || children) && <div className="market-actions">
       {showSearch && <label className="search-field">
         <Search size={17} aria-hidden="true" />
-        <input ref={searchRef} type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
+        <input ref={searchRef} type="search" aria-label={searchLabel} placeholder={searchPlaceholder ?? searchLabel} value={query}
           onChange={event => onSearch(event.target.value)} />
       </label>}
       {children}

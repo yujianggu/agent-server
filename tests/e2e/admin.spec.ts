@@ -35,7 +35,8 @@ async function withManagedAdmin(page: Page, run: (fixture: {
   const origin = 'http://127.0.0.1:' + address.port
   const database = await openDatabase({})
   const accounts = createDatabaseAccounts(database)
-  const store = new Store(database)
+  // Model repositories whose SKILL.md name is the directory name, without accessing upstream Git.
+  const store = new Store(database, undefined, async (_source, input) => input.repoPath.split('/').at(-1)!)
   const app = createAgentServer({
     store, provider: new MockProvider(),
     webRoot: process.env.AGENT_E2E_DIR ? resolve(process.env.AGENT_E2E_DIR, 'web') : resolve('apps/web/dist'),
@@ -314,7 +315,25 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await expectRightDrawer(page, edit)
     await expect.poll(() => edit.evaluate(node => Math.round(node.getBoundingClientRect().width))).toBe(390)
     await expect(edit.getByLabel('官方类型')).toHaveValue('official')
+    await expect(edit.getByLabel('Access Token', { exact: true })).toHaveValue('')
+    await expect(edit.getByLabel('Git 用户名')).toHaveValue('')
+    await expect(edit.getByRole('button', { name: '验证写入权限' })).toBeVisible()
+    await edit.getByLabel('Git 用户名').fill('discard-on-switch')
+    await edit.getByLabel('Access Token', { exact: true }).fill(randomUUID())
+    await expect(edit.getByText('draft/shared')).toBeVisible()
+    await expect(edit.getByText('market/shared')).toBeVisible()
+    await expect(edit.getByText('installed/shared')).toHaveCount(0)
     await edit.getByLabel('官方类型').selectOption('repository')
+    await expect(edit.getByRole('button', { name: '验证写入权限' })).toHaveCount(0)
+    await expect(edit.getByLabel('Git 用户名')).toHaveCount(0)
+    await expect(edit.getByLabel('Access Token', { exact: true })).toHaveCount(0)
+    await edit.getByLabel('默认分支').fill('release/latest')
+    const endpoint = origin + '/api/v1/admin/market/sources/test-connection'
+    await page.route(endpoint, route => route.fulfill({ json: { success: true, data: { reachable: true } } }))
+    const anonymous = page.waitForRequest(endpoint)
+    await edit.getByRole('button', { name: '测试连接' }).click()
+    expect((await anonymous).postDataJSON()).toEqual({ sourceType: 'repository', kind: 'plugin', check: 'read',
+      gitProvider: 'gitlab', repoUrl: 'https://git.example.org/fixtures/plugins', defaultBranch: 'release/latest' })
     await edit.getByLabel('来源名称').fill('插件仓库')
     await edit.getByLabel('Git 平台').selectOption('gitlab')
     await edit.getByLabel('仓库地址').fill('https://git.example.org/fixtures/plugins')
@@ -322,14 +341,83 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await edit.getByRole('button', { name: '保存来源' }).click()
     await expect(row('插件仓库')).toBeVisible()
 
+    const collapse = page.getByRole('button', { name: '收起二级菜单', exact: true })
+    if (await collapse.isVisible()) await collapse.click()
     await page.getByRole('button', { name: '新增来源' }).click()
     const create = page.getByRole('dialog', { name: '新增市场来源' })
     await create.getByLabel('官方类型').selectOption('official')
+    await expect(create.getByText('installed/shared')).toBeVisible()
     await create.getByLabel('所属市场').selectOption('plugin')
     await create.getByLabel('来源编码').fill('new-official-plugin')
     await create.getByLabel('来源名称').fill('新官方插件')
+    const probe = create.getByRole('button', { name: '测试连接' })
+    await expect(probe).toBeDisabled()
+    await expect(create.getByLabel('Git 平台')).toHaveJSProperty('required', true)
+    await expect(create.getByLabel('仓库地址')).toHaveJSProperty('required', true)
+    await expect(create.getByLabel('默认分支')).toHaveJSProperty('required', false)
+    await create.getByLabel('默认分支').clear()
+    await create.getByLabel('Git 平台').selectOption('gitlab')
+    const repoUrl = 'https://git.example.org/fixtures/new-plugins'
+    await create.getByLabel('仓库地址').fill(repoUrl)
+    const token = create.getByLabel('Access Token', { exact: true })
+    const username = create.getByLabel('Git 用户名')
+    await expect(token).toHaveAttribute('type', 'password')
+    await expect(token).toHaveJSProperty('required', true)
+    await expect(username).toHaveJSProperty('required', true)
+    await expect(probe).toBeDisabled()
+    const credential = { username: 'test-operator', token: randomUUID() }
+    await username.fill(credential.username)
+    await token.fill(credential.token)
+    const sent = page.waitForRequest(endpoint)
+    await probe.click()
+    expect((await sent).method()).toBe('POST')
+    expect((await sent).postDataJSON()).toEqual({ gitProvider: 'gitlab', repoUrl, kind: 'plugin', sourceType: 'official',
+      check: 'read', credential })
+    await expect(create.getByRole('status')).toContainText('可读取')
+    await create.getByLabel('仓库地址').fill(repoUrl + '-updated')
+    await expect(create.getByRole('status')).toHaveCount(0)
+    await expect(token).toHaveValue('')
+    await expect(username).toHaveValue('')
+    await expect(probe).toBeDisabled()
+    await page.route(endpoint, route => route.fulfill({ status: 503, json: { success: false } }), { times: 1 })
+    await username.fill(credential.username)
+    await token.fill(credential.token)
+    await probe.click()
+    await expect(create.getByRole('alert')).toBeVisible()
+    await create.getByLabel('仓库地址').fill(repoUrl)
+    await expect(create.getByRole('alert')).toHaveCount(0)
+    await username.fill(credential.username)
+    await token.fill(credential.token)
     await create.getByRole('button', { name: '保存来源' }).click()
     await expect(row('新官方插件').getByRole('cell', { name: '是', exact: true })).toBeVisible()
+
+    await row('新官方插件').getByRole('button', { name: '详情 新官方插件' }).click()
+    await expect(detail).toContainText('已配置')
+    await expect(detail).not.toContainText(credential.username)
+    await expect(detail).not.toContainText(credential.token)
+    await detail.getByRole('button', { name: '关闭', exact: true }).last().click()
+    await row('新官方插件').getByRole('button', { name: '修改 新官方插件' }).click()
+    const storedToken = edit.getByLabel('Access Token', { exact: true })
+    await expect(storedToken).toHaveValue('')
+    await expect(storedToken).toHaveJSProperty('required', false)
+    await expect(edit.getByLabel('Git 用户名')).toHaveValue('')
+    await page.route(endpoint, route => route.fulfill({ json: { success: true, data: { reachable: true, writable: true } } }))
+    const checkWrite = page.waitForRequest(endpoint)
+    await edit.getByRole('button', { name: '验证写入权限' }).click()
+    expect((await checkWrite).postDataJSON()).toEqual({ gitProvider: 'gitlab', repoUrl, kind: 'plugin', sourceType: 'official',
+      check: 'write', sourceCode: 'new-official-plugin' })
+    await expect(edit.getByRole('status')).toContainText('推送服务')
+    await edit.getByLabel('所属市场').selectOption('skill')
+    await expect(storedToken).toHaveJSProperty('required', true)
+    await edit.getByLabel('所属市场').selectOption('plugin')
+    await edit.getByLabel('Git 平台').selectOption('github')
+    await expect(storedToken).toHaveJSProperty('required', true)
+    await edit.getByLabel('Git 平台').selectOption('gitlab')
+    await edit.getByLabel('排序').fill('3')
+    const patch = page.waitForRequest(origin + '/api/v1/admin/market/sources/new-official-plugin')
+    await edit.getByRole('button', { name: '保存来源' }).click()
+    expect((await patch).postDataJSON()).toEqual({ sortOrder: 3 })
+    await expect(edit).toBeHidden()
 
     await row('新官方插件').getByRole('button', { name: '删除 新官方插件' }).click()
     const remove = page.getByRole('dialog', { name: '删除市场来源' })
@@ -342,6 +430,79 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await page.reload()
     await expect(row('插件仓库')).toBeVisible()
     await expect(row('新官方插件')).toHaveCount(0)
+  }))
+
+test('市场卡片的代号由来源确定，同一来源的草稿占用代号，切换来源后可保存', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    const session = await page.request.get(origin + '/api/v1/auth/session')
+    const { data: { context } } = await session.json()
+    const headers = { Origin: origin, 'X-Agent-Session-Context': context }
+    const path = origin + '/api/v1/admin/skills'
+    for (const sourceCode of ['team-one', 'team-two']) {
+      await expect(await page.request.post(path + '/sources', { headers, data: {
+        sourceCode, kind: 'skill', name: sourceCode, gitProvider: 'github',
+        repoUrl: 'https://github.com/example/' + sourceCode, defaultBranch: 'main',
+      } })).toBeOK()
+    }
+    await expect(await page.request.post(path + '/items', { headers, data: {
+      sourceCode: 'team-one', kind: 'skill', repoPath: 'skills/report', title: '报告草稿', summary: '尚未上架',
+    } })).toBeOK()
+    await page.goto(origin + '/admin')
+    const table = page.getByRole('table', { name: '市场卡片' })
+    await expect(table.getByRole('row').filter({ hasText: '报告草稿' })).toContainText('report')
+    await page.getByRole('button', { name: '新建卡片' }).click()
+    const editor = page.getByRole('dialog', { name: '新建卡片' })
+    await expect(editor).toContainText('SKILL.md')
+    await editor.getByLabel('来源', { exact: true }).selectOption('team-one')
+    await editor.getByLabel('标题').fill('另一张卡片')
+    await editor.getByLabel('简介').fill('来自其他目录')
+    await editor.getByLabel('仓库内路径').fill('another/report')
+    const save = editor.getByRole('button', { name: '保存卡片' })
+    const attempt = page.waitForResponse(response => response.url() === path + '/items' && response.request().method() === 'POST')
+    await save.click()
+    const conflict = await attempt
+    expect(conflict.status()).toBe(409)
+    expect(conflict.request().postDataJSON()).not.toHaveProperty('skillCode')
+    await expect(editor.getByRole('alert')).toContainText('代号')
+    await editor.getByLabel('来源', { exact: true }).selectOption('team-two')
+    await save.click()
+    await expect(editor).toBeHidden()
+    const second = table.getByRole('row').filter({ hasText: '另一张卡片' })
+    await expect(second).toContainText('team-two')
+    await expect(second).toContainText('report')
+    await second.getByRole('button', { name: '预览 另一张卡片' }).click()
+    const preview = page.getByRole('dialog', { name: '预览卡片' })
+    await expect(preview).toContainText('team-two')
+    await expect(preview).toContainText('report')
+    await preview.getByRole('button', { name: '返回列表' }).click()
+    await second.getByRole('button', { name: '编辑 另一张卡片' }).click()
+    const edit = page.getByRole('dialog', { name: '编辑卡片' })
+    await expect(edit).toContainText('report')
+    await edit.getByLabel('仓库内路径').fill('another/monthly')
+    await edit.getByRole('button', { name: '预览卡片' }).click()
+    const pending = edit.getByRole('article', { name: '卡片预览' })
+    await expect(pending).toContainText('保存时')
+    await expect(pending).not.toContainText('report')
+    const patch = page.waitForRequest(request => request.url().startsWith(path + '/items/') && request.method() === 'PATCH')
+    await edit.getByRole('button', { name: '保存卡片' }).click()
+    expect((await patch).postDataJSON()).not.toHaveProperty('skillCode')
+    await expect(second).toContainText('monthly')
+    await second.getByRole('button', { name: '上架 另一张卡片' }).click()
+    const remove = second.getByRole('button', { name: '删除 另一张卡片' })
+    await expect(second.getByRole('button', { name: '下架 另一张卡片' })).toBeVisible()
+    await expect(remove).toHaveCount(0)
+    await second.getByRole('button', { name: '下架 另一张卡片' }).click()
+    await remove.click()
+    const confirmation = page.getByRole('dialog', { name: '删除市场卡片' })
+    await expect(confirmation).toContainText('team-two')
+    await expect(confirmation).toContainText('monthly')
+    await expect(confirmation).toContainText('不会删除上游仓库中的文件')
+    await confirmation.getByRole('button', { name: '取消' }).click()
+    await remove.click()
+    await confirmation.getByRole('button', { name: '确认删除' }).click()
+    await expect(page.getByText('已删除市场卡片。')).toBeVisible()
+    await expect(second).toHaveCount(0)
+    await expect(table.getByRole('row').filter({ hasText: '报告草稿' })).toContainText('report')
   }))
 
 test('已有卡片的来源保留在列表并提示删除受限', async ({ page }) =>
@@ -362,7 +523,7 @@ test('已有卡片的来源保留在列表并提示删除受限', async ({ page 
     await row.getByRole('button', { name: '删除 关联来源' }).click()
     const remove = page.getByRole('dialog', { name: '删除市场来源' })
     await remove.getByRole('button', { name: '确认删除' }).click()
-    await expect(page.getByRole('alert')).toContainText(/卡片|引用/)
+    await expect(page.getByRole('alert')).toContainText('该来源仍在使用，无法删除')
     await remove.getByRole('button', { name: '取消', exact: true }).click()
     await page.reload()
     await expect(row).toBeVisible()
@@ -646,13 +807,14 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       const edit = page.getByRole('dialog', { name: '修改市场来源' })
       await source.getByRole('button', { name: '修改 测试仓库' }).click()
       await expectRightDrawer(page, edit)
-    await page.setViewportSize({ width: 390, height: 800 })
-    await expectRightDrawer(page, edit)
-    await expect.poll(() => edit.evaluate(node => Math.round(node.getBoundingClientRect().width))).toBe(390)
-    await expect(edit.getByLabel('官方类型')).toHaveValue('repository')
+      await page.setViewportSize({ width: 390, height: 800 })
+      await expectRightDrawer(page, edit)
+      await expect.poll(() => edit.evaluate(node => Math.round(node.getBoundingClientRect().width))).toBe(390)
+      await expect(edit.getByLabel('官方类型')).toHaveValue('repository')
       await edit.getByLabel('启用来源').uncheck()
       await edit.getByRole('button', { name: '保存来源' }).click()
       await expect(table.getByText('暂无符合条件的来源')).toBeVisible()
+      await page.setViewportSize(desktopSize)
       await filters.getByRole('button', { name: '重置', exact: true }).click()
       await source.getByRole('button', { name: '修改 测试仓库' }).click()
       await edit.getByLabel('启用来源').check()
@@ -719,7 +881,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await paginator.getByRole('button', { name: '前往' }).click()
       await expect(table.getByRole('row')).toHaveCount(11)
 
-      await filters.getByRole('searchbox', { name: '关键词' }).fill('精选技能')
+      await filters.getByRole('searchbox', { name: '关键词' }).fill('card-11')
       await filters.getByRole('combobox', { name: '来源' }).selectOption('test-catalog')
       await filters.getByRole('combobox', { name: '上架状态' }).selectOption('published')
       await filters.getByRole('button', { name: '查询', exact: true }).click()
@@ -884,4 +1046,89 @@ test('管理员按名称和状态查询项目，查看完整项目 ID 及已移�
     } finally {
       await memberPage.close()
     }
+  }))
+
+test('外部技能来源展示同步明细、失败重试和排除名单', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    const root = origin + '/api/v1/admin/market/sources'
+    const source = { kind: 'skill', sourceType: 'repository', sourceCode: 'example', name: '团队技能库', gitProvider: 'github',
+      repoUrl: 'https://github.com/example/repo', defaultBranch: 'main', enabled: true, sortOrder: 1,
+      skillsRoot: 'skills', syncStatus: 'failed', skillCount: 1, lastSyncedAt: '2026-01-01T09:00:00Z' }
+    const task = { ...source, id: '123', sourceName: source.name, repoRef: 'main', internalBranch: 'external/example',
+      triggerType: 'manual', parentTaskId: null, operatorUsername: 'reviewer', upstreamCommit: 'a'.repeat(40),
+      beforeCommit: null, afterCommit: null, status: 'failed', phase: 'finished', totalCount: 1, createdCount: 0,
+      updatedCount: 0, unchangedCount: 0, unlistedCount: 0, relistedCount: 0, skippedCount: 0, failedCount: 1,
+      createdAt: source.lastSyncedAt, startedAt: source.lastSyncedAt, finishedAt: source.lastSyncedAt, errorMessage: '校验失败' }
+    const detail = { id: '45', marketItemId: null, skillCode: 'weekly', skillName: '周报', repoPath: 'skills/weekly',
+      action: 'create', status: 'failed', beforeVersion: null, afterVersion: null, beforeStatus: null, afterStatus: null,
+      beforeContentHash: null, afterContentHash: null, beforeCommit: null, afterCommit: null, beforeMetadata: null,
+      afterMetadata: null, errorCode: 'INVALID_ENTRY', message: '缺少入口文件' }
+    const retry = { ...task, id: '124', triggerType: 'retry', parentTaskId: task.id, status: 'running', phase: 'scanning',
+      errorMessage: null, failedCount: 0, finishedAt: null }
+    let polls = 0
+    let blocked = false
+    let query = new URLSearchParams()
+    const ok = (data: object) => ({ json: { success: true, data } })
+    await page.route(root, route => route.fulfill(ok({ sources: [source], canManage: true })))
+    await page.route(root + '/example/**', route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const path = url.pathname.split('/example/')[1]
+      if (path === 'sync-tasks' && request.method() === 'GET') {
+        query = url.searchParams
+        return route.fulfill(ok({ items: [task], total: 1 }))
+      }
+      if (path === 'sync-tasks' && request.method() === 'POST') return route.fulfill(ok(task))
+      if (path === 'sync-tasks/123') return route.fulfill(ok({ task, details: [detail] }))
+      if (path === 'sync-tasks/123/retry' && request.method() === 'POST') return route.fulfill(ok(retry))
+      if (path === 'sync-tasks/124') return route.fulfill(ok({
+        task: ++polls === 1 ? retry : { ...retry, status: 'success', phase: 'finished', createdCount: 1 }, details: [],
+      }))
+      if (path === 'exclusions' && request.method() === 'GET') {
+        return route.fulfill(ok({ items: blocked ? [{ skillCode: 'weekly', reason: '暂停维护' }] : [] }))
+      }
+      if (path === 'exclusions' && request.method() === 'POST') {
+        expect(request.postDataJSON()).toEqual({ skillCode: 'weekly', reason: '暂停维护' })
+        blocked = true
+      } else if (path === 'exclusions' && url.searchParams.get('skillCode') === 'weekly' && request.method() === 'DELETE') blocked = false
+      else return route.abort()
+      return route.fulfill(ok({ skillCode: 'weekly' }))
+    })
+    await page.goto(origin + '/admin/market/sources')
+    const row = page.getByRole('row', { name: /团队技能库/ })
+    await expect(row).toContainText('失败')
+    await row.getByRole('button', { name: '修改 团队技能库' }).click()
+    const edit = page.getByRole('dialog', { name: '修改市场来源' })
+    await expect(edit.getByLabel('技能根目录')).toHaveValue('skills')
+    await expect(edit.getByLabel('内部只读分支')).toHaveValue('external/example')
+    await expect(edit.getByLabel('内部只读分支')).not.toBeEditable()
+    await edit.getByRole('button', { name: '取消' }).click()
+    await row.getByRole('button', { name: '同步技能 团队技能库' }).click()
+    const panel = page.getByRole('dialog', { name: '同步技能 · 团队技能库' })
+    await expectRightDrawer(page, panel)
+    await panel.getByRole('button', { name: '开始同步' }).click()
+    await expect(panel.getByRole('status')).toContainText('校验失败')
+    await panel.getByRole('button', { name: '返回记录' }).click()
+    await panel.getByLabel('同步状态').selectOption('failed')
+    await panel.getByLabel('操作人').fill('reviewer')
+    await panel.getByRole('button', { name: '查询', exact: true }).click()
+    await expect.poll(() => query.get('operator')).toBe('reviewer')
+    expect(query.get('status')).toBe('failed')
+    await panel.getByRole('button', { name: '查看详情' }).click()
+    await panel.getByText('周报', { exact: true }).click()
+    await expect(panel).toContainText('缺少入口文件')
+    await panel.getByRole('button', { name: '重试同步' }).click()
+    await expect(panel.getByRole('progressbar')).toBeVisible()
+    await expect(panel.getByRole('status')).toContainText('成功')
+    await page.setViewportSize({ width: 390, height: 800 })
+    await expectRightDrawer(page, panel)
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    await panel.getByRole('button', { name: '排除名单', exact: true }).click()
+    await panel.getByLabel('技能代号').fill('weekly')
+    await panel.getByLabel('排除原因').fill('暂停维护')
+    await panel.getByRole('button', { name: '加入排除名单' }).click()
+    await expect(panel.getByRole('listitem')).toContainText('暂停维护')
+    await panel.getByRole('button', { name: '解除排除 weekly' }).click()
+    await expect(panel.getByText('暂无排除项')).toBeVisible()
+    expect(blocked).toBe(false)
   }))

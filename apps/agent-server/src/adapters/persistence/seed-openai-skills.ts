@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { createMarketItemSchema } from '@agent-server/protocol'
 import { z } from 'zod'
+import { normalizeSkillCode } from '../../modules/managed-skills/validate-source.js'
 import { withAuditUser } from '../../audit-actor.js'
 import type { Database, Transaction } from './database.js'
 import { lockInstallCatalog } from './skill-install-git-operations.js'
@@ -25,19 +26,30 @@ const snapshotSchema = z.object({
 async function readSnapshot() {
   const snapshot = snapshotSchema.parse(JSON.parse(await readFile(snapshotUrl, 'utf8')))
   const seen = new Set<string>()
-  return snapshot.items.map(({ path, name, description }) => {
+  const curated = snapshot.items.find(item => item.path === 'skills/.curated/openai-docs')
+  const skipped: { skillCode: string; repoPath: string; keptPath: string }[] = []
+  const items = snapshot.items.flatMap(({ path, name, description }) => {
     if (seen.has(path)) throw new Error(`重复的技能目录：${path}`)
     seen.add(path)
     const text = description.replace(/\s+/gu, ' ').trim()
     const summary = text.length <= 500 ? text : text.slice(0, 499).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…'
     const repoPath = path.slice(snapshot.directory.length + 1)
     if (!repoPath) throw new Error('技能目录不能为空。')
+    const skillCode = normalizeSkillCode(name)
+    // The pinned snapshot contains the same openai-docs entry in both collections.
+    if (repoPath === '.system/openai-docs' && skillCode === 'openai-docs'
+      && curated?.name === name && curated.description === description) {
+      skipped.push({ skillCode, repoPath, keptPath: '.curated/openai-docs' })
+      return []
+    }
     const tags = repoPath.startsWith('.curated/') ? ['精选'] : repoPath.startsWith('.system/') ? ['系统目录'] : []
-    return createMarketItemSchema.parse({
+    const fields = createMarketItemSchema.parse({
       kind: 'skill', sourceCode: 'openai-skills', title: name, summary, authorName: 'OpenAI', tags,
       repoPath, repoPathType: 'directory', repoRefType: 'branch', repoRef: snapshot.branch, status: 'published',
     })
+    return [{ ...fields, skillCode }]
   })
+  return { items, skipped }
 }
 
 type Source = { source_code: string; source_type: string; name: string; repo_url: string | null; kind: string; git_provider: string | null }
@@ -71,19 +83,29 @@ async function ensureSource(tx: Transaction) {
 }
 
 export async function seedOpenAiSkills(database: Database) {
-  const items = await readSnapshot()
+  const { items, skipped } = await readSnapshot()
   return withAuditUser('system', () => database.transaction(async tx => {
     const sourceCode = await ensureSource(tx)
     let inserted = 0
     for (const item of items) {
       const now = new Date()
-      inserted += await tx.run(`INSERT INTO market_items
-        (source_code, kind, title, summary, author_name, tags, repo_path, openai_seed_path, repo_path_type,
+      const created = await tx.run(`INSERT INTO market_items
+        (source_code, kind, skill_code, title, summary, author_name, tags, repo_path, openai_seed_path, repo_path_type,
          repo_ref_type, repo_ref, status, published_at, created_at, updated_at, created_by_user_id, updated_by_user_id)
-        VALUES ($1, 'skill', $2, $3, $4, $5, $6, $6, 'directory', 'branch', 'main', 'published', $7,
-          $7, $7, 'system', 'system') ON CONFLICT DO NOTHING`,
-      [sourceCode, item.title, item.summary, item.authorName, item.tags, item.repoPath, now])
+        VALUES ($1, 'skill', $2, $3, $4, $5, $6, $7, $7, 'directory', 'branch', 'main', 'published', $8,
+          $8, $8, 'system', 'system') ON CONFLICT DO NOTHING`,
+      [sourceCode, item.skillCode, item.title, item.summary, item.authorName, item.tags, item.repoPath, now])
+      if (!created) {
+        // The seed path identifies an earlier import even if an administrator retargeted the card.
+        const [used] = await tx.rows<{ repo_path: string; openai_seed_path: string | null }>(`
+          SELECT repo_path, openai_seed_path FROM market_items WHERE source_code = $1 AND skill_code = $2 FOR SHARE
+        `, [sourceCode, item.skillCode])
+        if (used && used.repo_path !== item.repoPath && used.openai_seed_path !== item.repoPath) {
+          throw new Error(`OpenAI Skills 代号 ${item.skillCode} 已绑定目录 ${used.repo_path}，无法导入 ${item.repoPath}。`)
+        }
+      }
+      inserted += created
     }
-    return { sourceCode, inserted, existing: items.length - inserted }
+    return { sourceCode, inserted, existing: items.length - inserted, skipped }
   }))
 }

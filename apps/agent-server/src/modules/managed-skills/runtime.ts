@@ -1,59 +1,59 @@
-import { execFile } from 'node:child_process'
-import { access, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
-import type { Database } from '../../adapters/persistence/database.js'
-import { ManagedSkillGit, managedGitCacheDirectory } from './git-repository.js'
+import type { MarketGitCredential, MarketKind, RepositoryMarketSource } from '@agent-server/protocol'
+import type { Database, Transaction } from '../../adapters/persistence/database.js'
+import { managedMarketSource, managedMarketSourceInTransaction } from '../../adapters/persistence/managed-market-source.js'
+import { ServiceError } from '../../service-error.js'
+import { canonicalRepositoryUrl, officialRepositoryUrl, requireTrustedRepositoryHost } from '../marketplace/links.js'
+import { GitSkillUnavailable, ManagedSkillGit, probeManagedRemote } from './git-repository.js'
 import { SkillInstallSync } from './install-sync.js'
 import { ManagedSkillRepository } from './repository.js'
 
-const runCommand = promisify(execFile)
+type Binding = Pick<RepositoryMarketSource, 'gitProvider' | 'repoUrl'>
 
-export function managedPackageStorage(dataDir: string, kind: 'skills' | 'plugins', configuredRemote: string | undefined, allowLocal: boolean,
-  storageDirectory = dataDir + '.' + kind) {
-  const remote = configuredRemote?.trim() || (allowLocal ? join(storageDirectory, 'remote.git') : undefined)
-  if (!remote) return undefined
-  const localRemote = isAbsolute(remote) ? remote : /^file:/i.test(remote) ? fileURLToPath(remote) : undefined
-  return {
-    storageDirectory, remote, initializeRemote: !configuredRemote?.trim() && storageDirectory === dataDir + '.' + kind,
-    protectedPaths: localRemote ? [storageDirectory, localRemote] : [storageDirectory],
-  }
+export function managedRemoteUrl({ gitProvider, repoUrl }: Binding) {
+  const url = new URL(officialRepositoryUrl(gitProvider, repoUrl))
+  requireTrustedRepositoryHost(gitProvider, url.host)
+  return url.href + '.git'
 }
 
-async function initializeLocalRemote(storageDirectory: string, remote: string) {
+type Connection = Binding & {
+  sourceType: 'official' | 'repository'
+  credential?: MarketGitCredential
+  defaultBranch?: string
+  check: 'read' | 'write'
+}
+
+function probeUrl(source: Connection) {
+  if (source.sourceType === 'official') {
+    if (!source.credential) throw new ServiceError('MARKET_GIT_CREDENTIAL_REQUIRED', 409)
+    return managedRemoteUrl(source)
+  }
+  if (source.credential || source.check !== 'read') throw new ServiceError('INVALID_INPUT', 400)
+  const { gitProvider, repoUrl, defaultBranch } = source
+  if (gitProvider !== 'github') return managedRemoteUrl(source)
+  const url = new URL(canonicalRepositoryUrl(gitProvider, repoUrl, defaultBranch ?? 'main'))
+  url.pathname = url.pathname.split('/').slice(0, 3).join('/')
+  return managedRemoteUrl({ gitProvider, repoUrl: url.href })
+}
+
+export async function testMarketConnection(source: Connection) {
   try {
-    await access(join(remote, 'HEAD'))
-    return
+    await probeManagedRemote(probeUrl(source), source.credential, source.check)
+    return source.check === 'write' ? { reachable: true, writable: true } : { reachable: true }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-  const temporary = await mkdtemp(join(storageDirectory, 'init-'))
-  try {
-    await runCommand('git', ['init', '--bare', '--template=', '--object-format=sha1', '--quiet', temporary], {
-      env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }, timeout: 20_000,
-    })
-    try {
-      await rename(temporary, remote)
-    } catch (error) {
-      if (!['ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-      await access(join(remote, 'HEAD'))
-    }
-  } finally {
-    await rm(temporary, { recursive: true, force: true })
+    if (!(error instanceof GitSkillUnavailable)) throw error
+    throw new ServiceError(source.check === 'write' ? 'MARKET_GIT_WRITE_UNAVAILABLE' : 'MARKET_GIT_UNAVAILABLE', 503)
   }
 }
 
-export async function openManagedGit(storage: ReturnType<typeof managedPackageStorage>) {
-  if (!storage) return undefined
-  await mkdir(storage.storageDirectory, { recursive: true, mode: 0o700 })
-  if (storage.initializeRemote) await initializeLocalRemote(storage.storageDirectory, storage.remote)
-  return new ManagedSkillGit({ remote: storage.remote, cacheDirectory: join(storage.storageDirectory, managedGitCacheDirectory) })
+export function createManagedGit(database: Database, kind: MarketKind, directory: string) {
+  return async (tx?: Transaction) => {
+    const source = tx ? await managedMarketSourceInTransaction(tx, kind) : await managedMarketSource(database, kind)
+    return new ManagedSkillGit({ remote: managedRemoteUrl(source), workspaceRoot: directory, credential: source.credential })
+  }
 }
 
-export async function createManagedSkills(database: Database, storage: ReturnType<typeof managedPackageStorage>) {
-  const git = await openManagedGit(storage)
-  if (!git) return undefined
+export function createManagedSkills(database: Database, directory: string) {
+  const git = createManagedGit(database, 'skill', directory)
   const installedSync = new SkillInstallSync(database, git)
   const repository = new ManagedSkillRepository(database, installedSync)
   return { repository, git, installedSync }

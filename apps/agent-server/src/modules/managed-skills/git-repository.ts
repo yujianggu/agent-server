@@ -1,17 +1,21 @@
 import { spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import { zipSync, type Zippable } from 'fflate'
-import { marketItemReferenceSchema, repositorySkillMaxEntries } from '@agent-server/protocol'
+import {
+  idSchema, marketGitCredentialSchema, type MarketGitCredential, marketItemIdSchema, marketItemReferenceSchema,
+  marketSkillCodeSchema, marketSourceCodeSchema, repositorySkillMaxEntries,
+} from '@agent-server/protocol'
+import { ServiceError } from '../../service-error.js'
 import { normalizeUsername } from '../auth/username.js'
+import { gitEnvironment, receivePackAvailable, type GitAuthentication } from './git-auth.js'
 import { pathPart } from './git-path-part.js'
 import { installedBranch, marketBranch, sharedDraftBranch } from './draft-branch.js'
 
-export const managedGitCacheDirectory = 'cache-v67'
-
 export type GitSkillFiles = { directories: string[]; files: { path: string; content: string; executable?: boolean }[] }
 export type GitSkillSnapshot = GitSkillFiles & { commit: string | null }
+export type ExternalSkillChange = { skillCode: string; files: GitSkillFiles | null }
 
 export class GitSkillConflict extends Error {
   constructor() { super('技能源文件已更新，请比较版本后再保存。') }
@@ -25,7 +29,7 @@ export class GitSkillInvalid extends Error {
   constructor(message = '源文件、目录或提交无效。') { super(message) }
 }
 
-type GitOptions = { remote: string; cacheDirectory: string }
+type GitOptions = { remote: string; workspaceRoot: string; credential?: MarketGitCredential }
 type CommandResult = { status: number; stdout: Buffer; stderr: string }
 type Entry = { mode: string; type: string; oid: string; name: string; size?: number }
 type Folder = Map<string, SourceNode>
@@ -43,21 +47,15 @@ const stalePush = /\[(?:rejected|remote rejected)\].*\((?:fetch first|stale info
 const sourceCollections = new Set(['skills', 'plugins'])
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
-function command(args: string[], input?: Buffer | string): Promise<CommandResult> {
+function command(args: string[], input?: Buffer | string, auth?: GitAuthentication): Promise<CommandResult> {
   return new Promise((accept, reject) => {
-    const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_AUTHOR_NAME: 'AI Coding Skills', GIT_AUTHOR_EMAIL: 'skills@agent-server.invalid',
-      GIT_COMMITTER_NAME: 'AI Coding Skills', GIT_COMMITTER_EMAIL: 'skills@agent-server.invalid' }
-    for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) {
-      delete (env as NodeJS.ProcessEnv)[key]
-    }
     const child = spawn('git', [
-      '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
-      '-c', 'protocol.ssh.allow=always', '-c', 'protocol.https.allow=always',
+      '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=' + (auth ? 'never' : 'always'), '-c', 'credential.helper=',
+      '-c', 'protocol.https.allow=always', '-c', 'http.followRedirects=false', '-c', 'credential.useHttpPath=true',
       '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args,
     ], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env,
+      cwd: '/', env: gitEnvironment(auth),
     })
     const stdout: Buffer[] = []
     let stderr = ''
@@ -91,12 +89,41 @@ function command(args: string[], input?: Buffer | string): Promise<CommandResult
 
 function remoteAllowed(remote: string) {
   if (remote !== remote.trim() || remote.startsWith('-') || /[\p{Cc}\p{Cf}]/u.test(remote)) return false
-  if (isAbsolute(remote) || /^[a-z0-9_-]+@[a-z0-9.-]+:[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+$/i.test(remote)) return true
+  // Local paths are supplied only by isolated test fixtures. Official sources require HTTPS.
+  if (isAbsolute(remote)) return true
   try {
     const url = new URL(remote)
-    return ['https:', 'ssh:', 'file:'].includes(url.protocol) && !url.password
-      && (url.protocol !== 'https:' || !url.username) && !url.search && !url.hash
+    return /^https:\/\//i.test(remote) && !url.username && !url.password && !url.search && !url.hash
   } catch { return false }
+}
+
+function authenticate(remote: string, credential?: MarketGitCredential): GitAuthentication | undefined {
+  if (!remoteAllowed(remote)) throw new GitSkillUnavailable()
+  if (!credential) return undefined
+  const parsed = marketGitCredentialSchema.safeParse(credential)
+  if (isAbsolute(remote) || !parsed.success) throw new GitSkillUnavailable()
+  return { remote, credential: parsed.data }
+}
+
+// A failed network request alone cannot establish that anonymous access is denied.
+// Git runs with LC_ALL=C, prompts disabled and no inherited credential helper.
+async function requirePrivateRemote(remote: string) {
+  const result = await command(['ls-remote', '--', remote, 'HEAD'])
+  if (result.status === 0) throw new ServiceError('MARKET_GIT_PUBLIC_REPOSITORY', 409)
+  const denied = /terminal prompts disabled|requested URL returned error: (401|403|404)|repository '[^']+' not found/i
+  if (result.status !== 128 || !denied.test(result.stderr)) throw new GitSkillUnavailable()
+}
+
+export async function probeManagedRemote(remote: string, credential?: MarketGitCredential, check: 'read' | 'write' = 'read'): Promise<void> {
+  const auth = authenticate(remote, credential)
+  if (check === 'write') {
+    if (!auth) throw new GitSkillUnavailable()
+    await requirePrivateRemote(remote)
+    if (!await receivePackAvailable(auth).catch(() => false)) throw new GitSkillUnavailable()
+    return
+  }
+  const result = await command(['ls-remote', '--', remote, 'HEAD'], undefined, auth)
+  if (result.status !== 0) throw new GitSkillUnavailable()
 }
 
 function scope(branch: string, target: string) {
@@ -111,23 +138,110 @@ function scope(branch: string, target: string) {
   return [...parts, id]
 }
 
-function installedSegments(path: string) {
-  const parts = path.split('/')
-  const [collection, user, key, version, directory] = parts
-  if (parts.length !== 5 || collection !== 'users' || !user || !componentPattern.test(user)
-    || !key || key !== directory || !version) throw new GitSkillInvalid()
-  const valid = key.startsWith('repo_')
-    ? key === key.toLowerCase() && marketItemReferenceSchema.safeParse(key.slice(5)).success && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(version)
-    : skillIdPattern.test(key) && /^v[1-9][0-9]{0,9}$/.test(version) && Number(version.slice(1)) <= 2147483647
-  if (!valid) throw new GitSkillInvalid()
-  return parts
+function validVersion(version: string) {
+  return /^v[1-9][0-9]{0,9}$/.test(version) && Number(version.slice(1)) <= 2147483647
 }
 
-export function installedSkillPath(userId: string, skillKey: string, versionKey: string): string {
+function validRepositoryPin(id: string, sha: string) {
+  return marketItemReferenceSchema.safeParse(id).success && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)
+}
+
+function plainSkillSegment(code: string) {
+  return code.length <= 128 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(code)
+}
+
+export function safeSkillSegment(code: string): string {
+  return plainSkillSegment(code) ? code : '~' + createHash('sha256').update(code).digest('hex')
+}
+
+function validSkillSegment(segment: string) {
+  return plainSkillSegment(segment) || /^~[a-f0-9]{64}$/.test(segment)
+}
+
+function readTarget(branch: string, path: string, commit?: string) {
+  if (!branch.startsWith('external/')) return { external: false, target: scope(branch, path).join('/') }
+  if (!commit || !oidPattern.test(commit) || !marketSourceCodeSchema.safeParse(branch.slice('external/'.length)).success
+    || !path.startsWith('skills/') || !validSkillSegment(path.slice('skills/'.length))) throw new GitSkillInvalid()
+  return { external: true, target: path }
+}
+
+function validExternalTask(task: string) {
+  const split = task.indexOf('-')
+  if (split < 0) return marketItemIdSchema.safeParse(task).success
+  return marketItemIdSchema.safeParse(task.slice(0, split)).success && idSchema.safeParse(task.slice(split + 1)).success
+}
+
+function externalTask(source: string, task: string, base: string | null) {
+  if (!marketSourceCodeSchema.safeParse(source).success || !validExternalTask(task)
+    || (base !== null && !oidPattern.test(base))) throw new GitSkillInvalid()
+  const branch = 'external/' + source
+  const prefix = `Sync ${branch} task `
+  return { branch, prefix, message: prefix + task }
+}
+
+export function installedSkillPath(username: string, skillKey: string, versionKey: string, source: string, skillCode: string): string {
+  const keyValid = skillKey.startsWith('repo_')
+    ? marketItemReferenceSchema.safeParse(skillKey.slice(5)).success
+    : marketItemIdSchema.safeParse(skillKey).success
+  if (!keyValid || !username || normalizeUsername(username) !== username
+    || !marketSourceCodeSchema.safeParse(source).success || !validVersion(versionKey)) throw new GitSkillInvalid()
+  return `${username}/${source}/${safeSkillSegment(skillCode)}/${versionKey}`
+}
+
+export function previousInstalledSkillPath(username: string, skillKey: string, versionKey: string, source: string, skillCode: string): string {
+  if (!username || normalizeUsername(username) !== username) throw new GitSkillInvalid()
+  const external = skillKey.startsWith('repo_')
+  const id = external ? skillKey.slice(5).toLowerCase() : skillKey
+  const valid = external
+    ? source.startsWith('repo-') && marketSourceCodeSchema.safeParse(source.slice(5)).success && validRepositoryPin(id, versionKey)
+    : (source === 'mine' || source === 'official') && marketItemIdSchema.safeParse(id).success && validVersion(versionKey)
+  if (!valid) throw new GitSkillInvalid()
+  const code = plainSkillSegment(skillCode) ? skillCode : 'skill'
+  return `${username}/${source}/${code}--${id}/${external ? 'sha-' : ''}${versionKey}`
+}
+
+function previousInstalledPath(owner: string, skillKey: string, versionKey: string): string {
+  const external = skillKey.startsWith('repo_')
+  const valid = external
+    ? validRepositoryPin(skillKey.slice(5), versionKey)
+    : skillIdPattern.test(skillKey) && validVersion(versionKey)
+  if (!valid) throw new GitSkillInvalid()
+  const key = skillKey.toLowerCase()
+  return `users/${owner}/${key}/${versionKey}/${key}`
+}
+
+export function usernameInstalledSkillPath(username: string, skillKey: string, versionKey: string): string {
+  if (!username || normalizeUsername(username) !== username) throw new GitSkillInvalid()
+  return previousInstalledPath(username, skillKey, versionKey)
+}
+
+export function legacyInstalledSkillPath(userId: string, skillKey: string, versionKey: string): string {
   if (!userId) throw new GitSkillInvalid()
-  const key = skillKey.startsWith('repo_') ? skillKey.toLowerCase() : skillKey
-  const path = `users/${pathPart(userId)}/${key}/${versionKey}/${key}`
-  return installedSegments(path).join('/')
+  return previousInstalledPath(pathPart(userId), skillKey, versionKey)
+}
+
+// New paths have no persistent item ID. Only historical cleanup paths can supply a key.
+export function installedSkillKey(path: string): string | null {
+  const parts = path.split('/')
+  // Both earlier layouts repeated the key as the final directory.
+  if (parts.length === 5 && parts[0] === 'users') {
+    const [, owner, key, pin, directory] = parts
+    if (!owner || !key || !pin || key !== directory) throw new GitSkillInvalid()
+    if (normalizeUsername(owner) !== owner && !componentPattern.test(owner)) throw new GitSkillInvalid()
+    if (previousInstalledPath(owner, key, pin) !== path) throw new GitSkillInvalid()
+    return key
+  }
+  const [owner, source, directory, version] = parts
+  if (parts.length !== 4 || !owner || !source || !directory || !version) throw new GitSkillInvalid()
+  if (validSkillSegment(directory) && normalizeUsername(owner) === owner && marketSourceCodeSchema.safeParse(source).success
+    && validVersion(version)) return null
+  const [code, id] = directory.split('--')
+  if (!code || !id) throw new GitSkillInvalid()
+  const external = source.startsWith('repo-')
+  const key = external ? 'repo_' + id : id
+  const pin = external ? version.slice(4) : version
+  if (previousInstalledSkillPath(owner, key, pin, source, code) !== path) throw new GitSkillInvalid()
+  return key
 }
 
 function sourceSegments(path: string, allowGitkeep = false) {
@@ -198,48 +312,80 @@ function treeEntry(name: string, oid: string): Entry {
 
 function emptySnapshot(): GitSkillSnapshot { return { commit: null, directories: [], files: [] } }
 
-export function managedGitCacheName(remote: string) {
-  return createHash('sha256').update(remote).digest('hex') + '.git'
-}
+const pendingWrites = new Map<string, Promise<void>>()
 
 export class ManagedSkillGit {
-  private readonly repository: string
   private readonly remote: string
-  private readonly pendingWrites = new Map<string, Promise<void>>()
-  private ready?: Promise<void>
+  private readonly workspaceRoot: string
 
-  constructor({ remote, cacheDirectory }: GitOptions) {
-    if (!remoteAllowed(remote)) throw new GitSkillUnavailable()
+  readonly #auth: GitAuthentication | undefined
+
+  constructor({ remote, workspaceRoot, credential }: GitOptions) {
+    this.#auth = authenticate(remote, credential)
+    if (!isAbsolute(remote) && !this.#auth) throw new GitSkillUnavailable()
     this.remote = remote
-    this.repository = resolve(cacheDirectory, managedGitCacheName(remote))
+    this.workspaceRoot = resolve(workspaceRoot)
   }
 
-  private async initialize() {
-    const headPath = join(this.repository, 'HEAD')
-    try {
-      await access(headPath)
-      return
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new GitSkillUnavailable()
-    }
+  private async run<T>(operation: (git: GitOperation) => Promise<T>): Promise<T> {
     let temporary: string | undefined
     try {
-      await mkdir(dirname(this.repository), { recursive: true, mode: 0o700 })
-      temporary = await mkdtemp(this.repository + '.init-')
-      const result = await command(['init', '--bare', '--template=', '--object-format=sha1', '--quiet', temporary])
-      if (result.status !== 0) throw new GitSkillUnavailable()
-      try { await rename(temporary, this.repository) } catch (error) {
-        if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-        await access(headPath)
-      }
-    } catch { throw new GitSkillUnavailable() }
-    finally { if (temporary) await rm(temporary, { recursive: true, force: true }) }
+      await mkdir(this.workspaceRoot, { recursive: true, mode: 0o700 })
+      temporary = await mkdtemp(join(this.workspaceRoot, 'operation-'))
+      const init = await command(['init', '--template=', '--object-format=sha1', '--quiet', temporary])
+      if (init.status !== 0) throw new GitSkillUnavailable()
+      return await operation(new GitOperation(this.remote, temporary, this.#auth))
+    } catch (error) {
+      if (error instanceof GitSkillInvalid || error instanceof GitSkillConflict || error instanceof ServiceError) throw error
+      throw new GitSkillUnavailable()
+    } finally {
+      if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => { throw new GitSkillUnavailable() })
+    }
   }
 
-  private async git(args: string[], input?: Buffer | string) {
-    this.ready ??= this.initialize().catch(error => { this.ready = undefined; throw error })
-    await this.ready
-    return command([`--git-dir=${this.repository}`, ...args], input)
+  read(...args: Parameters<GitOperation['read']>) {
+    return this.run(git => git.read(...args))
+  }
+
+  archive(...args: Parameters<GitOperation['archive']>) {
+    return this.run(git => git.archive(...args))
+  }
+
+  write(...args: Parameters<GitOperation['write']>) {
+    return this.run(git => git.write(...args))
+  }
+
+  removeDraft(...args: Parameters<GitOperation['removeDraft']>) {
+    return this.run(git => git.removeDraft(...args))
+  }
+
+  publish(...args: Parameters<GitOperation['publish']>) {
+    return this.run(git => git.publish(...args))
+  }
+
+  syncExternal(...args: Parameters<GitOperation['syncExternal']>) {
+    return this.run(git => git.syncExternal(...args))
+  }
+
+  externalReceipt(...args: Parameters<GitOperation['externalReceipt']>) {
+    return this.run(git => git.externalReceipt(...args))
+  }
+
+  ensureInstalled(...args: Parameters<GitOperation['ensureInstalled']>) {
+    return this.run(git => git.ensureInstalled(...args))
+  }
+
+  removeInstalled(...args: Parameters<GitOperation['removeInstalled']>) {
+    return this.run(git => git.removeInstalled(...args))
+  }
+}
+
+class GitOperation {
+  constructor(private readonly remote: string, private readonly repository: string, private readonly auth?: GitAuthentication) {}
+
+  private git(args: string[], input?: Buffer | string) {
+    const network = args[0] === 'fetch' || args[0] === 'push'
+    return command(['-C', this.repository, ...args], input, network ? this.auth : undefined)
   }
 
   private async checked(args: string[], input?: Buffer | string) {
@@ -250,21 +396,15 @@ export class ManagedSkillGit {
 
   private async fetchHead<T>(branch: string, action: (head: string | null) => Promise<T>) {
     const remoteRef = `refs/heads/${branch}`
-    const fetchRef = `refs/managed-skill-cache/${randomUUID()}`
+    const fetchRef = `refs/remotes/origin/${branch}`
     const result = await this.git(['fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', this.remote, `+${remoteRef}:${fetchRef}`])
     if (result.status !== 0) {
       if (result.stderr.includes(`couldn't find remote ref ${remoteRef}`)) return action(null)
       throw new GitSkillUnavailable()
     }
-    try {
-      const head = (await this.checked(['rev-parse', '--verify', fetchRef])).toString('utf8').trim()
-      if (!oidPattern.test(head)) throw new GitSkillUnavailable()
-      // Advertise the last fetch during negotiation, including on other server instances sharing this cache.
-      await this.checked(['update-ref', `refs/managed-skill-branches/${branch}`, head])
-      return await action(head)
-    } finally {
-      await this.git(['update-ref', '-d', fetchRef]).catch(() => undefined)
-    }
+    const head = (await this.checked(['rev-parse', '--verify', fetchRef])).toString('utf8').trim()
+    if (!oidPattern.test(head)) throw new GitSkillUnavailable()
+    return action(head)
   }
 
   private async treeAt(commit: string | null, path: string) {
@@ -286,29 +426,30 @@ export class ManagedSkillGit {
     return revision
   }
 
-  private async treeContents(tree: string) {
+  private async treeContents(tree: string, external = false) {
     const listed = entries(await this.checked(['ls-tree', '-r', '-t', '-l', '-z', tree]))
+    const limit = external ? repositorySkillMaxEntries : maxEntries
     // An empty directory may contribute both a tree and a hidden placeholder.
-    if (listed.length > 2 * maxEntries + 1) throw new GitSkillInvalid('技能源文件和目录数量过多。')
+    if (listed.length > 2 * limit + 1) throw new GitSkillInvalid('技能源文件和目录数量过多。')
     const directories: string[] = []
     const blobs: SizedBlob[] = []
     const shape: Folder = new Map()
     let bytes = 0
     for (const entry of listed) {
       if (entry.type === 'tree') {
-        folderAt(shape, sourceSegments(entry.name))
+        folderAt(shape, sourceSegments(entry.name, external))
         directories.push(entry.name)
         continue
       }
       if (entry.type !== 'blob' || !['100644', '100755'].includes(entry.mode) || entry.size === undefined
         || !Number.isSafeInteger(entry.size) || entry.size < 0) throw new GitSkillInvalid('技能目录包含不支持的文件。')
-      const placeholder = entry.name.split('/').at(-1) === marker && entry.size === 0
+      const placeholder = !external && entry.name.split('/').at(-1) === marker && entry.size === 0
       if (placeholder) {
         const parent = entry.name.split('/').slice(0, -1).join('/')
         if (parent) sourceSegments(parent)
         continue
       }
-      const parts = sourceSegments(entry.name)
+      const parts = sourceSegments(entry.name, external)
       const name = parts.pop()!
       const parent = folderAt(shape, parts)
       const key = name.normalize('NFC').toLowerCase()
@@ -319,7 +460,7 @@ export class ManagedSkillGit {
       blobs.push({ ...entry, size: entry.size })
     }
 
-    if (entryCount(shape) > maxEntries) throw new GitSkillInvalid('技能源文件和目录数量过多。')
+    if (entryCount(shape) > limit) throw new GitSkillInvalid('技能源文件和目录数量过多。')
     const input = blobs.map(entry => entry.oid + '\n').join('')
     const batch = input ? await this.checked(['cat-file', '--batch'], input) : Buffer.alloc(0)
     let offset = 0
@@ -335,8 +476,8 @@ export class ManagedSkillGit {
     return { directories, files }
   }
 
-  private async readFiles(tree: string, commit: string): Promise<GitSkillSnapshot> {
-    const { directories, files: blobs } = await this.treeContents(tree)
+  private async readFiles(tree: string, commit: string, external = false): Promise<GitSkillSnapshot> {
+    const { directories, files: blobs } = await this.treeContents(tree, external)
     const files = blobs.map(blob => ({
       path: blob.path, content: blob.content.toString('base64'), ...(blob.mode === '100755' ? { executable: true } : {}),
     }))
@@ -344,13 +485,13 @@ export class ManagedSkillGit {
   }
 
   async archive(branch: string, path: string, commit: string): Promise<Buffer> {
-    const parts = scope(branch, path)
+    const { external, target } = readTarget(branch, path, commit)
     return this.fetchHead(branch, async head => {
       if (!await this.includes(head, commit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
-      const tree = await this.treeAt(commit, parts.join('/'))
+      const tree = await this.treeAt(commit, target)
       if (!tree) throw new GitSkillInvalid('技能版本没有源文件。')
-      const { directories, files } = await this.treeContents(tree)
-      const prefix = parts.at(-1)! + '/'
+      const { directories, files } = await this.treeContents(tree, external)
+      const prefix = target.split('/').at(-1)! + '/'
       const entries: Zippable = Object.create(null)
       for (const file of files) entries[prefix + file.path] = [file.content, { os: 3, attrs: parseInt(file.mode, 8) << 16 }]
       const parents = new Set([...directories, ...files.map(file => file.path)].map(name => name.split('/').slice(0, -1).join('/')))
@@ -363,12 +504,12 @@ export class ManagedSkillGit {
   }
 
   async read(branch: string, path: string, commit?: string): Promise<GitSkillSnapshot> {
-    const parts = scope(branch, path)
+    const { external, target } = readTarget(branch, path, commit)
     return this.fetchHead(branch, async head => {
       if (commit && !await this.includes(head, commit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
       const revision = commit ?? head
-      const tree = await this.treeAt(revision, parts.join('/'))
-      return tree && revision ? this.readFiles(tree, commit ?? await this.lastChanged(revision, parts.join('/'))) : emptySnapshot()
+      const tree = await this.treeAt(revision, target)
+      return tree && revision ? this.readFiles(tree, commit ?? await this.lastChanged(revision, target), external) : emptySnapshot()
     })
   }
 
@@ -377,7 +518,7 @@ export class ManagedSkillGit {
     return (await this.checked(['mktree', '-z'], input)).toString('utf8').trim()
   }
 
-  private async writeFolder(folder: Folder, executables: Set<string>, prefix = '') {
+  private async writeFolder(folder: Folder, executables: Set<string>, prefix = '', emptyTrees = false) {
     const nodes: Entry[] = []
     const writeBlob = async (name: string, content: Buffer, executable: boolean) => {
       const oid = (await this.checked(['hash-object', '-w', '--stdin'], content)).toString('utf8').trim()
@@ -385,10 +526,11 @@ export class ManagedSkillGit {
     }
     for (const node of folder.values()) {
       const path = prefix + node.name
-      if ('children' in node) nodes.push(treeEntry(node.name, await this.writeFolder(node.children, executables, path + '/')))
+      if ('children' in node) nodes.push(treeEntry(node.name, await this.writeFolder(node.children, executables, path + '/', emptyTrees)))
       else await writeBlob(node.name, node.content, node.executable ?? executables.has(path))
     }
-    if (prefix && !nodes.length) await writeBlob(marker, Buffer.alloc(0), false)
+    // External mirrors store actual empty trees so a source .gitkeep remains an ordinary file.
+    if (!emptyTrees && prefix && !nodes.length) await writeBlob(marker, Buffer.alloc(0), false)
     return this.makeTree(nodes)
   }
 
@@ -411,27 +553,107 @@ export class ManagedSkillGit {
     return replacement ?? this.makeTree([])
   }
 
-  async ensureInstalled(path: string, files: GitSkillFiles): Promise<void> {
-    const parts = installedSegments(path)
-    const folder = fileTree(files, parts[2]!.startsWith('repo_'))
+  private async versionTree(files: GitSkillFiles, repositoryFiles: boolean, emptyTrees = false) {
+    const folder = fileTree(files, repositoryFiles)
     const entry = folder.get('skill.md')
     if (!entry || entry.name !== 'SKILL.md' || !('content' in entry)) throw new GitSkillInvalid('技能版本缺少 SKILL.md。')
-    const proposed = await this.writeFolder(folder, new Set())
+    return this.writeFolder(folder, new Set(), '', emptyTrees)
+  }
+
+  private async externalRoot(base: string | null, changes: ExternalSkillChange[]) {
+    const skills = await this.treeAt(base, 'skills')
+    const existing = skills ? entries(await this.checked(['ls-tree', '-z', skills])) : []
+    const paths = new Map(existing.map(entry => [entry.name, entry]))
+    const seen = new Set<string>()
+    for (const { skillCode, files } of changes) {
+      if (!marketSkillCodeSchema.safeParse(skillCode).success) throw new GitSkillInvalid()
+      const name = safeSkillSegment(skillCode)
+      if (seen.has(name)) throw new GitSkillInvalid()
+      seen.add(name)
+      const previous = paths.get(name)
+      if (previous && previous.type !== 'tree') throw new GitSkillConflict()
+      if (files === null) paths.delete(name)
+      else paths.set(name, treeEntry(name, await this.versionTree(files, true, true)))
+    }
+    const next = paths.size ? await this.makeTree([...paths.values()]) : null
+    return next === skills ? null : this.putTree(base, ['skills'], next)
+  }
+
+  private async externalHead(head: string) {
+    const info = await this.checked(['show', '--no-patch', '--format=format:%T%x00%P%x00%B', head])
+    const [tree, parents, subject] = info.toString('utf8').replace(/\n$/, '').split('\0')
+    return { tree, parents, subject }
+  }
+
+  async externalReceipt(sourceCode: string, taskId: string, baseCommit: string | null): Promise<string | null> {
+    const { branch, message } = externalTask(sourceCode, taskId, baseCommit)
+    return this.fetchHead(branch, async head => {
+      if (!head) return null
+      const { parents, subject } = await this.externalHead(head)
+      return subject === message && parents === (baseCommit ?? '') ? head : null
+    })
+  }
+
+  async syncExternal(sourceCode: string, taskId: string, baseCommit: string | null, changes: ExternalSkillChange[]): Promise<string | null> {
+    const { branch, prefix, message } = externalTask(sourceCode, taskId, baseCommit)
+    const result = await this.changeBranch(branch, async head => {
+      if (!head && baseCommit) throw new GitSkillConflict()
+      if (head) {
+        const { tree, parents, subject } = await this.externalHead(head)
+        if (!subject?.startsWith(prefix) || !validExternalTask(subject.slice(prefix.length))) {
+          throw new GitSkillConflict()
+        }
+        // Recover a successful push whose database transaction never completed. Task IDs
+        // alone are not unique across databases, so also reproduce the entire result tree.
+        if (head !== baseCommit) {
+          if (subject !== message || parents !== (baseCommit ?? '') || tree !== await this.externalRoot(baseCommit, changes)) {
+            throw new GitSkillConflict()
+          }
+          return { commit: head }
+        }
+      }
+      const root = await this.externalRoot(baseCommit, changes)
+      if (!root) return { commit: baseCommit }
+      const commit = await this.pushCommit(branch, head, root, message)
+      return commit ? { commit } : null
+    })
+    return result.commit
+  }
+
+  async ensureInstalled(path: string, files: GitSkillFiles): Promise<void> {
+    const key = installedSkillKey(path)
+    const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'))
     await this.changeBranch(installedBranch, async head => {
       const current = await this.treeAt(head, path)
       if (current === proposed) return true
       if (current) throw new GitSkillConflict()
-      const root = await this.putTree(head, parts, proposed)
-      return await this.pushCommit(installedBranch, head, root, `Install ${parts[2]} ${parts[3]}`) ? true : null
+      const root = await this.putTree(head, path.split('/'), proposed)
+      return await this.pushCommit(installedBranch, head, root, `Install ${path}`) ? true : null
     })
   }
 
-  async removeInstalled(path: string): Promise<void> {
-    const parts = installedSegments(path)
+  async removeInstalled(path: string, expected?: GitSkillFiles): Promise<void> {
+    const key = installedSkillKey(path)
+    const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'))
     await this.changeBranch(installedBranch, async head => {
-      if (!await this.treeAt(head, path)) return true
+      const current = await this.treeAt(head, path)
+      if (!current || (expectedTree !== undefined && current !== expectedTree)) return true
+      const root = await this.putTree(head, path.split('/'), null)
+      return await this.pushCommit(installedBranch, head, root, `Remove ${path}`) ? true : null
+    })
+  }
+
+  async removeDraft(branch: string, path: string, expectedCommit: string): Promise<void> {
+    const parts = scope(branch, path)
+    if (branch !== sharedDraftBranch || parts[0] !== 'skills' || path !== parts.join('/') || !oidPattern.test(expectedCommit)) {
+      throw new GitSkillInvalid()
+    }
+    await this.changeBranch(branch, async head => {
+      if (!head || !await this.treeAt(head, path)) return true
+      // A recreated draft can have an identical tree but must survive a stale deletion.
+      if (await this.lastChanged(head, path) !== expectedCommit) throw new GitSkillConflict()
       const root = await this.putTree(head, parts, null)
-      return await this.pushCommit(installedBranch, head, root, `Remove ${parts[2]} ${parts[3]}`) ? true : null
+      return await this.pushCommit(branch, head, root, `Remove skill draft ${parts[2]}`) ? true : null
     })
   }
 
@@ -462,7 +684,8 @@ export class ManagedSkillGit {
   }
 
   private async changeBranch<T>(branch: string, change: (head: string | null) => Promise<T | null>): Promise<T> {
-    const previous = this.pendingWrites.get(branch) ?? Promise.resolve()
+    const key = this.remote + '\0' + branch
+    const previous = pendingWrites.get(key) ?? Promise.resolve()
     const work = previous.then(async () => {
       for (let attempt = 0; attempt < 4; attempt++) {
         const result = await this.fetchHead(branch, change)
@@ -471,9 +694,9 @@ export class ManagedSkillGit {
       throw new GitSkillConflict()
     })
     const tail = work.then(() => undefined, () => undefined)
-    this.pendingWrites.set(branch, tail)
+    pendingWrites.set(key, tail)
     try { return await work } finally {
-      if (this.pendingWrites.get(branch) === tail) this.pendingWrites.delete(branch)
+      if (pendingWrites.get(key) === tail) pendingWrites.delete(key)
     }
   }
 
@@ -481,6 +704,7 @@ export class ManagedSkillGit {
     const parents = head ? ['-p', head] : []
     const commit = (await this.checked(['commit-tree', root, ...parents, '-F', '-'], message)).toString('utf8').trim()
     const ref = `refs/heads/${branch}`
+    if (this.auth) await requirePrivateRemote(this.remote)
     const result = await this.git(['push', '--porcelain', '--recurse-submodules=no',
       `--force-with-lease=${ref}:${head ?? ''}`, this.remote, `${commit}:${ref}`])
     if (result.status === 0) return commit

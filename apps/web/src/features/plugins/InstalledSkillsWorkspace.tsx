@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Box, RefreshCw } from 'lucide-react'
 import type { ManagedSkill, ManagedSkillInstallation, RepositorySkillInstallation } from '@agent-server/protocol'
-import { api, currentSessionRevision, errorText } from '../../api/client'
+import { api, ApiError, currentSessionRevision, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { useProjectRequest } from '../projects/queries'
 import type { Plugin } from './catalog'
 import { MarketHeader } from './MarketHeader'
 import { InstalledRepositorySources, useRepositorySkillInstallations } from './RepositorySkillInstallation'
+import { RepositoryDownload } from './RepositorySkillPreview'
 import { marketApi } from './market-api'
 import { SkillCard } from './SkillCard'
+import { useSkillReplacement } from './SkillReplacement'
 import { SkillTabs } from './SkillTabs'
 import { InstalledManagedSkillSources } from './SkillDetail'
 import { managedSkillsApi } from './managed-skills-api'
@@ -28,6 +30,10 @@ interface InstalledEntry {
   repository?: RepositorySkillInstallation
   projectName?: string
   provided?: 'system' | 'plugin'
+}
+
+function availableUpdate(row: RepositorySkillInstallation) {
+  return row.latestVersion && row.latestVersion > (row.version ?? 0) ? row.latestVersion : undefined
 }
 
 function groupByProject(entries: InstalledEntry[]) {
@@ -54,6 +60,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
   const projects = useProjectRequest(managedSkillsApi.projectInstallations, '无法读取项目安装的技能。')
   const system = useProjectRequest(managedSkillsApi.systemInstallations, '无法读取系统预装技能。')
   const repository = useRepositorySkillInstallations(workspaceKey)
+  const replacement = useSkillReplacement()
   const reloadPersonal = personal.reload
   const reloadProjects = projects.reload
   useManagedSkillUpdates(workspaceKey, useCallback(change => {
@@ -126,12 +133,13 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
     setError('')
     setRefreshResult(undefined)
     try {
-      const row = await marketApi.refresh(installation.itemId, installation.projectId)
-      if (session !== currentSessionRevision()) return
+      const row = await replacement.run({ name: installation.title, projectId: installation.projectId },
+        token => marketApi.refresh(installation.itemId, installation.projectId, token))
+      if (!row || session !== currentSessionRevision()) return
       setRefreshResult({ key: entry.key, previousCommit: installation.commit, row })
       notifyManagedSkillsChanged(workspaceKey)
     } catch (failure) {
-      if (session === currentSessionRevision()) setError(errorText(failure, '无法从来源目录更新技能。'))
+      if (session === currentSessionRevision()) setError(errorText(failure, '无法更新到最新市场版本。'))
     } finally {
       setBusy(undefined)
     }
@@ -146,7 +154,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
         await marketApi.uninstall(entry.repository.itemId, entry.repository.projectId)
         notifyManagedSkillsChanged(workspaceKey)
       } else if (entry.managed) {
-        await managedSkillsApi.uninstall(entry.skill.id, entry.managed.projectId)
+        await managedSkillsApi.uninstall(entry.skill.id, entry.managed, entry.managed.projectId)
         notifyManagedSkillsChanged(workspaceKey)
       } else {
         const current = readSkillDirectory(workspaceKey)
@@ -155,7 +163,10 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
         setLocal(installed)
       }
       setDetailKey(undefined)
-    } catch (failure) { setError(errorText(failure, '无法卸载技能。')) }
+    } catch (failure) {
+      setError(errorText(failure, '无法卸载技能。'))
+      if (entry.managed && failure instanceof ApiError && failure.code === 'MARKET_INSTALLATION_CHANGED') notifyManagedSkillsChanged(workspaceKey)
+    }
     finally { setBusy(undefined) }
   }
 
@@ -165,7 +176,8 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
       labels={<>
         {scope !== 'project' && <li>{entry.projectName ? '项目 · ' + entry.projectName : entry.provided === 'system' ? '系统预装' : scopeLabels[entry.scope]}</li>}
         {entry.managed && <li>已安装 v{entry.managed.version}</li>}
-        {entry.repository && <li>提交 {entry.repository.commit.slice(0, 12)}</li>}
+        {entry.repository && <li>{entry.repository.version ? '已安装 v' + entry.repository.version : '已安装旧版'}</li>}
+        {entry.repository && availableUpdate(entry.repository) && <li className="market-card-category">可更新至 v{entry.repository.latestVersion}</li>}
       </>}
       inspect={() => { setError(''); setRefreshResult(undefined); setDetailKey(entry.key) }} />
   }
@@ -207,7 +219,12 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
         {detail.provided === 'system' && <small>{detail.skill.id} · 系统预装</small>}
         {installedRepository && <>
           <small>{installedRepository.projectId ? '项目 · ' + (detail.projectName ?? installedRepository.projectId) : '个人'} · {installedRepository.sourceName}</small>
-          <small>已安装提交 <code>{installedRepository.commit.slice(0, 12)}</code></small>
+          <small>{installedRepository.version ? '已安装 v' + installedRepository.version : '已安装旧版'}
+            {availableUpdate(installedRepository) && <> · 可更新至 v{installedRepository.latestVersion}</>}
+            {' · '}提交 <code>{installedRepository.commit.slice(0, 12)}</code>
+          </small>
+          {installedRepository.version && <RepositoryDownload itemId={installedRepository.itemId} version={installedRepository.version}
+            installed={installedRepository} />}
           <InstalledRepositorySources installation={installedRepository} />
         </>}
         {detail.managed && <>
@@ -217,16 +234,17 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins }: { workspaceK
         </>}
         {error && <p role="alert" className="skill-error">{error}</p>}
         {refreshed && refreshed.row.commit === installedRepository?.commit && <p role="status">
-          {refreshed.row.commit === refreshed.previousCommit ? '当前安装位置已是最新。' : '当前安装位置已从来源目录更新。'}
+          {refreshed.row.commit === refreshed.previousCommit ? '当前安装位置已是最新。' : '当前安装位置已更新到最新市场版本。'}
         </p>}
         {detailProjectId && <ProjectStatus error={projectRoles.error} loading={projectRoles.loading} label="正在读取项目权限…" reload={projectRoles.reload} />}
         {detailProjectId && projectRoles.data && !canManage && <small>项目技能由项目所有者管理。</small>}
         {!detail.provided && canManage && <div className="plugin-detail-actions">
-          {installedRepository && <button type="button" className="line-button" disabled={!!busy}
-            onClick={() => void refresh(detail, installedRepository)}>{busy === 'refresh' ? '正在更新…' : '从来源更新'}</button>}
+          {installedRepository && availableUpdate(installedRepository) && <button type="button" className="line-button" disabled={!!busy}
+            onClick={() => void refresh(detail, installedRepository)}>{busy === 'refresh' ? '正在更新…' : '更新到 v' + installedRepository.latestVersion}</button>}
           <button type="button" className="line-button" disabled={!!busy} onClick={() => void remove(detail)}>移除技能</button>
         </div>}
       </div>
     </Modal>}
+    {replacement.dialog}
   </div>
 }

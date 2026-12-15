@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { directoryIcons } from './directory-icons.js'
-import { marketItemIdSchema, marketCategorySchema, marketItemSchema, marketSourceCodeSchema } from './market.js'
-import { idSchema, projectIdSchema, reservedDirectoryName, timestamp } from './primitives.js'
+import { marketItemIdSchema, marketCategorySchema, marketItemSchema, marketSkillCodeSchema, marketSourceCodeSchema } from './market.js'
+import { bigintIdSchema, idSchema, projectIdSchema, reservedDirectoryName, timestamp } from './primitives.js'
 
 export const managedSkillSourceCode = 'ai-coding-skills'
 export const managedPluginSourceCode = 'ai-coding-plugins'
@@ -32,7 +32,11 @@ const managedPackageSchema = z.strictObject({ id: managedSkillIdSchema, ...metad
 export const managedPluginCreateSchema = managedPackageSchema
 export const managedSkillCreateSchema = managedPackageSchema.extend({ id: newManagedSkillIdSchema })
 export const managedSkillUpdateSchema = z.strictObject(metadata)
-export const managedSkillSchema = managedPackageSchema.extend({ authorName: z.string().optional() })
+// Only the author workspace exposes the permanent identity of a reusable skill code.
+export const managedSkillWorkIdSchema = bigintIdSchema
+export const managedSkillSchema = managedPackageSchema.extend({
+  authorName: z.string().optional(), workId: managedSkillWorkIdSchema.optional(), deleting: z.literal(true).optional(),
+})
 export const managedSkillIdResponseSchema = z.object({ id: managedSkillIdSchema })
 export const managedSkillListSchema = z.object({ items: z.array(managedSkillSchema) })
 
@@ -72,8 +76,40 @@ export const managedPackageVersionInstallSchema = z.strictObject({
   version: managedSkillVersionNumberSchema,
   source: z.enum(['mine', 'market']),
 })
-export const managedSkillInstallSchema = z.union([managedPackageVersionInstallSchema,
-  z.strictObject({ source: z.literal('mine'), approval: managedSkillApprovalSchema })])
+export const managedSkillUninstallSchema = z.strictObject({
+  expectedSource: managedPackageVersionInstallSchema.shape.source,
+  expectedCommit: managedSkillCommitSchema,
+})
+export type ManagedSkillUninstallInput = z.infer<typeof managedSkillUninstallSchema>
+export const skillReplacementTokenSchema = z.string().regex(/^[a-f0-9]{64}$/)
+export const skillReplacementSchema = z.strictObject({
+  skillCode: marketSkillCodeSchema,
+  currentSource: z.enum(['mine', 'market', 'repository']),
+  replacementToken: skillReplacementTokenSchema,
+})
+export type SkillReplacement = z.infer<typeof skillReplacementSchema>
+export const repositorySkillInstallSchema = z.strictObject({ replacementToken: skillReplacementTokenSchema.optional() })
+const effectiveScope = z.discriminatedUnion('scope', [
+  z.object({ scope: z.literal('user') }),
+  z.object({ scope: z.literal('project'), projectId: projectIdSchema }),
+])
+const effectivePin = z.discriminatedUnion('source', [
+  z.object({ source: z.enum(['mine', 'market']), version: managedSkillVersionNumberSchema,
+    skillCode: managedSkillIdSchema, commit: managedSkillCommitSchema }),
+  z.object({ source: z.literal('repository'), itemId: marketItemIdSchema, version: managedSkillVersionNumberSchema,
+    skillCode: skillReplacementSchema.shape.skillCode, commit: managedSkillCommitSchema }),
+])
+export const effectiveSkillInstallationsSchema = z.object({
+  items: z.array(z.union([
+    z.strictObject({ scope: z.literal('system'), source: z.literal('system'), skillCode: managedSkillIdSchema }),
+    z.intersection(effectiveScope, effectivePin),
+  ])),
+})
+
+export const managedSkillInstallSchema = z.union([
+  managedPackageVersionInstallSchema.extend(repositorySkillInstallSchema.shape),
+  repositorySkillInstallSchema.extend({ source: z.literal('mine'), approval: managedSkillApprovalSchema }),
+])
 export const managedSkillInstallationSchema = managedPackageVersionInstallSchema.extend({
   ...packageMetadata, projectId: projectIdSchema.optional(), skill: managedSkillSchema, commit: managedSkillCommitSchema, installedAt: timestamp,
 })
@@ -102,6 +138,7 @@ export type SkillMarketItem = z.infer<typeof skillMarketItemSchema>
 export type SkillMarketItems = z.infer<typeof skillMarketItemsSchema>
 
 export const managedSkillDetailSchema = z.object({
+  usage: z.strictObject({ users: z.int().nonnegative(), projects: z.int().nonnegative(), pending: z.boolean() }).optional(),
   skill: managedSkillSchema,
   versions: z.array(managedSkillVersionSchema),
   published: managedSkillPublicationSchema.nullable(),

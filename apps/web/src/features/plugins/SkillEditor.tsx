@@ -75,7 +75,7 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
               <CircleHelp size={15} aria-hidden="true" />
             </button>
             <span className="skill-id-tooltip" id={codeHelpId} role="tooltip" hidden={!idHelpOpen}>
-              {creatingSkill ? '以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。全平台唯一，创建后固定。'
+              {creatingSkill ? '以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。同一作者的技能代号须唯一，创建后固定。'
                 : '全平台唯一，创建后固定。例如 meeting-notes。'}
             </span>
           </span>}

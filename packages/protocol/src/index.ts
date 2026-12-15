@@ -3,13 +3,14 @@ import { conversationIdSchema, expertIdSchema, idSchema, libraryIdSchema, librar
 import { modelCatalogSchema, modelIdSchema } from './models.js'
 import { directoryIcons as projectIcons } from './directory-icons.js'
 import { expertSourceSchema } from './experts.js'
-import { managedSkillIdSchema } from './managed-skills.js'
+import { managedSkillIdSchema, skillReplacementSchema } from './managed-skills.js'
 
 export { conversationIdSchema, expertIdSchema, idSchema, libraryIdSchema, libraryReferenceSchema, projectIdSchema, turnStatusSchema } from './primitives.js'
 export * from './tasks.js'
 
 export * from './library.js'
 export * from './market.js'
+export * from './market-sync.js'
 export * from './managed-skills.js'
 export * from './experts.js'
 export * from './business-systems.js'
@@ -207,8 +208,9 @@ export const errorSchema = z.object({
   code: z.string(), message: z.string(), requestId: z.string(), activeTurnId: idSchema.optional(),
   details: z.object({
     importedSkillName: managedSkillIdSchema.optional(),
+    skillReplacement: skillReplacementSchema.optional(),
     workDirectory: z.object({
-      code: z.string(), reason: z.enum(['missing', 'absolute', 'unavailable', 'overlap', 'local_remote']),
+      code: z.string(), reason: z.enum(['missing', 'absolute', 'unavailable', 'overlap']),
     }).optional(),
   }).optional(),
 })

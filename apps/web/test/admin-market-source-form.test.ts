@@ -31,3 +31,16 @@ test('existing sources retain their kind when the dictionary has no currently en
   const create = renderToStaticMarkup(createElement(AdminMarketSourceForm, props))
   expect(create).toMatch(/<button[^>]*type="submit"[^>]*disabled/)
 })
+
+test('only external skill repositories expose the scan root and fixed internal branch', () => {
+  const source = { ...official, sourceType: 'repository' as const, sourceCode: 'team', defaultBranch: 'main',
+    repoUrl: 'https://github.com/example/skills', gitProvider: 'github' as const, skillsRoot: 'group/skills' }
+  const render = (item: MarketSource, readOnly = false) =>
+    renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source: item, readOnly }))
+  expect(render(source)).toContain('name="skillsRoot"')
+  expect(render(source)).toMatch(/<input[^>]*readOnly=""[^>]*value="external\/team"/)
+  expect(render(source, true)).toContain('external/team')
+  expect(render(source, true)).toContain('group/skills')
+  expect(render({ ...source, kind: 'plugin' })).not.toContain('name="skillsRoot"')
+  expect(render(official)).not.toContain('name="skillsRoot"')
+})

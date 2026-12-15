@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { adminCreateMarketSourceSchema, type AdminCreateMarketSourceInput, type MarketSource } from '@agent-server/protocol'
+import { MarketSourceAccess, readCredential } from './MarketSourceAccess'
 
 type MarketOptions = {
   data?: { code: string; name: string }[]
@@ -20,8 +21,23 @@ type SourceFormProps = {
 export const sourceTypeNames = { official: '是', repository: '否' } as const
 const providerNames = { github: 'GitHub', gitlab: 'GitLab' } as const
 const fieldNames: Record<string, string> = {
-  sourceCode: '来源编码', name: '来源名称', kind: '所属市场', sourceType: '官方类型',
-  gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支', sortOrder: '排序',
+  sourceCode: '来源编码', skillsRoot: '技能根目录', name: '来源名称', kind: '所属市场', sourceType: '官方类型',
+  gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支', sortOrder: '排序', credential: 'Git 用户名和 Access Token',
+}
+
+export function RepositorySkillFields({ code, root }: { code: string; root?: string }) {
+  return <>
+    <label>技能根目录<input name="skillsRoot" maxLength={1024} defaultValue={root ?? ''} placeholder="留空扫描仓库根目录" /></label>
+    <label>内部只读分支<input readOnly value={code.trim() ? 'external/' + code.trim() : ''} placeholder="填写来源编码后自动生成" /></label>
+    <span className="market-admin-wide market-admin-hint">填写相对仓库根目录的路径，例如 skills。保存来源后，可在来源列表同步技能。</span>
+  </>
+}
+
+function ManagedBranches({ kind }: { kind: string }) {
+  return <span className="market-admin-hint">
+    请使用私有仓库。草稿写入 <code>draft/shared</code>，上架版本写入 <code>market/shared</code>
+    {kind === 'skill' && <>，安装文件写入 <code>installed/shared</code></>}。修改默认分支不会改变这些业务分支。
+  </span>
 }
 
 function MarketSourceDetails({ source, marketName, close }: { source: MarketSource; marketName: string; close: () => void }) {
@@ -33,7 +49,16 @@ function MarketSourceDetails({ source, marketName, close }: { source: MarketSour
   ]
   return <>
     <dl className="market-admin-source-details">{fields.map(([label, value]) =>
-      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      {source.kind === 'skill' && source.sourceType === 'repository' && <>
+        <div><dt>技能根目录</dt><dd>{source.skillsRoot || '仓库根目录'}</dd></div>
+        <div><dt>内部只读分支</dt><dd><code>external/{source.sourceCode}</code></dd></div>
+      </>}
+      {source.sourceType === 'official' && <>
+        <div><dt>认证方式</dt><dd>Access Token（{source.credentialConfigured ? '已配置' : '未配置'}）</dd></div>
+        <div><dt>业务分支</dt><dd><ManagedBranches kind={source.kind} /></dd></div>
+      </>}
+    </dl>
     <footer className="modal-footer market-admin-actions">
       <button type="button" className="market-admin-button" onClick={close}>关闭</button>
     </footer>
@@ -41,10 +66,12 @@ function MarketSourceDetails({ source, marketName, close }: { source: MarketSour
 }
 
 export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, close, save }: SourceFormProps) {
+  const [code, setCode] = useState(source?.sourceCode ?? '')
   const [sourceType, setSourceType] = useState<MarketSource['sourceType']>(source?.sourceType ?? 'repository')
   const [selectedKind, setSelectedKind] = useState<string | undefined>(source?.kind)
   const [provider, setProvider] = useState<string | undefined>(source?.gitProvider ?? undefined)
-  const [branch, setBranch] = useState(source ? source.defaultBranch ?? '' : 'main')
+  const [repoUrl, setRepoUrl] = useState(source?.repoUrl ?? '')
+  const [editedBranch, setBranch] = useState(source ? source.defaultBranch ?? '' : undefined)
   const [error, setError] = useState('')
 
   const kinds = marketKinds.data ?? []
@@ -55,7 +82,11 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
   const preferredKind = selectedKind ?? (kinds.some(option => option.code === 'skill') ? 'skill' : kinds[0]?.code)
   const kind = options.find(option => option.code === preferredKind)?.code ?? ''
   const repository = sourceType === 'repository'
+  const branch = editedBranch ?? (repository ? 'main' : '')
+  const probeBranch = repository ? branch.trim() || undefined : undefined
   const gitProvider = repository ? provider || 'github' : provider ?? ''
+  const savedCode = !repository && source?.sourceType === 'official' && source.credentialConfigured &&
+    source.kind === kind && source.gitProvider === gitProvider && source.repoUrl === repoUrl.trim() ? source.sourceCode : undefined
   const canSave = !!kind && (!marketKinds.loading || kind === source?.kind)
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -63,9 +94,11 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
     if (busy || !canSave) return
     const data = new FormData(event.currentTarget)
     const read = (name: string) => String(data.get(name) ?? '').trim()
+    const credential = repository ? undefined : readCredential(data, !!savedCode)
     const result = adminCreateMarketSourceSchema.safeParse({
       sourceCode: source?.sourceCode ?? read('sourceCode'), name: read('name'), kind, sourceType,
-      gitProvider: gitProvider || null, repoUrl: read('repoUrl') || null, defaultBranch: branch.trim() || null,
+      gitProvider, repoUrl, defaultBranch: branch.trim() || null, ...(credential ? { credential } : {}),
+      ...((repository && kind === 'skill') || source?.skillsRoot ? { skillsRoot: read('skillsRoot') } : {}),
       sortOrder: Number(read('sortOrder')), enabled: data.has('enabled'),
     })
     if (!result.success) {
@@ -77,9 +110,9 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
     save(result.data)
   }
 
-  return <form className="market-admin-form" onSubmit={submit}>
+  return <form className="market-admin-form" onSubmit={submit} onChange={() => { if (error) setError('') }}>
     <fieldset disabled={busy}>
-      <label>来源编码<input name="sourceCode" maxLength={64} defaultValue={source?.sourceCode} readOnly={!!source}
+      <label>来源编码<input name="sourceCode" maxLength={64} value={code} onChange={event => setCode(event.target.value)} readOnly={!!source}
         required autoFocus={!source} placeholder="enterprise-ai" /></label>
       <label>来源名称<input name="name" maxLength={80} defaultValue={source?.name} required autoFocus={!!source} /></label>
       <label>所属市场<select name="kind" required value={kind} disabled={marketKinds.loading || !options.length}
@@ -91,15 +124,20 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
         onChange={event => setSourceType(event.target.value === 'official' ? 'official' : 'repository')}>
         <option value="repository">{sourceTypeNames.repository}</option><option value="official">{sourceTypeNames.official}</option>
       </select></label>
-      <label>Git 平台<select name="gitProvider" required={repository} value={gitProvider}
+      <label>Git 平台<select name="gitProvider" required value={gitProvider}
         onChange={event => setProvider(event.target.value)}>
-        {!repository && <option value="">未设置</option>}
+        {!repository && <option value="" disabled>请选择 Git 平台</option>}
         <option value="github">GitHub</option><option value="gitlab">GitLab</option>
       </select></label>
       <label>默认分支<input name="defaultBranch" maxLength={255} required={repository} value={branch}
         onChange={event => setBranch(event.target.value)} /></label>
-      <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required={repository}
-        defaultValue={source?.repoUrl ?? ''} placeholder="https://git.example.com/team/catalog" /></label>
+      <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
+        value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://git.example.com/team/catalog" /></label>
+      {repository && kind === 'skill' && <RepositorySkillFields code={code}
+        root={source?.sourceType === 'repository' ? source.skillsRoot : undefined} />}
+      {!repository && <div className="market-admin-wide"><ManagedBranches kind={kind} /></div>}
+      <MarketSourceAccess key={JSON.stringify([sourceType, kind, gitProvider, repoUrl, probeBranch])} defaultBranch={probeBranch}
+        gitProvider={gitProvider} repoUrl={repoUrl} kind={kind} sourceType={sourceType} savedCode={savedCode} />
       <label>排序<input name="sortOrder" type="number" min="0" step="1" max="2147483647" required defaultValue={source?.sortOrder ?? 0} /></label>
       <label className="market-admin-checkbox"><input name="enabled" type="checkbox" defaultChecked={source?.enabled ?? true} />启用来源</label>
     </fieldset>

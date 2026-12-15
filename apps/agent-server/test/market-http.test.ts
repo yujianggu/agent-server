@@ -1,9 +1,11 @@
 import { insertOfficialMarketSources } from './official-market-fixture.js'
+import { publishInternalVersion } from './synced-skill-fixture.js'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
+import { createHash, randomUUID } from 'node:crypto'
+import { createProjectSchema, skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
+import { SkillInstallSync, type InstalledProjectionGit } from '../src/modules/managed-skills/install-sync.js'
 import { test, type TestContext } from 'vitest'
-import { openDatabase } from '../src/adapters/persistence/database.js'
+import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { MarketQueries } from '../src/adapters/persistence/market.js'
 import { seedOpenAiSkills } from '../src/adapters/persistence/seed-openai-skills.js'
@@ -16,13 +18,20 @@ type Audience = 'owner' | 'member' | 'other' | 'anonymous'
 type MarketPage = { items: MarketItem[]; categories: string[]; nextCursor: string | null }
 type Sources = { sources: MarketSource[]; canManage: boolean }
 
-async function start(t: TestContext) {
+const codeForPath = async (_source: unknown, input: { repoPath: string }) =>
+  createHash('sha256').update(input.repoPath).digest('hex')
+
+async function start(t: TestContext, loadCode = codeForPath, read?: InstalledProjectionGit['read']) {
   const owner = { userId: randomUUID() }
   const member = { userId: randomUUID() }
   const other = { userId: randomUUID() }
   const identities = { owner, member, other }
   const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
-  const store = new Store(database)
+  const sync = new SkillInstallSync(database, {
+    read: read ?? (async () => { throw new Error('Unexpected Git read') }),
+    ensureInstalled: async () => undefined, removeInstalled: async () => undefined,
+  })
+  const store = new Store(database, sync, loadCode)
   const app = createAgentServer({
     store, provider: new MockProvider(), marketAdminUserIds: [owner.userId],
     identity(request) {
@@ -33,7 +42,7 @@ async function start(t: TestContext) {
   t.onTestFinished(() => app.close())
   for (const actor of Object.values(identities)) await store.ensureLocalActor(actor)
   const origin = await app.start(0)
-  return { owner, member, other, database, request(path: string, audience: Audience = 'owner', method = 'GET', body?: unknown) {
+  return { owner, member, other, database, store, request(path: string, audience: Audience = 'owner', method = 'GET', body?: unknown) {
     return fetch(`${origin}/api/v1/market${path}`, {
       method, headers: { Authorization: audience, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -64,6 +73,156 @@ function item(sourceCode: string, repoPath: string, extras: object = {}) {
   return { sourceCode, kind: 'skill', title: '质量报告', summary: '生成质量报告。', repoPath, ...extras }
 }
 
+function reviewed(card: MarketItem) {
+  const { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef } = card
+  assert.ok(skillCode)
+  return { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef }
+}
+
+function excludedSkills(database: Database, sourceCode: string) {
+  return database.transaction(tx => tx.rows(`SELECT e.skill_code FROM market_source_skill_exclusions e
+    JOIN market_sources s ON e.source_id = s.id WHERE s.source_code = $1`, [sourceCode]))
+}
+
+test('only an admin can remove a withdrawn external skill after all installations and Git operations finish', async t => {
+  const code = 'repo-' + randomUUID()
+  const commit = 'a'.repeat(40)
+  const { owner, member, database, store, request } = await start(t, async () => 'report', async (branch, path, revision) => {
+    assert.deepEqual([branch, path, revision], ['external/' + code, 'skills/report', commit])
+    const content = Buffer.from('---\nname: report\ndescription: Example\n---\nExample').toString('base64')
+    return { commit, directories: [], files: [{ path: 'SKILL.md', content }] }
+  })
+  const market = store.market
+  const project = await store.projectManagement.create(member, randomUUID(),
+    createProjectSchema.parse({ name: 'Project', description: 'Test project', icon: 'folder' }))
+  await data(await request('/admin/sources', 'owner', 'POST', source(code, code)), 201)
+  const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'report', { status: 'published' })), 201)
+  const legacy = randomUUID()
+  await database.transaction(tx => tx.run('INSERT INTO market_item_legacy_ids (legacy_id, item_id) VALUES ($1, CAST($2 AS BIGINT))', [legacy, card.id]))
+  await error(await request('/admin/items/' + card.id, 'owner', 'DELETE', reviewed(card)), 404, 'NOT_FOUND')
+  await assert.rejects(market.deleteItem(owner, card.id, reviewed(card)), { code: 'FORBIDDEN' })
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
+  await assert.rejects(market.deleteItem(owner, card.id, reviewed(card)), { code: 'MARKET_ITEM_PUBLISHED' })
+  const installs = market.skillInstallations
+  await assert.rejects(installs.install(member, card.id), { code: 'MARKET_SKILL_NOT_SYNCED' })
+  await database.transaction(tx => publishInternalVersion(tx, card.id, commit, 1))
+  const installPath = '/items/' + card.id + '/installation'
+  await data(await request(installPath, 'member', 'PUT'))
+  await data(await request(installPath + '?projectId=' + project.id, 'member', 'PUT'))
+  const installed = await database.transaction(tx => tx.rows(`SELECT scope_type, version_number, source_commit, installation_metadata
+    FROM managed_skill_installations WHERE repository_item_id=CAST($1 AS BIGINT) ORDER BY scope_type`, [card.id]))
+  assert.deepEqual(installed.map(row => row.scope_type), ['project', 'user'])
+  for (const row of installed) {
+    assert.equal(row.version_number, 1)
+    assert.equal(row.source_commit, commit)
+    assert.equal((row.installation_metadata as { sourceCode: string }).sourceCode, code)
+  }
+  const withdrawn = await market.updateItem(owner, card.id, { status: 'unlisted' })
+  const remove = () => market.deleteItem(owner, card.id, reviewed(withdrawn))
+  await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
+  await installs.uninstall(member, card.id)
+  await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
+  await installs.uninstall(member, card.id, project.id)
+  const { insertGitOperation, finishGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
+  const path = (key: string) => `users/${member.userId}/repo_${key}/${'a'.repeat(40)}/repo_${key}`
+  for (const operation of [
+    { skillKey: 'repo_' + legacy, oldPath: 'pending-path' },
+    { skillKey: 'repo_' + card.id, oldPath: 'pending-path' },
+    { skillKey: '7', oldPath: path(legacy) },
+    { skillKey: '7', oldPath: null, targetPath: path(card.id) },
+  ]) {
+    const targetPath = operation.targetPath ?? null
+    const id = await database.transaction(tx => insertGitOperation(tx, {
+      ownerUserId: member.userId, scopeType: 'user', scopeId: member.userId,
+      skillKey: operation.skillKey, skillCode: 'report', kind: targetPath ? 'install' : 'cleanup',
+      source: operation.skillKey === '7' ? 'mine' : 'repository', sourceCommit: targetPath ? 'a'.repeat(40) : null,
+      versionNumber: null, releaseRequestId: null, targetPath, payload: {}, oldPath: operation.oldPath,
+    }))
+    await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
+    await database.transaction(tx => finishGitOperation(tx, id))
+  }
+  assert.deepEqual(await excludedSkills(database, code), [])
+  assert.equal(await remove(), card.id)
+  assert.deepEqual(await excludedSkills(database, code), [{ skill_code: 'report' }])
+  assert.deepEqual(await database.transaction(tx => tx.rows('SELECT 1 FROM market_item_legacy_ids WHERE legacy_id = $1', [legacy])), [])
+  const replacement = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'report')), 201)
+  assert.notEqual(replacement.id, card.id)
+  await assert.rejects(remove(), { code: 'NOT_FOUND' })
+})
+
+test.for(['report', '报表_100%'])('pending path references protect only the exact external card across layouts (%s)', async (skillCode, t) => {
+  const { owner, member, database, request } = await start(t, async () => skillCode)
+  const segment = skillCode === 'report' ? skillCode : '~' + createHash('sha256').update(skillCode).digest('hex')
+  const market = new MarketQueries(database)
+  const code = 'repo-' + randomUUID()
+  await data(await request('/admin/sources', 'owner', 'POST', source(code, code)), 201)
+  const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'report')), 201)
+  const legacy = randomUUID()
+  await database.transaction(async tx => {
+    await tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId])
+    await tx.run('INSERT INTO market_item_legacy_ids (legacy_id, item_id) VALUES ($1, CAST($2 AS BIGINT))', [legacy, card.id])
+  })
+  const remove = () => market.deleteItem(owner, card.id, reviewed(card))
+  const { insertGitOperation, finishGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
+  const queue = (oldPath: string | null, targetPath: string | null = null) => database.transaction(tx => insertGitOperation(tx, {
+    ownerUserId: member.userId, scopeType: 'user', scopeId: member.userId, skillKey: '7',
+    skillCode, kind: targetPath ? 'install' : 'cleanup', source: 'mine', sourceCommit: targetPath ? 'b'.repeat(64) : null,
+    versionNumber: null, releaseRequestId: null, targetPath, payload: {}, oldPath,
+  }))
+  const sha = 'a'.repeat(40)
+  for (const { oldPath, targetPath } of [
+    { oldPath: `a.b/${code}/${segment}/v1` },
+    { oldPath: null, targetPath: `a.b/${code}/${segment}/v123` },
+    { oldPath: `users/a.b/repo_${card.id}/${sha}/repo_${card.id}` },
+    { oldPath: `a.b/repo-${code}/report--${card.id}/sha-${sha}` },
+    { oldPath: null, targetPath: `a.b/repo-${code}/skill--${legacy}/sha-${'b'.repeat(64)}` },
+  ]) {
+    const id = await queue(oldPath, targetPath)
+    await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
+    await database.transaction(tx => finishGitOperation(tx, id))
+  }
+  const unrelated = [
+    await queue(`a.b/${code}-other/${segment}/v1`),
+    await queue(`a.b/${code}/report-two/v1`),
+    await queue(null, `a.b/other-${code}/${segment}/v123`),
+    await queue(`a.b/official/report--${card.id}/v1`),
+    await queue(`a.b/repo-${code}/report--${card.id}0/sha-${sha}`),
+    await queue(`a.b/repo-${code}/report--9${card.id}/sha-${sha}`),
+  ]
+  assert.equal(await remove(), card.id)
+  assert.deepEqual(await excludedSkills(database, code), [])
+  for (const id of unrelated) await database.transaction(tx => finishGitOperation(tx, id))
+})
+
+test('reserves normalized skill codes per source, including drafts and unlisted cards', async t => {
+  const { request } = await start(t, async (_, input) => input.repoPath === 'other' ? 'other' : '  RePoRt  ')
+  for (const code of ['one', 'two']) await data(await request('/admin/sources', 'owner', 'POST', source(code, code)), 201)
+  const create = (code: string, path: string, extra = {}) => request('/admin/items', 'owner', 'POST', item(code, path, extra))
+  const patch = (id: string, extra: object) => request('/admin/items/' + id, 'owner', 'PATCH', extra)
+  await error(await create('one', 'fake', { skillCode: 'forged' }), 400, 'INVALID_INPUT')
+  const draft = await data<MarketItem>(await create('one', 'a'), 201)
+  assert.equal(draft.skillCode, 'report')
+  await error(await create('one', 'b'), 409, 'MARKET_SKILL_CODE_CONFLICT')
+  const other = await data<MarketItem>(await create('one', 'other'), 201)
+  await error(await patch(other.id, { repoPath: 'c' }), 409, 'MARKET_SKILL_CODE_CONFLICT')
+  const second = await data<MarketItem>(await create('two', 'b', { status: 'published' }), 201)
+  await error(await patch(second.id, { sourceCode: 'one' }), 409, 'MARKET_SKILL_CODE_CONFLICT')
+  await data(await patch(draft.id, { status: 'published' }))
+  assert.equal(skillMarketItemsSchema.parse(await data(await request('/skills?q=REPORT'))).items.length, 2)
+  await data(await patch(draft.id, { status: 'unlisted' }))
+  await error(await create('one', 'b'), 409, 'MARKET_SKILL_CODE_CONFLICT')
+  assert.equal((await data<MarketPage>(await request('/admin/items?kind=skill&q=report'))).items.length, 2)
+})
+
+test('rejects a changed source after loading metadata outside the transaction', async t => {
+  const { request } = await start(t, async () => {
+    await data(await request('/admin/sources/race', 'owner', 'PATCH', { defaultBranch: 'other' }))
+    return 'report'
+  })
+  await data(await request('/admin/sources', 'owner', 'POST', source('race', 'race')), 201)
+  await error(await request('/admin/items', 'owner', 'POST', item('race', 'a')), 409, 'MARKET_ITEM_CHANGED')
+})
+
 test('source creation and rename enforce uniqueness on the saved name', async t => {
   const { request } = await start(t)
   const first = 'catalog-upper'
@@ -79,7 +238,7 @@ test('source creation and rename enforce uniqueness on the saved name', async t 
 
 test('seeding retains canonical card identities when an administrator changes the source path', async t => {
   const { owner, database } = await start(t)
-  const market = new MarketQueries(database)
+  const market = new MarketQueries(database, undefined, codeForPath)
   const first = await seedOpenAiSkills(database)
   assert.ok(first.inserted > 1)
   const { items } = await market.items(owner, { kind: 'skill', sourceCode: first.sourceCode, limit: 2 })
@@ -122,7 +281,7 @@ test('a saved UUID cursor retains its ordering across cards with the same publis
 
 test('repository scopes admin item reads and locked writes to an explicit market kind', async t => {
   const { owner, database, request } = await start(t)
-  const market = new MarketQueries(database)
+  const market = new MarketQueries(database, undefined, codeForPath)
   const code = `plugin-scope-${randomUUID()}`
   await data(await request('/admin/sources', 'owner', 'POST', source(code, '插件来源', 'github', 'plugin')), 201)
   const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'sample', { kind: 'plugin' })), 201)
@@ -331,6 +490,11 @@ test('paginates official and repository skill cards together and protects their 
   assert.deepEqual(cards.find(card => card.sourceType === 'repository')?.item, { ...external, publishedAt: sortTime.toISOString() })
   const official = cards.find(card => card.sourceType === 'official')
   assert.ok(official)
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
+  const market = new MarketQueries(database)
+  for (const id of [official.id, plugin.id]) {
+    await assert.rejects(market.deleteItem(owner, id, reviewed(external)), { code: 'NOT_FOUND' })
+  }
   assert.equal(official.item.skill.name, '发布时名称')
   assert.equal(official.item.skill.authorName, authorName)
   assert.equal(official.item.publication.category, categoryName)
@@ -346,6 +510,15 @@ test('paginates official and repository skill cards together and protects their 
   await error(await request('/admin/items/' + official.id), 404, 'NOT_FOUND')
   await error(await request('/admin/items/' + official.id, 'owner', 'PATCH', { title: '外部修改', sourceCode: code }), 404, 'NOT_FOUND')
   await error(await request('/items/' + official.id + '/installation', 'member', 'PUT'), 404, 'NOT_FOUND')
+  const setEnabled = (enabled: boolean) => database.transaction(tx => tx.run(
+    'UPDATE market_sources SET enabled = $1 WHERE source_code = $2', [enabled, official.sourceCode]))
+  await setEnabled(false)
+  assert.deepEqual((await get('')).items.map(card => card.sourceType), ['repository'])
+  assert.deepEqual((await managed.catalog(member, { limit: 5 })).items, [])
+  await assert.rejects(managed.market(member, skillId), { code: 'NOT_FOUND' })
+  await assert.rejects(managed.install(member, skillId, { source: 'market', version: 1 }), { code: 'NOT_FOUND' })
+  assert.ok(await managed.publication(owner, skillId))
+  await setEnabled(true)
   await managed.unlist(owner, skillId)
   assert.deepEqual((await get('')).items.map(card => card.sourceType), ['repository'])
   await data(await request('/admin/sources/' + code, 'owner', 'PATCH', { enabled: false }))
@@ -357,11 +530,14 @@ test('keeps the repository directory pinned while its first Git installation is 
   const code = 'pending-' + randomUUID()
   await data(await request('/admin/sources', 'owner', 'POST', source(code, '待安装目录', 'github')), 201)
   const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'original')), 201)
-  const { insertGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
-  await database.transaction(tx => insertGitOperation(tx, {
+  const { cancelGitOperation, insertGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
+  const pending = await database.transaction(tx => insertGitOperation(tx, {
     ownerUserId: owner.userId, scopeType: 'user', scopeId: owner.userId,
     skillKey: 'repo_' + card.id, kind: 'install', source: 'repository', sourceCommit: 'a'.repeat(40),
     versionNumber: null, releaseRequestId: null, oldPath: null, targetPath: 'pending-path', payload: {},
   }))
-  await error(await request('/admin/items/' + card.id, 'owner', 'PATCH', { repoPath: 'another' }), 409, 'MARKET_SKILL_DIRECTORY_INSTALLED')
+  const edit = () => request('/admin/items/' + card.id, 'owner', 'PATCH', { repoPath: 'another' })
+  await error(await edit(), 409, 'MARKET_SKILL_DIRECTORY_INSTALLED')
+  await database.transaction(tx => cancelGitOperation(tx, pending))
+  await error(await edit(), 409, 'MARKET_SKILL_DIRECTORY_INSTALLED')
 })

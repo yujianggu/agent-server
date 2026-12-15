@@ -61,12 +61,14 @@
 }
 .market-admin-form fieldset label { display: grid; gap: 4px; align-content: start; font-weight: 550; }
 .market-admin-form .market-admin-wide { grid-column: 1 / -1; }
+.market-admin-form .market-admin-hint, .market-admin-preview-labels span { overflow-wrap: anywhere; }
 .market-admin-form textarea { resize: vertical; }
 .market-admin-form fieldset .market-admin-checkbox { display: flex; gap: 7px; align-items: center; align-self: end; min-height: 37px; }
 .market-admin-checkbox input { accent-color: var(--accent); }
 .market-admin-notice, .market-admin-error { line-height: 1.5; padding: 6px 0; }
 .market-admin-notice { color: var(--accent-dark); }
-.market-admin-error { color: #a63127; }
+.market-admin-error, .market-admin-delete { color: #a63127; }
+.market-admin-delete-confirmation { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .market-admin-preview {
   display: grid;
   gap: 10px;

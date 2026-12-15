@@ -7,7 +7,7 @@ import './market.css'
 export function SkillCard({ skill, kind = 'skill', inspect, labels, meta, actions }: {
   skill: ManagedSkill
   kind?: MarketKind
-  inspect: () => void
+  inspect?: () => void
   labels?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
@@ -17,7 +17,7 @@ export function SkillCard({ skill, kind = 'skill', inspect, labels, meta, action
     <header className="market-card-heading">
       <span className="market-card-icon" aria-hidden="true"><Icon size={22} /></span>
       <div>
-        <h2>{kind === 'plugin' ? skill.name :
+        <h2>{kind === 'plugin' || !inspect ? skill.name :
           <button type="button" className="market-card-title" data-skill-id={skill.id} onClick={inspect}>{skill.name}</button>}
         </h2>
         {skill.authorName && <p className="market-card-author">
@@ -31,7 +31,7 @@ export function SkillCard({ skill, kind = 'skill', inspect, labels, meta, action
     <footer className="market-card-footer">
       <div className="market-card-meta">{meta ?? skill.id}</div>
       <div className="market-card-actions managed-market-actions">
-        <button type="button" className="market-card-link" onClick={inspect}>查看详情</button>
+        {inspect && <button type="button" className="market-card-link" onClick={inspect}>查看详情</button>}
         {actions}
       </div>
     </footer>

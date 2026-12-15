@@ -1,0 +1,21 @@
+.market-sync-body { display: grid; align-content: start; gap: 16px; padding: 20px var(--drawer-inset); min-width: 0; overflow-wrap: anywhere; }
+.market-sync-records:not([hidden]) { display: grid; gap: 16px; min-width: 0; }
+.market-sync-body .market-admin-tabs { margin: 0; }
+.market-sync-body .market-admin-form { margin: 0; }
+.market-sync-body .market-admin-form :is(input, select) { min-width: 0; max-width: 100%; }
+.market-sync-body .market-admin-list button { flex: none; }
+.sync-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); }
+.sync-summary { display: grid; gap: 6px; }
+.sync-summary progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.sync-summary > span, .sync-totals, .sync-change summary > span { color: var(--muted); font-size: 13px; }
+.sync-totals { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.sync-change { padding-block: 10px; border-block-start: 1px solid var(--line); }
+.sync-change summary { cursor: pointer; }
+.sync-change summary > span { margin-inline-start: 10px; }
+.sync-change .market-admin-error, .sync-summary .market-admin-error { color: #a63127; padding: 0; }
+.sync-change pre { white-space: pre-wrap; margin: 0; }
+.market-admin-form.sync-filters { grid-template-columns: minmax(0, 1fr) auto auto; }
+@media (max-width: 500px) {
+  .market-admin-form.sync-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .market-admin-form.sync-filters input { grid-column: 1 / -1; }
+}

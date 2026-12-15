@@ -2,10 +2,11 @@ import { insertWithIdentity, type IdentityRow } from './generated-identity.js'
 import type { Transaction } from './database.js'
 
 export type GitOperationInput = {
-    ownerUserId: string
+  ownerUserId: string
   scopeType: 'user' | 'project'
   scopeId: string
   skillKey: string
+  skillCode?: string | null
   kind: 'install' | 'remove' | 'cleanup'
   source: 'mine' | 'market' | 'repository'
   sourceCommit: string | null
@@ -24,7 +25,7 @@ export type GitOperation = GitOperationInput & {
 type Location = Pick<GitOperationInput, 'scopeType' | 'scopeId' | 'skillKey'>
 type OperationRow = {
   id: number | string; owner_user_id: string
-  scope_type: GitOperationInput['scopeType']; scope_id: string; skill_key: string
+  scope_type: GitOperationInput['scopeType']; scope_id: string; skill_key: string; skill_code: string | null
   kind: GitOperationInput['kind']; source: GitOperationInput['source']; source_commit: string | null
   version_number: number | null; release_request_id: string | null; old_path: string | null
   target_path: string | null; payload: Record<string, unknown>; status: GitOperation['status']
@@ -45,35 +46,38 @@ export async function lockInstallCatalog(tx: Transaction): Promise<void> {
 
 export async function latestGitOperationId(tx: Transaction, location: Location): Promise<string | null> {
   const [row] = await tx.rows<IdentityRow>(`SELECT id FROM skill_install_git_operations
-    WHERE ${locationPredicate} AND kind <> 'cleanup' ORDER BY id DESC LIMIT 1`, locationValues(location))
+    WHERE ${locationPredicate} AND kind IN ('install','remove') ORDER BY id DESC LIMIT 1`, locationValues(location))
   return row ? String(row.id) : null
 }
 
 async function insert(tx: Transaction, input: GitOperationInput): Promise<string> {
   const id = await insertWithIdentity(tx, `INSERT INTO skill_install_git_operations
     (owner_user_id, scope_type, scope_id, skill_key, kind, source, source_commit,
-     version_number, release_request_id, old_path, target_path, payload, next_attempt_at)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)`,
+     version_number, release_request_id, old_path, target_path, payload, next_attempt_at, skill_code, status)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15)`,
     [input.ownerUserId, input.scopeType, input.scopeId, input.skillKey,
       input.kind, input.source, input.sourceCommit, input.versionNumber, input.releaseRequestId, input.oldPath,
-      input.targetPath, JSON.stringify(input.payload), new Date()])
+      input.targetPath, JSON.stringify(input.payload), new Date(), input.skillCode ?? null, 'pending'])
   if (!id) throw new Error('Expected new skill Git operation ID')
   return id
+}
+
+const matchingIntent = `scope_type=$1 AND scope_id=$2 AND (skill_key=$3 OR skill_code=$4)
+  AND kind IN ('install','remove')`
+
+export async function latestIntent(tx: Transaction, location: Location, code: string) {
+  const [row] = await tx.rows<IdentityRow>(`SELECT id FROM skill_install_git_operations
+    WHERE ${matchingIntent} ORDER BY id DESC LIMIT 1`, [...locationValues(location), code])
+  return row ? String(row.id) : null
 }
 
 /** Call under lockInstallCatalog in the transaction recording the business intent. */
 export async function insertGitOperation(tx: Transaction, input: GitOperationInput): Promise<string> {
   if (input.kind === 'cleanup') return insert(tx, input)
-  const pending = await tx.rows<{ old_path: string | null; target_path: string | null }>(
-    `SELECT old_path, target_path FROM skill_install_git_operations WHERE ${locationPredicate}
-      AND kind <> 'cleanup' AND status = 'pending'`, locationValues(input))
-  if (pending.length) {
-    await tx.run(`UPDATE skill_install_git_operations SET status = 'superseded'
-      WHERE ${locationPredicate} AND kind <> 'cleanup' AND status = 'pending'`, locationValues(input))
-    // Git can have completed just before a crash or before the final database commit.
-    // A separate reference-checked cleanup must outlive the superseded operation.
-    await queueCleanups(tx, input, pending.flatMap(row => [row.old_path, row.target_path]))
-  }
+  const pending = await tx.rows<IdentityRow>(
+    `SELECT id FROM skill_install_git_operations WHERE ${matchingIntent} AND status='pending'`,
+    [...locationValues(input), input.skillCode ?? null])
+  for (const row of pending) await cancelGitOperation(tx, String(row.id))
   return insert(tx, input)
 }
 
@@ -82,7 +86,7 @@ export async function getGitOperation(tx: Transaction, operationId: string): Pro
   if (!row) return undefined
   return {
     id: String(row.id), ownerUserId: row.owner_user_id,
-    scopeType: row.scope_type, scopeId: row.scope_id, skillKey: row.skill_key, kind: row.kind,
+    scopeType: row.scope_type, scopeId: row.scope_id, skillKey: row.skill_key, skillCode: row.skill_code, kind: row.kind,
     source: row.source, sourceCommit: row.source_commit, versionNumber: row.version_number,
     releaseRequestId: row.release_request_id, oldPath: row.old_path, targetPath: row.target_path,
     payload: row.payload, status: row.status,
@@ -91,16 +95,20 @@ export async function getGitOperation(tx: Transaction, operationId: string): Pro
 
 async function queueCleanups(tx: Transaction, input: GitOperationInput, paths: (string | null)[]) {
   for (const path of new Set(paths)) {
-    if (path) await insert(tx, { ...input, kind: 'cleanup', oldPath: path, targetPath: null, payload: { verify: true } })
+    if (path) await insert(tx, { ...input, kind: 'cleanup', oldPath: path, targetPath: null,
+      payload: { ...input.payload, verify: true, verifyTarget: path === input.targetPath && path !== input.oldPath } })
   }
 }
 
 /** Cancel an invalidated intent under the same catalog lock as a new intent. */
-export async function cancelGitOperation(tx: Transaction, operationId: string): Promise<void> {
+export async function cancelGitOperation(tx: Transaction, operationId: string,
+  options: { invalidEntry?: boolean } = {}): Promise<void> {
   const operation = await getGitOperation(tx, operationId)
   if (!operation || operation.status !== 'pending' || operation.kind === 'cleanup') return
   await tx.run("UPDATE skill_install_git_operations SET status = 'superseded' WHERE id = CAST($1 AS BIGINT)", [operationId])
-  await queueCleanups(tx, operation, [operation.oldPath, operation.targetPath])
+  // An immutable pin with the wrong entry code cannot have reached the Git write on any attempt.
+  // Re-reading it in a verification job would fail permanently and block card maintenance.
+  if (!options.invalidEntry) await queueCleanups(tx, operation, [operation.oldPath, operation.targetPath])
 }
 
 export async function finishGitOperation(tx: Transaction, operationId: string): Promise<void> {

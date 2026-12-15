@@ -85,6 +85,7 @@ export function createAgentServer(options: ServerOptions) {
     shutdown: shutdown.signal, pollMs, onStop: runner.stop })
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
+  let syncRecovery: Promise<void> | undefined
   let installRecovery: Promise<void> | undefined
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -149,6 +150,7 @@ export function createAgentServer(options: ServerOptions) {
       })
     })
     runner.start()
+    syncRecovery = store.market.sourceSync.run(shutdown.signal, report)
     if (options.installedSkills) installRecovery = recoverInstalledSkills(options.installedSkills, shutdown.signal, report)
     scheduler = runScheduler(store.schedules, shutdown.signal, report)
     const bound = server.address() as AddressInfo
@@ -164,7 +166,7 @@ export function createAgentServer(options: ServerOptions) {
     })
     const deadline = setTimeout(() => server.closeAllConnections(), 2_000)
     try {
-      await Promise.all([stopped, runner.close(), scheduler, installRecovery])
+      await Promise.all([stopped, runner.close(), scheduler, installRecovery, syncRecovery])
     } finally {
       clearTimeout(deadline)
       await store.close()

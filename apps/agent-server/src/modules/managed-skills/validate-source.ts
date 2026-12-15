@@ -13,18 +13,41 @@ function parseEntry(source: GitSkillFiles) {
     if (!frontmatter || text.includes('\0')) throw new Error('Invalid frontmatter')
     const yaml = parseDocument(frontmatter[1]!, { schema: 'failsafe', stringKeys: true })
     if (yaml.errors.length) throw new Error('Invalid YAML')
-    const fields = yaml.toJS({ maxAliasCount: 0 }) as { name?: unknown; description?: unknown } | null
+    const fields = yaml.toJS({ maxAliasCount: 0 }) as {
+      name?: unknown; description?: unknown; author?: unknown; metadata?: { author?: unknown; version?: unknown }
+    } | null
     if (typeof fields?.name !== 'string' || typeof fields.description !== 'string'
       || !fields.description.trim() || fields.description.length > 1024) throw new Error('Missing skill metadata')
-    return { entry, text, name: fields.name, nameNode: yaml.get('name', true), body: text.slice(frontmatter[0].length) }
+    return { entry, text, name: fields.name, description: fields.description, author: fields.metadata?.author ?? fields.author,
+      version: fields.metadata?.version, nameNode: yaml.get('name', true), body: text.slice(frontmatter[0].length) }
   } catch {
     throw new ServiceError('SKILL_ENTRY_INVALID', 422)
   }
 }
 
 export function validateRepositorySkillEntry(source: GitSkillFiles) {
-  const { name } = parseEntry(source)
-  if (!name.trim() || name.includes('\0')) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
+  return normalizeSkillCode(parseEntry(source).name)
+}
+
+function displayField(value: unknown, limit: number) {
+  if (typeof value !== 'string') return null
+  const field = value.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim()
+  return field.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd() || null
+}
+
+export function repositorySkillMetadata(source: GitSkillFiles) {
+  const { name, description, author, version } = parseEntry(source)
+  const skillCode = normalizeSkillCode(name)
+  const title = displayField(name, 80)
+  const summary = displayField(description, 500)
+  if (!title || !summary) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
+  return { skillCode, title, summary, authorName: displayField(author, 128), upstreamVersion: displayField(version, 128) }
+}
+
+export function normalizeSkillCode(name: string) {
+  const code = name.trim().toLowerCase().normalize('NFC')
+  if (!code || code.length > 255 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name)) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
+  return code
 }
 
 export function prepareManagedSkillImport(id: string, source: GitSkillFiles, renameFrom?: string): GitSkillFiles {

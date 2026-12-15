@@ -24,7 +24,7 @@ objectTypes:
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
       - { name: user_id, type: text, description: 对应 user_id，供资源归属与登录记录引用的稳定唯一标识。 }
-      - { name: username, type: text, description: 唯一账号名，用于个人执行目录的命名。 }
+      - { name: username, type: text, description: 唯一登录用户名，用于命名个人执行目录，以及本人和名下项目共用的技能安装根目录。 }
       - { name: display_name, type: text, description: 个人资料中的可修改展示名称。 }
       - { name: avatar_key, type: text, description: 可空头像资源标识。 }
       - { name: platform_role, type: enum, valueType: PlatformRole, description: 用户的当前平台权限角色。 }

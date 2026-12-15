@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | [身份与项目](identity-projects/README.md) | 平台用户、登录会话、私有项目 | [账号管理、身份与项目](identity-projects/capability-catalog.md) |
 | [会话与执行](conversation-execution/README.md) | 会话、消息、回合、执行任务、Provider 线程 | [对话、附件、执行与恢复](conversation-execution/capability-catalog.md) |
-| [专家、技能与插件](expertise-capabilities/README.md) | 专家、技能、插件、版本、发布、安装和市场条目 | [专家目录、能力开发、市场与安装](expertise-capabilities/capability-catalog.md) |
+| [专家、技能与插件](expertise-capabilities/README.md) | 专家、技能、插件、版本、发布、安装、市场条目与来源同步 | [专家目录、能力开发、市场与安装](expertise-capabilities/capability-catalog.md) |
 | [资料空间](library/README.md) | 资料来源、空间、条目、版本、空间成员 | [空间与条目、查询、项目和飞书](library/capability-catalog.md) |
 | [工作台与后台配置](workplace-operations/README.md) | 工作项、定时任务、业务系统、看板、数据字典、服务端工作目录 | [工作台、计划执行与后台配置](workplace-operations/capability-catalog.md) |
 
@@ -70,7 +70,9 @@ flowchart LR
 | `capability-catalog.md` | 把业务入口、动作或查询、适用范围和证据串起来。部署依赖、兼容路径或待核验范围随对应能力记录。 |
 | `data-entities.md` | 从现行数据库表反查领域对象、业务关系及支撑记录。 |
 
-每份 YAML 声明 `schemaVersion: agent-server.ontology/v1`，`id` 与主题目录同名。对象 ID 在全库唯一，跨主题使用对象时在 `imports` 里声明其定义主题和对象 ID。链接的 `from`、`to` 引用对象 ID。其他条目的 ID 在各自主题和集合内唯一。
+每个专题的 `ontology.yaml` 声明 `schemaVersion: agent-server.ontology/v1`，`id` 与主题目录同名。对象 ID 在全库唯一，跨主题使用对象时在 `imports` 里声明其定义主题和对象 ID。链接的 `from`、`to` 引用对象 ID。其他条目的 ID 在各自主题和集合内唯一。
+
+较长的专题可以[按业务问题拆分](expertise-capabilities/README.md)。在 `ontology.yaml` 的 `parts` 列出分册名，例如 `sync`。每个分册使用独立子目录。[sync/README.md](expertise-capabilities/sync/README.md) 集中记录规则、能力目录和实现证据，[sync/ontology.yaml](expertise-capabilities/sync/ontology.yaml) 只写本分册负责的定义。专题内共用对象 ID、证据 ID 和导入，跨专题引用仍沿用原专题 ID。[分册校验规则](validation.md#分册校验)
 
 `primaryKey` 引用 `properties` 中的字段名。对象或关系通过 `tables` 关联当前共享数据模型。数据库属性采用列名，投影属性用 `derivedFrom` 标注来源。有稳定取值集合的领域概念可以在 `valueTypes` 定义，通过属性或参数的 `valueType` 引用。跨主题复用值类型时，在 `imports` 声明来源，并使用 `主题ID.值类型ID`。有协议或源码证明多种对象遵循共同契约时，使用 `interfaces` 声明共同属性及实现对象。
 

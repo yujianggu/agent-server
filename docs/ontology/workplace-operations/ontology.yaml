@@ -842,7 +842,7 @@ governance:
     description: 类型删除可用详情 ETag 检测保存后的变化。导入确认必须匹配由当前字典和拟导入文档计算的预览版本。
     evidence: [E-DICTIONARY]
   - id: WorkDirectoryEffectiveAtStartup
-    description: 配置写入保存路径文本，启动时再读取、选择并校验实际目录。目录记录和运行时项目工作目录按各自的数据来源核对。
+    description: 配置写入保存路径文本，启动时再读取、选择并校验实际目录。技能和插件目录仅用作临时 Git 操作的父目录。默认路径和自定义路径均校验可写性、目录权限及与受保护路径的重叠。
     evidence: [E-DIRECTORY]
   - id: OfflineProjectRootScope
     description: 离线配置使用命令进程的文件权限与数据库配置。写入前校验绝对路径、可访问性及与服务数据或 SQLite 文件的边界，保留既有目录类型的启用约束。

@@ -40,6 +40,20 @@ describe('repository SQL dialect', () => {
       active: false, pinned: true, updated_at: date, skillIds: ['a'], label: '[1]', project_id: '研发', expires_at: null,
     })
   })
+
+  it('decodes market sync fields and keeps absent metadata distinct from empty objects', () => {
+    expect(decodeRow({
+      sync_managed: 0n, synced_at: BigInt(+date), last_synced_at: date, lease_until: BigInt(+date),
+      config_snapshot: Buffer.from('{"root":"技能"}'), plan: '[{"code":"report"}]',
+      before_metadata: null, after_metadata: '{}', installation_metadata: '{"title":"Report"}',
+      metadata_overrides: '{"tags":["demo"]}', upstream_version: '123',
+    })).toEqual({
+      sync_managed: false, synced_at: date, last_synced_at: date, lease_until: date,
+      config_snapshot: { root: '技能' }, plan: [{ code: 'report' }],
+      before_metadata: null, after_metadata: {}, installation_metadata: { title: 'Report' },
+      metadata_overrides: { tags: ['demo'] }, upstream_version: '123',
+    })
+  })
 })
 
 const [major = 0, minor = 0] = process.versions.node.split('.').map(Number)
@@ -97,6 +111,23 @@ const targets = [
   ...(isBuiltin('node:sqlite') ? [{ name: 'SQLite', databaseUrl: 'sqlite::memory:' }] : []),
   ...(process.env.TEST_DATABASE_URL ? [{ name: 'external', databaseUrl: process.env.TEST_DATABASE_URL }] : []),
 ]
+
+it.each(targets)('$name preserves the market sync flag, UTC lease and JSON metadata', async ({ databaseUrl }) => {
+  const db = await openDatabase({ databaseUrl })
+  try {
+    await db.transaction(async tx => {
+      const flag = tx.engine === 'mysql' ? 'CAST($1 AS SIGNED)' : '$1::boolean'
+      const instant = tx.engine === 'mysql' ? 'CAST($2 AS DATETIME(3))' : '$2::timestamptz'
+      const lease = new Date('2026-06-16T10:35:12.345Z')
+      const metadata = { title: '同步', sourceCode: 'example', tags: ['report'] }
+      const rows = await tx.rows(`SELECT ${flag} AS sync_managed, ${instant} AS lease_until,
+        $3::jsonb AS before_metadata, $4::jsonb AS installation_metadata`, [true, lease, '{}', metadata])
+      expect(rows).toEqual([
+        { sync_managed: true, lease_until: lease, before_metadata: {}, installation_metadata: metadata },
+      ])
+    })
+  } finally { await db.close() }
+})
 
 it.each(targets)('$name reads 64-bit row ids losslessly beyond the JS safe integer range', async ({ databaseUrl }) => {
   const db = await openDatabase({ databaseUrl })

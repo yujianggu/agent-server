@@ -1,12 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  adminCreateMarketSourceSchema, adminUpdateMarketSourceSchema, createMarketItemSchema, createMarketSourceSchema, marketItemReferenceSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
-  marketSourceCodeSchema, projectIdSchema, updateMarketItemSchema, updateMarketSourceSchema, type MarketKind,
+  managedSkillCommitSchema, adminCreateMarketSourceSchema, adminUpdateMarketSourceSchema, createMarketItemSchema, createMarketSourceSchema, marketItemReferenceSchema, marketCategorySchema, marketItemStatusSchema, marketKindSchema,
+  marketItemIdSchema, marketItemSchema, marketSkillCodeSchema, marketSourceCodeSchema, marketSourceConnectionSchema, projectIdSchema, repositorySkillInstallSchema, updateMarketItemSchema, updateMarketSourceSchema, type MarketKind,
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
-import type { LoadRepositorySkill, MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
-import { fetchRepositorySkill } from '../../modules/marketplace/repository-skill-files.js'
+import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
+import { testMarketConnection } from '../../modules/managed-skills/runtime.js'
+import { installedZip, sendArchive, sourceSyncApi } from './market-sync.js'
 import { boundedInteger, HttpError, parse, readJson, success } from './boundary.js'
 
 const marketQuery = z.strictObject({
@@ -16,6 +17,12 @@ const marketQuery = z.strictObject({
   status: marketItemStatusSchema.optional(),
   q: z.string().trim().min(1).max(120).optional(),
   cursor: z.string().min(1).max(512).optional(),
+})
+
+const reviewedMarketSkill = z.strictObject({
+  sourceCode: marketSourceCodeSchema, skillCode: marketSkillCodeSchema, title: marketItemSchema.shape.title,
+  status: marketItemStatusSchema, repoPath: marketItemSchema.shape.repoPath, repoPathType: marketItemSchema.shape.repoPathType,
+  repoRef: marketItemSchema.shape.repoRef, repoRefType: marketItemSchema.shape.repoRefType,
 })
 
 const marketAdminRoot = '/market/admin'
@@ -57,11 +64,22 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     const route = path.slice(admin ? adminRoot.length : '/market'.length)
     if (adminRoot === sourcesAdminRoot && route !== '/sources' && !route.startsWith('/sources/')) throw new HttpError('NOT_FOUND', 404)
     const method = request.method
+    if (adminRoot===sourcesAdminRoot && /^\/sources\/[^/]+\//.test(route)) {
+      return sourceSyncApi(market.sourceSync,actor,route,params,request,response,requireActiveSession)
+    }
 
+    if (adminRoot === sourcesAdminRoot && method === 'POST' && route === '/sources/test-connection') {
+      const source = parse(marketSourceConnectionSchema, await readJson(request))
+      await requireActiveSession()
+      const credential = source.sourceType === 'official' && !source.credential && source.sourceCode
+        ? await market.officialCredential(actor, { ...source, sourceCode: source.sourceCode })
+        : source.credential
+      return success(response, await testMarketConnection({ ...source, credential }))
+    }
     if (method === 'GET' && route === '/sources') {
       const kind = adminRoot === sourcesAdminRoot && !params.has('kind') ? undefined
         : checkKind(parse(marketKindSchema, params.get('kind') ?? requiredKind))
-      return success(response, { sources: await market.sources(actor, kind, admin), canManage })
+      return success(response, { sources: await market.sources(actor, kind, admin, adminRoot === sourcesAdminRoot), canManage })
     }
     if (!admin && method === 'GET' && route === '/skills') {
       const query = parse(marketQuery.omit({ kind: true, status: true }), {
@@ -94,32 +112,49 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       const scope = parse(z.enum(['user', 'project']), params.get('scope') ?? (projectId ? 'project' : 'user'))
       return success(response, { items: await market.skillInstallations.list(actor, scope, projectId) })
     }
-    const installation = /^\/items\/([^/]+)\/installation(?:\/(sources|refresh))?$/.exec(route)
+    const artifact = /^\/items\/([^/]+)\/(sources|download)$/.exec(route)
+    if (!admin && artifact && method==='GET') {
+      const id = parse(marketItemReferenceSchema,artifact[1])
+      const version = params.has('version') ? boundedInteger(params.get('version'),0,1,2147483647) : undefined
+      if (artifact[2]==='download') {
+        const zip = await market.sourceSync.archive(actor,id,version)
+        await requireActiveSession()
+        return sendArchive(response,id,zip)
+      }
+      const files = await market.sourceSync.files(actor,id,version)
+      await requireActiveSession()
+      return success(response,files)
+    }
+
+    const installation = /^\/items\/([^/]+)\/installation(?:\/(sources|refresh|download))?$/.exec(route)
     if (!admin && installation) {
       const id = parse(marketItemReferenceSchema, installation[1])
-      if (params.size > 1 || [...params.keys()].some(key => key !== 'projectId')) throw new HttpError('INVALID_INPUT', 400)
+      const keys = method==='GET' && installation[2] === 'download' ? ['projectId','commit'] : ['projectId']
+      if (params.size > keys.length || [...params.keys()].some(key => !keys.includes(key) || params.getAll(key).length!==1)) throw new HttpError('INVALID_INPUT', 400)
       const projectId = parse(projectIdSchema.optional(), params.get('projectId') ?? undefined)
-      if (method === 'GET' && installation[2] === 'sources') {
+      if (method === 'GET' && (installation[2] === 'sources' || installation[2] === 'download')) {
         const files = await market.skillInstallations.sources(actor, id, projectId)
         await requireActiveSession()
+        if (installation[2]==='download') {
+          if (params.has('commit') && parse(managedSkillCommitSchema,params.get('commit'))!==files.commit) {
+            throw new HttpError('MARKET_INSTALLATION_CHANGED',409)
+          }
+          return sendArchive(response,id,installedZip(files))
+        }
         return success(response, files)
       }
       const refresh = method === 'POST' && installation[2] === 'refresh'
       if (!refresh && (installation[2] || (method !== 'PUT' && method !== 'DELETE'))) throw new HttpError('NOT_FOUND', 404)
-      if (Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding']) {
-        parse(z.strictObject({}), await readJson(request))
-      }
+      const body = Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding']
+        ? await readJson(request) : {}
       await requireActiveSession()
       if (method === 'DELETE') {
+        parse(z.strictObject({}), body)
         return success(response, { id: await market.skillInstallations.uninstall(actor, id, projectId) })
       }
-      const load: LoadRepositorySkill = async ({ source, item }) => {
-        const files = await fetchRepositorySkill(source, item)
-        await requireActiveSession()
-        return files
-      }
-      const result = refresh ? await market.skillInstallations.refresh(actor, id, projectId, load)
-        : await market.skillInstallations.install(actor, id, projectId, load)
+      const { replacementToken } = parse(repositorySkillInstallSchema, body)
+      const result = refresh ? await market.skillInstallations.refresh(actor, id, projectId, replacementToken)
+        : await market.skillInstallations.install(actor, id, projectId, replacementToken)
       return success(response, result)
     }
 
@@ -136,13 +171,19 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       const input = parse(createMarketItemSchema, await readJson(request))
       checkKind(input.kind)
       await requireActiveSession()
-      return success(response, await market.createItem(actor, input), 201)
+      return success(response, await market.createItem(actor, input, requireActiveSession), 201)
     }
     if (admin && method === 'PATCH' && item) {
       const id = parse(marketItemReferenceSchema, item[1])
       const input = parse(updateMarketItemSchema, await readJson(request))
       await requireActiveSession()
-      return success(response, await market.updateItem(actor, id, input, requiredKind))
+      return success(response, await market.updateItem(actor, id, input, requiredKind, requireActiveSession))
+    }
+    if (skillAdmin && method === 'DELETE' && item) {
+      const id = parse(marketItemIdSchema, item[1])
+      const expected = parse(reviewedMarketSkill, await readJson(request))
+      await requireActiveSession()
+      return success(response, { id: await market.deleteItem(actor, id, expected) })
     }
     const source = /^\/sources\/([^/]+)$/.exec(route)
     if (admin && method === 'PATCH' && source) {

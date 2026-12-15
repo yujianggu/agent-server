@@ -43,6 +43,7 @@ export function ManagedMarketCard({ kind, item, sourceName, pending, locked, ins
   const { skill, publication, installation } = item
   return <SkillCard skill={skill} kind={kind} inspect={inspect}
     labels={<>
+      {kind === 'skill' && <li>代号 <code>{skill.id}</code></li>}
       <li className="market-card-category">{publication.category}</li>
       <li>{versionLabel(kind, publication)}</li>
       {installation && installation.version !== publication.version && <li>

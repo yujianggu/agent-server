@@ -3,6 +3,7 @@ import { bigintIdSchema, idSchema, projectIdSchema, timestamp } from './primitiv
 
 export const marketItemIdSchema = bigintIdSchema
 export const marketItemReferenceSchema = marketItemIdSchema.or(idSchema)
+export const marketItemIdResponseSchema = z.object({ id: marketItemReferenceSchema })
 
 const invalidText = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\p{Cs}]/u
 const controls = /[\p{Cc}\p{Cs}]/u
@@ -28,6 +29,7 @@ const repoPath = z.string().max(1024).refine(value => {
 })
 
 export const marketKindSchema = z.enum(['plugin', 'skill'])
+export const marketSkillCodeSchema = z.string().min(1).max(255).refine(value => !!value.trim() && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value))
 export const officialMarketSourceNames = { skill: '官方技能', plugin: '官方插件' } as const
 export const marketSourceCodeSchema = z.string().min(1).max(64).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
 export const marketItemStatusSchema = z.enum(['draft', 'published', 'unlisted'])
@@ -36,12 +38,37 @@ export const marketCategorySchema = singleLine(64)
 const sourceFields = {
   kind: marketKindSchema,
   name: singleLine(80),
+  skillsRoot: repoPath.refine(path => !path.split('/').some(part => /^(?:\.git|git~1)\.*$/i.test(part))).optional(),
   gitProvider: z.enum(['github', 'gitlab']),
   repoUrl: repositoryUrl,
   defaultBranch: gitRef,
   enabled: z.boolean(),
   sortOrder: z.int().min(0).max(2_147_483_647),
 }
+
+const credentialPart = (max: number) => z.string().min(1).max(max).regex(/^[^\s\p{Cc}\p{Cf}\p{Cs}]+$/u)
+export const marketGitCredentialSchema = z.strictObject({
+  username: credentialPart(256).refine(value => !value.includes(':')),
+  token: credentialPart(4096),
+})
+export type MarketGitCredential = z.infer<typeof marketGitCredentialSchema>
+
+export const marketSourceConnectionSchema = z.strictObject({
+  gitProvider: sourceFields.gitProvider,
+  repoUrl: sourceFields.repoUrl,
+  kind: marketKindSchema,
+  sourceType: z.enum(['official', 'repository']),
+  sourceCode: marketSourceCodeSchema.optional(),
+  defaultBranch: gitRef.optional(),
+  credential: marketGitCredentialSchema.optional(),
+  check: z.enum(['read', 'write']),
+}).refine(input => input.sourceType === 'official'
+  ? !input.defaultBranch && !!(input.credential || input.sourceCode)
+  : input.check === 'read' && !input.credential)
+export const marketSourceConnectionResultSchema = z.strictObject({
+  reachable: z.literal(true),
+  writable: z.literal(true).optional(),
+})
 
 export const createMarketSourceSchema = z.strictObject({
   sourceCode: marketSourceCodeSchema,
@@ -61,8 +88,7 @@ export const adminCreateMarketSourceSchema = z.discriminatedUnion('sourceType', 
   createMarketSourceSchema.extend({ sourceType: z.literal('repository').optional().default('repository') }),
   createMarketSourceSchema.extend({
     sourceType: z.literal('official'),
-    gitProvider: officialRepositoryFields.gitProvider.default(null),
-    repoUrl: officialRepositoryFields.repoUrl.default(null),
+    credential: marketGitCredentialSchema.optional(),
     defaultBranch: officialRepositoryFields.defaultBranch.default(null),
   }),
 ])
@@ -70,18 +96,19 @@ export const adminCreateMarketSourceSchema = z.discriminatedUnion('sourceType', 
 export const adminUpdateMarketSourceSchema = z.strictObject({
   ...sourceFields,
   sourceType: z.enum(['official', 'repository']),
-  gitProvider: officialRepositoryFields.gitProvider,
-  repoUrl: officialRepositoryFields.repoUrl,
+  credential: marketGitCredentialSchema,
   defaultBranch: sourceFields.defaultBranch.nullable(),
-}).partial().refine(value => Object.keys(value).length > 0)
+}).partial().refine(value => Object.keys(value).length > 0 && !(value.sourceType === 'repository' && value.credential))
 export const marketSourceIdentifierSchema = z.strictObject({ sourceCode: marketSourceCodeSchema })
 
 const registeredSourceFields = { sourceCode: marketSourceCodeSchema, ...sourceFields }
 export const marketSourceSchema = z.discriminatedUnion('sourceType', [
-  z.object({ ...registeredSourceFields, sourceType: z.literal('repository') }),
+  z.object({ ...registeredSourceFields, sourceType: z.literal('repository'), lastSyncedAt: timestamp.nullable().optional(),
+    syncStatus: z.string().nullable().optional(), skillCount: z.int().nonnegative().optional() }),
   z.object({
     ...registeredSourceFields,
     sourceType: z.literal('official'),
+    credentialConfigured: z.boolean().optional(),
     ...officialRepositoryFields,
   }),
 ])
@@ -96,6 +123,7 @@ export const repositorySkillInstallationSchema = z.object({
   authorName: singleLine(128).nullable(),
   commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
   installedAt: timestamp,
+  version: z.int().positive().optional(), latestVersion: z.int().positive().optional(),
   projectId: projectIdSchema.optional(),
   projectName: z.string().optional(),
 })
@@ -141,10 +169,12 @@ export const updateMarketItemSchema = z.strictObject(itemFields).omit({ kind: tr
 export const marketItemSchema = z.object({
   id: marketItemIdSchema,
   ...itemFields,
+  skillCode: marketSkillCodeSchema.nullable(),
+  version: z.int().positive().optional(), syncManaged: z.boolean().optional(),
   sourceName: sourceFields.name,
   publishedAt: timestamp.nullable(),
   browseUrl: httpsUrl(8192),
-})
+}).refine(item => item.kind === 'skill' ? item.skillCode !== null : item.skillCode === null, { path: ['skillCode'] })
 export const marketItemsSchema = z.object({
   items: z.array(marketItemSchema),
   nextCursor: z.string().nullable(),

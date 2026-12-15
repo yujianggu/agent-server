@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { Readable } from 'node:stream'
 import { createMarketItemSchema, createMarketSourceSchema, dataDictionaryDocumentSchema, dataDictionaryImportPreviewSchema, homeOptionsSchema, homeSchema, scheduledTaskSchema, submissionSchema } from '@agent-server/protocol'
@@ -7,6 +7,7 @@ import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { createDatabaseAccounts } from '../src/adapters/persistence/auth-accounts.js'
 import { createDatabaseSessionAuth } from '../src/adapters/persistence/auth-sessions.js'
+import * as gitTransport from '../src/modules/managed-skills/git-repository.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import type { TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
 import type { BoundExternalIdentity } from '../src/modules/auth/accounts.js'
@@ -25,7 +26,7 @@ async function fixture(t: TestContext, providers?: ManagedLoginProvider[], sessi
   const accounts = createDatabaseAccounts(database)
   const sessions = sessionOverride ?? createDatabaseSessionAuth(database)
   const actor = { userId: randomUUID() }
-  const store = new Store(database)
+  const store = new Store(database, undefined, async () => 'example')
   const email = `member+${actor.userId}@example.test`
   await store.ensureLocalActor(actor)
   const invite = await accounts.createInvite({ email, userId: actor.userId })
@@ -313,6 +314,19 @@ test('platform administrators configure sources across enabled market dictionary
   expect((await request('/admin/market/items?kind=plugin', { headers })).status).toBe(404)
 })
 
+test('only platform administrators can probe trusted official repository addresses', async t => {
+  const { email, token, actor, accounts, post } = await fixture(t, undefined, undefined, undefined, true)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const path = '/admin/market/sources/test-connection'
+  const source = { gitProvider: 'gitlab', repoUrl: 'https://untrusted.invalid/group/skills', kind: 'skill',
+    sourceType: 'repository', check: 'read' }
+  expect((await post(path, source, cookie)).status).toBe(403)
+  expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
+  expect((await post(path, { ...source, repoUrl: 'file:///tmp/skills' }, cookie)).status).toBe(400)
+  expect(await (await post(path, source, cookie)).json()).toMatchObject({ error: { code: 'MARKET_REPOSITORY_HOST_UNTRUSTED' } })
+})
+
 test('platform administrators can change source type and delete unused market sources', async t => {
   const { email, token, actor, accounts, request, post, sessionHeaders } =
     await fixture(t, undefined, undefined, undefined, true)
@@ -324,11 +338,49 @@ test('platform administrators can change source type and delete unused market so
   const remove = (code: string) => request(path + '/' + code, { method: 'DELETE', headers })
   expect((await remove('test-official')).status).toBe(403)
   expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
-  const official = { sourceCode: 'test-official', name: '官方测试', sourceType: 'official', kind: 'skill' }
-  const created = await post(path, official, cookie)
+  const unconfigured = { sourceCode: 'test-official', name: '官方测试', sourceType: 'official', kind: 'skill' }
+  expect((await post(path, unconfigured, cookie)).status).toBe(400)
+  const official = { ...unconfigured, gitProvider: 'gitlab', repoUrl: 'https://git.example.org/group/skills' }
+  vi.stubEnv('AGENT_MARKET_TOKEN_KEY', randomBytes(32).toString('base64url'))
+  t.onTestFinished(() => { vi.unstubAllEnvs() })
+  const auth = { username: 'synthetic-bot', token: randomUUID() }
+  expect((await post(path, official, cookie)).status).toBe(409)
+  const created = await post(path, { ...official, credential: auth }, cookie)
   expect(created.status).toBe(201)
-  expect(await created.json()).toMatchObject({ data: { ...official, gitProvider: null, repoUrl: null, defaultBranch: null } })
-  expect((await post(path, { ...official, sourceCode: 'duplicate', name: '重复官方来源' }, cookie)).status).toBe(409)
+  const response = await created.json()
+  expect(response).toMatchObject({ data: { ...official, defaultBranch: null, credentialConfigured: true } })
+  const listed = await (await request(path, { headers })).json()
+  expect(listed).toMatchObject({ data: { sources: [{ credentialConfigured: true }] } })
+  for (const secret of [auth.username, auth.token, 'git_credential_ciphertext']) {
+    expect(JSON.stringify([response, listed])).not.toContain(secret)
+  }
+  const probe = path + '/test-connection'
+  const binding = { ...official, name: undefined, check: 'read' }
+  vi.stubEnv('AGENT_MARKET_REPOSITORY_HOSTS', 'git.example.org')
+  const transport = vi.spyOn(gitTransport, 'probeManagedRemote').mockResolvedValue(undefined)
+  t.onTestFinished(() => { transport.mockRestore() })
+  const url = official.repoUrl + '.git'
+  expect(await (await post(probe, { ...binding, check: 'write' }, cookie)).json())
+    .toEqual({ success: true, data: { reachable: true, writable: true } })
+  expect(transport).toHaveBeenLastCalledWith(url, auth, 'write')
+  const replacement = { ...auth, token: randomUUID() }
+  expect((await post(probe, { ...binding, credential: replacement }, cookie)).status).toBe(200)
+  expect(transport).toHaveBeenLastCalledWith(url, replacement, 'read')
+  expect((await post(probe, { ...binding, sourceType: 'repository' }, cookie)).status).toBe(200)
+  expect(transport).toHaveBeenLastCalledWith(url, undefined, 'read')
+  transport.mockRejectedValueOnce(new gitTransport.GitSkillUnavailable())
+  expect(await (await post(probe, { ...binding, check: 'write' }, cookie)).json())
+    .toMatchObject({ error: { code: 'MARKET_GIT_WRITE_UNAVAILABLE' } })
+  const mismatch = await post(probe, { ...binding, repoUrl: 'https://github.com/other/skills' }, cookie)
+  expect(await mismatch.json()).toMatchObject({ error: { code: 'MARKET_GIT_CREDENTIAL_REQUIRED' } })
+  expect((await post(probe, { ...binding, sourceType: 'repository', credential: auth }, cookie)).status).toBe(400)
+  expect((await post(probe, { ...binding, sourceType: 'repository', check: 'write' }, cookie)).status).toBe(400)
+  expect(transport).toHaveBeenCalledTimes(4)
+  const subtree = { sourceType: 'repository', kind: 'skill', gitProvider: 'github', check: 'read',
+    repoUrl: 'https://github.com/team/catalog/tree/dev/docs', defaultBranch: 'dev' }
+  expect((await post(probe, subtree, cookie)).status).toBe(200)
+  expect(transport).toHaveBeenLastCalledWith('https://github.com/team/catalog.git', undefined, 'read')
+  expect((await post(path, { ...official, credential: auth, sourceCode: 'duplicate', name: '重复官方来源' }, cookie)).status).toBe(409)
   expect((await post('/admin/skills/sources', { ...official, sourceCode: 'legacy-official' }, cookie)).status).toBe(400)
   expect((await request('/admin/skills/sources/test-official', { method: 'PATCH', headers, body: JSON.stringify({ name: '拒绝' }) })).status).toBe(409)
   expect((await request('/admin/skills/sources/test-official', { method: 'DELETE', headers })).status).toBe(404)
@@ -337,7 +389,8 @@ test('platform administrators can change source type and delete unused market so
   const repository = { sourceType: 'repository', gitProvider: 'github', repoUrl: 'https://github.com/example/entries.git', defaultBranch: 'main' }
   const changed = await patch('test-official', repository)
   expect(await changed.json()).toMatchObject({ data: { sourceType: 'repository', repoUrl: 'https://github.com/example/entries' } })
-  const reverted = await patch('test-official', { sourceType: 'official' })
+  expect((await patch('test-official', { sourceType: 'official' })).status).toBe(409)
+  const reverted = await patch('test-official', { sourceType: 'official', credential: auth })
   expect(await reverted.json()).toMatchObject({ data: { sourceType: 'official', defaultBranch: 'main' } })
   expect(await (await remove('test-official')).json()).toMatchObject({ data: { sourceCode: 'test-official' } })
   expect((await remove('test-official')).status).toBe(404)
@@ -350,6 +403,42 @@ test('platform administrators can change source type and delete unused market so
   }
 })
 
+test('only platform admins can delete the exact external skill card they reviewed', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders } = await fixture(t, undefined, undefined, undefined, true)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const path = '/admin/skills/items'
+  const input = { sourceCode: 'repo', kind: 'skill', title: '示例', repoPath: 'example', summary: '外部技能' }
+  const expected = { sourceCode: input.sourceCode, title: input.title, repoPath: input.repoPath, repoPathType: 'directory',
+    repoRefType: null, repoRef: null, skillCode: 'example', status: 'draft' }
+  const headers = { ...await sessionHeaders(cookie), Origin: publicOrigin, 'Content-Type': 'application/json' }
+  const remove = (id: string, body: object = expected) => {
+    const json = JSON.stringify(body)
+    return request(path + '/' + id, { method: 'DELETE', headers: { ...headers, 'Content-Length': String(Buffer.byteLength(json)) }, body: json })
+  }
+  expect((await remove('1')).status).toBe(403)
+  expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
+  expect((await post('/admin/skills/sources', { sourceCode: 'repo', kind: 'skill', name: '样例', gitProvider: 'github',
+    repoUrl: 'https://github.com/example/skills', defaultBranch: 'main' }, cookie)).status).toBe(201)
+  const create = async () => {
+    const result = await post(path, input, cookie)
+    expect(result.status).toBe(201)
+    return (await result.json() as { data: { id: string } }).data.id
+  }
+  const id = await create()
+  expect((await remove(randomUUID())).status).toBe(400)
+  expect((await remove(id, {})).status).toBe(400)
+  for (const stale of [{ sourceCode: 'other' }, { skillCode: 'other' }, { title: '过期' }, { repoPath: 'old' },
+    { repoRefType: 'tag', repoRef: 'v1' }, { status: 'unlisted' }]) {
+    expect(await (await remove(id, { ...expected, ...stale })).json()).toMatchObject({ error: { code: 'MARKET_ITEM_CHANGED' } })
+  }
+  expect(await (await remove(id)).json()).toEqual({ success: true, data: { id } })
+  const replacement = await create()
+  expect(replacement).not.toBe(id)
+  expect((await remove(id)).status).toBe(404)
+  expect((await request(path + '/' + replacement, { headers })).status).toBe(200)
+})
+
 test('paginates and filters the platform’s skill market cards in the administration area', async t => {
   const { actor, database, accounts, request, post, sessionHeaders } =
     await fixture(t, undefined, undefined, undefined, true)
@@ -360,7 +449,7 @@ test('paginates and filters the platform’s skill market cards in the administr
   const session = await (await request('/auth/session', { headers: { Cookie: adminLogin } })).json() as { data: { user: { id: string } } }
   expect(await accounts.setPlatformRole(session.data.user.id, 'admin')).toBe(true)
   const headers = await sessionHeaders(adminLogin)
-  const store = new Store(database)
+  const store = new Store(database, undefined, async (_, input) => input.repoPath)
   const outside = { userId: randomUUID() }
   await store.ensureLocalActor(outside)
   async function addSource(owner: typeof actor, sourceCode: string, kind: 'skill' | 'plugin') {

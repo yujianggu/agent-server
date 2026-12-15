@@ -1,16 +1,23 @@
+import { MarketSourceSync, type MarketSyncOptions } from './market-sync.js'
+import { assertNoSync, addExclusion, syncSource } from './market-sync-records.js'
+import { safeSkillSegment } from '../../modules/managed-skills/git-repository.js'
+import { normalizeSkillCode } from '../../modules/managed-skills/validate-source.js'
+import { fetchRepositorySkillCode } from '../../modules/marketplace/repository-skill-files.js'
+import { ServiceError } from '../../service-error.js'
 import { hasEnabledDictionaryValue } from './enabled-dictionary-values.js'
 import type { SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
 import { lockInstallCatalog } from './skill-install-git-operations.js'
 import { adminCreateMarketSourceSchema, createMarketItemSchema, marketItemIdSchema, marketItemReferenceSchema } from '@agent-server/protocol'
 import type {
   AdminCreateMarketSourceInput, AdminUpdateMarketSourceInput, CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItems, MarketKind, MarketSource, RepositoryMarketSource, UpdateMarketItemInput,
-  SkillMarketItem, SkillMarketItems,
+  SkillMarketItem, SkillMarketItems, MarketGitCredential,
 } from '@agent-server/protocol'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { installationView, marketPublicationView, packageRecords, skillView, type MarketRow } from '../../modules/managed-skills/records.js'
-import { canonicalRepositoryUrl, marketBrowseUrl, repositorySkillDirectory } from '../../modules/marketplace/links.js'
-import type { MarketplaceRepository, MarketQuery, RepositorySkillPackage, SkillCatalogQuery, SkillMarketPageQuery } from '../../modules/marketplace/marketplace-repository.js'
+import { canonicalRepositoryUrl, marketBrowseUrl, officialRepositoryUrl, repositorySkillDirectory } from '../../modules/marketplace/links.js'
+import type { MarketplaceRepository, MarketQuery, OfficialSourceBinding, RepositorySkillPackage, ReviewedMarketSkill, SkillCatalogQuery, SkillMarketPageQuery } from '../../modules/marketplace/marketplace-repository.js'
 import type { Database, Transaction } from './database.js'
+import { openMarketCredential, sealMarketCredential } from './market-credentials.js'
 import { directoryNameKey } from './directory-names.js'
 import { RepositorySkillInstallationQueries } from './repository-skill-installations.js'
 import { checkAccess, StoreError } from './model.js'
@@ -18,6 +25,7 @@ import { insertWithIdentity } from './generated-identity.js'
 import { repositorySkillKey, requireMarketItemId } from './market-item-identity.js'
 
 type SourceFields = {
+  skills_root: string; last_market_commit: string | null; last_synced_at: Date | null; sync_status: string | null; skill_count?: string | number;
   source_code: string; kind: MarketKind; name: string; enabled: boolean; sort_order: number;
 }
 type RepoFields = { git_provider: RepositoryMarketSource['gitProvider']; repo_url: string; default_branch: string }
@@ -25,7 +33,10 @@ type RepositoryRow = SourceFields & RepoFields & { source_type: 'repository' }
 type SourceRow = RepositoryRow | (SourceFields & {
   source_type: 'official'; git_provider: RepoFields['git_provider'] | null; repo_url: string | null; default_branch: string | null;
 })
+type StoredSource = SourceRow & { git_credential_ciphertext: string | null }
 type ItemRow = {
+  sync_managed:boolean; version_number:number|null; metadata_overrides:Record<string,boolean>|null;
+  skill_code: string | null;
   id: number | string; source_code: string; kind: MarketItem['kind']; title: string; summary: string; icon_url: string | null;
   author_name: string | null; author_avatar_url: string | null; category: string | null; tags: string[]; repo_path: string;
   repo_path_type: MarketItem['repoPathType']; repo_ref_type: MarketItem['repoRefType']; repo_ref: string | null;
@@ -38,7 +49,7 @@ const marketSourceMatch = `(i.source_code, i.kind) = (s.source_code, s.kind) AND
 const marketJoin = `FROM market_items i JOIN market_sources s ON ${marketSourceMatch}`
 const marketItemPredicate = `i.kind = $1 AND ($2::text IS NULL OR i.source_code = $2)
   AND ($3::boolean OR (i.status = 'published' AND s.enabled)) AND ($4::text IS NULL OR i.status = $4)`
-const sourceFields = 'source_code, source_type, kind, name, git_provider, repo_url, default_branch, enabled, sort_order'
+const sourceFields = 'source_code, source_type, kind, name, git_provider, repo_url, default_branch, enabled, sort_order, skills_root, last_market_commit, last_synced_at, sync_status'
 const listedFields = 'i.*, s.name, s.git_provider, s.repo_url, s.default_branch'
 
 function marketTags(engine: Transaction['engine']) {
@@ -49,7 +60,7 @@ function marketTags(engine: Transaction['engine']) {
 function marketItemSearch(engine: Transaction['engine']) {
   return `($5::text IS NULL OR i.category_key = $5)
     AND ($6::text IS NULL OR strpos(lower(i.title), lower($6)) > 0 OR strpos(lower(i.summary), lower($6)) > 0
-      OR strpos(lower(i.author_name), lower($6)) > 0 OR EXISTS (SELECT 1 FROM ${marketTags(engine)} WHERE strpos(lower(t.value), lower($6)) > 0))`
+      OR strpos(lower(i.skill_code), lower($6)) > 0 OR strpos(lower(i.author_name), lower($6)) > 0 OR EXISTS (SELECT 1 FROM ${marketTags(engine)} WHERE strpos(lower(t.value), lower($6)) > 0))`
 }
 
 // Repository rows supply their own metadata. For official rows the pinned release
@@ -58,7 +69,7 @@ const skillCatalogJoin = `FROM market_items i JOIN market_sources s
   ON (i.source_code, i.kind, i.source_type) = (s.source_code, s.kind, s.source_type)
   LEFT JOIN managed_skill_market_publications r ON (r.skill_id, r.request_id) = (i.skill_id, i.request_id)
   LEFT JOIN managed_skill_installable_versions v ON (v.skill_id, v.version_number) = (r.skill_id, r.version_number)
-  LEFT JOIN managed_skills m ON m.skill_id = i.skill_id
+  LEFT JOIN managed_skills m ON m.id = i.skill_id
   LEFT JOIN users u ON u.user_id = m.created_by_user_id
   LEFT JOIN skill_market_categories c ON c.category_id = r.category_id`
 const catalogCategory = 'COALESCE(c.name, i.category)'
@@ -68,7 +79,7 @@ const skillCatalogPredicate = `i.kind = 'skill' AND i.status = 'published' AND s
   AND ($1::text IS NULL OR i.source_code = $1)`
 const managedRecords = packageRecords('skill')
 
-type OfficialCatalogRow = Pick<MarketRow, 'skill_id' | 'icon' | 'request_id' | 'version_number' | 'market_commit' | 'category_id'> & {
+type OfficialCatalogRow = Pick<MarketRow, 'skill_code' | 'skill_id' | 'icon' | 'request_id' | 'version_number' | 'market_commit' | 'category_id'> & {
   source_type: 'official'; id: number | string; title: string; summary: string; source_code: string; name: string;
   published_at: Date; release_published_at: Date; owner_name: string; category_name: string;
 }
@@ -76,21 +87,21 @@ type CatalogRow = OfficialCatalogRow | (ListedItem & { source_type: 'repository'
 
 function skillCatalogSearch(engine: Transaction['engine']) {
   return `($2::text IS NULL OR strpos(lower(i.title), lower($2)) > 0 OR strpos(lower(i.summary), lower($2)) > 0
-    OR strpos(lower(COALESCE(u.display_name, i.author_name)), lower($2)) > 0 OR strpos(lower(i.skill_id), lower($2)) > 0
+    OR strpos(lower(COALESCE(u.display_name, i.author_name)), lower($2)) > 0 OR strpos(lower(i.skill_code), lower($2)) > 0
     OR EXISTS (SELECT 1 FROM ${marketTags(engine)} WHERE strpos(lower(t.value), lower($2)) > 0))`
 }
 
 async function skillCatalogCards(tx: Transaction, actor: Actor, rows: CatalogRow[]): Promise<SkillMarketItem[]> {
-  const skillIds = rows.flatMap(row => row.source_type === 'official' ? [row.skill_id] : [])
+  const skillIds = rows.flatMap(row => row.source_type === 'official' ? [String(row.skill_id)] : [])
   const installations = new Map((await managedRecords.installedRows(tx, actor, skillIds))
-    .map(row => [row.skill_id, installationView(row)]))
+    .map(row => [String(row.skill_id), installationView(row)]))
   return rows.map(row => {
     if (row.source_type === 'repository') return { sourceType: 'repository', item: item(row, row) }
     return { sourceType: 'official', id: String(row.id), sourceCode: row.source_code, sourceName: row.name,
       item: {
         skill: skillView({ ...row, name: row.title, author_name: row.owner_name }),
         publication: marketPublicationView({ ...row, category: row.category_name, enabled: true, published_at: row.release_published_at }),
-        installation: installations.get(row.skill_id) ?? null,
+        installation: installations.get(String(row.skill_id)) ?? null,
       } }
   })
 }
@@ -108,7 +119,7 @@ function source(row: SourceRow): MarketSource {
   if (row.source_type === 'official') {
     return { ...fields, sourceType: 'official', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: row.default_branch }
   }
-  return { ...fields, sourceType: 'repository', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: row.default_branch }
+  return { ...fields, ...(row.skills_root ? {skillsRoot:row.skills_root}:{}), sourceType: 'repository', gitProvider: row.git_provider, repoUrl: row.repo_url, defaultBranch: row.default_branch }
 }
 
 function itemFields(row: ItemRow): CreateMarketItemInput {
@@ -122,7 +133,7 @@ function itemFields(row: ItemRow): CreateMarketItemInput {
 
 function item(row: ItemRow, origin: RepoFields & { name: string }): MarketItem {
   const fields = itemFields(row)
-  return { ...fields, id: String(row.id), sourceName: origin.name, publishedAt: row.published_at?.toISOString() ?? null,
+  return { ...fields, ...(row.sync_managed?{syncManaged:true,version:row.version_number!}:{}), skillCode: row.skill_code, id: String(row.id), sourceName: origin.name, publishedAt: row.published_at?.toISOString() ?? null,
     browseUrl: marketBrowseUrl({ repoUrl: origin.repo_url, gitProvider: origin.git_provider, defaultBranch: origin.default_branch }, fields) }
 }
 
@@ -164,9 +175,9 @@ function encodeCursor(time: Date, id: number | string) {
   return Buffer.from(JSON.stringify([time.toISOString(), String(id)])).toString('base64url')
 }
 
-async function sourceRow(tx: Transaction, code: string, lock: 'read' | 'write'): Promise<SourceRow> {
-  const [row] = await tx.rows<SourceRow>(`
-    SELECT ${sourceFields} FROM market_sources WHERE source_code = $1
+async function sourceRow(tx: Transaction, code: string, lock: 'read' | 'write'): Promise<StoredSource> {
+  const [row] = await tx.rows<StoredSource>(`
+    SELECT ${sourceFields}, git_credential_ciphertext FROM market_sources WHERE source_code = $1
     ${lock === 'write' ? 'FOR UPDATE' : 'FOR SHARE'}
   `, [code])
   if (!row) throw new StoreError('NOT_FOUND', 404)
@@ -189,18 +200,40 @@ async function publishedSkill(tx: Transaction, id: string): Promise<RepositorySk
   return { item: item(row, origin), source: source(origin) }
 }
 
-async function protectInstalledDirectory(tx: Transaction, previous: ItemRow, input: CreateMarketItemInput) {
+async function protectInstalledDirectory(tx: Transaction, previous: ItemRow, input: CreateMarketItemInput, code: string | null) {
   if (previous.kind !== 'skill') return
   const oldDirectory = repositorySkillDirectory({ repoPath: previous.repo_path, repoPathType: previous.repo_path_type })
-  if (previous.source_code === input.sourceCode && oldDirectory === repositorySkillDirectory(input)) return
-  // Install and refresh take the same market_items row lock before using or creating snapshots.
-  const key = [String(previous.id)]
+  if (previous.skill_code === code && previous.source_code === input.sourceCode && oldDirectory === repositorySkillDirectory(input)) return
+  await guardCardReferences(tx, String(previous.id), 'edit')
+}
+
+// Install and refresh hold the same catalog and card locks when staging snapshots.
+async function guardCardReferences(tx: Transaction, id: string, action: 'edit' | 'delete') {
   const [used] = await tx.rows(`SELECT 1 FROM managed_skill_installations
-    WHERE repository_item_id = CAST($1 AS BIGINT) LIMIT 1`, key)
-  const [pending] = await tx.rows(`SELECT 1 FROM skill_install_git_operations WHERE skill_key = $1 AND source = 'repository' AND kind = 'install' AND status = 'pending' LIMIT 1`,
-    [await repositorySkillKey(tx, String(previous.id))])
-  if (used || pending) throw new StoreError('MARKET_SKILL_DIRECTORY_INSTALLED', 409)
-  await tx.run('DELETE FROM repository_skill_snapshots WHERE item_id = CAST($1 AS BIGINT)', key)
+    WHERE repository_item_id = CAST($1 AS BIGINT) LIMIT 1`, [id])
+  const keys = [await repositorySkillKey(tx, id), 'repo_' + id]
+  const pendingWork = `SELECT 1 FROM skill_install_git_operations WHERE status = 'pending' AND`
+  const direct = "(skill_key IN ($1, $2) AND source = 'repository')"
+  // Cross-source replacements can reference the card only by path. Match the full
+  // numeric ID or legacy UUID, regardless of the displayed skill code or repository.
+  // The new path carries the source and code. Check its complete suffix as well as legacy IDs.
+  const pending = action === 'edit'
+    ? (await tx.rows<{ kind: string; payload: Record<string, unknown> }>(`SELECT kind, payload
+        FROM skill_install_git_operations WHERE status='pending' AND ${direct} AND kind IN ('install','cleanup')`, keys))
+      .some(op => op.kind === 'install' || op.payload.verifyTarget === true)
+    : (await tx.rows(`${pendingWork} (${direct}
+        OR old_path LIKE $3 ESCAPE '!' OR old_path LIKE $4 ESCAPE '!'
+        OR target_path LIKE $3 ESCAPE '!' OR target_path LIKE $4 ESCAPE '!'
+        OR old_path LIKE $5 OR target_path LIKE $5 OR old_path LIKE $6 OR target_path LIKE $6) LIMIT 1`,
+      [...keys, ...keys.map(key => '%/' + key.toLowerCase().replace(/[!%_]/g, '!$&')),
+        ...keys.map(key => `%/repo-%/%--${key.slice(5).toLowerCase()}/sha-%`)])).length > 0
+  const [card] = await tx.rows<{source_code:string;skill_code:string}>('SELECT source_code,skill_code FROM market_items WHERE id=CAST($1 AS BIGINT)',[id])
+  const ref = card && '/' + card.source_code + '/' + safeSkillSegment(card.skill_code) + '/v'
+  const paths = await tx.rows<{old_path:string|null;target_path:string|null;payload:Record<string,unknown>}>(
+    "SELECT old_path,target_path,payload FROM skill_install_git_operations WHERE status='pending'")
+  if (used || pending || paths.some(row=>keys.includes(String(row.payload.oldSkillKey))
+    || [row.old_path,row.target_path].some(path=>path && ref && path.slice(path.indexOf('/')).startsWith(ref)))) throw new StoreError(action === 'edit' ? 'MARKET_SKILL_DIRECTORY_INSTALLED' : 'MARKET_ITEM_IN_USE', 409)
+
 }
 
 function itemValues(input: CreateMarketItemInput) {
@@ -221,33 +254,141 @@ async function validateSourceKind(tx: Transaction, kind: MarketKind) {
   if (!await hasEnabledDictionaryValue(tx, 'market_kinds', kind)) throw new StoreError('MARKET_SOURCE_KIND_INVALID', 400)
 }
 
+function validateSyncSource(input: AdminCreateMarketSourceInput) {
+  if (input.sourceCode === 'mine' || (input.skillsRoot && (input.kind!=='skill' || input.sourceType!=='repository'))) {
+    throw new StoreError('INVALID_INPUT',400)
+  }
+}
+
 function sourceRepositoryUrl(input: AdminCreateMarketSourceInput) {
-  return input.sourceType === 'repository' ? canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch) : input.repoUrl
+  return input.sourceType === 'repository' ? canonicalRepositoryUrl(input.gitProvider, input.repoUrl, input.defaultBranch)
+    : officialRepositoryUrl(input.gitProvider, input.repoUrl)
+}
+
+function priorRepositoryUrl(previous: SourceRow): string | null {
+  if (previous.source_type === 'repository') return previous.repo_url
+  if (!previous.git_provider || !previous.repo_url) return null
+  try {
+    return officialRepositoryUrl(previous.git_provider, previous.repo_url)
+  } catch (error) {
+    // Earlier display-only entries could point to subdirectories. They cannot be used as Git remotes.
+    if (error instanceof ServiceError && error.code === 'INVALID_INPUT') return null
+    throw error
+  }
+}
+
+async function requirePlatformAdmin(tx: Transaction, actor: Actor) {
+  const [admin] = await tx.rows("SELECT 1 FROM users WHERE user_id = $1 AND active AND platform_role = 'admin' FOR SHARE",
+    [actor.userId])
+  if (!admin) throw new StoreError('FORBIDDEN', 403)
+}
+
+function sourceCredential(input: AdminCreateMarketSourceInput, url: string, previous?: StoredSource): string | null {
+  if (input.sourceType !== 'official') {
+    if ('credential' in input) throw new StoreError('INVALID_INPUT', 400)
+    return null
+  }
+  if (input.credential) {
+    const binding = { sourceCode: input.sourceCode, kind: input.kind, gitProvider: input.gitProvider, repoUrl: url }
+    return sealMarketCredential(binding, input.credential)
+  }
+  if (previous?.source_type !== 'official' || previous.kind !== input.kind
+    || previous.git_provider !== input.gitProvider || priorRepositoryUrl(previous) !== url) {
+    throw new StoreError('MARKET_GIT_CREDENTIAL_REQUIRED', 409)
+  }
+  // Preserve imported, unconfigured entries when editing only their metadata.
+  return previous.git_credential_ciphertext
+}
+
+function sourceStatus(row: SourceRow, configured: boolean): MarketSource {
+  const value = source(row)
+  return value.sourceType === 'official' ? { ...value, credentialConfigured: configured } : value
 }
 
 async function sourceInUse(tx: Transaction, previous: SourceRow): Promise<boolean> {
   const [card] = await tx.rows('SELECT 1 FROM market_items WHERE source_code = $1 LIMIT 1', [previous.source_code])
-  if (card || previous.source_type !== 'official' || previous.kind !== 'plugin') return !!card
-  // Managed plugin listings are grouped under the unique official plugin source.
-  const [listing] = await tx.rows('SELECT 1 FROM managed_plugin_listings LIMIT 1')
-  return !!listing
+  if (card || previous.source_type !== 'official') return !!card
+  // Versions and releases reference their managed package, including archived packages.
+  if (previous.kind === 'plugin') return (await tx.rows('SELECT 1 FROM managed_plugins LIMIT 1')).length > 0
+  if ((await tx.rows('SELECT 1 FROM managed_skills LIMIT 1')).length) return true
+  if ((await tx.rows('SELECT 1 FROM market_sources WHERE last_market_commit IS NOT NULL LIMIT 1')).length) return true
+  // External installations also use the official repository. System presets have no Git projection.
+  if ((await tx.rows("SELECT 1 FROM managed_skill_installations WHERE scope_type <> 'system' LIMIT 1")).length) return true
+  return (await tx.rows("SELECT 1 FROM skill_install_git_operations WHERE status = 'pending' LIMIT 1")).length > 0
+}
+
+export type LoadMarketSkillCode = (origin: RepositoryMarketSource, input: CreateMarketItemInput) => Promise<string>
+
+async function editedItem(tx: Transaction, id: string, patch: UpdateMarketItemInput, kind?: MarketKind) {
+  const [previous] = await tx.rows<ItemRow>(`SELECT * FROM market_items
+    WHERE id = CAST($1 AS BIGINT) AND source_type = 'repository' FOR UPDATE`, [id])
+  if (!previous || (kind && previous.kind !== kind)) throw new StoreError('NOT_FOUND', 404)
+  const parsed = createMarketItemSchema.safeParse({ ...itemFields(previous), ...patch })
+  if (!parsed.success) throw new StoreError('INVALID_INPUT', 400)
+  const input = parsed.data
+  const publishedAt = previous.published_at ?? (input.status === 'published' ? new Date() : null)
+  if ((input.status === 'draft') !== (publishedAt === null)) throw new StoreError('INVALID_INPUT', 400)
+  return { previous, input, publishedAt }
+}
+
+function changedLocation(previous: ItemRow, input: Pick<CreateMarketItemInput, 'sourceCode' | 'repoPath' | 'repoPathType' | 'repoRefType' | 'repoRef'>) {
+  return previous.source_code !== input.sourceCode || previous.repo_path !== input.repoPath
+    || previous.repo_path_type !== input.repoPathType || previous.repo_ref_type !== input.repoRefType
+    || previous.repo_ref !== input.repoRef
+}
+
+// Recheck the binding under the catalog lock after the public Git request has completed.
+async function checkedOrigin(tx: Transaction, input: CreateMarketItemInput, prepared: RepositoryRow, code: string | null, id?: string) {
+  const current = await itemSource(tx, input)
+  if (current.repo_url !== prepared.repo_url || current.git_provider !== prepared.git_provider
+    || current.default_branch !== prepared.default_branch) throw new StoreError('MARKET_ITEM_CHANGED', 409)
+  if (code !== null) {
+    const conflicts = await tx.rows<{ repo_path: string }>(`SELECT repo_path FROM market_items
+      WHERE source_code = $1 AND kind = 'skill' AND (repo_path = $2 OR skill_code = $3)
+        AND id <> CAST($4 AS BIGINT) FOR UPDATE`, [input.sourceCode, input.repoPath, code, id ?? '0'])
+    if (conflicts.some(row => row.repo_path === input.repoPath)) throw new StoreError('MARKET_ITEM_CONFLICT', 409)
+    if (conflicts.length) throw new StoreError('MARKET_SKILL_CODE_CONFLICT', 409)
+  }
+  return current
 }
 
 export class MarketQueries implements MarketplaceRepository {
+  readonly sourceSync: MarketSourceSync
   readonly skillInstallations: RepositorySkillInstallationQueries
 
-  constructor(private readonly database: Database, installedSync?: SkillInstallSync) {
+  constructor(private readonly database: Database, installedSync?: SkillInstallSync,
+    private readonly loadSkillCode: LoadMarketSkillCode = fetchRepositorySkillCode, syncOptions?:MarketSyncOptions) {
+    this.sourceSync = new MarketSourceSync(database,syncOptions)
     this.skillInstallations = new RepositorySkillInstallationQueries(database, publishedSkill, installedSync)
   }
 
-  sources(actor: Actor, kind: MarketKind | undefined, includeDisabled = false): Promise<MarketSource[]> {
+  sources(actor: Actor, kind: MarketKind | undefined, includeDisabled = false, includeCredentialStatus = false): Promise<MarketSource[]> {
     return this.database.transaction(async tx => {
-      await checkAccess(tx, actor, null)
-      const rows = await tx.rows<SourceRow>(`
-        SELECT ${sourceFields} FROM market_sources WHERE ($1::text IS NULL OR kind = $1) AND ($2::boolean OR enabled)
+      if (includeCredentialStatus) await requirePlatformAdmin(tx, actor)
+      else await checkAccess(tx, actor, null)
+      const status = includeCredentialStatus ? ', (SELECT count(*) FROM market_items i WHERE i.source_code=market_sources.source_code AND i.kind=\'skill\') AS skill_count, CASE WHEN git_credential_ciphertext IS NULL THEN 0 ELSE 1 END AS configured' : ''
+      const rows = await tx.rows<SourceRow & { configured?: number }>(`
+        SELECT ${sourceFields}${status} FROM market_sources WHERE ($1::text IS NULL OR kind = $1) AND ($2::boolean OR enabled)
         ORDER BY sort_order, source_code
       `, [kind ?? null, includeDisabled])
-      return rows.map(source)
+      return rows.map(row => {
+        if (!includeCredentialStatus) return source(row)
+        const value = sourceStatus(row, !!row.configured)
+        if (value.sourceType !== 'repository' || row.kind !== 'skill') return value
+        return { ...value, skillCount:Number(row.skill_count),syncStatus:row.sync_status,lastSyncedAt:row.last_synced_at?.toISOString()??null }
+      })
+    })
+  }
+
+  officialCredential(actor: Actor, binding: OfficialSourceBinding): Promise<MarketGitCredential> {
+    return this.database.transaction(async tx => {
+      await requirePlatformAdmin(tx, actor)
+      const row = await sourceRow(tx, binding.sourceCode, 'read')
+      if (row.source_type !== 'official' || row.kind !== binding.kind || row.git_provider !== binding.gitProvider
+        || priorRepositoryUrl(row) !== officialRepositoryUrl(binding.gitProvider, binding.repoUrl)) {
+        throw new StoreError('MARKET_GIT_CREDENTIAL_REQUIRED', 409)
+      }
+      return openMarketCredential(binding, row.git_credential_ciphertext)
     })
   }
 
@@ -287,7 +428,7 @@ export class MarketQueries implements MarketplaceRepository {
       const pageArgs = [...base, category, ...paging.values]
       const rows = await tx.rows<CatalogRow & { cursor_id: number | string }>(`
         SELECT ${listedFields}, u.display_name AS owner_name, v.icon, c.name AS category_name,
-          r.version_number, r.market_commit, r.category_id, r.published_at AS release_published_at,
+          COALESCE(r.version_number,i.version_number) AS version_number, COALESCE(r.market_commit,i.market_commit) AS market_commit, r.category_id, r.published_at AS release_published_at,
           ${paging.identity} AS cursor_id
         ${skillCatalogJoin} ${paging.join} ${filter} AND ($3::text IS NULL OR ${catalogCategoryKey} = $3)
         ${paging.filter} ORDER BY i.published_at DESC, ${paging.identity} DESC LIMIT $${pageArgs.length + 1}
@@ -350,20 +491,27 @@ export class MarketQueries implements MarketplaceRepository {
   createSource(actor: Actor, fields: CreateMarketSourceInput | AdminCreateMarketSourceInput): Promise<MarketSource> {
     const input = 'sourceType' in fields ? fields : { ...fields, sourceType: 'repository' as const }
     return write('MARKET_SOURCE_CONFLICT', () => this.database.transaction(async tx => {
-      await checkAccess(tx, actor, null)
+      if (input.sourceType === 'official') await requirePlatformAdmin(tx, actor)
+      else await checkAccess(tx, actor, null)
       await validateSourceKind(tx, input.kind)
+      validateSyncSource(input)
+      const url = sourceRepositoryUrl(input)
+      const ciphertext = sourceCredential(input, url)
       await tx.run(`
-        INSERT INTO market_sources (source_code, name, git_provider, repo_url, default_branch, enabled, sort_order, kind, source_type)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      `, [input.sourceCode, input.name, input.gitProvider, sourceRepositoryUrl(input), input.defaultBranch,
-        input.enabled, input.sortOrder, input.kind, input.sourceType])
-      return source(await sourceRow(tx, input.sourceCode, 'read'))
+        INSERT INTO market_sources (source_code, name, git_provider, repo_url, default_branch, enabled, sort_order, kind, source_type,
+          git_credential_ciphertext, skills_root) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,$11)
+      `, [input.sourceCode, input.name, input.gitProvider, url, input.defaultBranch,
+        input.enabled, input.sortOrder, input.kind, input.sourceType, ciphertext,input.skillsRoot??''])
+      return sourceStatus(await sourceRow(tx, input.sourceCode, 'read'), !!ciphertext)
     }))
   }
 
   updateSource(actor: Actor, code: string, patch: AdminUpdateMarketSourceInput, scope?: MarketKind | 'allSources'): Promise<MarketSource> {
     return write('MARKET_SOURCE_CONFLICT', () => this.database.transaction(async tx => {
-      await checkAccess(tx, actor, null)
+      if (scope === 'allSources') await requirePlatformAdmin(tx, actor)
+      else await checkAccess(tx, actor, null)
+      // Match installation planning's lock order before checking or changing the target repository.
+      if (patch.kind || patch.sourceType || patch.gitProvider !== undefined || patch.repoUrl !== undefined) await lockInstallCatalog(tx)
       const previous = await sourceRow(tx, code, 'write')
       if (scope && scope !== 'allSources') {
         if (previous.kind !== scope) throw new StoreError('NOT_FOUND', 404)
@@ -376,69 +524,130 @@ export class MarketQueries implements MarketplaceRepository {
       const parsed = adminCreateMarketSourceSchema.safeParse(fields)
       if (!parsed.success) throw new StoreError('INVALID_INPUT', 400)
       const input = parsed.data
+      validateSyncSource(input)
       const url = sourceRepositoryUrl(input)
       const kindChanged = input.kind !== previous.kind
       if (kindChanged) await validateSourceKind(tx, input.kind)
       const typeChanged = input.sourceType !== previous.source_type
-      const repoChanged = input.sourceType === 'repository' && (url !== previous.repo_url || input.gitProvider !== previous.git_provider)
-      if ((kindChanged || typeChanged || repoChanged) && await sourceInUse(tx, previous)) {
+      const prior = priorRepositoryUrl(previous)
+      const repoChanged = prior !== null && (previous.git_provider !== input.gitProvider || prior !== url)
+      // Recovery must be able to authenticate again without changing the repository being verified.
+      const officialSkills = previous.source_type === 'official' && previous.kind === 'skill'
+      const renewing = officialSkills && input.sourceType === 'official' && input.credential && !kindChanged
+        && previous.git_provider === input.gitProvider && prior === url && previous.enabled === input.enabled
+        && previous.default_branch === input.defaultBranch && previous.name === input.name && previous.sort_order === input.sortOrder
+      if (!renewing) await assertNoSync(tx, officialSkills ? undefined : code)
+      if ((kindChanged || typeChanged || repoChanged) && (await sourceInUse(tx, previous) || !!previous.last_synced_at)) {
         throw new StoreError(typeChanged ? 'MARKET_SOURCE_IN_USE' : kindChanged ? 'MARKET_SOURCE_KIND_LOCKED' : 'MARKET_SOURCE_REPOSITORY_LOCKED', 409)
       }
+      const ciphertext = sourceCredential(input, url, previous)
       await tx.run(`
-        UPDATE market_sources SET name = $2, git_provider = $3, repo_url = $4,
-          default_branch = $5, enabled = $6, sort_order = $7, kind = $8, source_type = $9 WHERE source_code = $1
-      `, [code, input.name, input.gitProvider, url, input.defaultBranch, input.enabled, input.sortOrder, input.kind, input.sourceType])
-      return source(await sourceRow(tx, code, 'read'))
+        UPDATE market_sources SET name = $2, git_provider = $3, repo_url = $4, default_branch = $5,
+          enabled = $6, sort_order = $7, kind = $8, source_type = $9, git_credential_ciphertext = $10, skills_root=$11 WHERE source_code = $1
+      `, [code, input.name, input.gitProvider, url, input.defaultBranch, input.enabled, input.sortOrder, input.kind, input.sourceType, ciphertext,input.skillsRoot??''])
+      return sourceStatus(await sourceRow(tx, code, 'read'), !!ciphertext)
     }))
   }
 
   deleteSource(actor: Actor, code: string): Promise<string> {
     return this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
+      await lockInstallCatalog(tx)
       const previous = await sourceRow(tx, code, 'write')
-      if (await sourceInUse(tx, previous)) throw new StoreError('MARKET_SOURCE_IN_USE', 409)
+      await assertNoSync(tx,previous.source_type==='official' && previous.kind==='skill'?undefined:code)
+      if (previous.last_market_commit || await sourceInUse(tx, previous)) throw new StoreError('MARKET_SOURCE_IN_USE', 409)
       await tx.run('DELETE FROM market_sources WHERE source_code = $1', [code])
       return code
     })
   }
 
-  createItem(actor: Actor, input: CreateMarketItemInput): Promise<MarketItem> {
-    return write('MARKET_ITEM_CONFLICT', () => this.database.transaction(async tx => {
+  async createItem(actor: Actor, input: CreateMarketItemInput, requireActiveSession?: () => Promise<void>): Promise<MarketItem> {
+    const prepared = await this.database.transaction(async tx => {
       await checkAccess(tx, actor, null)
       if (input.status === 'unlisted') throw new StoreError('INVALID_INPUT', 400)
-      const origin = await itemSource(tx, input)
+      return itemSource(tx, input)
+    })
+    const code = input.kind === 'skill' ? normalizeSkillCode(await this.loadSkillCode(source(prepared), input)) : null
+    await requireActiveSession?.()
+    return write('MARKET_ITEM_CONFLICT', () => this.database.transaction(async tx => {
+      await lockInstallCatalog(tx)
+      await checkAccess(tx, actor, null)
+      await assertNoSync(tx,input.sourceCode)
+      const origin = await checkedOrigin(tx, input, prepared, code)
       const id = await insertWithIdentity(tx, `
         INSERT INTO market_items (kind, source_code, title, summary, icon_url, author_name,
-          author_avatar_url, category, category_key, tags, repo_path, repo_path_type, repo_ref_type, repo_ref, status, published_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-      `, [input.kind, ...itemValues(input), input.status === 'published' ? new Date() : null])
+          author_avatar_url, category, category_key, tags, repo_path, repo_path_type, repo_ref_type, repo_ref, status, published_at, skill_code)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      `, [input.kind, ...itemValues(input), input.status === 'published' ? new Date() : null, code])
       if (!id) throw new Error('New market item did not return its ID')
       const [row] = await tx.rows<ItemRow>('SELECT * FROM market_items WHERE id = CAST($1 AS BIGINT)', [id])
       return item(row!, origin)
     }))
   }
 
-  updateItem(actor: Actor, reference: string, patch: UpdateMarketItemInput, requiredKind?: MarketKind): Promise<MarketItem> {
-    return write('MARKET_ITEM_CONFLICT', () => this.database.transaction(async tx => {
-      await checkAccess(tx, actor, null)
+  deleteItem(actor: Actor, id: string, expected: ReviewedMarketSkill): Promise<string> {
+    return this.database.transaction(async tx => {
       await lockInstallCatalog(tx)
+      await requirePlatformAdmin(tx, actor)
+      if (!marketItemIdSchema.safeParse(id).success) throw new StoreError('INVALID_INPUT', 400)
+      const [row] = await tx.rows<ItemRow>(`SELECT * FROM market_items
+        WHERE id = CAST($1 AS BIGINT) AND kind = 'skill' AND source_type = 'repository' FOR UPDATE`, [id])
+      if (!row) throw new StoreError('NOT_FOUND', 404)
+      if (row.status === 'published') throw new StoreError('MARKET_ITEM_PUBLISHED', 409)
+      if (changedLocation(row, expected) || row.skill_code !== expected.skillCode || row.status !== expected.status || row.title !== expected.title) {
+        throw new StoreError('MARKET_ITEM_CHANGED', 409)
+      }
+      await assertNoSync(tx,row.source_code)
+      await guardCardReferences(tx, id, 'delete')
+      if (row.sync_managed && row.skill_code) {
+        const origin = await syncSource(tx,row.source_code)
+        await addExclusion(tx,origin.id,row.skill_code,'管理员删除')
+      }
+      // The legacy UUID mapping cascades only after the corresponding queue keys have been checked.
+      await tx.run('DELETE FROM market_items WHERE id = CAST($1 AS BIGINT)', [id])
+      return id
+    })
+  }
+
+  async updateItem(actor: Actor, reference: string, patch: UpdateMarketItemInput, requiredKind?: MarketKind,
+    requireActiveSession?: () => Promise<void>): Promise<MarketItem> {
+    const { id, input, previous, publishedAt, prepared } = await this.database.transaction(async tx => {
+      await checkAccess(tx, actor, null)
       const id = await requireMarketItemId(tx, reference)
-      const [previous] = await tx.rows<ItemRow>(`SELECT * FROM market_items WHERE id = CAST($1 AS BIGINT) AND source_type = 'repository' FOR UPDATE`,
-        [id])
-      if (!previous || (requiredKind && previous.kind !== requiredKind)) throw new StoreError('NOT_FOUND', 404)
-      const parsed = createMarketItemSchema.safeParse({ ...itemFields(previous), ...patch })
-      if (!parsed.success) throw new StoreError('INVALID_INPUT', 400)
-      const input = parsed.data
-      const publishedAt = previous.published_at ?? (input.status === 'published' ? new Date() : null)
-      if ((input.status === 'draft') !== (publishedAt === null)) throw new StoreError('INVALID_INPUT', 400)
-      const origin = await itemSource(tx, input)
-      await protectInstalledDirectory(tx, previous, input)
+      const edit = await editedItem(tx, id, patch, requiredKind)
+      return { id, ...edit, prepared: await itemSource(tx, edit.input) }
+    })
+    if (previous.sync_managed && changedLocation(previous,input)) throw new StoreError('MARKET_SKILL_SYNC_MANAGED',409)
+    const reload = !previous.sync_managed && input.kind === 'skill' && (changedLocation(previous, input) || patch.status === 'published')
+    const code = reload ? normalizeSkillCode(await this.loadSkillCode(source(prepared), input)) : previous.skill_code
+    await requireActiveSession?.()
+    return write('MARKET_ITEM_CONFLICT', () => this.database.transaction(async tx => {
+      await lockInstallCatalog(tx)
+      await checkAccess(tx, actor, null)
+      const { previous: current } = await editedItem(tx, id, {}, requiredKind)
+      if (current.skill_code !== previous.skill_code || JSON.stringify(itemFields(current)) !== JSON.stringify(itemFields(previous))) {
+        throw new StoreError('MARKET_ITEM_CHANGED', 409)
+      }
+      await assertNoSync(tx,input.sourceCode)
+      if (previous.source_code!==input.sourceCode) await assertNoSync(tx,previous.source_code)
+      if (current.version_number!==previous.version_number || current.sync_managed!==previous.sync_managed) throw new StoreError('MARKET_ITEM_CHANGED',409)
+      const origin = await checkedOrigin(tx, input, prepared, code, id)
+      await protectInstalledDirectory(tx, previous, input, code)
+      if (input.status==='published' && code) {
+        const [excluded] = await tx.rows(`SELECT 1 FROM market_source_skill_exclusions e
+          JOIN market_sources s ON s.id=e.source_id WHERE s.source_code=$1 AND e.skill_code=$2`,[input.sourceCode,code])
+        if (excluded) throw new StoreError('MARKET_SKILL_EXCLUDED',409)
+      }
+      const overrides = {...previous.metadata_overrides,
+        ...(previous.title!==input.title?{title:true}:{}), ...(previous.summary!==input.summary?{summary:true}:{}),
+        ...(previous.author_name!==input.authorName?{authorName:true}:{})}
       await tx.run(`
         UPDATE market_items SET source_code = $2, title = $3, summary = $4, icon_url = $5, author_name = $6,
           author_avatar_url = $7, category = $8, category_key = $9, tags = $10, repo_path = $11, repo_path_type = $12,
-          repo_ref_type = $13, repo_ref = $14, status = $15, published_at = $16
+          repo_ref_type = $13, repo_ref = $14, status = $15, published_at = $16, skill_code = $17,
+          metadata_overrides=$18::jsonb,unlisted_reason=CASE WHEN $19 THEN $20 ELSE unlisted_reason END
         WHERE id = CAST($1 AS BIGINT)
-      `, [id, ...itemValues(input), publishedAt])
+      `, [id, ...itemValues(input), publishedAt, code,JSON.stringify(overrides),previous.status!==input.status,input.status==='unlisted'?'manual':null])
       const [row] = await tx.rows<ItemRow>('SELECT * FROM market_items WHERE id = CAST($1 AS BIGINT)', [id])
       return item(row!, origin)
     }))

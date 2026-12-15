@@ -1,27 +1,19 @@
-import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { access, chmod, cp, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { createWorkDirectoryRuntime, projectRootCode, projectRootPath, validateProjectRoot } from '../src/work-directory-runtime.js'
-import { installedBranch, sharedDraftBranch } from '../src/modules/managed-skills/draft-branch.js'
-import { managedGitCacheDirectory } from '../src/modules/managed-skills/git-repository.js'
-import { managedPackageStorage, openManagedGit } from '../src/modules/managed-skills/runtime.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { DataDictionaryRepository } from '../src/adapters/persistence/data-dictionaries.js'
 import { WorkDirectoryRepository } from '../src/adapters/persistence/work-directories.js'
 import { configureProjectRoot } from '../src/configure-project-root.js'
 
-const git = promisify(execFile)
 let base: string
 beforeEach(async () => { base = await mkdtemp(join(tmpdir(), 'agent-work-dir-')) })
 afterEach(async () => { await rm(base, { recursive: true, force: true }) })
 
-function settings(local = false) {
-  return { dataDir: join(base, 'db'), allowLocalGit: true, skillRemote: local ? undefined : 'https://example.invalid/skills.git',
-    pluginRemote: 'https://example.invalid/plugins.git', protectedPaths: [join(base, 'db'), join(base, 'projects')] }
+function settings() {
+  return { dataDir: join(base, 'db'), protectedPaths: [join(base, 'db'), join(base, 'projects')] }
 }
 const skill = 'skill_repo_dir'
 const plugin = 'plugin_repo_dir'
@@ -90,8 +82,6 @@ test('saved paths take effect only in the next runtime, with defaults for other 
   const restarted = await createWorkDirectoryRuntime(options, { [skill]: path + '/./', custom_dir: 'records/../other' })
   expect(restarted.effectivePaths).toEqual({ [skill]: path, [plugin]: options.dataDir + '.plugins' })
   await expect(access(path)).rejects.toThrow()
-  const storage = managedPackageStorage(options.dataDir, 'skills', options.skillRemote, true, path)
-  expect(storage).toMatchObject({ storageDirectory: path, remote: options.skillRemote })
 })
 
 test('rejects invalid, unwritable, overlapping and symlinked repository paths at startup', async () => {
@@ -117,94 +107,37 @@ test('rejects invalid, unwritable, overlapping and symlinked repository paths at
   } finally { await chmod(readOnly, 0o700) }
 })
 
-test('implicit local remote must be migrated before switching roots, even when an empty bare target exists', async () => {
-  const options = settings(true)
-  const runtime = await createWorkDirectoryRuntime(options, {})
-  const source = join(runtime.effectivePaths[skill]!, 'remote.git')
-  const path = join(base, 'migrated')
-  const target = join(path, 'remote.git')
-  await git('git', ['init', '--bare', '-q', source])
-  const work = join(base, 'seed')
-  await git('git', ['init', '-q', work])
-  await git('git', ['-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'first', '--allow-empty'])
-  await git('git', ['-C', work, 'push', source, `HEAD:refs/heads/${installedBranch}`])
-  await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'local_remote'))
-  await git('git', ['init', '--bare', '-q', target])
-  await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'local_remote'))
-  await rm(target, { recursive: true })
-  await cp(source, target, { recursive: true })
-  const restarted = await createWorkDirectoryRuntime(options, { [skill]: path })
-  expect(restarted.effectivePaths[skill]).toBe(path)
-  await restarted.markStarted()
-  await git('git', ['--git-dir=' + source, 'update-ref', '-d', `refs/heads/${installedBranch}`])
-  await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'local_remote'))
-})
-
-test('real installs after restart write through the new skill cache while the plugin uses its default', async () => {
-  const dataDir = join(base, 'db')
-  const skillRemote = join(base, 'skill.git')
-  const pluginRemote = join(base, 'plugin.git')
-  await Promise.all([skillRemote, pluginRemote].map(path => git('git', ['init', '--bare', '-q', path])))
-  const configured = { [skill]: join(base, 'skill-storage') }
-  const active = await createWorkDirectoryRuntime({ ...settings(), skillRemote, pluginRemote }, configured)
-  const skillGit = await openManagedGit(managedPackageStorage(dataDir, 'skills', skillRemote, false, active.effectivePaths[skill]))
-  const pluginGit = await openManagedGit(managedPackageStorage(dataDir, 'plugins', pluginRemote, false, active.effectivePaths[plugin]))
-  await pluginGit!.read(sharedDraftBranch, 'plugins/user-a/report')
-  const path = 'users/user-a/report/v1/report'
-  await skillGit!.ensureInstalled(path, { directories: [], files: [{ path: 'SKILL.md', content: 'b2s=' }] })
-  expect((await git('git', ['--git-dir=' + skillRemote, 'show', `${installedBranch}:${path}/SKILL.md`])).stdout).toBe('ok')
-  await skillGit!.removeInstalled(path)
-  await access(join(configured[skill], managedGitCacheDirectory))
-  await access(join(dataDir + '.plugins', managedGitCacheDirectory))
-  await expect(access(dataDir + '.skills')).rejects.toThrow()
-})
-
-test('rechecks the last running local repository after shutdown for either migration direction', async () => {
-  const options = settings(true)
-  const defaults = await createWorkDirectoryRuntime(options, {})
-  const original = join(defaults.effectivePaths[skill]!, 'remote.git')
-  const path = join(base, 'custom')
-  const copy = join(path, 'remote.git')
-  await git('git', ['init', '--bare', '-q', original])
-  await cp(original, copy, { recursive: true })
-  await defaults.markStarted()
-  const work = join(base, 'late-write')
-  await git('git', ['init', '-q', work])
-  await git('git', ['-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'after save', '--allow-empty'])
-  await git('git', ['-C', work, 'push', original, `HEAD:refs/heads/${installedBranch}`])
-  await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'local_remote'))
-  await git('git', ['-C', work, 'push', copy, `HEAD:refs/heads/${installedBranch}`])
-  const moved = await createWorkDirectoryRuntime(options, { [skill]: path })
-  await moved.markStarted()
-  await git('git', ['--git-dir=' + copy, 'update-ref', '-d', `refs/heads/${installedBranch}`])
-  await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'local_remote'))
-  await git('git', ['--git-dir=' + original, 'update-ref', '-d', `refs/heads/${installedBranch}`])
-  const reset = await createWorkDirectoryRuntime(options, {})
-  await reset.markStarted()
-  await rm(path, { recursive: true })
-  await expect(createWorkDirectoryRuntime(options, {})).resolves.toBeDefined()
-})
-
-test('cache links and local bare-repository links cannot redirect Git outside the selected root', async () => {
+test('switches temporary roots without reading or changing legacy Git storage', async () => {
   const options = settings()
-  const path = join(base, 'repos')
-  const outside = join(base, 'projects')
-  const cache = join(path, managedGitCacheDirectory)
-  await mkdir(path)
-  await mkdir(outside)
-  await symlink(outside, cache)
-  await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'overlap'))
-  await rm(cache)
-  await mkdir(cache)
-  await symlink(outside, join(cache, createHash('sha256').update(options.skillRemote!).digest('hex') + '.git'))
-  await expect(createWorkDirectoryRuntime(options, { [skill]: path })).rejects.toMatchObject(details(skill, 'overlap'))
-  await symlink(outside, join(path, 'remote.git'))
-  await expect(createWorkDirectoryRuntime(settings(true), { [skill]: path })).rejects.toMatchObject(details(skill, 'overlap'))
+  const marker = options.dataDir + '.work-directories.json'
+  const legacy = join(options.dataDir + '.skills', 'remote.git')
+  const target = join(base, 'temporary')
+  await mkdir(legacy, { recursive: true })
+  await writeFile(join(legacy, 'HEAD'), 'untouched')
+  await writeFile(marker, 'not json')
+
+  const runtime = await createWorkDirectoryRuntime(options, { [skill]: target })
+  expect(runtime.effectivePaths[skill]).toBe(target)
+  expect(await readFile(marker, 'utf8')).toBe('not json')
+  expect(await readFile(join(legacy, 'HEAD'), 'utf8')).toBe('untouched')
+  await expect(access(target)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-test('rejects an unreadable local state marker without assuming the previous deployment used defaults', async () => {
-  const options = settings(true)
-  const file = options.dataDir + '.work-directories.json'
-  await writeFile(file, 'not json')
-  await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'local_remote'))
+test('checks default temporary paths against protected service storage', async () => {
+  const options = settings()
+  const nested = join(options.dataDir + '.plugins', 'uploads')
+  await expect(createWorkDirectoryRuntime({ ...options, protectedPaths: [nested] }, {}))
+    .rejects.toMatchObject(details(plugin, 'overlap'))
+})
+
+test('rejects symlinks and directories writable by others for temporary Git operations', async () => {
+  const options = settings()
+  const outside = join(base, 'outside')
+  const path = options.dataDir + '.skills'
+  await mkdir(outside, { mode: 0o700 })
+  await symlink(outside, path)
+  await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'unavailable'))
+  await rm(path)
+  await chmod(outside, 0o777)
+  await expect(createWorkDirectoryRuntime(options, { [plugin]: outside })).rejects.toMatchObject(details(plugin, 'unavailable'))
 })

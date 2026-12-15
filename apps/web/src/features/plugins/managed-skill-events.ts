@@ -3,6 +3,10 @@ import { useEffect } from 'react'
 export type ManagedSkillUpdate = { kind: 'directory' } | { kind: 'sources'; skillId: string }
 
 type ManagedPackageKind = 'skill' | 'plugin'
+// A recreated skill can have the same code. Never use a prior work's local drafts for it.
+export function managedDraftKey(kind: ManagedPackageKind, skill: { id: string; workId?: string }) {
+  return kind === 'plugin' ? 'plugin:' + skill.id : 'work:' + (skill.workId ?? 'unidentified:' + skill.id)
+}
 const eventKey = (workspaceKey: string, kind: ManagedPackageKind) => `managed-${kind}-change.${workspaceKey}`
 
 function readUpdate(value: string | null): ManagedSkillUpdate | undefined {

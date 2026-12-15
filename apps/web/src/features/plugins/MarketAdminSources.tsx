@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Plus, Search } from 'lucide-react'
 import {
   dataDictionaryDetailSchema, marketKindSchema, marketSourceIdentifierSchema, marketSourceSchema, marketSourcesSchema,
-  type AdminCreateMarketSourceInput, type MarketSource,
+  type AdminCreateMarketSourceInput, type MarketSource, type RepositoryMarketSource, marketSyncStatusSchema,
 } from '@agent-server/protocol'
 import { ApiError, currentSessionRevision, errorText, request, write } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { useProjectRequest } from '../projects/queries'
 import { AdminMarketSourceForm, sourceTypeNames } from './AdminMarketSourceForm'
+import { MarketSourceSync } from './MarketSourceSync'
+import { activeSync, syncStatus, syncTime } from './MarketSyncRecord'
 import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
 
 const sourcesPath = '/admin/market/sources'
@@ -30,6 +32,15 @@ function matches(source: MarketSource, { keyword, kind, status }: typeof emptyFi
     && (!keyword || [source.name, source.sourceCode, source.repoUrl].some(value => value?.toLowerCase().includes(keyword)))
 }
 
+function SourceStatus({ source }: { source: MarketSource }) {
+  if (source.kind !== 'skill' || source.sourceType !== 'repository') return '—'
+  const status = marketSyncStatusSchema.safeParse(source.syncStatus)
+  return <>
+    <span>{status.success ? syncStatus[status.data] : '未同步'} · {source.skillCount ?? 0} 个技能</span>
+    {source.lastSyncedAt && <div className="admin-market-code"><time dateTime={source.lastSyncedAt}>{syncTime(source.lastSyncedAt)}</time></div>}
+  </>
+}
+
 export function MarketAdminSources({ header }: { header: ReactNode }) {
   const sources = useProjectRequest(loadSources, '加载市场来源失败。')
   const marketKinds = useProjectRequest(loadMarketKinds, '加载市场字典失败。')
@@ -37,6 +48,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   for (const { kind } of sources.data?.sources ?? []) {
     if (!marketNames.has(kind)) marketNames.set(kind, kind)
   }
+  const [syncSource, setSyncSource] = useState<RepositoryMarketSource>()
   const [panel, setPanel] = useState<Panel>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -51,6 +63,12 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(filtered.length / pageSize)))
   const offset = (page - 1) * pageSize
 
+  useEffect(() => {
+    if (sources.loading || syncSource || !sources.data?.sources.some(item =>
+      item.sourceType === 'repository' && item.kind === 'skill' && activeSync(item.syncStatus))) return
+    const timer = window.setTimeout(sources.reload, 3000)
+    return () => window.clearTimeout(timer)
+  }, [sources.data, sources.loading, sources.reload, syncSource])
   useEffect(() => {
     if (sources.data && !sources.loading && page < requestedPage) setPage(page)
   }, [page, requestedPage, sources.data, sources.loading])
@@ -146,7 +164,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
         <table className="admin-market-table" aria-label="市场来源配置">
           <thead><tr>
             <th scope="col">序号</th><th scope="col">来源名称</th><th scope="col">来源编码</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
-            <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">状态</th><th scope="col">操作</th>
+            <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">最近同步</th><th scope="col">状态</th><th scope="col">操作</th>
           </tr></thead>
           <tbody>
             {filtered.slice(offset, offset + pageSize).map((source, index) => <tr key={source.sourceCode}>
@@ -157,16 +175,20 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
               <td>{sourceTypeNames[source.sourceType]}</td>
               <td className="admin-market-source-address">{source.repoUrl ?? '—'}</td>
               <td>{source.defaultBranch ?? '—'}</td>
+              <td><SourceStatus source={source} /></td>
               <td><span className={'admin-market-status' + (source.enabled ? ' admin-market-status-active' : '')}>
                 {source.enabled ? '已启用' : '已停用'}
               </span></td>
               <td><div className="market-admin-actions">
+                {source.kind === 'skill' && source.sourceType === 'repository' &&
+                  <button type="button" className="market-admin-button" aria-label={'同步技能 ' + source.name}
+                    disabled={busy || sources.loading} onClick={() => setSyncSource(source)}>同步技能</button>}
                 {rowActions.map(([mode, label]) =>
                   <button key={mode} type="button" className="market-admin-button" aria-label={label + ' ' + source.name}
                     disabled={busy || sources.loading} onClick={() => open({ mode, source })}>{label}</button>)}
               </div></td>
             </tr>)}
-            {filtered.length === 0 && <tr><td colSpan={9} className="admin-market-table-message">
+            {filtered.length === 0 && <tr><td colSpan={10} className="admin-market-table-message">
               {sources.loading ? <span role="status">正在加载来源…</span> : sources.error ? <span role="alert">{sources.error}{' '}
                 <button type="button" className="text-button" onClick={sources.reload}>重试</button></span> : '暂无符合条件的来源'}
             </td></tr>}
@@ -176,6 +198,8 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
       <MarketAdminPagination label="市场来源配置分页" total={sources.data ? filtered.length : undefined} page={page} pageSize={pageSize} filters={filters}
         disabled={busy || sources.loading || !sources.data} selectPage={setPage} selectPageSize={size => { setPageSize(size); setPage(1) }} />
     </section>
+    {syncSource && <MarketSourceSync source={syncSource} refresh={sources.reload}
+      close={() => { setSyncSource(undefined); sources.reload() }} />}
     {panel && <Modal title={titles[panel.mode]}
       className={panel.mode === 'delete' ? 'market-admin-modal' : 'admin-drawer market-source-drawer'}
       close={() => setPanel(undefined)}

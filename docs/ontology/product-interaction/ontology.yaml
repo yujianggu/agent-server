@@ -48,6 +48,26 @@ systemFacts:
     feature: 开发、安装和市场入口
     description: 插件工作区分组提供我的插件和技能、已安装插件和技能、插件及技能市场。内置目录的部分个人记录保存在浏览器。
     evidence: [E-PLUGIN]
+  - id: SkillAuthorLifecycle
+    page: '/plugins?view=my-skills'
+    feature: 作者删除、归档或恢复技能
+    description: 详情页更多操作按发布历史提供「删除技能」或「归档技能」。未发布作品删除前说明草稿及版本永久删除、Git 历史保留、代号释放且平台无法恢复。归档前显示个人和项目安装数并说明保留源码、安装和代号。「我的技能」可切换「已归档」和「返回开发中」，归档卡片可「恢复技能」，恢复后仍下架。删除中卡片可「重试删除」。若仓库草稿提交冲突，删除取消，页面提示刷新核对源文件并重新保存。
+    evidence: [E-SKILL-AUTHOR-LIFECYCLE]
+  - id: SkillCodeDiscovery
+    page: /plugins
+    feature: 创建技能时的代号说明与市场代号搜索
+    description: 创建技能时，代号旁的说明提示同一作者的技能代号须唯一，创建后固定。技能市场支持按名称或代号搜索，外部技能卡片和安装弹窗显示技能代号。
+    evidence: [E-SKILL-CODE-DISCOVERY]
+  - id: SkillInstallationReplacement
+    page: /plugins
+    feature: 个人和项目同代号技能覆盖确认
+    description: 当前账号或所选项目已安装同代号的其他来源时，「覆盖安装技能」显示位置、原来源、技能代号和新技能名称。取消或关闭保留原安装。点击「确认覆盖安装」后，页面向原位置重提请求并携带 replacementToken。若服务端再次要求确认，页面重新提示。成功后刷新安装状态。卸载托管技能时提交当前来源和提交号，保护其他页面已切换的安装。
+    evidence: [E-SKILL-REPLACEMENT]
+  - id: ManagedDraftSave
+    page: /plugins
+    feature: 技能和插件草稿保存、试跑和版本确认
+    description: 保存成功后，页面立即采用服务端返回的 Git 提交。保存前发起的草稿读取完成时，不会将试跑包或版本确认的候选提交退回旧版本。随后发起的读取仍可反映其他标签页的修改。
+    evidence: [E-MANAGED-DRAFT]
   - id: MySkillsWorkspaceEmptyState
     page: '/plugins?view=my-skills'
     feature: 我的技能列表与空态创建入口
@@ -81,6 +101,30 @@ systemFacts:
     feature: 项目详情
     description: 点击项目名称或直接访问 /admin/projects/:id 时，在列表上打开右侧只读详情抽屉。从列表打开后关闭抽屉，筛选、分页和滚动位置得以保留。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PROJECT]
+  - id: AdminMarketSourceSync
+    page: /admin/market/sources
+    feature: 外部技能来源同步与记录
+    description: 外部技能来源的「技能根目录」留空时扫描仓库根，内部只读分支显示 external/<来源代号>。来源列表显示最近同步情况，点击「同步技能」打开右侧抽屉。启用来源后可「开始同步」。「同步记录」可按状态、操作人和时间筛选，详情可按名称、代号、路径、变更类型及处理结果过滤。失败或部分成功时可「重试同步」。
+    evidence: [E-ADMIN-MARKET-SYNC]
+  - id: AdminMarketExclusions
+    page: /admin/market/sources
+    feature: 管理来源技能排除名单
+    description: 来源同步抽屉的「排除名单」支持按技能代号搜索和新增，可填写排除原因。点击「解除排除」后，提示下次同步时将重新检查该技能。
+    evidence: [E-ADMIN-MARKET-SYNC]
+  - id: ExternalSkillVersions
+    feature: 外部市场技能源码和版本更新
+    description: 技能市场保留上游仓库链接。已同步的外部技能支持预览源码、下载所见版本 ZIP 和选择安装位置，未同步时提示等待管理员同步。个人或项目安装显示当前版本，有更新时提示可用版本。在已安装详情可下载该位置的固定版本或主动更新。
+    evidence: [E-EXTERNAL-SKILL-VERSION]
+  - id: AdminMarketSkillDeletion
+    page: /admin
+    feature: 删除外部技能市场卡片
+    description: 平台管理员在市场卡片列表对草稿或已下架的外部技能卡片点击「删除」。确认框展示标题、来源、技能代号和仓库路径，同步管理的卡片提示删除后加入来源排除名单，重新同步前需解除排除。有安装或待处理任务时不删除。
+    evidence: [E-ADMIN-MARKET-SKILL-DELETE]
+  - id: AdminMarketSkillCode
+    page: /admin
+    feature: 技能市场卡片代号校验
+    description: 市场卡片列表显示已保存的技能代号并支持按代号搜索。手工卡片可填写来源、路径和 Git 引用，保存时从 SKILL.md 读取代号。同步管理的卡片显示代号和版本，来源、路径和 Git 引用只读。同一来源中其他卡片已占用该代号时无法保存，草稿和已下架卡片也参与校验。
+    evidence: [E-ADMIN-MARKET-SKILL-CODE]
   - id: AdminMarketSourceDirectory
     page: /admin/market/sources
     feature: 跨市场来源查询与维护
@@ -91,6 +135,11 @@ systemFacts:
     feature: 新增与修改市场来源
     description: 平台管理员从「系统配置 → 市场来源配置」进入统一来源列表，旧地址 /admin/skills/sources 也可打开同一页面。新增和修改表单均提供「官方类型」和「默认分支」，官方类型可选「是」或「否」。新增时，「所属市场」列出 market_kinds 中已启用且受支持的字典值，选项显示字典名称，保存对应编码 skill 或 plugin。没有可用选项时，表单提示检查字典并禁用保存。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-MARKET-KINDS]
+  - id: AdminOfficialSourceConnection
+    page: /admin/market/sources
+    feature: 官方仓库凭据与市场来源连接测试
+    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，默认分支可选。表单和详情展示 draft/shared 和 market/shared，技能还展示 installed/shared。已配置的 Git 用户名和访问令牌不回显，绑定未变时均留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
+    evidence: [E-ADMIN-MARKET-KINDS]
   - id: AdminDictionaryTypeEdit
     page: /admin/dictionaries
     feature: 编辑字典类型

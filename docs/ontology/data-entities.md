@@ -39,34 +39,36 @@
 
 ## 专家与技能插件
 
-[对象与关系](expertise-capabilities/ontology.yaml) · [实现证据](expertise-capabilities/sources.md)
+[按问题查阅](expertise-capabilities/README.md) · [本体清单](expertise-capabilities/ontology.yaml) · [实现证据](expertise-capabilities/sources.md)
 
-| 数据表 | 本体对象或关系 |
-| --- | --- |
-| `expert_availability_events` | `ExpertAvailabilityEvent` |
-| `expert_folders` | `ExpertFolder` |
-| `expert_market_categories` | `ExpertMarketCategory` |
-| `expert_market_domains` | `ExpertMarketDomain` |
-| `expert_market_installs` | `ExpertInstallation` |
-| `expert_market_listings` | `ExpertListing` |
-| `expert_pins` | `ExpertPin` |
-| `expert_revisions` | `ExpertRevision` |
-| `expert_shares` | `ExpertShare` |
-| `experts` | `Expert` |
-| `managed_plugin_installations` | `PluginInstallation` |
-| `managed_plugin_listings` | `PluginListing` |
-| `managed_plugin_releases` | `PluginPublication` |
-| `managed_plugin_versions` | `PluginVersion` |
-| `managed_plugins` | `ManagedPlugin` |
-| `managed_skill_installable_versions` | `SkillVersion` |
-| `managed_skill_installations` | `SkillInstallation` |
-| `managed_skill_market_publications` | `SkillPublication` |
-| `managed_skills` | `ManagedSkill` |
-| `market_items` | `MarketItem` |
-| `market_sources` | `MarketSource` |
-| `repository_skill_snapshots` | `RepositorySkillSnapshot` |
-| `skill_install_git_operations` | `SkillInstallGitOperation` |
-| `skill_market_categories` | `SkillMarketCategory` |
+| 数据表 | 本体对象或关系 | 定义与证据 |
+| --- | --- | --- |
+| `expert_availability_events` | `ExpertAvailabilityEvent` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_folders` | `ExpertFolder` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_market_categories` | `ExpertMarketCategory` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_market_domains` | `ExpertMarketDomain` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_market_installs` | `ExpertInstallation` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_market_listings` | `ExpertListing` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_pins` | `ExpertPin` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_revisions` | `ExpertRevision` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `expert_shares` | `ExpertShare` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `experts` | `Expert` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
+| `managed_plugin_installations` | `PluginInstallation` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_plugin_listings` | `PluginListing` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_plugin_releases` | `PluginPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_plugin_versions` | `PluginVersion` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_plugins` | `ManagedPlugin` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_skill_installable_versions` | `SkillVersion` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_skill_installations` | `SkillInstallation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
+| `managed_skill_market_publications` | `SkillPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_skills` | `ManagedSkill` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `market_items` | `MarketItem` | [定义](expertise-capabilities/market/ontology.yaml) · [证据](expertise-capabilities/market/README.md#实现证据) |
+| `market_sources` | `MarketSource` | [定义](expertise-capabilities/repositories/ontology.yaml) · [证据](expertise-capabilities/repositories/README.md#实现证据) |
+| `market_source_skill_exclusions` | `MarketSourceSkillExclusion` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
+| `market_source_sync_details` | `MarketSourceSyncDetail` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
+| `market_source_sync_tasks` | `MarketSourceSyncTask` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
+| `skill_install_git_operations` | `SkillInstallGitOperation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
+| `skill_market_categories` | `SkillMarketCategory` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 
 ## 资料空间
 
@@ -117,6 +119,6 @@
 | `home_work_item_legacy_ids` | — | 按所有者映射旧工作项 ID。 [工作项标识解析](../../apps/agent-server/src/adapters/persistence/home-work-items.ts) |
 | `idempotency_requests` | — | 按用户、作用域、操作和请求键保存输入摘要及回执，用于重放与冲突判定。 [幂等请求持久化](../../apps/agent-server/src/adapters/persistence/idempotency.ts) |
 | `library_legacy_ids` | — | 按资源类型映射旧资料来源、空间、条目或版本 ID。 [资料标识解析](../../apps/agent-server/src/adapters/persistence/library-identity.ts) |
-| `market_item_legacy_ids` | — | 映射旧市场卡片 ID，并为仍使用旧键的外部技能路径提供反查。 [市场卡片标识解析](../../apps/agent-server/src/adapters/persistence/market-item-identity.ts) |
+| `market_item_legacy_ids` | — | 映射旧市场卡片 ID，并为仍使用旧键的外部技能路径提供反查。删除外部技能卡片前核对旧键对应的任务，删除后级联清除映射。 [市场卡片标识解析](../../apps/agent-server/src/adapters/persistence/market-item-identity.ts) |
 | `scheduled_task_legacy_ids` | — | 映射旧定时任务 UUID，读取时核验所有权。 [定时任务标识解析](../../apps/agent-server/src/adapters/persistence/tasks.ts) |
 | `schema_migrations` | — | 初始化时保存一条数据库结构版本记录，后续启动时校验版本与现行模型是否兼容。默认本地 PGlite 按现行版本选择数据目录。 [数据库初始化与校验](../../apps/agent-server/src/adapters/persistence/initialize.ts) · [本地目录选择](../../apps/agent-server/src/auth-config.ts) |

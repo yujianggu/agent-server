@@ -20,7 +20,7 @@ function MarketCardSearch({ sources, locked, apply }: {
   }} reset={() => apply({ ...noFilters })}>
     <label>关键词<span className="search-field">
       <Search size={16} aria-hidden="true" />
-      <input type="search" name="keyword" maxLength={120} placeholder="搜索标题、简介、作者或标签" />
+      <input type="search" name="keyword" maxLength={120} placeholder="搜索代号、标题、简介、作者或标签" />
     </span></label>
     <label>来源<select name="sourceCode" defaultValue="">
       <option value="">全部来源</option>
@@ -73,8 +73,11 @@ export function MarketAdminCards({ revision, sources, sourceStatus, busy, canCre
         <tbody>
           {cards.data?.items.map((item, index) => <tr key={item.id}>
             <td>{(page - 1) * query.pageSize + index + 1}</td>
-            <th scope="row"><button type="button" className="admin-market-title text-button" disabled={busy || cards.loading}
-              onClick={() => preview(item)}>{item.title}</button></th>
+            <th scope="row">
+              <button type="button" className="admin-market-title text-button" disabled={busy || cards.loading}
+                onClick={() => preview(item)}>{item.title}</button>
+              {item.skillCode && <p className="admin-market-code">代号 <code>{item.skillCode}</code>{item.version && <> · v{item.version}</>}</p>}
+            </th>
             <td>{item.sourceName}</td>
             <td>{item.category ?? '—'}</td>
             <td><span className={'admin-market-status' + (item.status === 'published' ? ' admin-market-status-active' : '')}>

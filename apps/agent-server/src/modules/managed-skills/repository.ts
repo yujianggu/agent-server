@@ -1,10 +1,14 @@
+import { effectiveSkillInstallationsSchema } from '@agent-server/protocol'
 import type {
   ManagedPackageVersionPublishInput, ManagedSkill, ManagedSkillApprovalInput, ManagedSkillCatalog, ManagedSkillCreateInput, ManagedSkillInstallInput,
-  ManagedSkillInstallation, ManagedSkillMarketItem, ManagedSkillPublication, ManagedSkillPublishInput, ManagedSkillUpdateInput,
+  ManagedSkillInstallation, ManagedSkillUninstallInput, ManagedSkillMarketItem, ManagedSkillPublication, ManagedSkillPublishInput, ManagedSkillUpdateInput,
   ManagedSkillVersion, ProjectSkillInstallation,
 } from '@agent-server/protocol'
 import { lockInstallCatalog } from '../../adapters/persistence/skill-install-git-operations.js'
 import { requireProjectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
+import { activate, scopeFields } from './install-state.js'
+import { beginDraftWrite, finishDeleting, markDeleting, needsCleanup, setArchived, skillUsage, writeDraft, type DraftCleanup } from './lifecycle.js'
+import { installTarget } from './install-target.js'
 import type { SkillInstallSync } from './install-sync.js'
 import { checkAccess } from '../../adapters/persistence/model.js'
 import type { Database, Transaction } from '../../adapters/persistence/database.js'
@@ -48,19 +52,20 @@ function requiredPackageMetadata({ packageVersion, packageDigest }: VersionAppro
 }
 
 async function publishOfficialCard(tx: Transaction, skill: SkillRow, version: InstallableVersionRow,
-  category: { name: string; key: string }, requestId: string, publishedAt: Date, newCardSource?: string) {
+  category: { name: string; key: string }, requestId: string, publishedAt: Date, commit: string, newCardSource?: string) {
   const fields = [skill.skill_id, requestId, version.name, version.summary,
-    skill.author_name, category.name, category.key, publishedAt]
+    skill.author_name, category.name, category.key, publishedAt, version.version_number, commit]
   if (newCardSource === undefined) {
     await tx.run(`UPDATE market_items SET request_id = $2, title = $3, summary = $4, author_name = substr($5::text, 1, 128),
-      category = $6, category_key = $7, published_at = $8, status = 'published'
-      WHERE skill_id = $1 AND source_type = 'official'`, fields)
+      category = $6, category_key = $7, published_at = $8, version_number = $9, market_commit = $10, status = 'published'
+      WHERE skill_id = CAST($1 AS BIGINT) AND source_type = 'official'`, fields)
     return
   }
   await tx.run(`INSERT INTO market_items (skill_id, request_id, title, summary, author_name,
-    category, category_key, published_at, tags, source_code, source_type, kind, status, repo_path, repo_path_type)
-    VALUES ($1, $2, $3, $4, substr($5::text, 1, 128), $6, $7, $8, $9, $10,
-      'official', 'skill', 'published', NULL, NULL)`, [...fields, [], newCardSource])
+    category, category_key, published_at, version_number, market_commit, tags, source_code, skill_code,
+    source_type, kind, status, repo_path, repo_path_type)
+    VALUES ($1, $2, $3, $4, substr($5::text, 1, 128), $6, $7, $8, $9, $10, $11, $12, $13,
+      'official', 'skill', 'published', NULL, NULL)`, [...fields, [], newCardSource, skill.skill_code])
 }
 
 export class ManagedPackageRepository {
@@ -90,31 +95,36 @@ export class ManagedPackageRepository {
 
   create(actor: Actor, input: ManagedSkillCreateInput): Promise<OwnedSkill> {
     return withAuditUser(actor.userId, () => this.transaction(actor, async tx => {
-      const inserted = await tx.run(`INSERT INTO ${this.tables.items} (${this.tables.id}, ${this.tables.author}, name, summary, icon)
-        VALUES ($1, $2, $3, $4, $5) ON CONFLICT (${this.tables.id}) DO NOTHING`,
+      const conflict = this.kind === 'skill' ? 'created_by_user_id, skill_code' : 'plugin_id'
+      const inserted = await tx.run(`INSERT INTO ${this.tables.items} (${this.tables.code}, ${this.tables.author}, name, summary, icon)
+        VALUES ($1, $2, $3, $4, $5) ON CONFLICT (${conflict}) DO NOTHING`,
       [input.id, actor.userId, input.name, input.summary, input.icon ?? null])
       if (!inserted) throw new ServiceError(`${this.kind.toUpperCase()}_ID_TAKEN`, 409)
       return ownedView(await this.records.itemRow(tx, actor, input.id), this.kind)
     }))
   }
 
-  update(actor: Actor, id: string, input: ManagedSkillUpdateInput): Promise<OwnedSkill> {
+  update(actor: Actor, id: string, input: ManagedSkillUpdateInput, workId?: string): Promise<OwnedSkill> {
     return this.transaction(actor, async tx => {
-      await this.records.itemRow(tx, actor, id, true)
-      await tx.run(`UPDATE ${this.tables.items} SET name = $2, summary = $3, icon = $4 WHERE ${this.tables.id} = $1`,
-        [id, input.name, input.summary, input.icon ?? null])
+      const item = await this.records.itemRow(tx, actor, id, true, 'owned', workId)
+      await tx.run(`UPDATE ${this.tables.items} SET name = $2, summary = $3, icon = $4 WHERE ${this.tables.identity} = ${this.records.identityParameter()}`,
+        [item.skill_id, input.name, input.summary, input.icon ?? null])
       return ownedView(await this.records.itemRow(tx, actor, id), this.kind)
     })
   }
 
-  mine(actor: Actor): Promise<ManagedSkill[]> {
+  mine(actor: Actor, archived = false): Promise<ManagedSkill[]> {
     return this.transaction(actor, async tx => {
-      const rows = await tx.rows<SkillListRow>(`SELECT s.${this.tables.id} AS skill_id, s.name, s.summary, s.icon, u.display_name AS author_name
+      const skill = this.kind === 'skill'
+      const rows = await tx.rows<SkillListRow & { work_id?: string | number; deleting_at?: Date | null }>(
+        `SELECT s.${this.tables.code} AS skill_code, s.name, s.summary, s.icon, u.display_name AS author_name
+        ${skill ? ', s.id AS work_id, s.deleting_at' : ''}
         FROM ${this.tables.items} s
         JOIN users u ON u.user_id = s.${this.tables.author}
-        WHERE s.${this.tables.author} = $1 AND s.archived_at IS NULL
-        ORDER BY s.updated_at DESC, s.${this.tables.id}`, [actor.userId])
-      return rows.map(skillView)
+        WHERE s.${this.tables.author} = $1 AND s.archived_at IS ${skill && archived ? 'NOT NULL' : 'NULL'}
+        ORDER BY s.updated_at DESC, s.${this.tables.code}`, [actor.userId])
+      return rows.map(row => skill ? { ...skillView(row), workId: String(row.work_id),
+        ...(row.deleting_at ? { deleting: true as const } : {}) } : skillView(row))
     })
   }
 
@@ -122,36 +132,75 @@ export class ManagedPackageRepository {
     return this.transaction(actor, async tx => ownedView(await this.records.itemRow(tx, actor, id), this.kind))
   }
 
-  remove(actor: Actor, id: string): Promise<void> {
+  private requireSkill() {
+    if (this.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
+  }
+
+  usage(actor: Actor, code: string) {
+    this.requireSkill()
     return this.transaction(actor, async tx => {
-      await this.records.itemRow(tx, actor, id, true)
-      if ((await this.records.marketListingStateRow(tx, id))?.enabled) throw new ServiceError(`${this.kind.toUpperCase()}_STILL_PUBLISHED`, 409)
-      const userInstallations = this.kind === 'skill' ? "AND scope_type <> 'system'" : ''
-      const [installation] = await tx.rows(`SELECT 1 FROM ${this.tables.installations}
-        WHERE ${this.tables.id} = $1 ${userInstallations} LIMIT 1`, [id])
-      if (installation) throw new ServiceError(`${this.kind.toUpperCase()}_STILL_INSTALLED`, 409)
-      await tx.run(`UPDATE ${this.tables.items} SET archived_at = now() WHERE ${this.tables.id} = $1`, [id])
+      const item = await this.records.itemRow(tx, actor, code, false, 'lifecycle')
+      return skillUsage(tx, item.skill_id)
+    })
+  }
+
+  needsDraftCleanup(actor: Actor, code: string, workId: string) {
+    this.requireSkill()
+    return this.transaction(actor, tx => needsCleanup(tx, actor, code, workId))
+  }
+
+  async withDraftWrite<T extends { commit: string }>(actor: Actor, code: string, workId: string,
+    write: (owned: OwnedSkill) => Promise<T>): Promise<T> {
+    this.requireSkill()
+    await this.transaction(actor, tx => beginDraftWrite(tx, actor, code, workId))
+    return this.transaction(actor, tx => writeDraft(tx, actor, code, workId, write))
+  }
+
+  archive(actor: Actor, code: string, workId: string) {
+    this.requireSkill()
+    return this.transaction(actor, tx => setArchived(tx, actor, code, workId, true), undefined, true)
+  }
+
+  restore(actor: Actor, code: string, workId: string) {
+    this.requireSkill()
+    return this.transaction(actor, tx => setArchived(tx, actor, code, workId, false), undefined, true)
+  }
+
+  async remove(actor: Actor, id: string, workId?: string, cleanup?: DraftCleanup): Promise<void> {
+    if (this.kind === 'skill') {
+      if (!workId) throw new ServiceError('INVALID_INPUT', 400)
+      await this.transaction(actor, tx => markDeleting(tx, actor, id, workId), undefined, true)
+      const removed = await this.transaction(actor, tx => finishDeleting(tx, actor, id, workId, cleanup))
+      if (!removed) throw new ServiceError('SKILL_DELETE_CONFLICT', 409)
+      return
+    }
+    return this.transaction(actor, async tx => {
+      const item = await this.records.itemRow(tx, actor, id, true)
+      if ((await this.records.marketListingStateRow(tx, item.skill_id))?.enabled) throw new ServiceError('PLUGIN_STILL_PUBLISHED', 409)
+      const [installation] = await tx.rows('SELECT 1 FROM managed_plugin_installations WHERE plugin_id = $1 LIMIT 1', [id])
+      if (installation) throw new ServiceError('PLUGIN_STILL_INSTALLED', 409)
+      await tx.run('UPDATE managed_plugins SET archived_at = now() WHERE plugin_id = $1', [id])
     })
   }
 
   versions(actor: Actor, id: string): Promise<PackageVersion[]> {
     return this.transaction(actor, async tx => {
-      await this.records.itemRow(tx, actor, id)
-      return (await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions} WHERE ${this.tables.id} = $1 ORDER BY version_number DESC`, [id]))
+      const item = await this.records.itemRow(tx, actor, id)
+      return (await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions} WHERE ${this.tables.id} = ${this.records.identityParameter()} ORDER BY version_number DESC`, [item.skill_id]))
         .map(installableVersionView)
     })
   }
 
   version(actor: Actor, id: string, number: number): Promise<PackageVersion> {
     return this.transaction(actor, async tx => {
-      await this.records.itemRow(tx, actor, id)
-      return installableVersionView(await this.records.installableVersionRow(tx, id, number))
+      const item = await this.records.itemRow(tx, actor, id)
+      return installableVersionView(await this.records.installableVersionRow(tx, item.skill_id, number))
     })
   }
 
   private async latestInstallableVersion(tx: Transaction, id: string) {
     const [latest] = await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions}
-      WHERE ${this.tables.id} = $1 ORDER BY version_number DESC LIMIT 1`, [id])
+      WHERE ${this.tables.id} = ${this.records.identityParameter()} ORDER BY version_number DESC LIMIT 1`, [id])
     return latest
   }
 
@@ -159,14 +208,14 @@ export class ManagedPackageRepository {
     const id = skill.skill_id
     const plugin = this.kind === 'plugin' ? requiredPackageMetadata(input) : undefined
     if (plugin) {
-      const [existing] = await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions} WHERE ${this.tables.id} = $1
+      const [existing] = await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions} WHERE ${this.tables.id} = ${this.records.identityParameter()}
         AND package_version = $2`, [id, plugin.packageVersion])
       if (existing) {
         if (existing.package_digest === plugin.packageDigest && sameApproval(existing, skill, input)) return existing
         throw new ServiceError('PLUGIN_PACKAGE_VERSION_TAKEN', 409)
       }
     } else {
-      const [existing] = await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions} WHERE ${this.tables.id} = $1
+      const [existing] = await tx.rows<InstallableVersionRow>(`SELECT * FROM ${this.tables.installableVersions} WHERE ${this.tables.id} = ${this.records.identityParameter()}
         AND draft_commit = $2 ORDER BY version_number DESC LIMIT 1`, [id, input.commit])
       if (existing) return existing
     }
@@ -180,9 +229,9 @@ export class ManagedPackageRepository {
     return this.records.installableVersionRow(tx, id, version)
   }
 
-  createVersion(actor: Actor, id: string, input: VersionApproval): Promise<PackageVersion> {
+  createVersion(actor: Actor, id: string, input: VersionApproval, workId?: string): Promise<PackageVersion> {
     return this.transaction(actor, async tx => {
-      const skill = await this.records.itemRow(tx, actor, id, true)
+      const skill = await this.records.itemRow(tx, actor, id, true, 'owned', workId)
       return installableVersionView(await this.confirmInstallableVersion(tx, skill, input))
     })
   }
@@ -197,8 +246,8 @@ export class ManagedPackageRepository {
 
   publication(actor: Actor, id: string): Promise<PackagePublication | null> {
     return this.transaction(actor, async tx => {
-      await this.records.itemRow(tx, actor, id)
-      const row = await this.records.marketListingStateRow(tx, id)
+      const item = await this.records.itemRow(tx, actor, id)
+      const row = await this.records.marketListingStateRow(tx, item.skill_id)
       return row ? marketPublicationView(row) : null
     })
   }
@@ -216,13 +265,33 @@ export class ManagedPackageRepository {
     return { id: input.categoryId, name: row.name, key: row.name_key }
   }
 
-  publish(actor: Actor, id: string, input: Publish): Promise<PackagePublication>
-  publish(actor: Actor, id: string, input: PackagePublishInput, mirror: MirrorVersion): Promise<PackagePublication>
-  publish(actor: Actor, id: string, input: PackagePublishInput | Publish, mirror?: MirrorVersion): Promise<PackagePublication> {
+  private async lockOfficialSkillSource(tx: Transaction) {
+    const [source] = await tx.rows<{ source_code: string; enabled: boolean }>(
+      "SELECT source_code, enabled FROM market_sources WHERE kind = 'skill' AND source_type = 'official' FOR UPDATE")
+    if (!source) throw new ServiceError('MARKET_OFFICIAL_SOURCE_UNCONFIGURED', 409)
+    if (!source.enabled) throw new ServiceError('MARKET_OFFICIAL_SOURCE_DISABLED', 409)
+    return source.source_code
+  }
+
+  private async publicationTarget(tx: Transaction, actor: Actor, code: string, workId?: string) {
+    // Serialize competing authors on the source before either can mirror the shared market path.
+    const source = this.kind === 'skill' ? await this.lockOfficialSkillSource(tx) : undefined
+    const owned = await this.records.itemRow(tx, actor, code, true, 'owned', workId)
+    if (source) {
+      const [card] = await tx.rows<{ skill_id: string | number }>(`SELECT skill_id FROM market_items
+        WHERE source_code = $1 AND skill_code = $2 FOR UPDATE`, [source, code])
+      if (card && String(card.skill_id) !== owned.skill_id) throw new ServiceError('MARKET_SKILL_CODE_CONFLICT', 409)
+    }
+    return { source, owned }
+  }
+
+  publish(actor: Actor, code: string, input: Publish, mirror?: undefined, workId?: string): Promise<PackagePublication>
+  publish(actor: Actor, code: string, input: PackagePublishInput, mirror: MirrorVersion, workId?: string): Promise<PackagePublication>
+  publish(actor: Actor, code: string, input: PackagePublishInput | Publish, mirror?: MirrorVersion, workId?: string): Promise<PackagePublication> {
     return this.transaction(actor, async tx => {
       if ((this.kind === 'skill') !== ('categoryId' in input)) throw new ServiceError('INVALID_INPUT', 400)
-      // The same row serializes publishing, unlisting and installing across all server instances.
-      const owned = await this.records.itemRow(tx, actor, id, true)
+      const { source, owned } = await this.publicationTarget(tx, actor, code, workId)
+      const id = owned.skill_id
       const priorPublication = await this.records.marketPublicationRow(tx, id, input.requestId)
       const listingState = await this.records.marketListingStateRow(tx, id)
       if (priorPublication) {
@@ -241,13 +310,8 @@ export class ManagedPackageRepository {
       if (!version) throw new ServiceError('SKILL_INSTALL_REQUIRED', 409)
       if (version.version_number !== input.version) throw new ServiceError('SKILL_LATEST_VERSION_REQUIRED', 409)
       if (this.kind === 'skill' && !version.first_installed_at) throw new ServiceError('SKILL_INSTALL_REQUIRED', 409)
-      let newCardSource: string | undefined
-      if (!listingState) {
-        // Serialize a first listing with changes to its official market source, when configured.
-        const [source] = await tx.rows<{ source_code: string }>(
-          "SELECT source_code FROM market_sources WHERE kind = $1 AND source_type = 'official' FOR SHARE", [this.kind])
-        if (this.kind === 'skill' && !source) throw new ServiceError('MARKET_OFFICIAL_SOURCE_UNCONFIGURED', 409)
-        newCardSource = source?.source_code
+      if (this.kind === 'plugin' && !listingState) {
+        await tx.rows("SELECT source_code FROM market_sources WHERE kind = 'plugin' AND source_type = 'official' FOR SHARE")
       }
       const reusablePublication = this.kind === 'skill' && listingState?.enabled && listingState.version_number === version.version_number
         && listingState.category_id === category.id && (!('commit' in input) || listingState.market_commit === input.commit) ? listingState : undefined
@@ -259,7 +323,7 @@ export class ManagedPackageRepository {
       // A second request ID remembers its result without moving the listing or writing to Git again.
       if (reusablePublication) return marketPublicationView(reusablePublication)
       if (this.kind === 'skill') {
-        await publishOfficialCard(tx, owned, version, category, input.requestId, publishedAt, newCardSource)
+        await publishOfficialCard(tx, owned, version, category, input.requestId, publishedAt, commit, listingState ? undefined : source)
       } else if (listingState) {
         await tx.run(`UPDATE managed_plugin_listings SET request_id = $2, enabled = true, published_at = $3::timestamptz
           WHERE plugin_id = $1`, [id, input.requestId, publishedAt])
@@ -272,15 +336,15 @@ export class ManagedPackageRepository {
     })
   }
 
-  unlist(actor: Actor, id: string): Promise<PackagePublication | null> {
+  unlist(actor: Actor, code: string, workId?: string): Promise<PackagePublication | null> {
     return this.transaction(actor, async tx => {
-      await this.records.itemRow(tx, actor, id, true)
+      const { skill_id: id } = await this.records.itemRow(tx, actor, code, true, 'owned', workId)
       const listingState = await this.records.marketListingStateRow(tx, id)
       if (!listingState) return null
       if (listingState.enabled) {
         if (this.kind === 'skill') {
           await tx.run(`UPDATE market_items SET status = 'unlisted'
-            WHERE skill_id = $1 AND source_type = 'official'`, [id])
+            WHERE skill_id = CAST($1 AS BIGINT) AND source_type = 'official'`, [id])
         } else {
           await tx.run('UPDATE managed_plugin_listings SET enabled = false WHERE plugin_id = $1', [id])
         }
@@ -296,33 +360,33 @@ export class ManagedPackageRepository {
     return this.transaction(actor, async tx => {
       const predicate = `${this.records.listingEnabled} AND s.archived_at IS NULL
         AND ($1::text IS NULL OR strpos(lower(v.name), lower($1)) > 0 OR strpos(lower(v.summary), lower($1)) > 0
-          OR strpos(lower(s.${this.tables.id}), lower($1)) > 0 OR strpos(lower(u.display_name), lower($1)) > 0)`
+          OR strpos(lower(s.${this.tables.code}), lower($1)) > 0 OR strpos(lower(u.display_name), lower($1)) > 0)`
       const base = [query.q?.trim() || null]
-      const rows = await tx.rows<MarketRow>(`SELECT r.*, r.${this.tables.id} AS skill_id, ${this.records.listingEnabled} AS enabled, v.name, v.summary, v.icon, u.display_name AS author_name${this.records.marketFields}
+      const rows = await tx.rows<MarketRow>(`SELECT r.*, r.${this.tables.id} AS skill_id, l.${this.tables.code} AS skill_code, ${this.records.listingEnabled} AS enabled, v.name, v.summary, v.icon, u.display_name AS author_name${this.records.marketFields}
         ${this.records.marketFrom} WHERE ${predicate} AND ($2::text IS NULL OR ${this.records.categoryNameKey} = $2)
-        AND ($3::timestamptz IS NULL OR (l.published_at, l.${this.tables.id}) < ($3::timestamptz, $4))
-        ORDER BY l.published_at DESC, l.${this.tables.id} DESC LIMIT $5`,
+        AND ($3::timestamptz IS NULL OR (l.published_at, l.${this.tables.code}) < ($3::timestamptz, $4))
+        ORDER BY l.published_at DESC, l.${this.tables.code} DESC LIMIT $5`,
       [...base, query.category ? categoryKey(query.category) : null, time, id, limit + 1])
       const categories = await tx.rows<{ category: string }>(`SELECT MIN(${this.records.categoryName}) AS category ${this.records.marketFrom}
         WHERE ${predicate} GROUP BY ${this.records.categoryNameKey} ORDER BY category`, base)
       const page = rows.slice(0, limit)
-      const installs = new Map((await this.records.installedRows(tx, actor, page.map(row => row.skill_id), query.projectId))
+      const installs = new Map((await this.records.installedRows(tx, actor, page.map(row => String(row.skill_id)), query.projectId))
         .map(row => [row.skill_id, installationView(row)]))
       const last = page.at(-1)
       return { items: page.map(row => ({ skill: skillView(row), publication: marketPublicationView(row),
-        installation: installs.get(row.skill_id) ?? null })), categories: categories.map(row => row.category),
+        installation: installs.get(String(row.skill_id)) ?? null })), categories: categories.map(row => row.category),
       nextCursor: rows.length > limit && last
-        ? Buffer.from(JSON.stringify([last.published_at.toISOString(), last.skill_id])).toString('base64url') : null }
+        ? Buffer.from(JSON.stringify([last.published_at.toISOString(), last.skill_code])).toString('base64url') : null }
     }, query.projectId)
   }
 
   market(actor: Actor, id: string): Promise<PackageMarketItem> {
     return this.transaction(actor, async tx => {
-      const [row] = await tx.rows<MarketRow>(`SELECT r.*, r.${this.tables.id} AS skill_id, ${this.records.listingEnabled} AS enabled, v.name, v.summary, v.icon, u.display_name AS author_name${this.records.marketFields}
-        ${this.records.marketFrom} WHERE l.${this.tables.id} = $1 AND ${this.records.listingEnabled} AND s.archived_at IS NULL`,
+      const [row] = await tx.rows<MarketRow>(`SELECT r.*, r.${this.tables.id} AS skill_id, l.${this.tables.code} AS skill_code, ${this.records.listingEnabled} AS enabled, v.name, v.summary, v.icon, u.display_name AS author_name${this.records.marketFields}
+        ${this.records.marketFrom} WHERE l.${this.tables.code} = $1 AND ${this.records.listingEnabled} AND s.archived_at IS NULL`,
       [id])
       if (!row) throw new ServiceError('NOT_FOUND', 404)
-      const [installation] = await this.records.installedRows(tx, actor, [id])
+      const [installation] = await this.records.installedRows(tx, actor, [String(row.skill_id)])
       return { skill: skillView(row), publication: marketPublicationView(row), installation: installation ? installationView(installation) : null }
     })
   }
@@ -330,6 +394,32 @@ export class ManagedPackageRepository {
   installations(actor: Actor, projectId?: string): Promise<PackageInstallation[]> {
     return this.transaction(actor, async tx =>
       (await this.records.installedRows(tx, actor, null, projectId)).map(installationView), projectId)
+  }
+
+  effectiveInstallations(actor: Actor, projectId?: string) {
+    if (this.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
+    return this.transaction(actor, async tx => {
+      // Rank only records visible to this account and the authorized project. Pending Git
+      // writes never participate, so a failed replacement cannot hide a usable version.
+      const rows = await tx.rows<{
+        skill_code: string; scope_type: string; source: string; version_number: number | null
+        source_commit: string | null; repository_item_id: string | number | null
+      }>(`SELECT skill_code, scope_type, source, version_number, source_commit, repository_item_id
+        FROM (SELECT skill_code, scope_type, source, version_number, source_commit, repository_item_id,
+          ROW_NUMBER() OVER (PARTITION BY skill_code ORDER BY
+            CASE scope_type WHEN 'project' THEN 1 WHEN 'user' THEN 2 ELSE 3 END) AS priority_number
+          FROM managed_skill_installations
+          WHERE user_id=$1 OR project_id=CAST($2 AS BIGINT) OR scope_type='system') ranked
+        WHERE priority_number=1 ORDER BY skill_code`, [actor.userId, projectId ?? null])
+      const items = rows.map(row => ({
+        skillCode: row.skill_code, scope: row.scope_type, source: row.source,
+        ...(row.scope_type === 'project' && { projectId }),
+        ...(row.source_commit && { commit: row.source_commit }),
+        ...(row.version_number !== null && { version: row.version_number }),
+        ...(row.repository_item_id !== null && { itemId: String(row.repository_item_id) }),
+      }))
+      return effectiveSkillInstallationsSchema.parse({ items })
+    }, projectId)
   }
 
   projectInstallations(actor: Actor): Promise<ProjectSkillInstallation[]> {
@@ -340,18 +430,30 @@ export class ManagedPackageRepository {
     })
   }
 
+  ownedInstallation(actor: Actor, code: string, projectId?: string): Promise<PackageInstallation | null> {
+    return this.transaction(actor, async tx => {
+      const item = await this.records.itemRow(tx, actor, code)
+      const [row] = await this.records.installedRows(tx, actor, [item.skill_id], projectId)
+      return row ? installationView(row) : null
+    }, projectId)
+  }
+
   installation(actor: Actor, id: string, projectId?: string): Promise<PackageInstallation | null> {
     return this.transaction(actor, async tx => {
-      const [row] = await this.records.installedRows(tx, actor, [id], projectId)
+      const row = await this.records.installedByCode(tx, actor, id, projectId)
       return row ? installationView(row) : null
     }, projectId)
   }
 
   projectInstallationSource(actor: Actor, id: string, projectId: string) {
+    return this.installedSource(actor, id, projectId)
+  }
+
+  installedSource(actor: Actor, id: string, projectId?: string) {
     return this.transaction(actor, async tx => {
-      const [row] = await this.records.installedRows(tx, actor, [id], projectId)
+      const row = await this.records.installedByCode(tx, actor, id, projectId)
       if (!row) throw new ServiceError('NOT_FOUND', 404)
-      const item = ownedView(await this.records.itemRow(tx, actor, id, false, false), this.kind)
+      const item = ownedView(await this.records.itemRow(tx, actor, row.skill_id, false, 'identity'), this.kind)
       const location = row.source === 'mine'
         ? { branch: item.draftBranch, path: item.draftPath }
         : { branch: marketBranch, path: item.marketPath }
@@ -359,64 +461,78 @@ export class ManagedPackageRepository {
     }, projectId)
   }
 
-  async install(actor: Actor, id: string, input: ManagedSkillInstallInput, checkDraft?: CheckDraft, projectId?: string): Promise<PackageInstallation> {
+  async install(actor: Actor, id: string, input: ManagedSkillInstallInput, checkDraft?: CheckDraft, projectId?: string, workId?: string): Promise<PackageInstallation> {
     const sync = this.installedSync
     const outcome = await this.transaction(actor, async tx => {
       const ownerUserId = sync && projectId ? await requireProjectSkillStorageOwner(tx, actor, projectId) : actor.userId
-      const owned = await this.records.itemRow(tx, actor, id, true, input.source === 'mine')
-      const listingState = input.source === 'market' ? await this.records.marketListingStateRow(tx, id) : undefined
+      // Match the source -> item lock order of publication before planInstall resolves its remote.
+      if (sync) await tx.rows("SELECT source_code FROM market_sources WHERE kind = 'skill' AND source_type = 'official' FOR SHARE")
+      const owned = await this.records.itemRow(tx, actor, id, true, input.source === 'mine' ? 'owned' : 'market', workId)
+      const listingState = input.source === 'market' ? await this.records.marketListingStateRow(tx, owned.skill_id) : undefined
       if (input.source === 'market' && !listingState?.enabled) throw new ServiceError('NOT_FOUND', 404)
       if (listingState && 'version' in input && listingState.version_number !== input.version) throw new ServiceError(`${this.kind.toUpperCase()}_VERSION_CHANGED`, 409)
       const version = await this.resolveInstallableVersion(tx, owned, input, checkDraft)
       const commit = listingState?.market_commit ?? version.draft_commit
+      const location = { ownerUserId, projectId, skillKey: owned.skill_id }
+      const pin = { source: input.source, version: version.version_number, commit, requestId: listingState?.request_id ?? null }
+      const options = { skillCode: id, replacementToken: input.replacementToken }
       if (sync) {
-        const location = { ownerUserId, projectId, skillKey: id }
-        const pin = { source: input.source, version: version.version_number, commit, requestId: listingState?.request_id ?? null }
-        return { operationId: await sync.planInstall(tx, location, pin), version: pin.version }
+        return { operationId: await sync.planInstall(tx, location, pin, options), version: pin.version, commit }
       }
-      const target = this.records.installationTarget(actor, projectId)
-      const [existing] = await this.records.installedRows(tx, actor, [id], projectId)
-      if (this.kind === 'skill' && !version.first_installed_at) {
-        await tx.run(`UPDATE ${this.tables.installableVersions} SET first_installed_at = now()
-          WHERE skill_id = $1 AND version_number = $2`, [id, version.version_number])
-      }
-      if (existing?.version_number === version.version_number) return installationView(existing)
-      const keys = [target.value, id, version.version_number, input.source, commit, listingState?.request_id ?? null]
-      const scoped = this.kind === 'skill'
-      const now = scoped && tx.engine === 'postgres' ? "(now() AT TIME ZONE 'UTC')" : 'now()'
-      if (existing) {
-        await tx.run(`UPDATE ${this.tables.installations} SET version_number = $3, source = $4, source_commit = $5,
-          release_request_id = $6, installed_at = ${now} WHERE ${target.column} = ${target.parameter} AND ${this.tables.id} = $2`, keys)
+      if (this.kind === 'skill') {
+        const { current } = await installTarget(tx, location, pin, id, options)
+        await activate(tx, { ...scopeFields(location), skillCode: id, versionNumber: pin.version, source: pin.source,
+          sourceCommit: pin.commit, releaseRequestId: pin.requestId }, current)
       } else {
-        await tx.run(`INSERT INTO ${this.tables.installations} (${target.column}, ${this.tables.id}, version_number,
-          source, source_commit, release_request_id, installed_at${scoped ? ', scope_type' : ''})
-          VALUES (${target.parameter}, $2, $3, $4, $5, $6, ${now}${scoped ? ', $7' : ''})`, scoped ? [...keys, target.scope] : keys)
+        const target = this.records.installationTarget(actor, projectId)
+        const [existing] = await this.records.installedRows(tx, actor, [id], projectId)
+        if (existing?.version_number === version.version_number) return installationView(existing)
+        const keys = [target.value, id, version.version_number, input.source, commit, listingState?.request_id ?? null]
+        if (existing) {
+          await tx.run(`UPDATE ${this.tables.installations} SET version_number = $3, source = $4, source_commit = $5,
+            release_request_id = $6, installed_at = now() WHERE ${target.column} = ${target.parameter} AND ${this.tables.id} = $2`, keys)
+        } else {
+          await tx.run(`INSERT INTO ${this.tables.installations} (${target.column}, ${this.tables.id}, version_number,
+            source, source_commit, release_request_id, installed_at) VALUES (${target.parameter}, $2, $3, $4, $5, $6, now())`, keys)
+        }
       }
-      const [installed] = await this.records.installedRows(tx, actor, [id], projectId)
+      const [installed] = await this.records.installedRows(tx, actor, [owned.skill_id], projectId)
       if (!installed) throw new Error('Managed package installation could not be read after writing')
       return installationView(installed)
-    }, projectId, !!sync)
+    }, projectId, this.kind === 'skill')
     if (!('operationId' in outcome)) return outcome
     await sync!.run(outcome.operationId)
     const installed = await this.installation(actor, id, projectId)
-    if (!installed || installed.version !== outcome.version) throw new ServiceError('SKILL_VERSION_CHANGED', 409)
+    if (!installed || installed.version !== outcome.version || installed.commit !== outcome.commit || installed.source !== input.source) {
+      throw new ServiceError('SKILL_VERSION_CHANGED', 409)
+    }
     return installed
   }
 
-  async uninstall(actor: Actor, id: string, projectId?: string): Promise<void> {
+  async uninstall(actor: Actor, id: string, projectId?: string,
+    expected?: ManagedSkillUninstallInput): Promise<void> {
     const sync = this.installedSync
     const operationId = await this.transaction(actor, async tx => {
-      if (sync) {
-        const ownerUserId = projectId ? await requireProjectSkillStorageOwner(tx, actor, projectId) : actor.userId
-        return sync.planRemove(tx, { ownerUserId, projectId, skillKey: id })
+      const active = await this.records.installedByCode(tx, actor, id, projectId)
+      if (expected && (active?.source !== expected.expectedSource || active.source_commit !== expected.expectedCommit)) {
+        throw new ServiceError('MARKET_INSTALLATION_CHANGED', 409)
       }
       const target = this.records.installationTarget(actor, projectId)
-      const [existing] = await this.records.installedRows(tx, actor, [id], projectId)
-      if (!existing) return
-      await this.records.itemRow(tx, actor, id, true, false)
-      await tx.run(`DELETE FROM ${this.tables.installations} WHERE ${target.column} = ${target.parameter} AND ${this.tables.id} = $2`,
-        [target.value, id])
-    }, projectId, !!sync)
+      if (sync) {
+        const ownerUserId = projectId ? await requireProjectSkillStorageOwner(tx, actor, projectId) : actor.userId
+        const [pending] = active ? [] : await tx.rows<{ skill_key: string }>(`SELECT skill_key FROM skill_install_git_operations
+          WHERE scope_type = $1 AND scope_id = $2 AND skill_code = $3 AND owner_user_id = $4
+            AND kind = 'install' AND status = 'pending' AND source <> 'repository' ORDER BY id DESC LIMIT 1`,
+        [target.scope, target.value, id, ownerUserId])
+        const skillKey = active?.skill_id ?? pending?.skill_key
+        if (skillKey) return sync.planRemove(tx, { ownerUserId, projectId, skillKey })
+        return
+      }
+      if (!active) return
+      await this.records.itemRow(tx, actor, active.skill_id, true, 'identity')
+      await tx.run(`DELETE FROM ${this.tables.installations} WHERE ${target.column} = ${target.parameter} AND ${this.tables.id} = ${this.records.identityParameter(2)}`,
+        [target.value, active.skill_id])
+    }, projectId, this.kind === 'skill')
     if (operationId) await sync!.run(operationId)
   }
 }

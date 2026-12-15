@@ -1,4 +1,4 @@
-// Start a separate draft history for username-based paths so older display-name paths cannot collide.
-export const sharedDraftBranch = 'draft/v70'
-export const marketBranch = 'market-v67'
-export const installedBranch = 'installed-v67'
+// Authors share a stable branch per repository, with drafts grouped by login username.
+export const sharedDraftBranch = 'draft/shared'
+export const marketBranch = 'market/shared'
+export const installedBranch = 'installed/shared'

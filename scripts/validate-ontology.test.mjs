@@ -316,3 +316,82 @@ test('reports missing and malformed files without stopping the other checks', t 
   assert.match(errors, /linkTypes must be a list/)
   assert.match(errors, /malformed link admin-pages.md#%xx/)
 })
+
+function splitFixture(t) {
+  const f = fixture(t)
+  const { project, update, write } = f
+  const [header, definitions] = domainModel.split('objectTypes:')
+  write(project + '/ontology.yaml', header + 'parts: [records, access]\n')
+  const [records, access] = definitions.split('functions:')
+  write(project + '/records/ontology.yaml', 'objectTypes:' + records)
+  write(project + '/access/ontology.yaml', 'functions:' + access.replaceAll('[E1]', '[EAccess]'))
+  write(project + '/records/README.md', '[定义](ontology.yaml)\n')
+  write(project + '/access/README.md', '[定义](ontology.yaml)\n## 实现证据\n| EAccess | 查询实现 |\n')
+  update(project + '/README.md', '[本体]', '[记录](records/README.md) · [权限](access/README.md) · [本体]')
+  update(project + '/sources.md', '| ID', '[记录](records/README.md) · [权限](access/README.md)\n| ID')
+  return f
+}
+
+test('combines business pages in a single namespace for imports, tables and evidence', t => {
+  const { root } = splitFixture(t)
+  const result = validateOntology(root)
+  assert.deepEqual(result.errors, [])
+  assert.equal(result.functions, 2)
+  assert.equal(result.topics, 2)
+})
+
+test('detects duplicate IDs and invalid references across business pages at the offending file', t => {
+  const { root, project, update } = splitFixture(t)
+  update(project + '/access/ontology.yaml', 'objects: [Project]', 'objects: [Missing]')
+  update(project + '/access/ontology.yaml', 'functions:', 'linkTypes:\n  - { id: OwnedProjectLink, description: duplicate, from: Project, to: Project, evidence: [E1] }\nfunctions:')
+  update(project + '/access/README.md', 'EAccess', 'E1')
+  const errors = validateOntology(root).errors.join('\n')
+  assert.match(errors, /access\/ontology.yaml: .*duplicate linkTypes id OwnedProjectLink/)
+  assert.match(errors, /access\/ontology.yaml: .*unknown objects reference Missing/)
+  assert.match(errors, /access\/README.md: duplicate evidence ID E1/)
+  assert.match(errors, /unknown evidence ID EAccess/)
+})
+
+test('rejects unsafe or missing parts, unlisted definitions and missing page navigation', t => {
+  const { root, project, update, write } = splitFixture(t)
+  update(project + '/ontology.yaml', '[records, access]', '[records, missing, ../outside]')
+  update(project + '/records/README.md', '[定义](ontology.yaml)', '')
+  write(project + '/records/ontology.yaml', 'imports: []\nfunctions: bad\n')
+  const errors = validateOntology(root).errors.join('\n')
+  assert.match(errors, /invalid part name/)
+  assert.match(errors, /missing part file/)
+  assert.match(errors, /unlisted ontology part access/)
+  assert.match(errors, /missing navigation link to ontology.yaml/)
+  assert.match(errors, /unknown part field imports/)
+  assert.match(errors, /functions must be a list/)
+})
+
+test('requires action IDs in the part catalog and evidence IDs in the evidence section', t => {
+  const { root, product, write, update } = fixture(t)
+  const [header, actions] = productModel.split('actionTypes:')
+  write(product + '/ontology.yaml', header + 'parts: [edit]\n')
+  write(product + '/edit/ontology.yaml', 'actionTypes:' + actions)
+  write(product + '/edit/README.md', '[定义](ontology.yaml)\n`UpdateProject`\n| E2 | not evidence |\n')
+  write(product + '/sources.md', '[编辑](edit/README.md)\n')
+  write(product + '/capability-catalog.md', '[编辑](edit/README.md)\n')
+  update(product + '/README.md', '[本体]', '[编辑](edit/README.md) · [本体]')
+  const errors = validateOntology(root).errors.join('\n')
+  assert.match(errors, /action must be listed/)
+  assert.match(errors, /unknown evidence ID E2/)
+  update(product + '/edit/README.md', '`UpdateProject`\n', '## 能力目录\n`UpdateProject`\n## 实现证据\n')
+  assert.deepEqual(validateOntology(root).errors, [])
+})
+
+test('checks links from the three indexes and rejects forgotten business pages', t => {
+  const { root, project, write, update } = splitFixture(t)
+  update(project + '/sources.md', '[记录](records/README.md)', '')
+  update(project + '/README.md', '[权限](access/README.md)', '')
+  update(project + '/README.md', '[本体]', '[能力](capability-catalog.md) · [本体]')
+  write(project + '/capability-catalog.md', '[记录](records/README.md)')
+  write(project + '/orphan/README.md', 'missing definition')
+  const errors = validateOntology(root).errors.join('\n')
+  assert.match(errors, /sources.md: missing navigation link to records\/README.md/)
+  assert.match(errors, /README.md: missing navigation link to access\/README.md/)
+  assert.match(errors, /capability-catalog.md: missing navigation link to access\/README.md/)
+  assert.match(errors, /unlisted ontology part orphan/)
+})

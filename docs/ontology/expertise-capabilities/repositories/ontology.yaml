@@ -1,0 +1,106 @@
+# 市场来源与 Git 凭据 · README.md
+
+objectTypes:
+  - id: MarketSource
+    description: 平台共用的按技能与插件划分的官方或仓库分发来源。
+    primaryKey: id
+    tables: [market_sources]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: source_code, type: text, description: 全局唯一的来源业务标识。本地开发脚本写入官方技能与官方插件时使用的编码为 official-skill 和 official-plugin。 }
+      - { name: kind, type: text, valueType: MarketItemKind, description: 来源所属市场编码。后台新增市场来源时取自 market_kinds 字典，skill 表示技能市场，plugin 表示插件市场。 }
+      - { name: source_type, type: text, description: "取值为 official 或 repository。" }
+      - { name: enabled, type: boolean, description: 来源是否对普通市场查询可见。停用官方来源也会阻止对应托管 Git 操作。 }
+      - { name: name, type: text, description: 来源显示名称，按保存值全局唯一且区分大小写。 }
+      - { name: repo_url, type: text, description: 外部仓库规范化 URL 或官方托管仓库的 HTTPS 地址。 }
+      - { name: skills_root, type: text, description: 外部技能来源在默认分支内扫描的根目录。 }
+      - { name: last_sync_commit, type: text, description: 来源上次同步所固定的上游提交。 }
+      - { name: last_market_commit, type: text, description: 来源上次同步确认的内部市场提交。 }
+      - { name: last_synced_at, type: instant, description: 上次同步时间。 }
+      - { name: sync_status, type: text, valueType: MarketSyncStatus, description: 来源最近一次同步的状态。 }
+      - { name: default_branch, type: text, description: 外部来源必填。官方来源可留空，不覆盖固定业务分支。 }
+      - { name: git_provider, type: text, description: 仓库托管服务标识。保存时必填，已有官方来源的空字段允许补齐。 }
+      - { name: git_credential_ciphertext, type: text, description: 官方来源 Git 用户名和访问令牌的 AES-256-GCM 密文，可为空。外部来源不保存凭据。 }
+      - { name: sort_order, type: integer, description: 市场来源的排序值。 }
+    evidence: [EMarketModel, EMarketApi, EMarketQuery, EOfficialMarketSources, EMarketCredential, EMarketSyncModel]
+
+linkTypes:
+  - { id: MarketSourceUsesKindValue, from: MarketSource, to: DataDictionaryValue, cardinality: "N:0..1", description: 来源的 kind 按编码对应 market_kinds 字典值。来源可在字典缺项时保留原编码。, evidence: [EMarketKindDictionary, EMarketModel] }
+  - { id: OfficialSourceHostsDrafts, from: MarketSource, to: ManagedPackageDraft, cardinality: "1:N", description: 按作品类型解析唯一官方来源，所有作者在对应远端的 draft/shared 分支按登录用户名分目录。, evidence: [EPackageRuntime, EPackageDraftPath] }
+
+actionTypes:
+  - id: TestMarketSourceConnection
+    description: 平台管理员测试来源的访问能力。官方来源支持读、写检查，外部来源仅匿名读。
+    entryPoint: ["POST /api/v1/admin/market/sources/test-connection"]
+    targets: [MarketSource]
+    parameters:
+      - { name: body, source: body, type: marketSourceConnectionSchema, required: true }
+    logic: [ProbeMarketRepository, CheckAnonymousRepositoryAccess]
+    policies: [ManageSourceAccessByApi, ProtectMarketCredential, RequirePrivateRepositoryForWrites]
+    changes: []
+    preconditions: [操作者为平台管理员, 校验 sourceType、kind、gitProvider、repoUrl 和 check, 目标主机受信任, 官方凭据由请求提供或按匹配绑定的 sourceCode 读取]
+    effects: [成功时返回 data.reachable 为 true, 写探测成功另返回 data.writable 为 true, 不保存配置或变更远端引用]
+    sideEffects: [read 查询远端引用, write 先确认匿名读取被拒绝，再用凭据以 HTTPS GET 探测 git-receive-pack 服务，不推送提交]
+    evidence: [EMarketApi, EPackageRuntime, EMarketCredential, EPrivateRepository]
+  - id: ManageMarketSource
+    description: 平台管理员在统一来源配置中新增、修改或删除官方来源和仓库来源。市场专用管理入口提供仓库来源的新增与修改。
+    entryPoint: ["POST /api/v1/admin/market/sources", "PATCH /api/v1/admin/market/sources/{code}", "DELETE /api/v1/admin/market/sources/{code}", "POST /api/v1/admin/skills/sources", "PATCH /api/v1/admin/skills/sources/{code}", "POST /api/v1/market/admin/sources", "PATCH /api/v1/market/admin/sources/{code}"]
+    targets: [MarketSource, MarketSourceSkillExclusion]
+    parameters:
+      - { name: code, source: path, type: marketSourceCodeSchema, required: true, when: 修改或删除来源 }
+      - { name: body, source: body, type: adminCreateMarketSourceSchema, required: true, when: 在统一来源配置创建来源 }
+      - { name: body, source: body, type: adminUpdateMarketSourceSchema, required: true, when: 在统一来源配置修改来源 }
+      - { name: body, source: body, type: createMarketSourceSchema, required: true, when: 在市场专用管理入口创建仓库来源 }
+      - { name: body, source: body, type: updateMarketSourceSchema, required: true, when: 在市场专用管理入口修改仓库来源 }
+    linkEffects: [MarketSourceUsesKindValue, MarketSourceExcludesSkills]
+    logic: [WriteMarketSource, StoreMarketCredential]
+    policies: [ManageSourceAccessByApi, ProtectMarketRepositoryOrigin, ProtectMarketCredential]
+    changes:
+      - { object: MarketSource, operation: create, properties: [source_code, kind, source_type, enabled, name, repo_url, default_branch, skills_root, git_provider, git_credential_ciphertext, sort_order], when: 新建来源 }
+      - { object: MarketSource, operation: update, properties: [kind, source_type, enabled, name, repo_url, default_branch, skills_root, git_provider, git_credential_ciphertext, sort_order], when: 修改来源 }
+      - { object: MarketSourceSkillExclusion, operation: delete, when: 删除来源时级联清除排除名单，保留来源同步历史 }
+      - { object: MarketSource, operation: delete, when: 在统一来源配置删除未被使用、未写入内部 Git 的来源 }
+    preconditions: [通过入口对应的后台授权, 保存官方来源时 Git 平台和 HTTPS 仓库地址必填, 新增官方来源或更换官方绑定须提供包含 username 和 token 的 credential，外部来源禁用该参数, /admin/skills 仅允许操作技能类型, 新增来源或变更所属市场时所选编码须为 market_kinds 的有效启用项]
+    effects: [新增时写入来源类型和所属市场编码, 同一绑定下可保留或替换凭据，转为外部来源时清除密文, 活动同步期间可单独更新官方技能仓库凭据, 启用状态影响普通成员的目录可见性和后续托管 Git 操作, 删除后解除市场字典编码关联]
+    evidence: [EMarketApi, EMarketModel, EMarketQuery, EMarketCredential]
+
+functions:
+  - id: CheckAnonymousRepositoryAccess
+    description: 官方仓库写入测试和每次实际推送之前，在隔离的 Git 环境中执行无凭据的 git ls-remote。若匿名可读，返回 MARKET_GIT_PUBLIC_REPOSITORY。若无法确认匿名访问被拒绝，同样阻止后续写操作。
+    implementation: requirePrivateRemote / gitEnvironment
+    objects: [MarketSource]
+    evidence: [EPrivateRepository]
+  - id: ProbeMarketRepository
+    description: 校验当前表单的仓库地址及可信主机，读取远程引用或探测 Git 接收推送服务。写探测不验证具体分支规则。
+    implementation: marketApi / MarketQueries.officialCredential / testMarketConnection / probeManagedRemote / receivePackAvailable
+    objects: [MarketSource]
+    evidence: [EMarketApi, EPackageRuntime, EMarketCredential]
+  - id: ResolveManagedRepository
+    description: 每次 Git 操作按市场读取启用的官方来源，按绑定解密凭据。来源缺失、停用、凭据不可用或远端无法访问时拒绝操作，无本地回退。
+    implementation: createManagedGit / managedMarketSource / managedMarketSourceInTransaction / managedRemoteUrl / openMarketCredential
+    objects: [MarketSource, ManagedPackageDraft, SkillInstallGitOperation]
+    evidence: [EPackageRuntime, EMarketCredential]
+  - id: StoreMarketCredential
+    description: 服务端初始化凭据密钥。新增或替换官方凭据时加密用户名和访问令牌，在来源记录中持久化绑定后的密文。来源 API 通过 credentialConfigured 表示配置状态。
+    implementation: initializeMarketTokenKey / sourceCredential / sealMarketCredential / MarketQueries.createSource / MarketQueries.updateSource
+    objects: [MarketSource]
+    evidence: [EMarketCredential, EMarketQuery]
+  - id: WriteMarketSource
+    description: 新建来源或更换所属市场时，在写入事务内校验字典值。来源名称全局唯一，每个市场最多可配置一条官方来源。修改绑定或删除前检查来源引用。
+    implementation: MarketQueries.createSource / MarketQueries.updateSource / MarketQueries.deleteSource / validateSourceKind / sourceInUse
+    objects: [MarketSource, MarketItem, ManagedSkill, ManagedPlugin, SkillInstallation, SkillInstallGitOperation, DataDictionaryValue]
+    evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketKindDictionary]
+
+governance:
+  - id: ManageSourceAccessByApi
+    description: 跨市场来源配置和技能后台均校验平台管理员资格。/api/v1/admin/skills 下的接口限定技能类型，/api/v1/market/admin 下的接口按市场管理员名单授权。
+    evidence: [EMarketApi]
+  - id: RequirePrivateRepositoryForWrites
+    description: 仅当远端明确拒绝匿名读取时，才可用官方凭据检查接收推送服务或执行实际推送。管理员仍需核验仓库私有设置、内部成员可见性及分支规则。
+    evidence: [EPrivateRepository]
+  - id: ProtectMarketCredential
+    description: 仅官方来源使用访问令牌。密文绑定来源编码、来源类型、所属市场、Git 平台和规范化仓库地址。绑定不一致时禁止复用。外部来源不存凭据，只允许匿名读取。接口不返回 Git 用户名、令牌或密文。服务端从 Codex 子进程环境中移除 AGENT_MARKET_TOKEN_KEY。
+    evidence: [EMarketCredential, EMarketApi, EMarketQuery]
+  - id: ProtectMarketRepositoryOrigin
+    description: 统一来源配置支持维护官方来源，市场专用管理接口对官方来源只读。mine 是保留来源名，skillsRoot 仅适用于外部技能。同步期间保护来源、卡片和排除名单，已同步卡片的来源、路径和引用由同步管理。已有内部市场提交时保护官方技能仓库绑定。写入过内部 Git 的外部来源可以停用，禁止删除，防止其他来源复用代号接管历史分支。有卡片引用的来源和已有托管作品的官方来源禁止删除、变更所属市场或来源类型，以及替换已绑定的 Git 平台和仓库地址。归档作品仍参与检查。非系统技能安装、待处理安装或清理操作也保护官方技能来源。手工卡片有安装或关联任务时限制变更来源、目录和代号。
+    evidence: [EMarketApi, EMarketQuery, ERepositoryInstall, EOfficialMarketSources, EMarketSync]

@@ -6,7 +6,7 @@
 
 | 专题 | 使用场景 | 关联领域 |
 | --- | --- | --- |
-| [后台管理导航与详情编辑](admin-pages.md) | 核对后台入口、菜单路由、项目详情、市场来源配置、字典编辑、工作目录编辑及后台列表新增、详情、修改默认使用右侧抽屉的建议，查阅统一二级菜单的推荐方案 | [身份与项目](../identity-projects/README.md) · [专家、技能与插件](../expertise-capabilities/README.md) · [工作台与后台配置](../workplace-operations/README.md) |
+| [后台管理导航与详情编辑](admin-pages.md) | 核对后台入口、菜单路由、项目详情、市场卡片代号及删除、市场来源配置、外部技能同步、排除名单、官方 Git 凭据与仓库连接测试、字典编辑、工作目录编辑及后台列表新增、详情、修改默认使用右侧抽屉的建议，查阅统一二级菜单的推荐方案 | [身份与项目](../identity-projects/README.md) · [专家、技能与插件](../expertise-capabilities/README.md) · [工作台与后台配置](../workplace-operations/README.md) |
 
 ## 成员端页面与操作
 
@@ -20,5 +20,10 @@
 | 成员端项目详情 | `ProjectWorkspaceDetail` | [身份与项目](../identity-projects/README.md) |
 | 资料总览、资料详情、空间操作 | `LibraryBrowseAndPreview`、`LibrarySpaceOwnerControls` | [资料空间](../library/README.md) |
 | 专家、技能与插件入口 | `ExpertDirectoryViews`、`PluginDirectoryViews` | [专家、技能与插件](../expertise-capabilities/README.md) |
-| 我的技能工作区 | `MySkillsWorkspaceEmptyState` | [专家、技能与插件](../expertise-capabilities/README.md) |
+| 技能代号说明、市场搜索与后台卡片校验和删除 | `SkillCodeDiscovery`、`AdminMarketSkillCode`、`AdminMarketSkillDeletion` | [市场卡片与技能代号](../expertise-capabilities/market/README.md#市场卡片与技能代号) |
+| 外部来源全量同步、同步记录与排除名单 | `AdminMarketSourceSync`、`AdminMarketExclusions` | [后台操作](admin-pages.md) · [同步与版本](../expertise-capabilities/sync/README.md#外部技能同步与版本) |
+| 外部技能市场预览、版本下载与安装更新 | `ExternalSkillVersions` | [外部技能同步与版本](../expertise-capabilities/sync/README.md#外部技能同步与版本) |
+| 个人和项目同代号技能覆盖确认 | `SkillInstallationReplacement` | [安装位置与代号](../expertise-capabilities/installations/README.md#安装位置与代号) |
+| 技能和插件草稿保存、试跑和版本确认 | `ManagedDraftSave` | [托管作品草稿](../expertise-capabilities/packages/README.md#托管作品草稿) |
+| 我的技能工作区、删除、归档和恢复 | `MySkillsWorkspaceEmptyState`、`SkillAuthorLifecycle` | [删除、归档和恢复技能](../expertise-capabilities/lifecycle/README.md#删除归档和恢复技能) |
 | 业务系统目录、业务看板 | `BusinessSystemDirectoryFilters`、`BusinessDashboardReportPin` | [工作台与后台配置](../workplace-operations/README.md) |

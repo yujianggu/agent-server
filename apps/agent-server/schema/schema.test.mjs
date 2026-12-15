@@ -9,7 +9,7 @@ const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_
 const tables = schemaTables.map(({ name }) => name).sort()
 
 test('the single-platform model has no workspace storage and preserves direct ownership', () => {
-  equal(schemaVersion, 70)
+  equal(schemaVersion, 75)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     doesNotMatch(renderDatabaseSchema(engine), /\b(?:workspace_id|workspace_memberships|workspaces)\b/, engine)
   }
@@ -26,16 +26,51 @@ test('the single-platform model has no workspace storage and preserves direct ow
   deepStrictEqual(scheduledConversation.references.columns, ['id', 'owner_id'])
 })
 
+test('skill deletion reserves its identity until cleanup and cannot reuse a SQLite row ID', () => {
+  const skill = schemaTables.find(table => table.name === 'managed_skills')
+  equal(skill.sqliteAutoincrement, true)
+  for (const name of ['deleting_at', 'draft_commit', 'draft_started_at']) equal(skill.columns.find(column => column.name === name)?.nullable, true)
+  for (const engine of ['postgres', 'mysql', 'sqlite']) {
+    match(renderDatabaseSchema(engine), /managed_skills_lifecycle_check/)
+  }
+})
+
+test('market credentials only have encrypted storage on official sources', () => {
+  const sources = schemaTables.find(table => table.name === 'market_sources')
+  deepStrictEqual(sources.columns.find(column => column.name === 'git_credential_ciphertext'),
+    { name: 'git_credential_ciphertext', type: 'text', nullable: true })
+  for (const engine of ['postgres', 'mysql', 'sqlite']) {
+    match(renderDatabaseSchema(engine), /market_sources_official_credential_check/)
+  }
+})
+
 test('managed skills belong directly to their creator and plugins to their owner', () => {
   equal(tables.includes('managed_skill_spaces'), false)
   const skills = schemaTables.find(table => table.name === 'managed_skills')
   equal(skills.columns.some(column => column.name === 'owner_user_id'), false)
-  deepStrictEqual(skills.indexes[0].columns, ['created_by_user_id', 'archived_at', 'updated_at DESC', 'skill_id'])
+  equal(skills.columns.some(column => column.name === 'skill_id'), false)
+  deepStrictEqual(skills.indexes[0].columns, ['created_by_user_id', 'archived_at', 'updated_at DESC', 'skill_code'])
+  deepStrictEqual(skills.constraints.filter(key => key.kind === 'unique').map(key => key.columns),
+    [['created_by_user_id', 'skill_code'], ['id', 'skill_code']])
   for (const [name, field] of [['managed_skills', 'created_by_user_id'], ['managed_plugins', 'owner_user_id']]) {
     const table = schemaTables.find(table => table.name === name)
     const author = table.constraints.find(key => key.kind === 'foreign' && key.columns.includes(field))
     deepStrictEqual(author?.references, { table: 'users', columns: ['user_id'] }, name)
   }
+})
+
+test('managed skill references retain database identity and match the author’s skill code', () => {
+  for (const name of ['managed_skill_installable_versions', 'managed_skill_market_publications', 'managed_skill_installations', 'market_items']) {
+    const table = schemaTables.find(entry => entry.name === name)
+    const withCode = table.columns.some(column => column.name === 'skill_code')
+    deepStrictEqual(table.columns.find(column => column.name === 'skill_id'), { name: 'skill_id', type: 'bigint', nullable: withCode })
+    const key = table.constraints.find(item => item.references?.table === 'managed_skills')
+    deepStrictEqual(key?.columns, withCode ? ['skill_id', 'skill_code'] : ['skill_id'])
+    deepStrictEqual(key?.references.columns, withCode ? ['id', 'skill_code'] : ['id'])
+  }
+  const mysql = renderDatabaseSchema('mysql')
+  equal(mysql.match(/FOREIGN KEY \(`skill_id`, `skill_code`\) REFERENCES `managed_skills` \(`id`, `skill_code`\)/g)?.length, 2)
+  match(mysql, /`_skill_install_system_key` VARCHAR\(255\) GENERATED ALWAYS AS .*THEN `skill_code`/)
 })
 
 test('PostgreSQL schema renders UTC timestamps and seeds them independently of session time zone', async () => {
@@ -187,6 +222,25 @@ test('business dashboards use generated folder and report identities with scoped
     [[folder.name, 'cascade'], [report.name, 'cascade']])
 })
 
+test('installation codes are unique per user or project, and ordered Git requests are indexed by code', () => {
+  const installed = schemaTables.find(table => table.name === 'managed_skill_installations')
+  const operations = schemaTables.find(table => table.name === 'skill_install_git_operations')
+  for (const table of [installed, operations]) {
+    deepStrictEqual(table.columns.find(column => column.name === 'skill_code'),
+      { name: 'skill_code', type: 'text', nullable: table === operations, limit: 255 })
+  }
+  const byCode = installed.constraints.filter(key => key.kind === 'unique' && key.columns.includes('skill_code'))
+  deepStrictEqual(byCode.map(key => key.columns), [['user_id', 'skill_code'], ['project_id', 'skill_code']])
+  const ordered = operations.indexes.find(index => index.columns.includes('skill_code'))
+  equal(ordered.unique, false)
+  deepStrictEqual(ordered.columns, ['scope_type', 'scope_id', 'skill_code', 'id'])
+  for (const engine of ['postgres', 'mysql', 'sqlite']) {
+    const sql = renderDatabaseSchema(engine)
+    for (const key of [...byCode, ordered]) match(sql, new RegExp(key.name))
+    match(sql, /'download'/)
+  }
+})
+
 test('scheduled tasks and Git operations use their generated primary keys', () => {
   const task = schemaTables.find(table => table.name === 'scheduled_tasks')
   const runs = schemaTables.find(table => table.name === 'scheduled_task_runs')
@@ -229,12 +283,12 @@ test('work items, expert folders and market items use their generated bigint key
     equal(mapping.references.columns.at(-1), 'id')
     equal(mapping.onDelete, 'cascade')
   }
-  for (const [name, column] of [['experts', 'folder_id'], ['repository_skill_snapshots', 'item_id'],
+  for (const [name, column] of [['experts', 'folder_id'],
     ['managed_skill_installations', 'repository_item_id']]) {
     equal(model(name).columns.find(field => field.name === column).type, 'bigint')
   }
   const changed = new Set(['home_work_items', 'home_work_item_legacy_ids', 'expert_folders', 'expert_folder_legacy_ids',
-    'experts', 'market_items', 'market_item_legacy_ids', 'repository_skill_snapshots', 'managed_skill_installations'])
+    'experts', 'market_items', 'market_item_legacy_ids', 'managed_skill_installations'])
   doesNotMatch(postgresStatements(schemaTables.filter(table => changed.has(table.name))).join('\n'),
     /TIMESTAMPTZ|WITH TIME ZONE/i)
 })
@@ -244,8 +298,8 @@ INSERT INTO users (user_id, display_name) VALUES ('member', '市场成员');
 INSERT INTO business_system_categories (category_id, name) VALUES ('delivery', '交付');
 `
 
-test('PostgreSQL schema creates 75 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 75)
+test('PostgreSQL schema creates 77 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 77)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -274,7 +328,7 @@ test('PostgreSQL schema creates 75 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 75 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 77 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,
@@ -406,11 +460,11 @@ function marketFixtures(engine) {
       created_at, updated_at, created_by_user_id, updated_by_user_id)
     VALUES ('supply-quality', 'skill', '供应质量', 'gitlab', 'https://git.example/market/catalog', 'main',
       ${time}, ${time}, 'system', 'system');
-    INSERT INTO market_items (source_code, kind, title, summary, tags, repo_path,
+    INSERT INTO market_items (source_code, kind, skill_code, title, summary, tags, repo_path,
       created_at, updated_at, created_by_user_id, updated_by_user_id)
-    VALUES ('supply-quality', 'skill', '检验', '检验指南', ${tags}, 'skills/Check',
+    VALUES ('supply-quality', 'skill', 'review', '检验', '检验指南', ${tags}, 'skills/Check',
       ${time}, ${time}, 'system', 'system'),
-      ('supply-quality', 'skill', '检验', '检验指南', ${tags}, 'skills/check',
+      ('supply-quality', 'skill', 'inspect', '检验', '检验指南', ${tags}, 'skills/check',
       ${time}, ${time}, 'system', 'system');`
 }
 
@@ -421,9 +475,26 @@ function copyMarketSource(sourceCode, name) {
       created_by_user_id, updated_by_user_id FROM market_sources WHERE source_code = 'supply-quality'`
 }
 
+const sameCodeDifferentSources = `
+  ${copyMarketSource("'second-source'", "'其他来源'")};
+  UPDATE market_sources SET kind = 'skill' WHERE source_code = 'second-source';
+  UPDATE market_items SET source_code = 'second-source', skill_code = 'review' WHERE skill_code = 'inspect';
+  SELECT source_code, skill_code FROM market_items ORDER BY source_code`
+const independentCodes = [
+  { source_code: 'second-source', skill_code: 'review' },
+  { source_code: 'supply-quality', skill_code: 'review' },
+]
+
 const marketConstraintCases = [
+  ["UPDATE market_items SET skill_code = 'review' WHERE skill_code = 'inspect'", '23505', /UNIQUE constraint failed/],
+  ["UPDATE market_items SET skill_code = 'review', status = 'unlisted', published_at = created_at WHERE skill_code = 'inspect'",
+    '23505', /UNIQUE constraint failed/],
+  ["UPDATE market_items SET skill_code = NULL", '23514', /CHECK constraint failed/],
+  ["UPDATE market_items SET skill_code = ' '", '23514', /CHECK constraint failed/],
+  [`UPDATE market_items SET skill_code = '${'a'.repeat(256)}'`, '23514', /CHECK constraint failed/],
+  ["UPDATE market_items SET kind = 'plugin'", '23514', /CHECK constraint failed/],
   ["UPDATE market_items SET repo_path = 'skills/Check' WHERE repo_path = 'skills/check'", '23505', /UNIQUE constraint failed/],
-  ["UPDATE market_items SET kind = 'plugin'", '23503', /FOREIGN KEY constraint failed/],
+  ["UPDATE market_items SET kind = 'plugin', skill_code = NULL", '23503', /FOREIGN KEY constraint failed/],
   ["DELETE FROM market_sources WHERE source_code = 'supply-quality'", '23503', /FOREIGN KEY constraint failed/],
   [copyMarketSource('source_code', "'其他名称'"), '23505', /UNIQUE constraint failed: market_sources.source_code/],
   [copyMarketSource("'same-name'", 'name'), '23505', /UNIQUE constraint failed: market_sources\.name\b/],
@@ -452,6 +523,7 @@ test('PostgreSQL enforces global source codes, typed sources and repository path
     deepStrictEqual(result.rows, [
       { status: 'unlisted', repo_path: 'skills/Check' }, { status: 'unlisted', repo_path: 'skills/check' },
     ])
+    deepStrictEqual((await db.exec(sameCodeDifferentSources)).at(-1).rows, independentCodes)
   } finally {
     await db.close()
   }
@@ -465,7 +537,11 @@ test('SQLite enforces the same market constraints and MySQL uses a byte-sensitiv
   deepStrictEqual(JSON.parse(execute('SELECT repo_path FROM market_items ORDER BY id')), [
     { repo_path: 'skills/Check' }, { repo_path: 'skills/check' },
   ])
+  deepStrictEqual(JSON.parse(execute(sameCodeDifferentSources)), independentCodes)
   for (const [sql, , pattern] of marketConstraintCases) throws(() => execute(sql), pattern, sql)
+  const cards = schemaTables.find(table => table.name === 'market_items')
+  deepStrictEqual(cards.columns.find(column => column.name === 'skill_code'), { name: 'skill_code', type: 'text', nullable: true, limit: 255 })
+  match(renderDatabaseSchema('mysql'), /UNIQUE \(`source_code`, `skill_code`\)/)
   match(renderDatabaseSchema('mysql'), /`repo_path` VARBINARY\(1024\) DEFAULT ''/)
   match(renderDatabaseSchema('mysql'), /CONSTRAINT `market_sources_name_key` UNIQUE \(`name`\)/)
 })

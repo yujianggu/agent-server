@@ -55,6 +55,7 @@
 .admin-market-table time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .admin-market-table .admin-market-title { padding: 0; text-align: start; text-decoration: none; }
 .admin-market-table .admin-market-title:hover { text-decoration: underline; }
+.admin-market-table .admin-market-code { margin-top: 3px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .admin-market-table .market-admin-actions { flex-wrap: nowrap; gap: 8px; }
 .admin-market-table .market-admin-actions button { min-height: 30px; padding: 4px; white-space: nowrap; }
 .admin-market-table .market-admin-actions .market-admin-button { border-color: transparent; background: transparent; }

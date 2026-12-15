@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Download, Package } from 'lucide-react'
-import type { ManagedSkillVersion } from '@agent-server/protocol'
+import type { ManagedSkillDetail, ManagedSkillVersion } from '@agent-server/protocol'
 import { ApiError, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { ProjectStatus } from '../projects/ProjectStatus'
@@ -8,15 +8,17 @@ import { useProjectRequest } from '../projects/queries'
 import { managedPluginsApi, packageVersionLabel } from './managed-plugins-api'
 import { managedSkillsApi } from './managed-skills-api'
 import { SkillInstallationTarget } from './SkillInstallationTarget'
+import { useSkillReplacement } from './SkillReplacement'
 
-export type SkillAction = 'version' | 'install' | 'publish' | 'unlist' | 'delete'
+export type SkillAction = 'version' | 'install' | 'publish' | 'unlist' | 'delete' | 'archive'
 
 export function SkillVersionActionDialog({ action, id, name, commit, versions, selectedVersion, category, categoryId, publicationLabel,
-  close, onDone, remove, personalInstalledVersion, kind = 'skill' }: {
+  close, onDone, remove, personalInstalledVersion, workId, usage, removeBlocked, kind = 'skill' }: {
   action: SkillAction; id: string; name: string; commit: string | null
   versions: ManagedSkillVersion[]; selectedVersion?: number; category?: string; categoryId?: string; publicationLabel: string
   personalInstalledVersion?: number
-  close: () => void; onDone: (notice?: string) => void; remove: () => Promise<void>
+  workId?: string; usage?: ManagedSkillDetail['usage']; removeBlocked: string
+  close: () => void; onDone: (notice?: string) => void; remove: (action: 'delete' | 'archive') => Promise<void>
   kind?: 'skill' | 'plugin'
 }) {
   const plugin = kind === 'plugin'
@@ -30,12 +32,14 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
   const noun = plugin ? '插件' : '技能'
   const downloadName = installing ? '技能文件包' : '试跑包'
   const api = plugin ? managedPluginsApi : managedSkillsApi
+  const replacement = useSkillReplacement()
   const [project, setProject] = useState<{ id: string; name: string }>()
   const projectId = project?.id
   const loadInstallation = useCallback(async (signal: AbortSignal) => {
     const detail = await managedSkillsApi.detail(id, signal, projectId)
-    return detail.installation
-  }, [id, projectId])
+    if (detail.skill.workId !== workId) throw new Error('技能已变更，请刷新页面。')
+    return detail.installation?.source === 'mine' ? detail.installation : null
+  }, [id, projectId, workId])
   const projectInstall = useProjectRequest(loadInstallation, '无法读取此项目的技能安装记录。', 0, !!projectId)
   const projectNotReady = !!projectId && (projectInstall.loading || projectInstall.data === undefined)
   const installedVersion = projectId ? projectInstall.data?.version : personalInstalledVersion
@@ -62,8 +66,10 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
     install: { title: `安装${noun}`, complete: '确认安装' },
     publish: { title: publicationLabel, complete: '发布到市场' },
     unlist: { title: `下架${noun}`, complete: '确认下架' },
-    delete: { title: `删除${noun}`, complete: `删除${noun}` },
+    delete: { title: `删除${noun}`, complete: plugin ? '删除插件' : '永久删除' },
+    archive: { title: '归档技能', complete: '确认归档' },
   }[action]
+  const blocked = (action === 'delete' || action === 'archive') && removeBlocked
 
   async function downloadTrialPackage() {
     if (!commit || sending.current) return
@@ -83,7 +89,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sending.current || alreadyInstalled || projectNotReady || categoryRequired) return
+    if (sending.current || alreadyInstalled || projectNotReady || categoryRequired || blocked) return
     const form = new FormData(event.currentTarget)
     sending.current = true
     setPending('submit')
@@ -105,11 +111,15 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       }
       switch (action) {
         case 'version':
-          await api.makeVersion(id, readApproval())
+          await api.makeVersion(id, readApproval(), workId)
           break
-        case 'install':
-          await api.install(id, { source: 'mine', ...distributionTarget() }, projectId)
+        case 'install': {
+          const input = { source: 'mine' as const, ...distributionTarget() }
+          if (plugin) await managedPluginsApi.install(id, input)
+          else if (!await replacement.run({ name, projectId },
+            replacementToken => managedSkillsApi.install(id, { ...input, replacementToken }, projectId, workId))) return
           break
+        }
         case 'publish': {
           if (!selected) throw new Error('请选择可用版本。')
           const version = selected.version
@@ -119,12 +129,13 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
           } else {
             if (!selectedCategory) throw new Error('请选择分类。')
             const categoryId = selectedCategory.id
-            await managedSkillsApi.publish(id, { version, categoryId, requestId: requestIdFor(version, categoryId) })
+            await managedSkillsApi.publish(id, { version, categoryId, requestId: requestIdFor(version, categoryId) }, workId)
           }
           break
         }
-        case 'unlist': await api.unlist(id); break
-        case 'delete': await remove(); break
+        case 'unlist': await api.unlist(id, workId); break
+        case 'archive':
+        case 'delete': await remove(action); return
       }
       onDone(installing && project ? `已将「${name}」安装到项目「${project.name}」。` : undefined)
     } catch (failure) {
@@ -212,13 +223,20 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       </>}
       {action === 'unlist' && <p>下架「{name}」后，已有安装仍可使用原版本。</p>}
       {action === 'delete' && <p>确认删除「{name}」？</p>}
+      {action === 'delete' && !plugin && <p>将永久删除草稿目录和全部版本记录，释放你名下的代号「{id}」。Git 历史会保留，平台无法恢复此技能。</p>}
+      {action === 'archive' && usage && <>
+        <p>确认归档「{name}」？当前有 {usage.users} 位用户和 {usage.projects} 个项目安装了此技能。</p>
+        <p>源码、历史和已有安装都会保留。你名下和官方市场来源中的代号「{id}」仍会被占用。恢复后仍为下架状态。</p>
+      </>}
+      {blocked && <p role="alert" className="skill-error">{blocked}</p>}
       {error && <p role="alert" className="skill-error">{error}</p>}
       <footer className="modal-footer">
         <button type="button" onClick={close} disabled={busy}>取消</button>
         <button type="submit" className={`solid-button${action === 'delete' ? ' skill-delete-confirm' : ''}`}
-          disabled={busy || categoryRequired || projectNotReady || alreadyInstalled || (needsTrial && !approvalReady) || (distributes && !needsTrial && !selected)}>
+          disabled={busy || !!blocked || categoryRequired || projectNotReady || alreadyInstalled || (needsTrial && !approvalReady) || (distributes && !needsTrial && !selected)}>
           {alreadyInstalled ? `已安装 v${selected.version}` : installing && pending === 'submit' ? '正在安装…' : labels.complete}</button>
       </footer>
     </form>
+    {replacement.dialog}
   </Modal>
 }

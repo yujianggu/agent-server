@@ -9,6 +9,7 @@ import { MarketAdmin } from './MarketAdmin'
 import { MarketHeader } from './MarketHeader'
 import { RepositoryInstallDialog, useRepositorySkillInstallations } from './RepositorySkillInstallation'
 import { SkillTabs } from './SkillTabs'
+import { useSkillReplacement } from './SkillReplacement'
 import { managedPluginsApi } from './managed-plugins-api'
 import { managedSkillsApi } from './managed-skills-api'
 import { notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
@@ -42,16 +43,18 @@ function repositorySourceLabel(name: string, officialName?: string) {
   return name === officialName || reservedSourceLabels.has(baseName) ? name + '（仓库链接）' : name
 }
 
-function MarketCard({ item, officialName, copied, copy, install, installed }: {
+function MarketCard({ item, officialName, copied, copy, install, installed, updatable }: {
   item: MarketItem; officialName?: string; copied: boolean; copy: (item: MarketItem) => Promise<void>
-  install: () => void; installed: boolean
+  install: () => void; installed: boolean; updatable: boolean
 }) {
   const Icon = item.kind === 'skill' ? Box : Puzzle
   return <article className="market-card" aria-label={item.title}>
     <header className="market-card-heading">
       <CatalogImage url={item.iconUrl} className="market-card-icon" fallback={<Icon size={22} />} />
       <div>
-        <h2>{item.title}</h2>
+        <h2>{item.kind === 'skill' && item.version
+          ? <button type="button" className="market-card-title" onClick={install}>{item.title}</button>
+          : item.title}</h2>
         {item.authorName && <p className="market-card-author">
           <CatalogImage url={item.authorAvatarUrl} className="market-card-avatar" fallback={<UserRound size={12} />} />
           <span>{item.authorName}</span>
@@ -59,7 +62,8 @@ function MarketCard({ item, officialName, copied, copy, install, installed }: {
       </div>
     </header>
     <p className="market-card-description">{item.summary}</p>
-    {(item.category || item.tags.length > 0) && <ul className="market-card-labels" aria-label="分类和标签">
+    {(item.skillCode || item.category || item.tags.length > 0) && <ul className="market-card-labels" aria-label="分类和标签">
+      {item.skillCode && <li>代号 <code>{item.skillCode}</code></li>}
       {item.category && <li className="market-card-category">{item.category}</li>}
       {item.tags.map(tag => <li key={tag}>{tag}</li>)}
     </ul>}
@@ -76,8 +80,9 @@ function MarketCard({ item, officialName, copied, copy, install, installed }: {
           {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
         </button>
         {item.kind === 'skill' && (item.repoPathType === 'directory' || item.repoPath.split('/').at(-1) === 'SKILL.md') &&
-          <button type="button" className="market-card-link market-skill-install" onClick={install} title="选择安装位置">
-            {installed ? '已安装 · 选择位置' : '安装'}
+          <button type="button" className="market-card-link market-skill-install" onClick={install} disabled={!item.version}
+            title={item.version ? '预览源文件并选择安装位置' : '请联系管理员先同步该来源'}>
+            {!item.version ? '等待管理员同步' : installed ? '已安装 · 选择位置' : '安装'}
           </button>}
       </div>
     </footer>
@@ -99,11 +104,11 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   const [installed, setInstalled] = useState<ReadonlyMap<string, InstallationChange>>(() => new Map())
   const [installState, setInstallState] = useState<{ id: string; pending?: 'install' | 'uninstall'; error: string }>()
   const changingInstallation = useRef(false)
+  const replacement = useSkillReplacement()
   const installationRevision = useRef(0)
   const broadcastingChange = useRef(false)
   const loadSources = useCallback((signal: AbortSignal) => marketApi.sources(kind, signal), [kind])
   const sources = useProjectRequest(loadSources, '市场来源加载失败。')
-  const managedApi = kind === 'plugin' ? managedPluginsApi : managedSkillsApi
   const kindName = kind === 'skill' ? '技能' : '插件'
   const availableSources = sources.data?.sources ?? []
   const officialSource = availableSources.find(source => source.sourceType === 'official')
@@ -126,10 +131,9 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   }, [sources.data, sourceCode, enabledSourceCode])
   const includeRepository = selectedSource ? selectedSource.sourceType === 'repository' : availableSources.some(source => source.sourceType === 'repository')
   const repositoryInstallations = useRepositorySkillInstallations(workspaceKey ?? '', kind === 'skill' && includeRepository)
-  const installedRepositoryIds = new Set([
-    ...(repositoryInstallations.personal.data?.items ?? []),
-    ...(repositoryInstallations.projects.data?.items ?? []),
-  ].map(row => row.itemId))
+  const repositoryRows = [...(repositoryInstallations.personal.data?.items ?? []), ...(repositoryInstallations.projects.data?.items ?? [])]
+  const installedRepositoryIds = new Set(repositoryRows.map(row => row.itemId))
+  const updatableIds = new Set(repositoryRows.filter(row => row.latestVersion && row.latestVersion > (row.version ?? 0)).map(row => row.itemId))
   const includeManaged = !!officialSource && (!selectedSource || selectedSource.sourceType === 'official')
   const term = query.trim()
   const reconcileInstallations = useCallback((ids: string[], revision: number) => {
@@ -167,7 +171,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   const detailId = managedDetail?.skill.id
   const loadProjectInstallation = useCallback(async (signal: AbortSignal) => {
     const page = await managedSkillsApi.installations(signal, detailProjectId)
-    return page.items.find(entry => entry.skill.id === detailId) ?? null
+    return page.items.find(entry => entry.skill.id === detailId && entry.source === 'market') ?? null
   }, [detailId, detailProjectId])
   const projectInstallation = useProjectRequest(loadProjectInstallation, '无法读取项目安装状态。', 0, !!detailId && !!detailProjectId)
   const reloadProjectInstallation = projectInstallation.reload
@@ -180,6 +184,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   }, [reloadManaged, detailProjectId, reloadProjectInstallation]), kind)
   function withInstallation(item: ManagedSkillMarketItem) {
     const change = installed.get(item.skill.id)
+    if (!change && kind === 'skill' && item.installation?.source === 'mine') return { ...item, installation: null }
     return change ? { ...item, installation: change.installation } : item
   }
   const cards = [...(listEnabled ? listing.page?.items ?? [] : [])]
@@ -219,6 +224,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   }
 
   async function changeInstallation(item: ManagedSkillMarketItem, action: 'install' | 'uninstall', projectId?: string) {
+    if (action === 'uninstall' && !item.installation) return
     if (changingInstallation.current || !(kind === 'skill' ? listing.page : managedListing.page) || (projectId && (projectInstallation.loading || projectInstallation.error))) return
     changingInstallation.current = true
     const id = item.skill.id
@@ -226,8 +232,15 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
     setInstallState({ id, pending: action, error: '' })
     try {
       let installation: ManagedSkillInstallation | null = null
-      if (action === 'install') installation = await managedApi.install(id, { source: 'market', version: item.publication.version }, projectId)
-      else await managedApi.uninstall(id, projectId)
+      if (action === 'install') {
+        const input = { source: 'market' as const, version: item.publication.version }
+        const result = kind === 'plugin' ? await managedPluginsApi.install(id, input)
+          : await replacement.run({ name: item.skill.name, projectId },
+            replacementToken => managedSkillsApi.install(id, { ...input, replacementToken }, projectId))
+        if (!result) { setInstallState(undefined); return }
+        installation = result
+      } else if (kind === 'plugin') await managedPluginsApi.uninstall(id, projectId)
+      else if (item.installation) await managedSkillsApi.uninstall(id, item.installation, projectId)
       if (session !== currentSessionRevision()) return
       if (projectId) {
         reloadProjectInstallation()
@@ -294,7 +307,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
           install={() => void changeInstallation(card.item, 'install')} inspect={() => setManagedDetail(card.item)} />
         : <MarketCard key={cardKey(card)} item={card.item} officialName={officialSource?.name}
           install={() => { setRepositoryNotice(''); setRepositoryDetail(card.item) }} installed={installedRepositoryIds.has(card.item.id)}
-          copied={copyNotice?.id === card.item.id && !copyNotice.error} copy={copy} />)}
+          updatable={updatableIds.has(card.item.id)} copied={copyNotice?.id === card.item.id && !copyNotice.error} copy={copy} />)}
     </section>}
     {!loading && !items.length && !sources.error && !listing.error && !managedListing.error && <p className="market-empty">
       {listManagedPlugins && selectedSource?.sourceType === 'official' && !managedAvailable ? `平台托管${kindName}市场尚未启用。`
@@ -317,6 +330,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
   return <div className={'plugin-page market-catalog' + (kind === 'skill' ? ' skill-market-catalog' : '')}>
     <MarketHeader title={title} description={kind === 'skill' ? '浏览工作区已上架的技能。' : '浏览工作区已上架的插件。'}
       icon={kind === 'skill' ? Box : Puzzle} searchLabel={'搜索' + kindName} query={query}
+      searchPlaceholder={kind === 'skill' ? '搜索技能名称或代号' : undefined}
       onSearch={value => { setQuery(value.slice(0, 120)); setCopyNotice(undefined) }}>
       {kind === 'skill' && filters}
       {sources.data?.canManage && <MarketAdmin kind={kind} onChanged={reload} />}
@@ -327,7 +341,7 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
       : results}
     {repositoryDetail && <RepositoryInstallDialog key={repositoryDetail.id} item={repositoryDetail} workspaceKey={workspaceKey ?? ''}
       installations={repositoryInstallations} close={() => setRepositoryDetail(undefined)}
-      onInstalled={row => setRepositoryNotice(`「${row.title}」已安装到${row.projectId ? '项目「' + (row.projectName ?? row.projectId) + '」' : '当前账号'}。`)} />}
+      onInstalled={row => setRepositoryNotice(`「${row.title}」${row.version ? 'v' + row.version + ' ' : ''}已安装到${row.projectId ? '项目「' + (row.projectName ?? row.projectId) + '」' : '当前账号'}。`)} />}
     {detail && officialSource && <ManagedMarketDetails key={detail.skill.id} kind={kind} item={detail} sourceName={officialSource.name}
       projectId={detailProjectId} onTargetChange={id => { setDetailProjectId(id); setInstallState(undefined) }}
       projectStatus={detailProjectId ? projectInstallation : undefined}
@@ -335,5 +349,6 @@ export function MarketCatalog({ kind, workspaceKey }: { kind: MarketKind; worksp
       pending={installState?.id === detail.skill.id ? installState.pending : undefined}
       error={installState?.id === detail.skill.id ? installState.error : ''}
       install={() => void changeInstallation(detail, 'install', detailProjectId)} uninstall={() => void changeInstallation(detail, 'uninstall', detailProjectId)} close={closeDetail} />}
+    {replacement.dialog}
   </div>
 }

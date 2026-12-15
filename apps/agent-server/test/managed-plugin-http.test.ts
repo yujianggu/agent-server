@@ -29,9 +29,9 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   const member = { userId: randomUUID() }
   const stranger = { userId: randomUUID() }
   const identities = { owner, member, stranger }
-  const git = new ManagedSkillGit({ remote, cacheDirectory: join(directory, 'cache') })
+  const git = new ManagedSkillGit({ remote, workspaceRoot: join(directory, 'workspace') })
   let failAfterPublish = false
-  const marketHead = () => execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/market-v67'], { encoding: 'utf8' }).trim()
+  const marketHead = () => execFileSync('git', ['--git-dir', remote, 'rev-parse', 'refs/heads/market/shared'], { encoding: 'utf8' }).trim()
   const receivedInstructions: Array<string | null> = []
   class RecordingProvider extends MockProvider {
     override async run(input: ProviderInput) {
@@ -42,7 +42,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   const app = createAgentServer({ store, provider: new RecordingProvider({ delayMs: 1 }), pollMs: 20, managedPlugins: {
     repository: new ManagedPluginRepository(database),
     git: {
-      read: git.read.bind(git), write: git.write.bind(git), archive: git.archive.bind(git),
+      removeDraft: git.removeDraft.bind(git), read: git.read.bind(git), write: git.write.bind(git), archive: git.archive.bind(git),
       async publish(...args) {
         const result = await git.publish(...args)
         if (failAfterPublish) throw new GitSkillUnavailable()

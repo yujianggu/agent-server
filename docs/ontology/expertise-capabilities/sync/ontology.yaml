@@ -1,0 +1,189 @@
+# 外部技能同步与版本 · README.md
+
+valueTypes:
+  - id: MarketSyncStatus
+    description: 来源同步任务的排队、执行和终态。
+    baseType: text
+    values: [pending, running, success, partial_success, failed]
+    evidence: [EMarketSyncModel]
+
+objectTypes:
+  - id: MarketSourceSyncTask
+    description: 一次外部技能市场来源同步的配置、执行进度、结果和重试关系。来源删除后保留历史。
+    primaryKey: id
+    tables: [market_source_sync_tasks]
+    properties:
+      - { name: id, type: bigint, description: 任务主键。 }
+      - { name: source_id, type: bigint, description: 任务创建时的来源主键。 }
+      - { name: source_code, type: text, description: 来源编码。 }
+      - { name: source_name, type: text, description: 来源名称。 }
+      - { name: repo_url, type: text, description: 上游仓库地址。 }
+      - { name: repo_ref, type: text, description: 上游分支。 }
+      - { name: skills_root, type: text, description: 技能根目录。 }
+      - { name: internal_branch, type: text, description: 内部分支。 }
+      - { name: trigger_type, type: text, description: 触发类型manual或retry，scheduled为预留值。 }
+      - { name: parent_task_id, type: bigint, description: 重试对应的原任务。 }
+      - { name: operator_username, type: text, description: 操作人登录用户名。 }
+      - { name: upstream_commit, type: text, description: 固定的上游提交。 }
+      - { name: before_commit, type: text, description: 同步前内部提交。 }
+      - { name: after_commit, type: text, description: 同步后内部提交。 }
+      - { name: status, type: text, valueType: MarketSyncStatus, description: 同步任务状态。 }
+      - { name: phase, type: text, description: 执行阶段。 }
+      - { name: total_count, type: integer, description: 处理总数。 }
+      - { name: created_count, type: integer, description: 新增数。 }
+      - { name: updated_count, type: integer, description: 更新数。 }
+      - { name: unchanged_count, type: integer, description: 未变更数。 }
+      - { name: unlisted_count, type: integer, description: 下架数。 }
+      - { name: relisted_count, type: integer, description: 恢复上架数。 }
+      - { name: skipped_count, type: integer, description: 跳过数。 }
+      - { name: failed_count, type: integer, description: 失败数。 }
+      - { name: started_at, type: instant, description: 开始时间。 }
+      - { name: finished_at, type: instant, description: 结束时间。 }
+      - { name: error_message, type: text, description: 失败说明。 }
+      - { name: config_snapshot, type: json, description: 运行配置。 }
+      - { name: plan, type: json, description: 同步计划。 }
+      - { name: lease_until, type: instant, description: 租约到期时间。 }
+      - { name: worker_id, type: text, description: 任务执行者标识。 }
+    evidence: [EMarketSyncModel]
+  - id: MarketSourceSyncDetail
+    description: 单次任务对一项技能的处理结果，包含版本与提交的前后值。卡片删除后保留历史。
+    primaryKey: id
+    tables: [market_source_sync_details]
+    properties:
+      - { name: id, type: bigint, description: 任务明细主键。 }
+      - { name: task_id, type: bigint, description: 所属任务主键。 }
+      - { name: market_item_id, type: bigint, description: 历史卡片主键。 }
+      - { name: skill_code, type: text, description: 技能代号。 }
+      - { name: skill_name, type: text, description: 技能名称。 }
+      - { name: repo_path, type: text, description: 上游仓库相对路径。 }
+      - { name: action, type: text, description: 处理动作create、update、unchanged、unlist、relist或skip。 }
+      - { name: status, type: text, description: 结果success、failed或skipped。 }
+      - { name: before_version, type: integer, description: 原版本。 }
+      - { name: after_version, type: integer, description: 新版本。 }
+      - { name: before_status, type: text, description: 原上架状态。 }
+      - { name: after_status, type: text, description: 新上架状态。 }
+      - { name: before_content_hash, type: text, description: 原内容摘要。 }
+      - { name: after_content_hash, type: text, description: 新内容摘要。 }
+      - { name: before_commit, type: text, description: 原内部提交。 }
+      - { name: after_commit, type: text, description: 新内部提交。 }
+      - { name: before_metadata, type: json, description: 原展示元数据。 }
+      - { name: after_metadata, type: json, description: 新展示元数据。 }
+      - { name: error_code, type: text, description: 错误代号。 }
+      - { name: message, type: text, description: 结果说明。 }
+    evidence: [EMarketSyncModel]
+  - id: MarketSourceSkillExclusion
+    description: 在同一个来源内按技能代号排除同步。删除来源时级联删除。
+    primaryKey: id
+    tables: [market_source_skill_exclusions]
+    properties:
+      - { name: id, type: bigint, description: 排除记录主键。 }
+      - { name: source_id, type: bigint, description: 所属来源主键。 }
+      - { name: skill_code, type: text, description: 来源内排除的技能代号。 }
+      - { name: reason, type: text, description: 排除原因。 }
+    evidence: [EMarketSyncModel]
+
+linkTypes:
+  - { id: MarketSourceSyncHistory, from: MarketSource, to: MarketSourceSyncTask, cardinality: "1:N", description: 按来源主键记录同步历史，删除来源后保留历史。, evidence: [EMarketSyncModel] }
+  - { id: SyncTaskHasDetails, from: MarketSourceSyncTask, to: MarketSourceSyncDetail, cardinality: "1:N", description: 同步任务记录每项技能的处理结果。, evidence: [EMarketSyncModel] }
+  - { id: SyncTaskRetries, from: MarketSourceSyncTask, to: MarketSourceSyncTask, cardinality: "N:0..1", description: 重试任务指向发起重试的原任务。, evidence: [EMarketSyncModel] }
+  - { id: SyncDetailIdentifiesItem, from: MarketSourceSyncDetail, to: MarketItem, cardinality: "N:0..1", description: 按历史主键记录处理过的卡片，保留各版本的内部提交。, evidence: [EMarketSyncModel] }
+  - { id: MarketSourceExcludesSkills, from: MarketSource, to: MarketSourceSkillExclusion, cardinality: "1:N", description: 来源拥有按技能代号唯一的排除名单。, evidence: [EMarketSyncModel] }
+
+actionTypes:
+  - id: QueueMarketSourceSync
+    description: 平台管理员发起外部技能来源全量同步，或以原任务为父任务重试。
+    entryPoint: ["POST /api/v1/admin/market/sources/{code}/sync-tasks", "POST /api/v1/admin/market/sources/{code}/sync-tasks/{id}/retry"]
+    targets: [MarketSource, MarketSourceSyncTask]
+    parameters:
+      - { name: code, source: path, type: marketSourceCodeSchema, required: true }
+      - { name: id, source: path, type: bigintIdSchema, required: true, when: 重试该来源下失败或部分成功的任务 }
+    logic: [EnqueueSourceSync]
+    policies: [ManageExternalSourceSync]
+    linkEffects: [MarketSourceSyncHistory, SyncTaskRetries]
+    changes:
+      - { object: MarketSourceSyncTask, operation: create, properties: [source_id, source_code, source_name, repo_url, repo_ref, skills_root, internal_branch, trigger_type, parent_task_id, operator_username, before_commit, status, phase, config_snapshot], when: 该来源尚无排队或执行中的任务 }
+    preconditions: [平台管理员, 已启用的外部技能来源]
+    effects: [新任务进入 pending, 重复请求返回同来源当前活动任务, 重试另建任务并保留原记录]
+    evidence: [EMarketSyncModel, EMarketSync]
+  - id: ExecuteMarketSourceSync
+    description: 领取和续租任务，扫描固定上游提交，写入内部 Git 并发布逐项结果。
+    entryPoint: ["MarketSourceSync.run", "MarketSourceSync.process"]
+    targets: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketItem, MarketSourceSkillExclusion]
+    parameters:
+      - { name: id, source: context, type: bigintIdSchema, required: true }
+    logic: [DiscoverExternalSkills, CompareExternalSkills, PublishExternalSkills, CheckAnonymousRepositoryAccess]
+    policies: [ManageExternalSourceSync, OneSkillCodePerMarketSource, PreserveSyncedVersions, RequirePrivateRepositoryForWrites]
+    linkEffects: [MarketSourceSyncHistory, SyncTaskHasDetails, SyncDetailIdentifiesItem, MarketSourceHasItems]
+    changes:
+      - { object: MarketSourceSyncTask, operation: update, properties: [worker_id, lease_until, status, phase, upstream_commit, plan, started_at, finished_at, after_commit, total_count, created_count, updated_count, unchanged_count, unlisted_count, relisted_count, skipped_count, failed_count, error_message] }
+      - { object: MarketSourceSyncDetail, operation: create, properties: [task_id, market_item_id, skill_code, skill_name, repo_path, action, status, before_version, after_version, before_status, after_status, before_content_hash, after_content_hash, before_commit, after_commit, before_metadata, after_metadata, error_code, message], when: 逐项结算同步结果 }
+      - { object: MarketItem, operation: upsert, properties: [source_code, kind, skill_code, title, summary, repo_path, repo_path_type, repo_ref, repo_ref_type, version_number, market_commit, upstream_commit, upstream_version, content_hash, synced_at, sync_managed, status, unlisted_reason, published_at], when: 新技能或允许更新的外部卡片 }
+      - { object: MarketSource, operation: update, properties: [sync_status, last_sync_commit, last_market_commit, last_synced_at], when: 更新来源状态，成功或部分成功时记录提交和时间 }
+    preconditions: [按当前任务、租约和来源核验执行资格]
+    effects: [记录 success、partial_success 或 failed 及结果统计, 不修改用户安装版本]
+    sideEffects: [匿名读取上游仓库, 向官方技能仓库 external/<来源代号> 写入单次同步的文件变更]
+    evidence: [EMarketSyncModel, EMarketSync, EMarketDiscovery, EMarketSyncGit]
+  - id: ManageMarketExclusions
+    description: 平台管理员按来源排除或重新允许同步某技能代号。
+    entryPoint: ["POST /api/v1/admin/market/sources/{code}/exclusions", "DELETE /api/v1/admin/market/sources/{code}/exclusions?skillCode={skillCode}", "DELETE /api/v1/admin/market/sources/{code}/exclusions/{skillCode}"]
+    targets: [MarketSource, MarketSourceSkillExclusion, MarketItem]
+    parameters:
+      - { name: code, source: path, type: marketSourceCodeSchema, required: true }
+      - { name: skillCode, source: path, type: string, required: true, when: 移除排除项 }
+      - { name: skillCode, source: body, type: string, required: true, when: 新增排除项 }
+      - { name: reason, source: body, type: string, required: false, when: 新增排除项 }
+    logic: [SetSourceExclusion]
+    policies: [ManageExternalSourceSync, PreserveSyncedVersions]
+    linkEffects: [MarketSourceExcludesSkills]
+    changes:
+      - { object: MarketSourceSkillExclusion, operation: create, properties: [source_id, skill_code, reason], when: 该来源尚未排除该代号 }
+      - { object: MarketSourceSkillExclusion, operation: delete, when: 移除排除项 }
+      - { object: MarketItem, operation: update, properties: [status, unlisted_reason], when: 被排除的代号对应已上架的卡片 }
+    preconditions: [平台管理员, 外部技能来源, 无活动同步任务]
+    effects: [排除时下架并跳过后续同步, 移出名单后由下次同步重新判断, 已有安装保持固定]
+    evidence: [EMarketSync, EMarketSyncModel]
+
+functions:
+  - id: EnqueueSourceSync
+    description: 核实管理员、来源和原任务，锁定后复用活动任务或写入配置、操作人及内部基准提交。
+    implementation: sourceSyncApi / MarketSyncRecords.enqueue / requireSyncAdmin / syncSource
+    objects: [User, MarketSource, MarketSourceSyncTask]
+    evidence: [EMarketSync, EMarketSyncModel]
+  - id: ReadSourceSyncRecords
+    description: 管理员按来源查询任务列表和详情，支持按状态、操作人、起止时间筛选并分页，也可查看排除名单。
+    implementation: sourceSyncApi / MarketSyncRecords.history / MarketSyncRecords.record / MarketSyncRecords.exclusions
+    objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketSourceSkillExclusion]
+    evidence: [EMarketSync, EMarketSyncModel]
+  - id: SetSourceExclusion
+    description: 规范化来源内技能代号，阻止活动任务期间修改。排除时同步下架对应的已发布卡片，移出名单只删除排除记录。
+    implementation: sourceSyncApi / MarketSyncRecords.exclude / MarketSyncRecords.include / MarketSyncRecords.setExclusion / addExclusion
+    objects: [MarketSource, MarketSourceSkillExclusion, MarketItem]
+    evidence: [EMarketSync]
+  - id: DiscoverExternalSkills
+    description: 固定 GitHub 或 GitLab 来源的上游提交，匿名递归扫描技能根目录，解析 SKILL.md，收集配套文件、内容摘要和逐项错误。
+    implementation: discoverRepositorySkills / repositorySkillMetadata
+    objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail]
+    evidence: [EMarketDiscovery]
+  - id: CompareExternalSkills
+    description: 核对排除名单、重复代号及目录冲突，比较内容摘要，区分手动下架与上游移除，防止异常批量下架。同步卡片删除后在下一次成功同步时清理内部目录，保留 Git 历史。
+    implementation: planChanges / planSourceSync
+    objects: [MarketSourceSyncTask, MarketSourceSyncDetail, MarketSourceSkillExclusion, MarketItem]
+    evidence: [EMarketDiscovery, EMarketSync]
+  - id: PublishExternalSkills
+    description: 以来源的内部基准提交为前提，将变更写入官方技能仓库 external/<来源代号> 的 skills/<安全技能代号>/，确认提交后发布卡片版本和明细。无文件变更时复用基准提交。执行中续租，写入结果不明时依据原任务计划和 Git 回执恢复。
+    implementation: MarketSourceSync.run / MarketSourceSync.process / ManagedSkillGit.syncExternal / ManagedSkillGit.externalReceipt / publishChanges
+    objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketItem]
+    evidence: [EMarketSyncGit, EMarketSync, EMarketSyncModel]
+  - id: ReadExternalMarketFiles
+    description: 按已启用来源的已上架卡片读取内部市场提交，校验可选的 version，返回源文件或 ZIP 包。
+    implementation: marketApi / MarketSourceSync.revision / MarketSourceSync.files / MarketSourceSync.archive / ManagedSkillGit.read
+    objects: [MarketSource, MarketItem]
+    evidence: [EMarketSyncGit, EMarketSync]
+
+governance:
+  - id: ManageExternalSourceSync
+    description: 仅平台管理员管理外部技能来源的同步、记录与排除名单。每来源最多一项 pending 或 running，停用来源不能发起同步。只允许失败或部分成功的任务发起重试。
+    evidence: [EMarketSync, EMarketSyncModel]
+  - id: PreserveSyncedVersions
+    description: 技能首次同步为 v1，仅目录内容摘要改变时增加版本号。保留展示覆盖、手动下架和已安装版本。正常移除可自动下架，空结果、解析失败或缺失至少 5 项且达到可自动下架卡片一半时暂停自动下架。代号重复和路径冲突保留原卡片。
+    evidence: [EMarketDiscovery, EMarketSync, EMarketSyncGit]

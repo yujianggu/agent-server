@@ -7,7 +7,7 @@ import { schemaTables } from '../apps/agent-server/schema/index.mjs'
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
 const version = 'agent-server.ontology/v1'
 const sections = ['valueTypes', 'interfaces', 'objectTypes', 'linkTypes', 'actionTypes', 'functions', 'governance', 'knownGaps', 'systemFacts', 'recommendations']
-const topLevelFields = new Set(['schemaVersion', 'id', 'title', 'status', 'imports', ...sections])
+const topLevelFields = new Set(['schemaVersion', 'id', 'title', 'status', 'imports', 'parts', ...sections])
 const parameterSources = new Set(['path', 'query', 'body', 'header', 'context'])
 const changeOperations = new Set(['create', 'update', 'delete', 'upsert'])
 const isText = value => typeof value === 'string' && value.trim() !== ''
@@ -119,7 +119,7 @@ function validateYamlReferences(yaml, file, root, design, issue) {
   })
 }
 
-function readModel(file, topicId, root, design, issue) {
+function readMapping(file, root, design, issue) {
   const yaml = parseDocument(readFileSync(file, 'utf8'))
   for (const error of yaml.errors) issue(file, error.message)
   if (yaml.errors.length) return {}
@@ -130,14 +130,6 @@ function readModel(file, topicId, root, design, issue) {
       issue(file, 'ontology must be a YAML mapping')
       return {}
     }
-    if (model.id !== topicId) issue(file, `topic id must be ${topicId}`)
-    if (model.schemaVersion !== version) issue(file, `schemaVersion must be ${version}`)
-    for (const field of ['title', 'status']) {
-      if (!isText(model[field])) issue(file, `missing ${field}`)
-    }
-    for (const field of Object.keys(model)) {
-      if (!topLevelFields.has(field)) issue(file, `unknown top-level field ${field}`)
-    }
     return model
   } catch (error) {
     issue(file, error.message)
@@ -145,15 +137,84 @@ function readModel(file, topicId, root, design, issue) {
   }
 }
 
-function readEvidence(documents, file, issue) {
-  const evidence = new Set()
-  const content = documents.get(file)?.content ?? ''
+function readModel(file, topicId, root, design, issue) {
+  const model = readMapping(file, root, design, issue)
+  if (model.id !== topicId) issue(file, `topic id must be ${topicId}`)
+  if (model.schemaVersion !== version) issue(file, `schemaVersion must be ${version}`)
+  for (const field of ['title', 'status']) {
+    if (!isText(model[field])) issue(file, `missing ${field}`)
+  }
+  for (const field of Object.keys(model)) {
+    if (!topLevelFields.has(field)) issue(file, `unknown top-level field ${field}`)
+  }
+  return model
+}
+
+function addEvidence(evidence, content, file, issue) {
   for (const [, id] of content.matchAll(/^\|\s*`?([a-z][\w-]*)`?\s*\|/gim)) {
     if (id === 'ID') continue
     if (evidence.has(id)) issue(file, `duplicate evidence ID ${id}`)
     evidence.add(id)
   }
-  return evidence
+}
+
+function addCatalog(catalog, content) {
+  for (const [, id] of content.matchAll(/\x60([a-z]\w*)\x60/gi)) catalog.add(id)
+}
+
+function pageSection(content, heading) {
+  return content.split(/^##[ \t]+/m).slice(1)
+    .filter(section => section.split('\n', 1)[0].trim() === heading).join('\n')
+}
+
+function partDirectories(directory) {
+  return readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .filter(name => ['README.md', 'ontology.yaml'].some(file => existsSync(join(directory, name, file))))
+}
+
+// Parts share the parent topic's imports and ID space. Retain the file for diagnostics.
+function loadParts(topic, { documents, root, design, issue }) {
+  const { file, model, evidence, catalog, origins } = topic
+  if (!isUniqueTextList(model.parts) || !model.parts.length) {
+    issue(file, 'parts must be a non-empty list of unique names')
+    return
+  }
+  const directory = dirname(file)
+  for (const name of topic.directories) {
+    if (!model.parts.includes(name)) issue(file, `unlisted ontology part ${name}`)
+  }
+  for (const name of model.parts) {
+    if (!/^[a-z][a-z0-9-]*$/.test(name)) {
+      issue(file, `invalid part name ${name}`)
+      continue
+    }
+    const subdirectory = join(directory, name)
+    const yaml = join(subdirectory, 'ontology.yaml')
+    const page = join(subdirectory, 'README.md')
+    if (!topic.directories.includes(name) || !documents.has(page) ||
+        !readdirSync(subdirectory, { withFileTypes: true }).some(entry => entry.name === 'ontology.yaml' && entry.isFile())) {
+      issue(file, `missing part file for ${name}`)
+      continue
+    }
+    for (const index of ['README.md', 'sources.md', 'capability-catalog.md']) {
+      validateNavigation(documents, join(directory, index), page, issue)
+    }
+    validateNavigation(documents, page, yaml, issue)
+    const { content } = documents.get(page)
+    addEvidence(evidence, pageSection(content, '实现证据'), page, issue)
+    addCatalog(catalog, pageSection(content, '能力目录'))
+    const part = readMapping(yaml, root, design, issue)
+    for (const [section, entries] of Object.entries(part)) {
+      if (!sections.includes(section)) issue(yaml, `unknown part field ${section}`)
+      else if (!Array.isArray(entries)) issue(yaml, `${section} must be a list`)
+      else if (!Object.hasOwn(model, section) || Array.isArray(model[section])) {
+        model[section] = [...(model[section] ?? []), ...entries]
+        for (const entry of entries) if (isRecord(entry)) origins.set(entry, yaml)
+      }
+    }
+  }
 }
 
 function resolveTables(entry, schemaByName, report) {
@@ -364,7 +425,7 @@ function validateEntries(topic, { objects, valuesByTopic, schemaByName, referenc
         issue(file, `${section}[${index}] must have an id`)
         continue
       }
-      const report = message => issue(file, `${section}.${entry.id}: ${message}`)
+      const report = message => issue(topic.origins.get(entry) ?? file, `${section}.${entry.id}: ${message}`)
       if (ids.has(entry.id)) report(`duplicate ${section} id ${entry.id}`)
       ids.add(entry.id)
       if (!isText(entry.description)) report('missing description')
@@ -484,11 +545,17 @@ export function validateOntology(root = repositoryRoot, { tables = schemaTables 
     const companions = [...documents.keys()].filter(markdown => dirname(markdown) === path && markdown !== readme)
     for (const companion of [file, ...companions]) validateNavigation(documents, readme, companion, issue)
     if (!existsSync(file)) continue
-    const evidence = readEvidence(documents, sources, issue)
     const model = readModel(file, topic.name, root, design, issue)
-    const catalogContent = documents.get(join(path, 'capability-catalog.md'))?.content ?? ''
-    const catalog = new Set([...catalogContent.matchAll(/\x60([a-z]\w*)\x60/gi)].map(([, id]) => id))
-    topics.push({ file, topic: topic.name, model, evidence, catalog })
+    const definition = {
+      file, topic: topic.name, model, directories: partDirectories(path),
+      evidence: new Set(), catalog: new Set(), origins: new WeakMap(),
+    }
+    addEvidence(definition.evidence, documents.get(sources)?.content ?? '', sources, issue)
+    addCatalog(definition.catalog, documents.get(join(path, 'capability-catalog.md'))?.content ?? '')
+    if (Object.hasOwn(model, 'parts') || definition.directories.length) {
+      loadParts(definition, { documents, root, design, issue })
+    }
+    topics.push(definition)
   }
   const objects = indexObjects(topics, issue)
   const valuesByTopic = new Map(topics.map(({ topic, model }) => [topic, sectionIds(model.valueTypes)]))

@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { isBuiltin } from 'node:module'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { ManagedPluginRepository } from '../src/modules/managed-plugins/repository.js'
@@ -68,9 +69,13 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   expect(await plugins.installation(member, plugin.id)).toEqual(installed)
   await expect(plugins.install(member, plugin.id, { source: 'market', version: 1 }))
     .rejects.toMatchObject({ code: 'PLUGIN_VERSION_CHANGED' })
+  vi.stubEnv('AGENT_MARKET_TOKEN_KEY', randomBytes(32).toString('base64url'))
+  t.onTestFinished(() => { vi.unstubAllEnvs() })
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [author.userId]))
   await store.market.createSource(author, {
+    credential: { username: 'service-user', token: randomBytes(28).toString('hex') },
     sourceCode: 'local-official', sourceType: 'official', name: '官方插件', kind: 'plugin', sortOrder: 0, enabled: true,
-    repoUrl: null, gitProvider: null, defaultBranch: null,
+    repoUrl: 'https://git.example.org/team/plugins', gitProvider: 'gitlab', defaultBranch: null,
   })
   await expect(store.market.deleteSource(author, 'local-official')).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
   await expect(store.market.updateSource(author, 'local-official', { kind: 'skill' }, 'allSources'))

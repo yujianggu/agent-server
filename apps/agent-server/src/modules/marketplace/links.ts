@@ -36,6 +36,12 @@ export function canonicalRepositoryUrl(provider: RepositoryMarketSource['gitProv
   return url.href
 }
 
+export function officialRepositoryUrl(provider: RepositoryMarketSource['gitProvider'], value: string) {
+  const root = canonicalRepositoryUrl(provider, value, 'main')
+  if (provider === 'github' && new URL(root).pathname.split('/').length !== 3) throw invalid()
+  return root
+}
+
 export function repositorySkillDirectory(item: Pick<MarketItem, 'repoPath' | 'repoPathType'>): string | null {
   if (item.repoPathType === 'directory') return item.repoPath
   const parts = item.repoPath.split('/')
@@ -61,4 +67,11 @@ export function marketBrowseUrl(source: Pick<RepositoryMarketSource, 'repoUrl' |
   const prefix = directory.length ? '/' + directory.join('/') : ''
   const qualifiedRef = namespace ? `refs/${namespace}/${ref}` : ref
   return `${url.origin}/${owner}/${repository}/${action}/${qualifiedRef}${prefix}${path}`
+}
+
+export function requireTrustedRepositoryHost(provider: RepositoryMarketSource['gitProvider'], hostName: string) {
+  const trusted = (process.env.AGENT_MARKET_REPOSITORY_HOSTS ?? '').split(',').map(host => host.trim().toLowerCase())
+  if (hostName !== (provider === 'github' ? 'github.com' : 'gitlab.com') && !trusted.includes(hostName)) {
+    throw new ServiceError('MARKET_REPOSITORY_HOST_UNTRUSTED', 422)
+  }
 }

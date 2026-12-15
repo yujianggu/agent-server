@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDownFromLine, ArrowUpFromLine, ChevronDown, Ellipsis, PencilLine, Puzzle, Trash2 } from 'lucide-react'
+import { Archive, ArrowDownFromLine, ArrowUpFromLine, ChevronDown, Ellipsis, PencilLine, Puzzle, Trash2 } from 'lucide-react'
 import { directoryIcons, type ManagedSkillDetail, type ManagedSkillInstallation } from '@agent-server/protocol'
 import { ApiError, errorText } from '../../api/client'
 import { directoryIconOptions } from '../../app/directory-icons'
 import { useProjectRequest } from '../projects/queries'
-import { notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
+import { managedDraftKey, notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
 import { compareManagedSkillSources, decodeManagedSkillSources, encodeManagedSkillSources, type SkillSourceChange } from './managed-skill-sources'
 import { managedSkillsApi } from './managed-skills-api'
 import { managedPluginsApi, packageVersionLabel } from './managed-plugins-api'
@@ -12,31 +12,38 @@ import { pluginEntryPath } from './plugin-sources'
 import { ReadonlySkillSources } from './SkillSourceBrowser'
 import { SkillSourceWorkspace, type SkillSourceOperation } from './SkillSourceWorkspace'
 import { SkillVersionActionDialog, type SkillAction } from './SkillVersionActions'
+import { skillRemoval } from './skill-lifecycle'
 import type { SkillSources } from './skill-sources'
 import skillIcon from './skill-icon.png'
 
-interface DraftSnapshot { commit: string | null; sources: SkillSources }
+interface DraftSnapshot { revision: number; commit: string | null; sources: SkillSources }
 
-function useSkillDraft(workspaceKey: string, skillId: string, kind: 'skill' | 'plugin') {
+function useSkillDraft(workspaceKey: string, skill: ManagedSkillDetail['skill'], kind: 'skill' | 'plugin') {
+  const skillId = skill.id
+  const eventId = kind === 'plugin' ? skillId : managedDraftKey(kind, skill)
   const api = kind === 'plugin' ? managedPluginsApi : managedSkillsApi
+  // A reload initiated before a save must never replace the commit used for trial or version actions.
+  const writeRevision = useRef(0)
   const load = useCallback(async (signal: AbortSignal): Promise<DraftSnapshot> => {
+    const revision = writeRevision.current
     const result = await api.sources(skillId, { view: 'draft' }, signal)
-    return { commit: result.commit, sources: decodeManagedSkillSources(skillId, result) }
+    return { revision, commit: result.commit, sources: decodeManagedSkillSources(skillId, result) }
   }, [api, skillId])
   const draft = useProjectRequest(load, kind === 'plugin' ? '无法读取插件源文件。' : '无法读取技能源文件。')
-  const [saved, setSaved] = useState<{ before?: DraftSnapshot; state: DraftSnapshot }>()
-  const state = saved && saved.before === draft.data ? saved.state : draft.data
+  const [saved, setSaved] = useState<{ load: typeof load; state: DraftSnapshot }>()
+  const state = saved?.load === load && draft.data && saved.state.revision > draft.data.revision ? saved.state : draft.data
   const { reload } = draft
   useManagedSkillUpdates(workspaceKey, useCallback(update => {
-    if (update.kind === 'sources' && update.skillId === skillId) reload()
-  }, [reload, skillId]), kind)
+    if (update.kind === 'sources' && update.skillId === eventId) reload()
+  }, [reload, eventId]), kind)
 
   async function save(sources: SkillSources, baseCommit: string | null, operation?: SkillSourceOperation, renameFrom?: string) {
     try {
       const result = await api.saveSources(skillId, { baseCommit,
-        ...await encodeManagedSkillSources(sources), operation, renameFrom })
-      setSaved({ before: draft.data, state: { commit: result.commit, sources: decodeManagedSkillSources(skillId, result) } })
-      notifyManagedSkillsChanged(workspaceKey, { kind: 'sources', skillId }, kind)
+        ...await encodeManagedSkillSources(sources), operation, renameFrom }, skill.workId)
+      const state = { revision: ++writeRevision.current, commit: result.commit, sources: decodeManagedSkillSources(skillId, result) }
+      setSaved({ load, state })
+      notifyManagedSkillsChanged(workspaceKey, { kind: 'sources', skillId: eventId }, kind)
     } catch (failure) {
       if (failure instanceof ApiError && ['SKILL_SOURCE_CONFLICT', 'PLUGIN_SOURCE_CONFLICT'].includes(failure.code)) reload()
       throw failure
@@ -109,14 +116,15 @@ export function InstalledManagedSkillSources({ installation, projectId }: { inst
 }
 
 export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill' }: {
-  workspaceKey: string; detail: ManagedSkillDetail; edit: () => void; remove: () => Promise<void>
+  workspaceKey: string; detail: ManagedSkillDetail; edit: () => void; remove: (action: 'delete' | 'archive') => Promise<void>
   kind?: 'skill' | 'plugin'
 }) {
   const plugin = kind === 'plugin'
   const noun = plugin ? '插件' : '技能'
   const api = plugin ? managedPluginsApi : managedSkillsApi
   const notifyChange = () => notifyManagedSkillsChanged(workspaceKey, undefined, kind)
-  const { skill, published, installation } = detail
+  const { skill, published } = detail
+  const installation = plugin || detail.installation?.source === 'mine' ? detail.installation : null
   const [version, setVersion] = useState<number>()
   const [compare, setCompare] = useState(false)
   const [action, setAction] = useState<SkillAction>()
@@ -126,7 +134,7 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const [error, setError] = useState('')
   const sourceHeadingId = useId()
   const menu = useRef<HTMLDetailsElement>(null)
-  const draft = useSkillDraft(workspaceKey, skill.id, kind)
+  const draft = useSkillDraft(workspaceKey, skill, kind)
   const loadVersion = useCallback(async (signal: AbortSignal) => decodeManagedSkillSources(skill.id,
     await api.sources(skill.id, { view: 'version', version }, signal)), [api, skill.id, version])
   const released = useProjectRequest(loadVersion, '无法读取该版本。', 0, version !== undefined)
@@ -134,6 +142,11 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const visibleDraft = version === undefined ? draft.state : undefined
   const fileCount = visibleDraft?.sources.files.length ?? 0
   const isPublished = published?.status === 'published'
+  const usage = detail.usage
+  const removal = plugin
+    ? { action: 'delete' as const, blocked: isPublished ? '下架后可删除' : detail.installation ? '卸载后可删除' : '' }
+    : skillRemoval(published?.status ?? null, skill.workId ? usage : undefined)
+  const archive = removal.action === 'archive'
   const publicationLabel = isPublished ? '发布新版本' : published ? '重新上架' : '上架到市场'
   const icon = directoryIcons.find(value => value === skill.icon)
   const Icon = icon ? directoryIconOptions[icon].icon : plugin ? Puzzle : undefined
@@ -181,13 +194,18 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   }
 
   async function uninstall() {
+    if (!installation) return
     setNotice('')
     setBusy(true)
     setError('')
     try {
-      await api.uninstall(skill.id)
+      if (plugin) await managedPluginsApi.uninstall(skill.id)
+      else await managedSkillsApi.uninstall(skill.id, installation)
       notifyChange()
-    } catch (failure) { setError(errorText(failure, `无法卸载${noun}。`)) }
+    } catch (failure) {
+      setError(errorText(failure, `无法卸载${noun}。`))
+      if (!plugin && failure instanceof ApiError && failure.code === 'MARKET_INSTALLATION_CHANGED') notifyChange()
+    }
     finally { setBusy(false) }
   }
 
@@ -221,10 +239,12 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
             {isPublished && <button type="button" disabled={busy} onClick={() => openAction('unlist')}>
               <ArrowDownFromLine size={16} aria-hidden="true" />下架{noun}
             </button>}
-            <button type="button" className="skill-delete-action" disabled={busy || !!installation || isPublished} onClick={() => openAction('delete')}>
-              <Trash2 size={16} aria-hidden="true" />删除{noun}
+            <button type="button" className={archive ? undefined : 'skill-delete-action'} disabled={busy || !!removal.blocked}
+              onClick={() => openAction(removal.action)}>
+              {archive ? <Archive size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
+              {archive ? '归档技能' : '删除' + noun}
             </button>
-            {(installation || isPublished) && <small>{isPublished ? '下架后可删除' : '卸载后可删除'}</small>}
+            {removal.blocked && <small>{removal.blocked}</small>}
           </div>
         </details>
       </div>
@@ -269,7 +289,7 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
           <dt>Git 提交</dt><dd><code>{selected.commit}</code></dd>
           <dt>试跑场景</dt><dd>{selected.scenario}</dd><dt>试跑结果</dt><dd>{selected.result}</dd></dl>
       </details>}
-      {version === undefined ? (visibleDraft ? <SkillSourceWorkspace workspaceKey={workspaceKey} skillId={skill.id} sources={visibleDraft.sources}
+      {version === undefined ? (visibleDraft ? <SkillSourceWorkspace workspaceKey={workspaceKey} skillId={skill.id} draftKey={managedDraftKey(kind, skill)} sources={visibleDraft.sources}
         commit={visibleDraft.commit} kind={kind} name={skill.name} summary={skill.summary} onSave={draft.save} />
         : <SourceStatus error={draft.error} reload={draft.reload} />)
         : (released.data && selected ? <section aria-label={`${packageVersionLabel(selected)} 源文件`}>
@@ -280,7 +300,8 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
     {action && <SkillVersionActionDialog key={action} action={action} id={skill.id} name={skill.name} commit={candidateCommit}
       versions={action === 'publish' ? publicationVersions : versions} personalInstalledVersion={installation?.version}
       selectedVersion={version ?? (plugin ? undefined : draftVersion?.version)} category={published?.category} categoryId={published?.categoryId}
-      publicationLabel={publicationLabel}
+      publicationLabel={publicationLabel} workId={skill.workId} usage={usage}
+      removeBlocked={removal.action === action ? removal.blocked : '技能状态已变更，请重新确认操作。'}
       kind={kind} close={() => setAction(undefined)} remove={remove} onDone={message => { setAction(undefined); setNotice(message ?? ''); notifyChange() }} />}
   </div>
 }

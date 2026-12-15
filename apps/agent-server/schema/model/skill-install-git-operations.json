@@ -8,6 +8,7 @@
       {"name":"scope_type","type":"text","nullable":false,"limit":16},
       {"name":"scope_id","type":"text","nullable":false,"limit":128},
       {"name":"skill_key","type":"text","nullable":false,"limit":64},
+      {"name":"skill_code","type":"text","nullable":true,"limit":255},
       {"name":"kind","type":"text","nullable":false,"limit":16},
       {"name":"source","type":"text","nullable":false,"limit":16},
       {"name":"source_commit","type":"text","nullable":true,"limit":64},
@@ -29,11 +30,12 @@
       {"name":"skill_install_git_pkey","kind":"primary","columns":["id"]},
       {"name":"skill_install_git_scope_check","kind":"check","expression":"scope_type IN ('user', 'project') AND (scope_type <> 'user' OR owner_user_id = scope_id)"},
       {"name":"skill_install_git_source_check","kind":"check","expression":"source IN ('mine', 'market', 'repository')"},
-      {"name":"skill_install_git_kind_check","kind":"check","expression":"(kind = 'install' AND target_path IS NOT NULL AND source_commit IS NOT NULL) OR (kind = 'remove' AND target_path IS NULL) OR (kind = 'cleanup' AND target_path IS NULL AND old_path IS NOT NULL)"},
+      {"name":"skill_install_git_kind_check","kind":"check","expression":"(kind = 'download' AND source = 'repository' AND status = 'complete' AND old_path IS NULL AND target_path IS NULL) OR (kind = 'install' AND target_path IS NOT NULL AND source_commit IS NOT NULL) OR (kind = 'remove' AND target_path IS NULL) OR (kind = 'cleanup' AND target_path IS NULL AND old_path IS NOT NULL)"},
       {"name":"skill_install_git_status_check","kind":"check","expression":"status IN ('pending', 'complete', 'superseded') AND attempt_count >= 0"}
     ],
     "indexes": [
       {"name":"skill_install_git_location","unique":false,"columns":["scope_type","scope_id","skill_key","id"]},
+      {"name":"skill_install_git_code_order","unique":false,"columns":["scope_type","scope_id","skill_code","id"]},
       {"name":"skill_install_git_due","unique":false,"columns":["status","next_attempt_at","id"]}
     ]
   }

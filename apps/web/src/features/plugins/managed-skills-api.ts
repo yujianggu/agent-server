@@ -1,11 +1,21 @@
 import {
-  managedSkillCatalogSchema, managedSkillDetailSchema, managedSkillIdResponseSchema, managedSkillInstallationSchema,
+  managedSkillCatalogSchema, managedSkillDetailSchema, managedSkillIdResponseSchema, managedSkillInstallationSchema, managedSkillWorkIdSchema,
   managedSkillInstallationsSchema, managedSkillListSchema, managedSkillPublicationSchema, managedSkillSchema,
   managedSkillSourcesSchema, managedSkillVersionSchema, projectSkillInstallationsSchema, skillMarketCategoriesSchema, systemSkillInstallationsSchema,
-  type ManagedSkillApprovalInput, type ManagedSkillCreateInput, type ManagedSkillInstallInput,
+  type ManagedSkillApprovalInput, type ManagedSkillCreateInput, type ManagedSkillInstallInput, type ManagedSkillInstallation,
+  type ManagedSkillUninstallInput,
   type ManagedSkillPublishInput, type ManagedSkillSaveSourcesInput, type ManagedSkillSourcesView, type ManagedSkillUpdateInput,
 } from '@agent-server/protocol'
-import { apiRoot, readError, request, sessionHeaders, watchAuthentication, write } from '../../api/client'
+import { ApiError, apiRoot, readError, request, sessionHeaders, watchAuthentication, write } from '../../api/client'
+
+function skillWrite(workId: string | undefined, init: RequestInit): RequestInit {
+  if (!workId || !managedSkillWorkIdSchema.safeParse(workId).success) {
+    throw new ApiError(409, 'SKILL_ID_REQUIRED', '无法确认技能身份，请刷新页面后重试。')
+  }
+  const headers = new Headers(init.headers)
+  headers.set('X-Skill-Id', workId)
+  return { ...init, headers }
+}
 
 function installationScope(projectId?: string) {
   return projectId === undefined ? '' : '?' + new URLSearchParams({ projectId })
@@ -13,13 +23,15 @@ function installationScope(projectId?: string) {
 
 export function managedPackageApi(root: '/skills' | '/plugins') {
   const packagePath = (id: string) => root + '/' + encodeURIComponent(id)
+  const authorWrite = (workId: string | undefined, init: RequestInit) => root === '/skills' ? skillWrite(workId, init) : init
   return {
     mine: (signal?: AbortSignal) => request(root + '/mine', managedSkillListSchema, { signal }),
     create: (input: ManagedSkillCreateInput) => request(root, managedSkillSchema, write(input)),
     detail: (id: string, signal?: AbortSignal, projectId?: string) =>
       request(packagePath(id) + '/detail' + installationScope(projectId), managedSkillDetailSchema, { signal }),
-    update: (id: string, input: ManagedSkillUpdateInput) => request(packagePath(id), managedSkillSchema, write(input, 'PATCH')),
-    remove: (id: string) => request(packagePath(id), managedSkillIdResponseSchema, { method: 'DELETE' }),
+    update: (id: string, input: ManagedSkillUpdateInput, workId?: string) =>
+      request(packagePath(id), managedSkillSchema, authorWrite(workId, write(input, 'PATCH'))),
+    remove: (id: string, workId?: string) => request(packagePath(id), managedSkillIdResponseSchema, authorWrite(workId, { method: 'DELETE' })),
     sources: (id: string, { view, version, projectId }: { view: ManagedSkillSourcesView; version?: number; projectId?: string }, signal?: AbortSignal) => {
       const query = new URLSearchParams({ view })
       if (projectId !== undefined) query.set('projectId', projectId)
@@ -38,13 +50,17 @@ export function managedPackageApi(root: '/skills' | '/plugins') {
       }
       return response.blob()
     },
-    saveSources: (id: string, input: ManagedSkillSaveSourcesInput) =>
-      request(packagePath(id) + '/sources', managedSkillSourcesSchema, write(input, 'PUT')),
-    makeVersion: (id: string, input: ManagedSkillApprovalInput) =>
-      request(packagePath(id) + '/versions', managedSkillVersionSchema, write(input)),
-    unlist: (id: string) => request(packagePath(id) + '/publication', managedSkillIdResponseSchema, { method: 'DELETE' }),
-    install: (id: string, input: ManagedSkillInstallInput, projectId?: string) =>
-      request(packagePath(id) + '/installation' + installationScope(projectId), managedSkillInstallationSchema, write(input, 'PUT')),
+    saveSources: (id: string, input: ManagedSkillSaveSourcesInput, workId?: string) =>
+      request(packagePath(id) + '/sources', managedSkillSourcesSchema, authorWrite(workId, write(input, 'PUT'))),
+    makeVersion: (id: string, input: ManagedSkillApprovalInput, workId?: string) =>
+      request(packagePath(id) + '/versions', managedSkillVersionSchema, authorWrite(workId, write(input))),
+    unlist: (id: string, workId?: string) =>
+      request(packagePath(id) + '/publication', managedSkillIdResponseSchema, authorWrite(workId, { method: 'DELETE' })),
+    install: (id: string, input: ManagedSkillInstallInput, projectId?: string, workId?: string) => {
+      const init = write(input, 'PUT')
+      return request(packagePath(id) + '/installation' + installationScope(projectId), managedSkillInstallationSchema,
+        input.source === 'mine' ? authorWrite(workId, init) : init)
+    },
     uninstall: (id: string, projectId?: string) =>
       request(packagePath(id) + '/installation' + installationScope(projectId), managedSkillIdResponseSchema, { method: 'DELETE' }),
     installations: (signal?: AbortSignal, projectId?: string) =>
@@ -62,10 +78,18 @@ export function managedPackageApi(root: '/skills' | '/plugins') {
 
 export const managedSkillsApi = {
   ...managedPackageApi('/skills'),
+  archived: (signal?: AbortSignal) => request('/skills/mine?archived=true', managedSkillListSchema, { signal }),
+  archive: (id: string, workId?: string) => request('/skills/' + encodeURIComponent(id) + '/archive',
+    managedSkillIdResponseSchema, skillWrite(workId, { method: 'POST' })),
+  restore: (id: string, workId?: string) => request('/skills/' + encodeURIComponent(id) + '/restore',
+    managedSkillIdResponseSchema, skillWrite(workId, { method: 'POST' })),
+  uninstall: (id: string, { source, commit }: ManagedSkillInstallation, projectId?: string) =>
+    request('/skills/' + encodeURIComponent(id) + '/installation' + installationScope(projectId), managedSkillIdResponseSchema,
+      write({ expectedSource: source, expectedCommit: commit } satisfies ManagedSkillUninstallInput, 'DELETE')),
   marketCategories: (signal: AbortSignal) =>
     request('/skills/market/categories', skillMarketCategoriesSchema, { signal }),
-  publish: (id: string, input: ManagedSkillPublishInput) =>
-    request('/skills/' + encodeURIComponent(id) + '/publication', managedSkillPublicationSchema, write(input, 'PUT')),
+  publish: (id: string, input: ManagedSkillPublishInput, workId?: string) =>
+    request('/skills/' + encodeURIComponent(id) + '/publication', managedSkillPublicationSchema, skillWrite(workId, write(input, 'PUT'))),
   projectInstallations: (signal: AbortSignal) =>
     request('/skills/installations?scope=project', projectSkillInstallationsSchema, { signal }),
   systemInstallations: (signal: AbortSignal) =>

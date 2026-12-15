@@ -9,6 +9,7 @@ import { createAttachmentService } from './adapters/attachments/text-files.js'
 import { createOidcLogin } from './adapters/auth/oidc-client.js'
 import { feishuOAuthConfig } from './adapters/library-auth/config.js'
 import { createFeishuOAuth } from './adapters/library-auth/service.js'
+import { initializeMarketTokenKey } from './adapters/persistence/market-credentials.js'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { databaseTarget, openDatabase } from './adapters/persistence/database.js'
 import { Store } from './adapters/persistence/index.js'
@@ -19,7 +20,7 @@ import { createSessionAuth } from './auth-runtime.js'
 import { prepareLocalAdminSetup } from './local-admin-setup.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
-import { createManagedSkills, managedPackageStorage, openManagedGit } from './modules/managed-skills/runtime.js'
+import { createManagedGit, createManagedSkills } from './modules/managed-skills/runtime.js'
 import { ManagedPluginRepository } from './modules/managed-plugins/repository.js'
 import { createExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import { createAgentServer } from './server.js'
@@ -79,34 +80,32 @@ async function main() {
   if (!container) assertLibraryProvider(providerMode, process.env)
   const databaseOptions = runtimeStorage(repoRoot, process.env)
   const { dataDir } = databaseOptions
-  const allowLocalGit = config.mode === 'development' || (config.allowLoopbackHttp && config.publicOrigin?.startsWith('http://') === true)
   const attachmentRoot = runtimePath('AGENT_ATTACHMENT_DIR', `${dataDir}.attachments`)
   const libraryRoot = process.env.AGENT_LIBRARY_ROOT ? resolve(repoRoot, process.env.AGENT_LIBRARY_ROOT) : undefined
   const fileStorage = config.mode === 'development' || process.env.AGENT_LIBRARY_BLOB_DIR
     ? runtimePath('AGENT_LIBRARY_BLOB_DIR', `${dataDir}.library`) : undefined
   const webRoot = runtimePath('AGENT_WEB_ROOT', 'apps/web/dist')
   await mkdir(dataDir, { recursive: true, mode: 0o700 })
+  const target = databaseTarget(databaseOptions)
+  const local = (target.engine === 'pglite' || target.engine === 'sqlite')
+    && (config.mode === 'development' || !!localAdminSetupOrigin(config, target.engine))
+  await initializeMarketTokenKey(dataDir, local)
   const database = await openDatabase(databaseOptions)
   let app: ReturnType<typeof createAgentServer> | undefined
   const indexController = new AbortController()
   let indexing: Promise<void> = Promise.resolve()
 
   try {
-    const protectedPaths = [dataDir, attachmentRoot, webRoot, resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'))]
+    const protectedPaths = [dataDir, dataDir + '.market-token-key', attachmentRoot, webRoot, resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'))]
     if (libraryRoot) protectedPaths.push(libraryRoot)
     if (fileStorage) protectedPaths.push(fileStorage)
-    const target = databaseTarget(databaseOptions)
     if (target.engine === 'sqlite' && target.path !== ':memory:') protectedPaths.push(target.path)
-    const skillRemote = process.env.AGENT_SKILL_GIT_REMOTE
-    const pluginRemote = process.env.AGENT_PLUGIN_GIT_REMOTE
     const configured = await new WorkDirectoryRepository(database).configured()
     const executionRoot = projectRootPath(configured[projectRootCode])
     const namedWorkspaceRoot = runtimePath('AGENT_NAMED_WORKSPACE_ROOT', resolve(executionRoot, 'by-name'))
-    const workDirectories = await createWorkDirectoryRuntime({ dataDir, allowLocalGit, skillRemote, pluginRemote,
+    const workDirectories = await createWorkDirectoryRuntime({ dataDir,
       protectedPaths: [...protectedPaths, executionRoot, executionRoot + '.codex-state', namedWorkspaceRoot] }, configured)
-    const skillStorage = managedPackageStorage(dataDir, 'skills', skillRemote, allowLocalGit, workDirectories.effectivePaths.skill_repo_dir)
-    const pluginStorage = managedPackageStorage(dataDir, 'plugins', pluginRemote, allowLocalGit, workDirectories.effectivePaths.plugin_repo_dir)
-    const gitPaths = [...(skillStorage?.protectedPaths ?? []), ...(pluginStorage?.protectedPaths ?? [])]
+    const gitPaths = Object.values(workDirectories.effectivePaths)
     await validateProjectRoot(executionRoot, [...protectedPaths, ...gitPaths])
     if (providerMode === 'codex' || process.env.AGENT_NAMED_WORKSPACE_ROOT !== undefined) {
       try {
@@ -163,13 +162,13 @@ async function main() {
           trustProxyIp: config.trustProxyIp,
         }) }
       : { identity: () => localActor }
-    const managedSkills = await createManagedSkills(database, skillStorage)
-    const store = new Store(database, managedSkills?.installedSync)
-    const pluginGit = await openManagedGit(pluginStorage)
-    const managedPlugins = pluginGit && { git: pluginGit, repository: new ManagedPluginRepository(database) }
+    const managedSkills = createManagedSkills(database, workDirectories.effectivePaths.skill_repo_dir)
+    const store = new Store(database, managedSkills.installedSync, undefined, { git: managedSkills.git })
+    const pluginGit = createManagedGit(database, 'plugin', workDirectories.effectivePaths.plugin_repo_dir)
+    const managedPlugins = { git: pluginGit, repository: new ManagedPluginRepository(database) }
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
-      managedSkills, managedPlugins, installedSkills: managedSkills?.installedSync, dictionaries: createDictionaryApi(database),
+      managedSkills, managedPlugins, installedSkills: managedSkills.installedSync, dictionaries: createDictionaryApi(database),
       userAccess: accounts, workDirectories: createWorkDirectoryApi(database),
       marketAdminUserIds: process.env.AGENT_MARKET_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean),
       businessDashboardAdminUserIds: process.env.AGENT_BUSINESS_DASHBOARD_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean)
@@ -182,7 +181,6 @@ async function main() {
     })
     if (config.mode === 'development') await store.ensureLocalActor(localActor, localProjects)
     const origin = await app.start(port, host)
-    await workDirectories.markStarted()
     console.log(`Agent Server listening at ${origin} (${providerMode}, ${config.mode})`)
     if (providerMode === 'codex' && (config.mode === 'development' || container)) {
       const userId = config.mode === 'development' ? localActor.userId : undefined

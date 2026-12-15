@@ -40,8 +40,8 @@ function EmptySources({ skillId, kind }: { skillId: string; kind: 'skill' | 'plu
 
 export type SkillSourceOperation = 'initialize' | 'import'
 
-export function SkillSourceWorkspace({ workspaceKey, skillId, sources, commit, summary, name, onSave, kind = 'skill' }: {
-  workspaceKey: string; skillId: string; sources: SkillSources; commit: string | null; summary: string; name: string
+export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources, commit, summary, name, onSave, kind = 'skill' }: {
+  workspaceKey: string; skillId: string; draftKey: string; sources: SkillSources; commit: string | null; summary: string; name: string
   onSave: (next: SkillSources, baseCommit: string | null, operation?: SkillSourceOperation, renameFrom?: string) => Promise<void>
   kind?: 'skill' | 'plugin'
 }) {
@@ -53,7 +53,7 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, sources, commit, s
   const mounted = useRef(false)
   const latestDraft = useRef({ sources, commit })
   const { drafts, ready: draftsReady, pending: draftPending, error: draftError, setDraft, clearDraft } =
-    useSkillSourceDrafts(workspaceKey, plugin ? 'plugin:' + skillId : skillId)
+    useSkillSourceDrafts(workspaceKey, draftKey)
   const [selectedPath, setSelectedPath] = useState<string>()
   const [focusPath, setFocusPath] = useState<string>()
   const [importRevision, setImportRevision] = useState(0)

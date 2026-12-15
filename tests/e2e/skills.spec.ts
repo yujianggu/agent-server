@@ -100,7 +100,7 @@ test('创建技能时通过代号旁的图标查看说明', async ({ page }) => 
   const field = dialog.getByRole('textbox', { name: '技能代号', exact: true })
   const help = dialog.getByRole('button', { name: '查看代号说明', exact: true })
   const tooltip = dialog.getByRole('tooltip')
-  const explanation = '以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。全平台唯一，创建后固定。'
+  const explanation = '以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。同一作者的技能代号须唯一，创建后固定。'
   await expect(help).toBeVisible()
   await expect(field).toHaveAccessibleDescription(explanation + ' 代号示例 meeting-notes')
   await expect(tooltip).toHaveCount(0)
@@ -298,6 +298,7 @@ test('技能说明在超出三行时可展开，保留原文换行', async ({ pa
 
   const wrappedText = '检查输入并记录结果。'.repeat(8)
   const updated = await request.patch('/api/v1/skills/multiline-summary', {
+    headers: { 'X-Skill-Id': (await response.json()).data.workId },
     data: { name: '多行说明测试', summary: wrappedText },
   })
   expect(updated.ok()).toBe(true)
@@ -468,7 +469,7 @@ test('导入 ZIP 的 name 与平台代号不符时可以确认改名', async ({ 
   await expect(replacement).toBeHidden()
 })
 
-test('我的技能导入 ZIP 并展示目录，替换须确认，删除须先卸载', async ({ page }) => {
+test('我的技能导入 ZIP 并展示目录，曾发布的技能下架后可带安装归档与恢复', async ({ page }) => {
   await page.goto('/plugins')
   const main = await createSkill(page, '会议纪要整理', 'meeting-notes')
   await main.getByRole('button', { name: /^会议纪要整理/ }).click()
@@ -537,20 +538,95 @@ test('我的技能导入 ZIP 并展示目录，替换须确认，删除须先卸
   await page.getByRole('dialog', { name: '下架技能' }).getByRole('button', { name: '确认下架' }).click()
   await expect(main.getByText('已下架', { exact: true })).toBeVisible()
   await more.click()
-  await expect(main.getByRole('button', { name: '删除技能', exact: true })).toBeDisabled()
-  await main.getByRole('button', { name: '卸载技能', exact: true }).click()
-  await expect(main.getByRole('heading', { name: '会议纪要整理' })).toBeVisible()
-  if (!await main.getByRole('button', { name: '删除技能', exact: true }).isVisible()) await more.click()
-  const remove = main.getByRole('button', { name: '删除技能', exact: true })
-  await remove.click()
-  const confirmation = page.getByRole('dialog', { name: '删除技能' })
-  await expect(confirmation.getByText(/会议纪要整理/)).toBeVisible()
-  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
-  await more.click()
-  await remove.click()
-  await confirmation.getByRole('button', { name: '删除技能', exact: true }).click()
+  await expect(main.getByRole('button', { name: '删除技能', exact: true })).toHaveCount(0)
+  await main.getByRole('button', { name: '归档技能', exact: true }).click()
+  const archiveDialog = page.getByRole('dialog', { name: '归档技能' })
+  await expect(archiveDialog).toContainText('1 位用户')
+  await expect(archiveDialog).toContainText('0 个项目')
+  await expect(archiveDialog).toContainText('恢复后仍为下架状态')
+  await archiveDialog.getByRole('button', { name: '确认归档' }).click()
   await expect(main.getByRole('heading', { name: '我的技能', exact: true })).toBeVisible()
   await expect(main.getByRole('button', { name: /^会议纪要整理/ })).toHaveCount(0)
+  const sidebar = page.getByRole('complementary', { name: '插件菜单' })
+  await sidebar.getByRole('button', { name: '已安装技能', exact: true }).click()
+  const installed = main.getByRole('article', { name: '会议纪要整理', exact: true })
+  await installed.getByRole('button', { name: '查看详情' }).click()
+  const installedDetail = page.getByRole('dialog', { name: '会议纪要整理', exact: true })
+  await expect(installedDetail).toContainText('记录行动项及负责人。')
+  const removal = page.waitForRequest(request => request.method() === 'DELETE' && new URL(request.url()).pathname.endsWith('/installation'))
+  await installedDetail.getByRole('button', { name: '移除技能', exact: true }).click()
+  expect((await removal).postDataJSON()).toEqual({ expectedSource: 'mine', expectedCommit: expect.stringMatching(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/) })
+  await expect(installed).toHaveCount(0)
+  await sidebar.getByRole('button', { name: '我的技能', exact: true }).click()
+  await main.getByRole('button', { name: '已归档', exact: true }).click()
+  const archived = main.getByRole('article', { name: '会议纪要整理' })
+  await expect(archived.getByRole('button', { name: '查看详情' })).toHaveCount(0)
+  await archived.getByRole('button', { name: '恢复技能' }).click()
+  await expect(archived).toHaveCount(0)
+  await main.getByRole('button', { name: '返回开发中', exact: true }).click()
+  await main.getByRole('button', { name: /^会议纪要整理/ }).click()
+  await expect(main.getByText('已下架', { exact: true })).toBeVisible()
+  await expect(main.getByText('未安装', { exact: true })).toBeVisible()
+})
+
+test('未上架技能可永久删除，重建同代号后不加载旧草稿，过期编辑仍绑定原作品', async ({ page, request }) => {
+  const id = 'delete-recreate'
+  const path = '/api/v1/skills/' + id
+  const create = async (name: string) => {
+    const response = await request.post('/api/v1/skills', { data: { id, name, summary: '删除测试' } })
+    await expect(response).toBeOK()
+    return (await response.json()).data.workId as string
+  }
+  const first = await create('旧作品')
+  await page.goto('/plugins?view=my-skills&skill=' + id)
+  const main = page.getByRole('main')
+  await main.getByRole('button', { name: '初始化 Skill' }).click()
+  const editor = main.getByRole('textbox', { name: '文件内容' })
+  await editor.fill('# 旧作品本地内容')
+  await expect(main.getByText('草稿已暂存')).toBeVisible()
+  await main.getByRole('button', { name: '编辑信息' }).click()
+  await expect(await request.delete(path, { headers: { 'X-Skill-Id': first } })).toBeOK()
+  expect(await create('新作品')).not.toBe(first)
+  const stale = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === path)
+  await page.getByRole('dialog', { name: '编辑信息' }).getByRole('button', { name: '保存技能' }).click()
+  const rejected = await stale
+  expect(rejected.request().headers()['x-skill-id']).toBe(first)
+  expect(rejected.ok()).toBe(false)
+  await page.reload()
+  await expect(main.getByRole('heading', { name: '新作品' })).toBeVisible()
+  await main.getByRole('button', { name: '初始化 Skill' }).click()
+  await expect(editor).toBeEditable()
+  await expect(editor).not.toContainText('旧作品本地内容')
+  const more = main.locator('details.skill-detail-more summary')
+  await more.click()
+  await main.getByRole('button', { name: '删除技能', exact: true }).click()
+  const confirmation = page.getByRole('dialog', { name: '删除技能' })
+  await expect(confirmation).toContainText('Git 历史')
+  await expect(confirmation).toContainText('无法恢复')
+  await confirmation.getByRole('button', { name: '取消' }).click()
+  await more.click()
+  await main.getByRole('button', { name: '删除技能', exact: true }).click()
+  await confirmation.getByRole('button', { name: '永久删除' }).click()
+  await expect(main.getByRole('heading', { name: '我的技能', exact: true })).toBeVisible()
+  await expect(main.getByRole('article', { name: '新作品' })).toHaveCount(0)
+})
+
+test('待清理作品从列表重试删除，直接携带原作品 ID', async ({ page }) => {
+  const skill = { id: 'retry-delete', workId: '734', deleting: true, name: '待清理', summary: '重试删除' }
+  let removed = false
+  await page.route('**/api/v1/skills/mine', route => route.fulfill({ json: { success: true, data: { items: removed ? [] : [skill] } } }))
+  await page.route('**/api/v1/skills/retry-delete', async route => {
+    expect(route.request().method()).toBe('DELETE')
+    expect(route.request().headers()['x-skill-id']).toBe(skill.workId)
+    removed = true
+    await route.fulfill({ json: { success: true, data: { id: skill.id } } })
+  })
+  await page.goto('/plugins?view=my-skills')
+  const card = page.getByRole('article', { name: skill.name })
+  await expect(card.getByRole('button', { name: '查看详情' })).toHaveCount(0)
+  await card.getByRole('button', { name: '重试删除' }).click()
+  await expect(card).toHaveCount(0)
+  expect(removed).toBe(true)
 })
 
 test('Git 源文件跨标签页更新时保留尚未保存的草稿', async ({ page, context }) => {

@@ -1,0 +1,89 @@
+# 删除、归档与恢复 · README.md
+
+actionTypes:
+  - id: ArchiveManagedPackage
+    description: 作者归档曾发布且已下架的技能，插件按原权限及安装规则归档。
+    entryPoint: ["POST /api/v1/skills/{id}/archive", "DELETE /api/v1/plugins/{id}"]
+    targets: [ManagedSkill, ManagedPlugin]
+    parameters:
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 仅技能，传入作者所见的 workId }
+      - { name: id, source: path, type: managedSkillIdSchema, required: true }
+    logic: [ReadSkillUsage, ArchiveOwnedPackage]
+    policies: [MatchSkillWorkId, OwnedPackageWrites, PackageArchiveEligibility]
+    changes:
+      - { object: ManagedSkill, operation: update, properties: [archived_at], when: 归档技能 }
+      - { object: ManagedPlugin, operation: update, properties: [archived_at], when: 归档插件 }
+    preconditions: [操作者为作品所有者, 技能曾发布且当前已下架、无关联待处理任务、未在删除中, 插件未上架且无安装]
+    effects: [写入归档时间, 保留草稿、版本和发布记录, 技能保留作者代号和市场卡片，已有安装继续按固定提交读取、卸载或替换]
+    evidence: [ESkillLifecycle, EPackageApi, EPackageFlow]
+  - id: RestoreArchivedSkill
+    description: 作者恢复归档的托管技能。
+    entryPoint: ["POST /api/v1/skills/{id}/restore"]
+    targets: [ManagedSkill]
+    parameters:
+      - { name: id, source: path, type: managedSkillIdSchema, required: true }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true }
+    logic: [RestoreOwnedSkill]
+    policies: [MatchSkillWorkId, OwnedPackageWrites]
+    changes:
+      - { object: ManagedSkill, operation: update, properties: [archived_at], when: 作品已归档 }
+    preconditions: [操作者为作品作者, 作品未处于删除中]
+    effects: [清空归档时间，重新进入开发列表, 保留原作品身份和安装，市场卡片仍为下架]
+    evidence: [EPackageApi, ESkillLifecycle]
+  - id: DeleteUnpublishedSkill
+    description: 作者永久删除从未发布的技能，清理中断后可按同一作品主键重试。
+    entryPoint: ["DELETE /api/v1/skills/{id}"]
+    targets: [ManagedSkill, SkillVersion, ManagedPackageDraft]
+    parameters:
+      - { name: id, source: path, type: managedSkillIdSchema, required: true }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true }
+    logic: [ReadSkillUsage, RemoveOwnedSkill, ResolveManagedRepository, RemoveSkillDraft, CheckAnonymousRepositoryAccess]
+    policies: [MatchSkillWorkId, OwnedPackageWrites, UnpublishedSkillDeletion, RequirePrivateRepositoryForWrites]
+    linkEffects: [UserCreatesManagedSkills, ManagedSkillHasVersions, ManagedSkillHasDraft, OfficialSourceHostsDrafts]
+    changes:
+      - { object: ManagedSkill, operation: update, properties: [deleting_at], when: 首次进入删除中，或远端目录存在且提交未确认或已变更时退出删除中 }
+      - { object: ManagedPackageDraft, operation: delete, when: 存在已记录提交且当前草稿目录仍与该提交匹配 }
+      - { object: SkillVersion, operation: delete, when: 草稿清理完成或无需清理 }
+      - { object: ManagedSkill, operation: delete, when: 同一永久主键仍在删除中，已清理所有版本 }
+    preconditions: [操作者为作品作者, 无发布历史及官方卡片, 无有效安装或关联待处理 Git 任务]
+    effects: [先提交删除标记，临时故障时可重试, 目录提交冲突时返回 SKILL_DELETE_CONFLICT，保留作品和草稿，退出删除中并提示核对后重新保存, 永久删除完成后释放作者名下的代号，新建同代号技能获得新主键]
+    sideEffects: [尝试过写入的草稿按目录最近一次提交复核并从 draft/shared 移除作者的目标目录，保留其他目录及提交历史]
+    evidence: [ESkillModel, EPackageApi, ESkillLifecycle, ESkillDraftDeletion, EPrivateRepository]
+
+functions:
+  - id: ArchiveOwnedPackage
+    description: 技能核对发布历史、下架状态与待处理任务，保留安装。插件核查上架与安装状态。符合各自条件后设置归档时间。
+    implementation: ManagedPackageRepository.archive / setArchived / checkDisposition / ManagedPackageRepository.remove
+    objects: [ManagedSkill, ManagedPlugin, MarketItem, SkillPublication, PluginListing, SkillInstallation, SkillInstallGitOperation, PluginInstallation]
+    evidence: [EPackageApi, EPackageFlow, ESkillLifecycle]
+  - id: RestoreOwnedSkill
+    description: 校验作者与作品永久主键，清空归档时间，保留下架状态。
+    implementation: ManagedPackageRepository.restore / setArchived
+    objects: [ManagedSkill]
+    evidence: [ESkillLifecycle, EPackageApi]
+  - id: ReadSkillUsage
+    description: 按永久作品 ID 统计个人和项目安装数 users、projects，检查待处理任务的技能标识、旧路径和目标路径，返回 pending 布尔值。
+    implementation: ManagedPackageRepository.usage / skillUsage
+    objects: [ManagedSkill, SkillInstallation, SkillInstallGitOperation]
+    evidence: [ESkillLifecycle, EInstallProjection]
+  - id: RemoveOwnedSkill
+    description: 核验作品归属、永久主键和删除条件。先提交删除标记，再按同一作品核对并清理草稿，删除确认版本和作品记录。
+    implementation: ManagedPackageRepository.needsDraftCleanup / needsCleanup / ManagedPackageRepository.remove / checkDisposition / markDeleting / finishDeleting
+    objects: [ManagedSkill, SkillVersion, SkillPublication, MarketItem, SkillInstallation, SkillInstallGitOperation, ManagedPackageDraft]
+    evidence: [ESkillLifecycle, ESkillDraftDeletion]
+  - id: RemoveSkillDraft
+    description: 尝试过写入的技能按作者及代号核对远端目录。目标已不存在时视为清理完成。目录存在时，若提交未确认或最近一次变更与预期不符则停止删除。
+    implementation: ManagedSkillGit.removeDraft / GitOperation.removeDraft / GitOperation.lastChanged
+    objects: [ManagedSkill, ManagedPackageDraft, MarketSource]
+    evidence: [ESkillDraftDeletion, ESkillLifecycle]
+
+governance:
+  - id: MatchSkillWorkId
+    description: 作者对已有技能写入或从 mine 安装时必须在 X-Skill-Id 中提交永久作品 ID。按当前作者、代号和作品 ID 核验，旧作品请求不能操作重建的同代号技能。插件、市场安装与卸载沿用原规则。
+    evidence: [ESkillLifecycle, EPackageApi]
+  - id: UnpublishedSkillDeletion
+    description: 仅从未发布且当前无有效安装、无关联待处理任务的托管技能可以永久删除。曾经安装和已确认版本不阻止删除。删除中阻止编辑和新增安装，保留代号直至完成。
+    evidence: [ESkillLifecycle, ESkillDraftDeletion]
+  - id: PackageArchiveEligibility
+    description: 技能归档要求曾经发布、当前已下架且无关联待处理任务，允许保留安装。插件要求未上架且无安装。归档保留作品、版本和发布。
+    evidence: [ESkillLifecycle, EPackageFlow]

@@ -1,0 +1,117 @@
+[
+  {
+    "name": "market_source_sync_tasks",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"source_id","type":"bigint","nullable":false},
+      {"name":"source_code","type":"text","nullable":false,"limit":64},
+      {"name":"source_name","type":"text","nullable":false,"limit":80},
+      {"name":"repo_url","type":"text","nullable":false,"limit":1024},
+      {"name":"repo_ref","type":"text","nullable":false,"limit":255},
+      {"name":"skills_root","type":"text","nullable":false,"byteLimit":1024,"default":""},
+      {"name":"internal_branch","type":"text","nullable":false,"limit":255},
+      {"name":"trigger_type","type":"text","nullable":false,"limit":16},
+      {"name":"parent_task_id","type":"bigint","nullable":true},
+      {"name":"operator_username","type":"text","nullable":false,"limit":64},
+      {"name":"upstream_commit","type":"text","nullable":true,"limit":64},
+      {"name":"before_commit","type":"text","nullable":true,"limit":64},
+      {"name":"after_commit","type":"text","nullable":true,"limit":64},
+      {"name":"status","type":"text","nullable":false,"limit":32,"default":"pending"},
+      {"name":"phase","type":"text","nullable":false,"limit":32,"default":"preparing"},
+      {"name":"total_count","type":"integer","nullable":false,"default":0},
+      {"name":"created_count","type":"integer","nullable":false,"default":0},
+      {"name":"updated_count","type":"integer","nullable":false,"default":0},
+      {"name":"unchanged_count","type":"integer","nullable":false,"default":0},
+      {"name":"unlisted_count","type":"integer","nullable":false,"default":0},
+      {"name":"relisted_count","type":"integer","nullable":false,"default":0},
+      {"name":"skipped_count","type":"integer","nullable":false,"default":0},
+      {"name":"failed_count","type":"integer","nullable":false,"default":0},
+      {"name":"started_at","type":"instant","nullable":true,"precision":3},
+      {"name":"finished_at","type":"instant","nullable":true,"precision":3},
+      {"name":"error_message","type":"text","nullable":true},
+      {"name":"config_snapshot","type":"json","nullable":true},
+      {"name":"plan","type":"json","nullable":true},
+      {"name":"lease_until","type":"instant","nullable":true,"precision":3},
+      {"name":"worker_id","type":"text","nullable":true,"limit":128},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"market_source_sync_tasks_pkey","kind":"primary","columns":["id"]},
+      {"name":"market_sync_parent_task_fkey","kind":"foreign","columns":["parent_task_id"],"references":{"table":"market_source_sync_tasks","columns":["id"]}},
+      {"name":"market_sync_trigger_check","kind":"check","expression":"trigger_type IN ('manual', 'retry', 'scheduled')"},
+      {"name":"market_sync_status_check","kind":"check","expression":"status IN ('pending', 'running', 'success', 'partial_success', 'failed')"},
+      {"name":"market_sync_phase_check","kind":"check","expression":"phase IN ('preparing', 'scanning', 'validating', 'comparing', 'writing_git', 'publishing', 'finished')"},
+      {"name":"market_sync_counts_check","kind":"check","expression":"total_count >= 0 AND created_count >= 0 AND updated_count >= 0 AND unchanged_count >= 0 AND unlisted_count >= 0 AND relisted_count >= 0 AND skipped_count >= 0 AND failed_count >= 0"}
+    ],
+    "indexes": [
+      {"name":"market_sync_active_source","unique":true,"columns":["source_id"],"where":"status IN ('pending', 'running')"},
+      {"name":"market_sync_source_history","unique":false,"columns":["source_id","id DESC"]},
+      {"name":"market_sync_claim","unique":false,"columns":["status","lease_until","id"]}
+    ]
+  },
+  {
+    "name": "market_source_sync_details",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"task_id","type":"bigint","nullable":false},
+      {"name":"market_item_id","type":"bigint","nullable":true},
+      {"name":"skill_code","type":"text","nullable":true,"limit":255},
+      {"name":"skill_name","type":"text","nullable":true,"limit":255},
+      {"name":"repo_path","type":"text","nullable":true,"byteLimit":1024},
+      {"name":"action","type":"text","nullable":false,"limit":16},
+      {"name":"status","type":"text","nullable":false,"limit":16},
+      {"name":"before_version","type":"integer","nullable":true},
+      {"name":"after_version","type":"integer","nullable":true},
+      {"name":"before_status","type":"text","nullable":true,"limit":16},
+      {"name":"after_status","type":"text","nullable":true,"limit":16},
+      {"name":"before_content_hash","type":"text","nullable":true,"limit":64},
+      {"name":"after_content_hash","type":"text","nullable":true,"limit":64},
+      {"name":"before_commit","type":"text","nullable":true,"limit":64},
+      {"name":"after_commit","type":"text","nullable":true,"limit":64},
+      {"name":"before_metadata","type":"json","nullable":true},
+      {"name":"after_metadata","type":"json","nullable":true},
+      {"name":"error_code","type":"text","nullable":true,"limit":128},
+      {"name":"message","type":"text","nullable":true},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"market_source_sync_details_pkey","kind":"primary","columns":["id"]},
+      {"name":"market_sync_detail_task_fkey","kind":"foreign","columns":["task_id"],"references":{"table":"market_source_sync_tasks","columns":["id"]}},
+      {"name":"market_sync_detail_action_check","kind":"check","expression":"action IN ('create', 'update', 'unchanged', 'unlist', 'relist', 'skip')"},
+      {"name":"market_sync_detail_status_check","kind":"check","expression":"status IN ('success', 'failed', 'skipped')"}
+    ],
+    "indexes": [
+      {"name":"market_sync_detail_task","unique":false,"columns":["task_id","id"]},
+      {"name":"market_sync_detail_item","unique":false,"columns":["market_item_id","id DESC"]}
+    ]
+  },
+  {
+    "name": "market_source_skill_exclusions",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"source_id","type":"bigint","nullable":false},
+      {"name":"skill_code","type":"text","nullable":false,"limit":255},
+      {"name":"reason","type":"text","nullable":true},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"market_source_skill_exclusions_pkey","kind":"primary","columns":["id"]},
+      {"name":"market_exclusion_source_skill_key","kind":"unique","columns":["source_id","skill_code"]},
+      {"name":"market_exclusion_source_fkey","kind":"foreign","columns":["source_id"],"references":{"table":"market_sources","columns":["id"]},"onDelete":"cascade"},
+      {"name":"market_exclusion_code_check","kind":"check","expression":"char_length(trim(skill_code)) > 0"}
+    ],
+    "indexes": []
+  }
+]
