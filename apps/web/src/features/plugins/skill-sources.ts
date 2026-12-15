@@ -322,3 +322,23 @@ export async function importSkillArchive(file: File): Promise<SkillSources> {
   if (!skillFile || !(await readSkillSourceText(skillFile))?.trim()) throw new Error('SKILL.md 需为非空的 UTF-8 文本。')
   return sources
 }
+
+// Apply the same limits to the combined tree as to an uploaded archive.
+export function appendSourceDirectory(base: SkillSources, path: string, child: SkillSources): SkillSources {
+  const paths = new Map<string, { spelling: string; directory: boolean }>()
+  for (const directory of base.directories ?? []) registerPath(paths, directory, true)
+  for (const file of base.files) registerPath(paths, file.path)
+  if (paths.has(path.normalize('NFC').toLowerCase())) throw new Error(`目录 ${path} 已存在，请先核对并移除冲突的技能。`)
+  registerPath(paths, path, true)
+  const directories = (child.directories ?? []).map(directory => path + '/' + directory)
+  const files = child.files.map(file => ({ ...file, path: path + '/' + file.path }))
+  for (const directory of directories) registerPath(paths, directory, true)
+  for (const file of files) registerPath(paths, file.path)
+  if (paths.size > maxArchiveEntries) throw new Error('插件源文件和目录合计最多 220 个。')
+  const combined = [...base.files, ...files]
+  if (combined.some(file => file.contents.size > maxFileBytes) ||
+    combined.reduce((size, file) => size + file.contents.size, 0) > maxArchiveBytes) {
+    throw new Error('单个文件最多 1 MB，插件源文件合计最多 8 MB。')
+  }
+  return { ...base, files: combined, directories: [...(base.directories ?? []), ...directories] }
+}

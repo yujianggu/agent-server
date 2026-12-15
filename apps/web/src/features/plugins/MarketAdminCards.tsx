@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { Plus, Search } from 'lucide-react'
-import { marketItemPageSchema, type MarketItem, type MarketItemStatus, type RepositoryMarketSource } from '@agent-server/protocol'
+import { marketItemPageSchema, type MarketKind, type MarketItem, type MarketItemStatus, type RepositoryMarketSource } from '@agent-server/protocol'
 import { request } from '../../api/client'
 import { useProjectRequest } from '../projects/queries'
 import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
@@ -35,8 +35,8 @@ function MarketCardSearch({ sources, locked, apply }: {
   </MarketAdminSearch>
 }
 
-export function MarketAdminCards({ revision, sources, sourceStatus, busy, canCreate, create, preview, renderActions }: {
-  revision: number; sources: RepositoryMarketSource[]; sourceStatus: ReactNode; busy: boolean; canCreate: boolean
+export function MarketAdminCards({ kind, revision, sources, sourceStatus, busy, canCreate, create, preview, renderActions }: {
+  kind: MarketKind; revision: number; sources: RepositoryMarketSource[]; sourceStatus: ReactNode; busy: boolean; canCreate: boolean
   create: () => void; preview: (item: MarketItem) => void; renderActions: (item: MarketItem, loading: boolean) => ReactNode
 }) {
   const [query, setQuery] = useState({ filters: noFilters, page: 1, pageSize: 20 })
@@ -45,18 +45,19 @@ export function MarketAdminCards({ revision, sources, sourceStatus, busy, canCre
     const { filters, pageSize } = query
     const previous = lastPage.current
     const page = previous?.query === query ? previous.page : query.page
-    const params = new URLSearchParams({ kind: 'skill', page: String(page), limit: String(pageSize) })
+    const params = new URLSearchParams({ kind, page: String(page), limit: String(pageSize) })
     if (filters.keyword) params.set('q', filters.keyword)
     if (filters.sourceCode) params.set('sourceCode', filters.sourceCode)
     if (filters.status) params.set('status', filters.status)
-    const result = await request('/admin/skills/items?' + params, marketItemPageSchema, { signal })
+    const result = await request('/admin/' + kind + 's/items?' + params, marketItemPageSchema, { signal })
     if (!signal.aborted) lastPage.current = { query, page: result.page }
     return result
-  }, [query])
+  }, [query, kind])
   const cards = useProjectRequest(load, '加载市场卡片失败。', revision)
   const page = cards.data?.page ?? query.page
+  const noun = kind === 'plugin' ? '插件' : '技能'
 
-  return <section className="admin-market-directory" aria-label="技能市场卡片管理">
+  return <section className="admin-market-directory" aria-label={noun + '市场卡片管理'}>
     <MarketCardSearch sources={sources} locked={busy} apply={filters => setQuery(previous => ({ ...previous, filters, page: 1 }))} />
     <div className="admin-market-toolbar">
       <button type="button" className="solid-button" disabled={!canCreate} onClick={create}>
@@ -67,7 +68,7 @@ export function MarketAdminCards({ revision, sources, sourceStatus, busy, canCre
     <div className="admin-market-table-scroll" role="region" aria-label="卡片列表" tabIndex={0} aria-busy={cards.loading}>
       <table className="admin-market-table" aria-label="市场卡片">
         <thead><tr>
-          <th scope="col">序号</th><th scope="col">技能名称</th><th scope="col">来源</th><th scope="col">分类</th>
+          <th scope="col">序号</th><th scope="col">{noun}名称</th><th scope="col">来源</th><th scope="col">分类</th>
           <th scope="col">上架状态</th><th scope="col">上架时间</th><th scope="col">操作</th>
         </tr></thead>
         <tbody>
@@ -76,7 +77,7 @@ export function MarketAdminCards({ revision, sources, sourceStatus, busy, canCre
             <th scope="row">
               <button type="button" className="admin-market-title text-button" disabled={busy || cards.loading}
                 onClick={() => preview(item)}>{item.title}</button>
-              {item.skillCode && <p className="admin-market-code">代号 <code>{item.skillCode}</code>{item.version && <> · v{item.version}</>}</p>}
+              {(item.pluginCode || item.skillCode) && <p className="admin-market-code">代号 <code>{item.pluginCode || item.skillCode}</code>{item.version && <> · v{item.version}</>}</p>}
             </th>
             <td>{item.sourceName}</td>
             <td>{item.category ?? '—'}</td>

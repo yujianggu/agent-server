@@ -2,6 +2,9 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Copy, FileText, Save } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { PluginStructurePanel } from './PluginStructurePanel'
+import type { SavePluginChange } from './PluginSkillDialog'
+import { pluginEntryPath } from './plugin-sources'
 import { SkillSourceTree } from './SkillSourceTree'
 import type { SkillFileDraft } from './skill-source-drafts'
 import { readSkillSourceText, skillEntryPath, type SkillSourceFile, type SkillSources } from './skill-sources'
@@ -213,22 +216,29 @@ function FileReader({ sources, file, disabled, autoFocus, readOnly = false, draf
   </section>
 }
 
-export function SkillSourceBrowser({ dirtyPaths, onCreate, ...reader }: ReaderProps & {
+export function SkillSourceBrowser({ dirtyPaths, onCreate, onPluginChange, ...reader }: ReaderProps & {
+  onPluginChange?: SavePluginChange
   dirtyPaths: ReadonlySet<string>
   onCreate?: (directory: string, name: string, kind: 'file' | 'directory') => Promise<void>
 }) {
-  return <div className="skill-source-layout">
-    <SkillSourceTree sources={reader.sources} selected={reader.file.path} disabled={reader.disabled}
-      dirtyPaths={dirtyPaths} onSelect={reader.onSelect} onCreate={onCreate} />
-    <FileReader key={reader.file.path} {...reader} />
-  </div>
+  return <>
+    {reader.sources.files.some(file => file.path === pluginEntryPath) && <PluginStructurePanel sources={reader.sources}
+      disabled={reader.disabled} onSelect={reader.onSelect} save={onPluginChange} />}
+    <div className="skill-source-layout">
+      <SkillSourceTree sources={reader.sources} selected={reader.file.path} disabled={reader.disabled}
+        dirtyPaths={dirtyPaths} onSelect={reader.onSelect} onCreate={onCreate} />
+      <FileReader key={reader.file.path} {...reader} />
+    </div>
+  </>
 }
 
 const noEdits = () => {}
 const noDrafts = new Set<string>()
 
-export function ReadonlySkillSources({ sources, entryPath = skillEntryPath }: { sources: SkillSources; entryPath?: string }) {
-  const [selectedPath, setSelectedPath] = useState<string>()
+export function ReadonlySkillSources({ sources, entryPath = skillEntryPath, initialPath }: {
+  sources: SkillSources; entryPath?: string; initialPath?: string
+}) {
+  const [selectedPath, setSelectedPath] = useState(initialPath)
   const file = sources.files.find(entry => entry.path === selectedPath)
     ?? sources.files.find(entry => entry.path === entryPath)
     ?? sources.files[0]

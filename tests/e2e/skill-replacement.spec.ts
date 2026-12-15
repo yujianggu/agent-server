@@ -67,11 +67,11 @@ test('同代号外部技能覆盖需要逐次确认，成功后原来源卡片�
   await expect(dialog).toContainText('外部仓库')
   await dialog.getByRole('button', { name: '确认覆盖安装' }).click()
   await expect(dialog).toContainText('官方技能市场')
-  expect(replies).toEqual([null, { replacementToken: 'a'.repeat(64) }])
+  expect(replies).toEqual([{ expectedVersion: 2 }, { expectedVersion: 2, replacementToken: 'a'.repeat(64) }])
   await dialog.getByRole('button', { name: '确认覆盖安装' }).click()
   await expect(oldCard.getByRole('button', { name: '安装', exact: true })).toBeVisible()
   await expect(newCard.getByRole('button', { name: '已安装 · 选择位置' })).toBeVisible()
-  expect(replies[2]).toEqual({ replacementToken: 'b'.repeat(64) })
+  expect(replies[2]).toEqual({ expectedVersion: 2, replacementToken: 'b'.repeat(64) })
 })
 
 test('更新项目技能遇到外部代号变化时保留原安装并提示核对来源，不发起覆盖', async ({ page }) => {
@@ -114,5 +114,5 @@ test('更新项目技能遇到外部代号变化时保留原安装并提示核�
   await expect(detail.getByRole('alert')).toContainText('请联系管理员核对来源和版本')
   await expect(page.getByRole('dialog', { name: '覆盖安装技能' })).toHaveCount(0)
   await expect(detail).toContainText(commit.slice(0, 12))
-  expect(submissions).toEqual([null])
+  expect(submissions).toEqual([{ expectedVersion: 2 }])
 })

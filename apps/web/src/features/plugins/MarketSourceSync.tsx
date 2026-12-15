@@ -41,7 +41,7 @@ function TaskFilters({ apply }: { apply: (next: TaskQuery) => void }) {
   </form>
 }
 
-function Exclusions({ code }: { code: string }) {
+function Exclusions({ code, noun }: { code: string; noun: string }) {
   const load = useCallback((signal: AbortSignal) => syncApi.exclusions(code, signal), [code])
   const list = useProjectRequest(load, '排除名单加载失败。')
   const [busy, setBusy] = useState(false)
@@ -53,7 +53,7 @@ function Exclusions({ code }: { code: string }) {
     if (busy) return
     setError('')
     setNotice('')
-    if (!skillCode) return setError('请输入技能代号。')
+    if (!skillCode) return setError('请输入' + noun + '代号。')
     const session = currentSessionRevision()
     setBusy(true)
     try {
@@ -61,21 +61,21 @@ function Exclusions({ code }: { code: string }) {
       else await syncApi.restore(code, skillCode)
       if (currentSessionRevision() !== session) return
       form?.reset()
-      setNotice(form ? '已加入排除名单。' : '已解除排除，下次同步时将重新检查该技能。')
+      setNotice(form ? '已加入排除名单。' : '已解除排除，下次同步时将重新检查该' + noun + '。')
       list.reload()
     } catch (failure) {
       if (currentSessionRevision() === session) setError(errorText(failure, '保存排除名单失败，请重试。'))
     } finally { setBusy(false) }
   }
   return <section className="market-admin-section" aria-label="排除名单">
-    <p className="market-admin-hint">加入后，该来源中已上架的同代号技能会立即下架，后续同步将跳过该技能。解除后可再次同步。</p>
+    <p className="market-admin-hint">加入后，该来源中已上架的同代号{noun}会立即下架，后续同步将跳过该{noun}。解除后可再次同步。</p>
     <form className="market-admin-form" onSubmit={event => {
       event.preventDefault()
       const form = event.currentTarget
       void change(String(new FormData(form).get('skillCode') ?? '').trim(), form)
     }}>
       <fieldset disabled={busy}>
-        <label>技能代号<input required name="skillCode" maxLength={255} /></label>
+        <label>{noun}代号<input required name="skillCode" maxLength={255} /></label>
         <label>排除原因<input name="reason" maxLength={500} placeholder="选填" /></label>
       </fieldset>
       <div><button className="market-admin-button" type="submit" disabled={busy}>加入排除名单</button></div>
@@ -84,7 +84,7 @@ function Exclusions({ code }: { code: string }) {
     {notice && <p className="market-admin-notice" role="status">{notice}</p>}
     <ProjectStatus {...list} label="正在加载排除名单…" />
     {!!list.data?.items.length && <div className="market-admin-form">
-      <input type="search" aria-label="搜索排除名单" placeholder="搜索技能代号" value={query} onChange={e => setQuery(e.target.value)} />
+      <input type="search" aria-label="搜索排除名单" placeholder={'搜索' + noun + '代号'} value={query} onChange={e => setQuery(e.target.value)} />
     </div>}
     <ul className="market-admin-list">
       {items?.map(({ skillCode, reason }) => <li key={skillCode}>
@@ -93,7 +93,7 @@ function Exclusions({ code }: { code: string }) {
           onClick={() => void change(skillCode)} aria-label={'解除排除 ' + skillCode}>解除排除</button>
       </li>)}
     </ul>
-    {!items?.length && list.data && <p className="market-admin-hint">{query ? '没有匹配的技能' : '暂无排除项'}</p>}
+    {!items?.length && list.data && <p className="market-admin-hint">{query ? '没有匹配的' + noun : '暂无排除项'}</p>}
   </section>
 }
 
@@ -101,6 +101,8 @@ export function MarketSourceSync({ source, close, refresh }: {
   source: RepositoryMarketSource; close: () => void; refresh: () => void
 }) {
   const code = source.sourceCode
+  const noun = source.kind === 'plugin' ? '插件' : '技能'
+  const root = source.kind === 'plugin' ? source.pluginsRoot : source.skillsRoot
   const [tab, setTab] = useState<'records' | 'exclusions'>('records')
   const [query, setQuery] = useState(initialQuery)
   const [selected, setSelected] = useState('')
@@ -142,7 +144,7 @@ export function MarketSourceSync({ source, close, refresh }: {
     }
   }
 
-  return <Modal title={'同步技能 · ' + source.name} className="admin-drawer" close={close} dismissible={!busy}>
+  return <Modal title={'同步' + noun + ' · ' + source.name} className="admin-drawer" close={close} dismissible={!busy}>
     <div className="market-sync-body">
       <div className="market-admin-tabs">
         <button type="button" className="market-admin-button" aria-pressed={tab === 'records'} disabled={busy}
@@ -150,11 +152,11 @@ export function MarketSourceSync({ source, close, refresh }: {
         <button type="button" className="market-admin-button" aria-pressed={tab === 'exclusions'} disabled={busy}
           onClick={() => { setTab('exclusions'); setError('') }}>排除名单</button>
       </div>
-      {tab === 'exclusions' && <Exclusions code={code} />}
+      {tab === 'exclusions' && <Exclusions noun={noun} code={code} />}
       <section className="market-sync-records" hidden={tab !== 'records'}>
         <div className="market-admin-toolbar">
           <div className="market-admin-hint">
-            <p>扫描 {source.defaultBranch} · {source.skillsRoot || '仓库根目录'}</p>
+            <p>扫描 {source.defaultBranch} · {root || '仓库根目录'}</p>
             <p>内部只读分支 <code>external/{code}</code></p>
           </div>
           {!selected && <button className="solid-button" type="button" disabled={!source.enabled || busy || waiting}
@@ -162,7 +164,7 @@ export function MarketSourceSync({ source, close, refresh }: {
           {selected && <button className="market-admin-button" type="button" disabled={busy}
             onClick={() => { setSelected(''); setError('') }}>返回记录</button>}
         </div>
-        {!selected && source.enabled && <p className="market-admin-hint">同步将更新市场版本，自动下架上游已移除的技能。已安装的版本保持不变。</p>}
+        {!selected && source.enabled && <p className="market-admin-hint">同步将更新市场版本，自动下架上游已移除的{noun}。已安装的版本保持不变。</p>}
         {!source.enabled && <p className="market-admin-hint">来源已停用，请先启用来源再同步。</p>}
         {error && <p className="market-admin-error" role="alert">{error}</p>}
         <div hidden={!!selected}><TaskFilters apply={next => setQuery({ ...next, limit: query.limit })} /></div>
@@ -171,10 +173,10 @@ export function MarketSourceSync({ source, close, refresh }: {
           {task && ['failed', 'partial_success'].includes(task.status) &&
             <div><button type="button" className="market-admin-button" disabled={!source.enabled || busy}
               onClick={() => void start(task.id)}>重试同步</button></div>}
-          <SyncRecord key={record.data.task.id} record={record.data} />
+          <SyncRecord noun={noun} key={record.data.task.id} record={record.data} />
         </> : history.data && <>
           {history.data.items.map(item => <article key={item.id} className="sync-task">
-            <SyncSummary task={item} />
+            <SyncSummary noun={noun} task={item} />
             <button type="button" className="text-button" disabled={busy}
               onClick={() => { setSelected(item.id); setError('') }}>查看详情</button>
           </article>)}

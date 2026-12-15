@@ -252,3 +252,87 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
   expect(installedExample).toBeDefined()
   expect(Buffer.from(installedExample.content, 'base64').toString()).toContain('已发布的示例')
 })
+
+test('外部插件共用来源筛选和版本预览，只允许安装可执行的整包', async ({ page }) => {
+  const source = { kind: 'plugin', name: '团队仓库', sourceType: 'repository', sourceCode: 'team', gitProvider: 'github',
+    enabled: true, sortOrder: 1, pluginsRoot: 'plugins', repoUrl: 'https://github.com/example/plugins', defaultBranch: 'main' }
+  const time = '2026-01-01T00:00:00Z'
+  const cards = ['应用插件', '周报插件'].map((title, index) => ({ sourceType: 'repository', item: {
+    id: String(index + 1), title, version: 2, syncManaged: true, kind: 'plugin', category: null, tags: [], status: 'published',
+    publishedAt: time, pluginCode: index ? 'weekly' : 'app', skillCode: null, sourceCode: source.sourceCode, sourceName: source.name,
+    authorName: null, summary: '预览整包', authorAvatarUrl: null, iconUrl: null, browseUrl: source.repoUrl,
+    repoPath: index ? 'plugins/weekly' : 'plugins/app', repoPathType: 'directory', repoRefType: null, repoRef: null,
+  } }))
+  const success = (data: object) => ({ json: { success: true, data } })
+  const file = (path: string, text: string) => ({ path, content: Buffer.from(text).toString('base64') })
+  const manifest = (fields: object) => file('.codex-plugin/plugin.json', JSON.stringify({ version: '1.0.0', ...fields }))
+  const files = [
+    [manifest({ name: 'app', apps: './.app.json' }), file('.app.json', '{}')],
+    [manifest({ name: 'weekly', skills: './skills/' }),
+      file('skills/summary/SKILL.md', '---\nname: summary\ndescription: 周报摘要\n---\n# 汇总本周记录\n\n按日期整理记录。')],
+  ]
+  const commit = 'a'.repeat(40)
+  const submissions: unknown[] = []
+  let version = 2
+  const installed = { itemId: '2', title: '周报插件', sourceCode: 'team', sourceName: source.name, summary: '预览整包',
+    authorName: null, version: 2, latestVersion: 3, commit, installedAt: time }
+  await page.route('**/api/v1/market/sources?kind=plugin', route => route.fulfill(success({ sources: [source], canManage: false })))
+  await page.route('**/api/v1/market/plugins?**', route => route.fulfill(success({
+    items: cards.map(card => ({ ...card, item: { ...card.item, version } })), categories: [], nextCursor: null,
+  })))
+  await page.route('**/api/v1/market/plugin-installations**', route => route.fulfill(success({
+    items: submissions.length > 1 && !route.request().url().includes('scope=project') ? [installed] : [],
+  })))
+  for (const [index, entries] of files.entries()) {
+    await page.route('**/api/v1/market/items/' + (index + 1) + '/sources?version=2',
+      route => route.fulfill(success({ commit, directories: [], files: entries })))
+  }
+  await page.route('**/api/v1/market/items/*/installation', route => {
+    submissions.push(route.request().postDataJSON())
+    if (submissions.length === 1) return route.fulfill({ status: 409, json: {
+      success: false, error: { requestId: 'test', code: 'MARKET_ITEM_CHANGED', message: '版本已变更' },
+    } })
+    return route.fulfill(success(installed))
+  })
+  await page.goto('/plugins')
+  await page.getByRole('tab', { name: source.name }).click()
+  await expect(page.getByRole('combobox', { name: '来源', exact: true })).toHaveValue('team')
+  const dialog = page.getByRole('dialog', { name: '安装插件' })
+  await page.getByRole('article', { name: '应用插件' }).getByRole('button', { name: '安装', exact: true }).click()
+  await expect(dialog).toContainText('包含 0 个技能')
+  await expect(dialog.getByRole('button', { name: '暂不可安装' })).toBeDisabled()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  expect(submissions).toHaveLength(0)
+
+  const weekly = page.getByRole('article', { name: '周报插件' })
+  await weekly.getByRole('button', { name: '安装', exact: true }).click()
+  await expect(dialog).toContainText('包含 1 个技能')
+  await dialog.getByRole('list', { name: '内置技能' }).getByRole('button', { name: 'summary' }).click()
+  await expect(dialog.getByText('汇总本周记录', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '确认安装' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('请刷新后重新确认')
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await weekly.getByRole('button', { name: '安装', exact: true }).click()
+  await dialog.getByRole('button', { name: '确认安装' }).click()
+  await expect(weekly.getByRole('button', { name: '可更新 · 选择位置' })).toBeVisible()
+  expect(submissions).toEqual([{ expectedVersion: 2 }, { expectedVersion: 2 }])
+
+  version = 3
+  await page.route('**/api/v1/market/items/2/sources?version=3', route => route.fulfill(success({
+    commit, directories: [], executable: false, compatibilityReason: 'SKILL_BODY_REQUIRED',
+    files: [manifest({ name: 'weekly', skills: './skills/' }), file('skills/summary/SKILL.md', '---\nname: summary\ndescription: 周报摘要\n---\n# 只有标题')],
+  })))
+  await page.route('**/api/v1/market/items/2/installation/sources', route =>
+    route.fulfill(success({ commit, directories: [], files: files[1] })))
+  await page.reload()
+  await weekly.getByRole('button', { name: '可更新 · 选择位置' }).click()
+  await expect(dialog).toContainText('缺少正文')
+  await expect(dialog.getByRole('button', { name: '暂不可安装' })).toBeDisabled()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('complementary', { name: '插件菜单' }).getByRole('button', { name: '已安装插件', exact: true }).click()
+  await weekly.getByRole('button', { name: '查看详情' }).click()
+  const detail = page.getByRole('dialog', { name: '周报插件' })
+  await expect(detail).toContainText('缺少正文')
+  await expect(detail.getByRole('button', { name: '更新到 v3' })).toBeDisabled()
+  await expect(detail).toContainText('已安装 v2')
+})

@@ -27,9 +27,9 @@ export function MarketAdmin({ kind, onChanged }: { kind: MarketKind; onChanged: 
   </>
 }
 
-export function MarketAdminWorkspace({ section, header }: { section: MarketSection; header: ReactNode }) {
+export function MarketAdminWorkspace({ section, header, kind }: { section: MarketSection; header: ReactNode; kind: MarketKind }) {
   if (section === 'sources') return <MarketAdminSources header={header} />
-  return <MarketAdminContent kind="skill" presentation={{ mode: 'workspace', header }} />
+  return <MarketAdminContent kind={kind} presentation={{ mode: 'workspace', header }} />
 }
 
 function MarketAdminContent({ kind, presentation, onChanged }: {
@@ -44,7 +44,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const cancelDelete = useRef<HTMLButtonElement>(null)
-  const root = presentation.mode === 'workspace' ? '/admin/skills' : '/market/admin'
+  const root = presentation.mode === 'workspace' ? '/admin/' + kind + 's' : '/market/admin'
   const sourcesPath = root + '/sources'
   const itemsPath = root + '/items'
   const section = presentation.mode === 'workspace' ? 'items' : dialogTab
@@ -117,8 +117,9 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
       next === 'published' ? '已上架卡片。' : '已下架卡片。')
   }
 
-  function deleteItem({ id, sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef }: MarketItem) {
-    const expected = { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef }
+  function deleteItem({ id, sourceCode, skillCode, pluginCode, title, status, repoPath, repoPathType, repoRefType, repoRef }: MarketItem) {
+    const code = kind === 'plugin' ? { pluginCode: pluginCode ?? null } : { skillCode }
+    const expected = { sourceCode, ...code, title, status, repoPath, repoPathType, repoRefType, repoRef }
     void change(() => request(itemPath(id), marketItemIdResponseSchema, write(expected, 'DELETE')), '已删除市场卡片。')
   }
 
@@ -141,7 +142,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
         onClick={() => openPanel({ type: 'preview', item })}>预览</button>
       <button type="button" className="market-admin-button" disabled={busy || loading} onClick={() => toggleItem(item)}
         aria-label={`${publicationAction} ${item.title}`}>{publicationAction}</button>
-      {presentation.mode === 'workspace' && item.kind === 'skill' && item.status !== 'published' &&
+      {presentation.mode === 'workspace' && item.status !== 'published' &&
         <button type="button" className="market-admin-button market-admin-delete" disabled={busy || loading}
           aria-label={`删除 ${item.title}`} onClick={() => openPanel({ type: 'delete', item })}>删除</button>}
     </div>
@@ -184,7 +185,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
         {source.sourceType === 'repository' && sourceActions(source)}
       </li>)}</ul>}
     </section>}
-    {section === 'items' && presentation.mode === 'workspace' && <MarketAdminCards revision={revision} sources={repositorySources}
+    {section === 'items' && presentation.mode === 'workspace' && <MarketAdminCards kind={kind} revision={revision} sources={repositorySources}
       sourceStatus={itemSourceStatus} busy={busy} canCreate={canCreateItem} create={() => openPanel({ type: 'item' })}
       preview={item => openPanel({ type: 'preview', item })} renderActions={itemActions} />}
     {section === 'items' && presentation.mode === 'dialog' && <section className="market-admin-section" aria-label="卡片列表">
@@ -205,7 +206,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
         <div>
           <strong>{item.title}</strong>
           <p>{item.sourceName} · {marketStatusLabels[item.status]}</p>
-          {item.skillCode && <p>代号 <code>{item.skillCode}</code>{item.version && <> · v{item.version}</>}</p>}
+          {(item.pluginCode || item.skillCode) && <p>代号 <code>{item.pluginCode || item.skillCode}</code>{item.version && <> · v{item.version}</>}</p>}
         </div>
         {itemActions(item, cards.loading)}
       </li>)}</ul>}
@@ -218,10 +219,10 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
     {panel?.type === 'delete' && <>
       <div className="market-admin-delete-confirmation">
         <p>确认永久删除「{panel.item.title}」？</p>
-        <p>来源 {panel.item.sourceName}（<code>{panel.item.sourceCode}</code>） · 技能代号 <code>{panel.item.skillCode}</code></p>
+        <p>来源 {panel.item.sourceName}（<code>{panel.item.sourceCode}</code>） · {kindLabel}代号 <code>{panel.item.pluginCode || panel.item.skillCode || '—'}</code></p>
         <p>仓库路径 <code>{panel.item.repoPath || '/'}</code>{panel.item.repoRef && <> · <code>{panel.item.repoRef}</code></>}</p>
-        {panel.item.syncManaged ? <p>删除后，该技能代号将加入此来源的排除名单。若要再次同步，请先在市场来源配置中解除排除。</p>
-          : <p>删除后将释放该来源下的技能代号。</p>}
+        {panel.item.syncManaged ? <p>删除后，该{kindLabel}代号将加入此来源的排除名单。若要再次同步，请先在市场来源配置中解除排除。</p>
+          : (panel.item.pluginCode || panel.item.skillCode) && <p>删除后将释放该来源下的{kindLabel}代号。</p>}
         <p>删除无法撤销。此操作不会删除上游仓库中的文件。</p>
       </div>
       <footer className="modal-footer market-admin-actions">

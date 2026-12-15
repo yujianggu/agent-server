@@ -1,9 +1,11 @@
 import { createMarketSourceSchema, type MarketGitCredential, type MarketKind, type RepositoryMarketSource } from '@agent-server/protocol'
+import { z } from 'zod'
 import { ServiceError } from '../../service-error.js'
 import { openMarketCredential } from './market-credentials.js'
 import type { Database, Transaction } from './database.js'
 
-const bindingSchema = createMarketSourceSchema.pick({ gitProvider: true, repoUrl: true })
+const { gitProvider, repoUrl } = createMarketSourceSchema.shape
+const bindingSchema = z.strictObject({ gitProvider, repoUrl })
 type Binding = Pick<RepositoryMarketSource, 'gitProvider' | 'repoUrl'> & { credential: MarketGitCredential }
 type OfficialSourceRow = {
   source_code: string

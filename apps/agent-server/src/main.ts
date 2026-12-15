@@ -1,3 +1,4 @@
+import { SkillInstallSync } from './modules/managed-skills/install-sync.js'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
@@ -163,12 +164,13 @@ async function main() {
         }) }
       : { identity: () => localActor }
     const managedSkills = createManagedSkills(database, workDirectories.effectivePaths.skill_repo_dir)
-    const store = new Store(database, managedSkills.installedSync, undefined, { git: managedSkills.git })
     const pluginGit = createManagedGit(database, 'plugin', workDirectories.effectivePaths.plugin_repo_dir)
-    const managedPlugins = { git: pluginGit, repository: new ManagedPluginRepository(database) }
+    const installedPlugins = new SkillInstallSync(database, pluginGit, 'plugin')
+    const store = new Store(database, managedSkills.installedSync, undefined, { git: managedSkills.git, pluginGit }, installedPlugins)
+    const managedPlugins = { git: pluginGit, repository: new ManagedPluginRepository(database, installedPlugins) }
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
-      managedSkills, managedPlugins, installedSkills: managedSkills.installedSync, dictionaries: createDictionaryApi(database),
+      managedSkills, managedPlugins, installedPlugins, installedSkills: managedSkills.installedSync, dictionaries: createDictionaryApi(database),
       userAccess: accounts, workDirectories: createWorkDirectoryApi(database),
       marketAdminUserIds: process.env.AGENT_MARKET_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean),
       businessDashboardAdminUserIds: process.env.AGENT_BUSINESS_DASHBOARD_ADMIN_USER_IDS?.split(',').map(id => id.trim()).filter(Boolean)

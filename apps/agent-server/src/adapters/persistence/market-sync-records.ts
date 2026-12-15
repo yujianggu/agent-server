@@ -45,6 +45,7 @@ export async function requireSyncAdmin(tx: Transaction, actor: Actor) {
 export async function syncSource(tx: Transaction, code: string): Promise<Source> {
   const [s] = await tx.rows<{
     id: string
+    kind: RepositoryMarketSource['kind']
     name: string
     repo_url: string
     default_branch: string
@@ -54,9 +55,9 @@ export async function syncSource(tx: Transaction, code: string): Promise<Source>
     sort_order: number
     last_market_commit: string | null
   }>(
-    `SELECT id,name,repo_url,
+    `SELECT id,kind,name,repo_url,
     default_branch,git_provider,skills_root,enabled,sort_order,last_market_commit FROM market_sources
-    WHERE kind='skill' AND source_type='repository' AND source_code=$1 FOR UPDATE`,
+    WHERE kind IN ('skill', 'plugin') AND source_type='repository' AND source_code=$1 FOR UPDATE`,
     [code]
   )
   if (!s) throw new StoreError('NOT_FOUND', 404)
@@ -64,7 +65,7 @@ export async function syncSource(tx: Transaction, code: string): Promise<Source>
     id: String(s.id),
     sourceCode: code,
     sourceType: 'repository',
-    kind: 'skill',
+    kind: s.kind,
     name: s.name,
     repoUrl: s.repo_url,
     gitProvider: s.git_provider,
@@ -214,7 +215,7 @@ export class MarketSyncRecords {
           await addExclusion(tx, s.id, skillCode, reason)
           await tx.run(
             `UPDATE market_items SET status='unlisted',unlisted_reason='excluded'
-          WHERE source_code=$1 AND skill_code=$2 AND status='published'`,
+          WHERE source_code=$1 AND ${s.kind === 'plugin' ? 'plugin_code' : 'skill_code'}=$2 AND status='published'`,
             [code, skillCode]
           )
         } else {

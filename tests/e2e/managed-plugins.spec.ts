@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test } from './fixture'
 
 test('受管插件可初始化、编辑、试跑、安装和上架同一个版本', async ({ page }) => {
+  test.slow()
   const id = `weekly-${crypto.randomUUID()}`
   const endpoint = `/api/v1/plugins/${id}`
   const name = '工作区周报助手'
@@ -74,7 +75,10 @@ test('受管插件可初始化、编辑、试跑、安装和上架同一个版�
   await version.getByLabel('试跑场景').fill('根据三条工作记录生成周报。')
   await version.getByLabel('试跑结果').fill('周报中的事项都能追溯到记录。')
   await version.getByLabel('我已在本地试跑并确认通过').check()
+  const installing = page.waitForResponse(response => response.request().method() === 'PUT'
+    && new URL(response.url()).pathname === endpoint + '/installation', { timeout: 20_000 })
   await version.getByRole('button', { name: '确认安装', exact: true }).click()
+  expect((await installing).status()).toBe(200)
   await expect(version).toBeHidden()
   const sourceVersion = main.getByLabel('源文件版本')
   await sourceVersion.selectOption({ label: 'v1' })

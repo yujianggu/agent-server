@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { RepositorySkillFields } from './AdminMarketSourceForm'
+import { RepositoryRootFields } from './AdminMarketSourceForm'
 import { Box, ExternalLink, Puzzle, UserRound } from 'lucide-react'
 import {
   createMarketItemSchema, createMarketSourceSchema,
@@ -7,7 +7,7 @@ import {
 } from '@agent-server/protocol'
 
 const fieldNames: Record<string, string> = {
-  sourceCode: '来源编码', skillsRoot: '技能根目录', kind: '所属市场', name: '来源名称', gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支',
+  sourceCode: '来源编码', skillsRoot: '技能根目录', pluginsRoot: '插件根目录', kind: '所属市场', name: '来源名称', gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支',
   sortOrder: '排序', title: '标题', summary: '简介', iconUrl: '图标地址', authorName: '作者',
   authorAvatarUrl: '作者头像地址', category: '分类', tags: '标签', repoPath: '仓库内路径',
   repoPathType: '路径类型', repoRefType: 'Git 引用类型', repoRef: 'Git 引用',
@@ -42,7 +42,7 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
     const result = createMarketSourceSchema.safeParse({
       sourceCode: source?.sourceCode ?? read(data, 'sourceCode'), name: read(data, 'name'), gitProvider: read(data, 'gitProvider'),
       kind: source ? read(data, 'kind') : kind, repoUrl: read(data, 'repoUrl'), defaultBranch: read(data, 'defaultBranch'),
-      ...(selectedKind === 'skill' || source?.skillsRoot ? { skillsRoot: read(data, 'skillsRoot') } : {}),
+      [selectedKind + 'sRoot']: read(data, selectedKind + 'sRoot'),
       enabled: data.has('enabled'), sortOrder: Number(read(data, 'sortOrder')),
     })
     if (!result.success) return setError(fieldError(result.error.issues))
@@ -64,7 +64,8 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
       <label>默认分支<input name="defaultBranch" maxLength={255} required defaultValue={source?.defaultBranch ?? 'main'} /></label>
       <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
         defaultValue={source?.repoUrl} placeholder="https://git.example.com/team/catalog" /></label>
-      {selectedKind === 'skill' && <RepositorySkillFields code={code} root={source?.skillsRoot} />}
+      <RepositoryRootFields key={selectedKind} code={code} kind={selectedKind}
+        root={selectedKind === 'plugin' ? source?.pluginsRoot : source?.skillsRoot} />
       {source && <p className="market-admin-hint market-admin-wide">已有卡片的来源保留原类型和仓库。迁移到其他仓库时，创建新来源后再迁移卡片。</p>}
       <label>排序<input name="sortOrder" type="number" min="0" step="1" max="2147483647" required defaultValue={source?.sortOrder ?? 0} /></label>
       <label className="market-admin-checkbox"><input name="enabled" type="checkbox" defaultChecked={source?.enabled ?? true} />启用来源</label>
@@ -78,7 +79,7 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
 }
 
 type PreviewItem = Pick<CreateMarketItemInput, 'kind' | 'title' | 'summary' | 'iconUrl' | 'authorName' | 'authorAvatarUrl' | 'category' | 'tags'>
-  & Partial<Pick<MarketItem, 'browseUrl' | 'skillCode' | 'version'>>
+  & Partial<Pick<MarketItem, 'browseUrl' | 'skillCode' | 'pluginCode' | 'version'>>
 
 export function MarketAdminPreview({ item, sourceName }: { item: PreviewItem; sourceName?: string }) {
   const [failedIcon, setFailedIcon] = useState('')
@@ -106,6 +107,7 @@ export function MarketAdminPreview({ item, sourceName }: { item: PreviewItem; so
     <div className="market-admin-preview-labels">
       {sourceName && <span>{sourceName}</span>}
       {item.kind === 'skill' && <span>技能代号 {item.skillCode ? <code>{item.skillCode}</code> : '保存时从 SKILL.md 读取'}</span>}
+      {item.kind === 'plugin' && <span>插件代号 {item.pluginCode ? <code>{item.pluginCode}</code> : '保存时从 plugin.json 读取'}</span>}
       {item.version && <span>v{item.version}</span>}
       {item.category && <span>{item.category}</span>}
       {[...new Set(item.tags)].map(tag => <span key={tag}>#{tag}</span>)}
@@ -183,8 +185,12 @@ export function MarketItemForm({ kind, item, sources, busy, close, save }: {
         </select></label>
         <label>Git 引用<input name="repoRef" readOnly={item?.syncManaged} maxLength={255} defaultValue={item?.repoRef ?? ''} disabled={!refType} required={!!refType} /></label>
         {item?.syncManaged ? <p className="market-admin-wide market-admin-hint">
-          技能代号 <code>{item.skillCode}</code> · v{item.version}。来源、仓库内路径和 Git 引用由同步任务维护。
-        </p> : kind === 'skill' && <p className="market-admin-wide market-admin-hint">
+          {kind === 'plugin' ? '插件' : '技能'}代号 <code>{item.pluginCode || item.skillCode}</code> · v{item.version}。来源、仓库内路径和 Git 引用由同步任务维护。
+        </p> : kind === 'plugin' ? <p className="market-admin-wide market-admin-hint">
+          {item?.pluginCode && <>已保存的插件代号为 <code>{item.pluginCode}</code>。<br /></>}
+          保存时，系统从 <code>.codex-plugin/plugin.json</code> 读取 <code>name</code> 作为插件代号。
+          同一来源内代号须唯一。未同步的卡片提供仓库链接。
+        </p> : <p className="market-admin-wide market-admin-hint">
           {item?.skillCode && <>已保存的技能代号为 <code>{item.skillCode}</code>。<br /></>}
           新建卡片、变更仓库目标或上架时，系统从技能目录下的 <code>SKILL.md</code> 读取 <code>name</code> 作为技能代号。
           同一来源内代号须唯一，草稿和已下架卡片也占用代号。不同来源可使用相同代号。
@@ -201,7 +207,7 @@ export function MarketItemForm({ kind, item, sources, busy, close, save }: {
       </footer>
     </form>
     {preview && <>
-      <MarketAdminPreview item={sameTarget ? { ...preview, skillCode: item.skillCode, version: item.version } : preview}
+      <MarketAdminPreview item={sameTarget ? { ...preview, skillCode: item.skillCode, pluginCode: item.pluginCode, version: item.version } : preview}
         sourceName={sources.find(source => source.sourceCode === preview.sourceCode)?.name} />
       <footer className="modal-footer market-admin-actions">
         <button type="button" className="market-admin-button" disabled={busy} autoFocus onClick={() => setPreview(undefined)}>返回编辑</button>

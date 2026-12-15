@@ -9,11 +9,11 @@ interfaces:
 
 objectTypes:
   - id: ManagedSkill
-    description: 按作者和技能代号区分的托管作品。版本、发布和安装使用永久数值主键关联作品。
+    description: 按作者和技能代号区分的托管作品。版本、发布和安装使用主键（id）关联作品。
     primaryKey: id
     tables: [managed_skills]
     properties:
-      - { name: id, type: bigint, description: 不可复用的永久作品主键，作者接口以十进制字符串 workId 返回。 }
+      - { name: id, type: bigint, description: 不可复用的主键（id），作者接口以十进制字符串 workId 返回。 }
       - { name: skill_code, type: text, description: 作者名下唯一的技能代号，最长 64 个字符，归档仍占用。托管技能 API 的 id 仍表示代号。 }
       - { name: created_by_user_id, type: text, description: 创建人是技能作者，直接引用 users.user_id，用于列表筛选和权限校验。 }
       - { name: name, type: text, description: 当前作品名称。 }
@@ -30,7 +30,7 @@ objectTypes:
     tables: [managed_skill_installable_versions]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: skill_id, type: bigint, description: 托管技能永久主键，引用 managed_skills.id。 }
+      - { name: skill_id, type: bigint, description: 托管技能主键，引用 managed_skills.id。 }
       - { name: version_number, type: integer, description: 技能内部版本号。 }
       - { name: draft_commit, type: text, description: 固定草稿源码的 Git 提交。 }
       - { name: first_installed_at, type: instant, description: 首次成功安装时间，用于校验上架资格，可为空。 }
@@ -41,7 +41,7 @@ objectTypes:
     tables: [managed_skill_market_publications]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: skill_id, type: bigint, description: 对应作品的永久主键，与版本号共同引用安装版本。 }
+      - { name: skill_id, type: bigint, description: 对应作品的主键，与版本号共同引用安装版本。 }
       - { name: request_id, type: text, description: 与作品主键共同标识发布请求。 }
       - { name: version_number, type: integer, description: 本次发布的可安装版本。 }
       - { name: market_commit, type: text, description: 固定市场源码的 Git 提交。 }
@@ -62,11 +62,14 @@ objectTypes:
     tables: [managed_plugins]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: plugin_id, type: text, description: 全平台唯一的插件业务代号，也是托管插件 API 中的 id。 }
-      - { name: owner_user_id, type: text, description: 作者的平台用户标识。 }
+      - { name: plugin_code, type: text, description: 同一作者名下唯一的插件代号，API 以 id 返回，主键通过 workId 返回。 }
+      - { name: created_by_user_id, type: text, description: 作者的平台用户标识。 }
       - { name: name, type: text, description: 当前作品名称。 }
       - { name: summary, type: text, description: 当前作品摘要。 }
       - { name: icon, type: text, description: 当前作品图标，可为空。 }
+      - { name: draft_started_at, type: instant, description: 首次尝试保存时间。 }
+      - { name: draft_commit, type: text, description: 最近保存的草稿提交。 }
+      - { name: deleting_at, type: instant, description: 进入删除中的时间。 }
       - { name: archived_at, type: instant, description: 归档时间，可为空。 }
     evidence: [EPluginModel, EPackageApi]
   - id: ManagedPackageDraft
@@ -85,9 +88,12 @@ objectTypes:
     tables: [managed_plugin_versions]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: version_number, type: integer, description: 插件内部版本号。 }
+      - { name: plugin_id, type: bigint, description: 插件主键。 }
+      - { name: first_installed_at, type: instant, description: 首次成功安装时间。 }
+      - { name: plugin_skills, type: json, description: 包内技能代号和相对路径。 }
+      - { name: version_number, type: integer, description: 平台版本号。 }
       - { name: draft_commit, type: text, description: 固定草稿源码的 Git 提交。 }
-      - { name: package_version, type: text, description: 清单中申明的包版本。 }
+      - { name: package_version, type: text, description: 清单声明的包版本，允许多个平台版本沿用。 }
       - { name: package_digest, type: text, description: 用于核验包内容的一致性摘要。 }
     evidence: [EPluginModel, EPackageFlow]
   - id: PluginPublication
@@ -96,25 +102,27 @@ objectTypes:
     tables: [managed_plugin_releases]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: request_id, type: text, description: 与插件业务代号共同标识发布请求。 }
+      - { name: plugin_id, type: bigint, description: 插件主键。 }
+      - { name: category_id, type: text, description: 发布分类。 }
+      - { name: request_id, type: text, description: 与插件主键共同标识发布请求。 }
       - { name: market_commit, type: text, description: 固定市场源码的 Git 提交。 }
       - { name: version_number, type: integer, description: 本次发布的插件版本号。 }
     evidence: [EPluginModel, EPackageFlow]
-  - id: PluginListing
-    description: 托管插件的上架状态和发布引用。
-    primaryKey: id
-    tables: [managed_plugin_listings]
-    properties:
-      - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: request_id, type: text, description: 当前分发的发布请求标识。 }
-      - { name: enabled, type: boolean, description: 是否在托管插件市场启用。 }
-    evidence: [EPluginModel, EPackageFlow]
   - id: PluginInstallation
-    description: 平台用户选择的托管插件版本，同一用户对同一插件保留一条记录。
+    description: 个人和项目每个位置按代号固定一个版本，系统预装独立。
     primaryKey: id
     tables: [managed_plugin_installations]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: scope_type, type: text, description: 个人、项目或系统。 }
+      - { name: plugin_code, type: text, description: 安装代号。 }
+      - { name: plugin_id, type: bigint, description: 托管插件主键。 }
+      - { name: project_id, type: bigint, description: 项目安装归属。 }
+      - { name: repository_item_id, type: bigint, description: 外部卡片主键。 }
+      - { name: installation_metadata, type: json, description: 来源和展示信息。 }
+      - { name: source, type: text, description: 作者、官方市场、外部仓库或系统。 }
+      - { name: release_request_id, type: text, description: 指定官方发布。 }
+      - { name: installed_at, type: instant, description: 安装时间。 }
       - { name: user_id, type: text, description: 安装插件的成员。 }
       - { name: version_number, type: integer, description: 实际安装的版本号。 }
       - { name: source_commit, type: text, description: 实际安装的 Git 提交。 }
@@ -122,16 +130,14 @@ objectTypes:
 
 linkTypes:
   - { id: UserCreatesManagedSkills, from: User, to: ManagedSkill, cardinality: "1:N", description: 技能通过 created_by_user_id 归属创建人。, evidence: [ESkillModel, EPackageFlow] }
-  - { id: UserOwnsManagedPlugins, from: User, to: ManagedPlugin, cardinality: "1:N", description: 插件通过 owner_user_id 归属平台用户。, evidence: [EPluginModel, EPackageFlow] }
-  - { id: ManagedSkillHasVersions, from: ManagedSkill, to: SkillVersion, cardinality: "1:N", description: 版本按作品永久主键和版本号关联，同一技能可确认多个源码版本。, evidence: [ESkillModel] }
+  - { id: UserOwnsManagedPlugins, from: User, to: ManagedPlugin, cardinality: "1:N", description: 插件通过 created_by_user_id 归属平台用户。, evidence: [EPluginModel, EPackageFlow] }
+  - { id: ManagedSkillHasVersions, from: ManagedSkill, to: SkillVersion, cardinality: "1:N", description: 版本按作品主键和版本号关联，同一技能可确认多个源码版本。, evidence: [ESkillModel] }
   - { id: ManagedSkillHasDraft, from: ManagedSkill, to: ManagedPackageDraft, cardinality: "1:0..1", description: 托管技能从专属目录读取当前 Git 草稿。, evidence: [EPackageFlow] }
   - { id: SkillPublicationUsesVersion, from: SkillPublication, to: SkillVersion, cardinality: "N:1", description: 发布固定一个已确认技能版本。, evidence: [ESkillModel, EPackageFlow] }
   - { id: SkillPublicationUsesCategory, from: SkillPublication, to: SkillMarketCategory, cardinality: "N:1", description: 发布引用分类标识并保留分类名快照。, evidence: [ESkillModel, EPackageFlow] }
   - { id: ManagedPluginHasVersions, from: ManagedPlugin, to: PluginVersion, cardinality: "1:N", description: 每个托管插件可确认多个版本。, evidence: [EPluginModel] }
   - { id: ManagedPluginHasDraft, from: ManagedPlugin, to: ManagedPackageDraft, cardinality: "1:0..1", description: 托管插件从专属目录读取当前 Git 草稿。, evidence: [EPackageFlow] }
   - { id: PluginPublicationUsesVersion, from: PluginPublication, to: PluginVersion, cardinality: "N:1", description: 发布固定一个已确认插件版本。, evidence: [EPluginModel, EPackageFlow] }
-  - { id: ManagedPluginHasListing, from: ManagedPlugin, to: PluginListing, cardinality: "1:0..1", description: 每个托管插件至多保留一条当前上架记录。, evidence: [EPluginModel] }
-  - { id: PluginListingPointsToPublication, from: PluginListing, to: PluginPublication, cardinality: "1:1", description: 托管插件上架记录指向该插件当前的一次发布。, evidence: [EPluginModel, EPackageFlow] }
   - { id: PluginInstallationPinsVersion, from: PluginInstallation, to: PluginVersion, cardinality: "N:1", description: 安装指向具体插件版本，发布新版时已有安装仍指向原版本。, evidence: [EPluginModel, EPackageFlow] }
   - { id: UserHasPluginInstallations, from: User, to: PluginInstallation, cardinality: "1:N", description: 托管插件按当前账号安装。, evidence: [EPluginModel, EPackageApi] }
 
@@ -148,16 +154,17 @@ actionTypes:
     linkEffects: [UserCreatesManagedSkills, UserOwnsManagedPlugins]
     changes:
       - { object: ManagedSkill, operation: create, properties: [id, skill_code, created_by_user_id, name, summary, icon], when: 创建技能 }
-      - { object: ManagedPlugin, operation: create, properties: [plugin_id, owner_user_id, name, summary, icon], when: 创建插件 }
-    preconditions: [当前账号和会话有效, 技能代号在当前作者名下唯一，归档仍占用, 插件代号在平台内全局唯一]
-    effects: [写入技能或插件元数据并关联当前用户, 新建技能获得独立的永久作品主键]
+      - { object: ManagedPlugin, operation: create, properties: [id, plugin_code, created_by_user_id, name, summary, icon], when: 创建插件 }
+    preconditions: [当前账号和会话有效, 技能代号在当前作者名下唯一，归档仍占用, 插件代号在当前作者名下唯一，归档仍占用]
+    effects: [写入技能或插件元数据并关联当前用户, 创建记录时生成主键（id）]
     evidence: [EPackageApi, EPackageFlow, ESkillModel, EPluginModel, EPackageDraftPath]
   - id: EditManagedPackageMetadata
     description: 编辑作品当前的元数据。
     entryPoint: ["PATCH /api/v1/skills/{id}", "PATCH /api/v1/plugins/{id}"]
     targets: [ManagedSkill, ManagedPlugin]
     parameters:
-      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 仅技能，传入作者所见的 workId }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
       - { name: body, source: body, type: managedSkillUpdateSchema, required: true }
     logic: [CreateOrUpdatePackageRecord]
@@ -173,15 +180,18 @@ actionTypes:
     entryPoint: ["PUT /api/v1/skills/{id}/sources", "PUT /api/v1/plugins/{id}/sources"]
     targets: [ManagedSkill, ManagedPlugin, ManagedPackageDraft]
     parameters:
-      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 仅技能，传入作者所见的 workId }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
       - { name: body, source: body, type: managedSkillSaveSourcesSchema, required: true }
     logic: [ResolveManagedRepository, SaveOwnedPackageSources, CheckAnonymousRepositoryAccess]
     policies: [MatchSkillWorkId, OwnedPackageWrites, RequirePrivateRepositoryForWrites]
     linkEffects: [ManagedSkillHasDraft, ManagedPluginHasDraft, OfficialSourceHostsDrafts]
     changes:
-      - { object: ManagedSkill, operation: update, properties: [draft_started_at], when: 首次尝试写入技能草稿前在独立事务记录 }
+      - { object: ManagedSkill, operation: update, properties: [draft_started_at], when: 首次尝试写入作品草稿前在独立事务记录 }
+      - { object: ManagedPlugin, operation: update, properties: [draft_started_at], when: 首次尝试写入作品草稿前在独立事务记录 }
       - { object: ManagedSkill, operation: update, properties: [draft_commit], when: 托管技能成功保存新的草稿提交 }
+      - { object: ManagedPlugin, operation: update, properties: [draft_commit], when: 托管插件成功保存新的草稿提交 }
       - { object: ManagedPackageDraft, operation: upsert, properties: [commit, files] }
     preconditions: [操作者为作品所有者, 对应市场已启用官方仓库且凭据可用, 校验源文件与预期草稿提交]
     effects: [在 draft/shared 分支保存相应作品目录, 确认版本和市场指向各自保持固定]
@@ -192,7 +202,8 @@ actionTypes:
     entryPoint: ["POST /api/v1/skills/{id}/versions", "POST /api/v1/plugins/{id}/versions"]
     targets: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion]
     parameters:
-      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 仅技能，传入作者所见的 workId }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
       - { name: body, source: body, type: managedSkillApprovalSchema, required: true }
     logic: [ResolveManagedRepository, ApproveOwnedPackageVersion]
@@ -200,45 +211,47 @@ actionTypes:
     linkEffects: [ManagedSkillHasVersions, ManagedPluginHasVersions]
     changes:
       - { object: SkillVersion, operation: create, properties: [skill_id, version_number, draft_commit], when: 确认新技能快照 }
-      - { object: PluginVersion, operation: create, properties: [version_number, draft_commit, package_version, package_digest], when: 确认新插件快照 }
+      - { object: PluginVersion, operation: create, properties: [plugin_id, version_number, draft_commit, package_version, package_digest, plugin_skills], when: 确认新插件快照 }
     preconditions: [操作者为作品所有者, 草稿提交和源码通过校验]
     effects: [保存确认版本及试跑记录, 相同确认条件可复用已有版本]
     evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, ESkillModel, EPluginModel]
   - id: PublishManagedPackage
     description: 将确认版本的源码发布到托管市场。
     entryPoint: ["PUT /api/v1/skills/{id}/publication", "PUT /api/v1/plugins/{id}/publication"]
-    targets: [ManagedSkill, ManagedPlugin, SkillPublication, PluginPublication, MarketItem, PluginListing]
+    targets: [ManagedSkill, ManagedPlugin, SkillPublication, PluginPublication, MarketItem]
     parameters:
-      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 仅技能，传入作者所见的 workId }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
       - { name: body, source: body, type: managedSkillPublishSchema, required: true, when: 发布技能 }
-      - { name: body, source: body, type: managedPackageVersionPublishSchema, required: true, when: 发布插件 }
+      - { name: body, source: body, type: managedSkillPublishSchema, required: true, when: 发布插件 }
     logic: [ResolveManagedRepository, WriteManagedPackagePublication, CheckAnonymousRepositoryAccess]
     policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, SeparateInstallationFromListing, RequirePrivateRepositoryForWrites]
-    linkEffects: [SkillPublicationUsesVersion, SkillPublicationUsesCategory, MarketSourceHasItems, OfficialSkillCardIdentifiesWork, OfficialSkillCardPointsToPublication, PluginPublicationUsesVersion, ManagedPluginHasListing, PluginListingPointsToPublication]
+    linkEffects: [SkillPublicationUsesVersion, SkillPublicationUsesCategory, MarketSourceHasItems, OfficialSkillCardIdentifiesWork, OfficialSkillCardPointsToPublication, PluginPublicationUsesVersion, OfficialPluginCardIdentifiesWork, OfficialPluginCardPointsToPublication]
     changes:
       - { object: SkillPublication, operation: create, properties: [skill_id, request_id, version_number, market_commit, category_id], when: 新的技能发布请求 }
-      - { object: PluginPublication, operation: create, properties: [request_id, version_number, market_commit], when: 新的插件发布请求 }
+      - { object: PluginPublication, operation: create, properties: [plugin_id, request_id, version_number, market_commit, category_id], when: 新的插件发布请求 }
       - { object: MarketItem, operation: upsert, properties: [source_code, skill_id, skill_code, status, request_id], when: 推进官方技能当前分发记录 }
-      - { object: PluginListing, operation: upsert, properties: [enabled, request_id], when: 推进托管插件当前分发记录 }
-    preconditions: [操作者为作品所有者, 上架写入前须已启用对应市场的官方仓库, 技能上架须选择启用分类并使用已成功安装的最新确认版本]
+      - { object: MarketItem, operation: upsert, properties: [source_code, plugin_id, plugin_code, status, request_id], when: 推进托管插件当前分发记录 }
+    preconditions: [操作者为作品所有者, 上架写入前须已启用对应市场的官方仓库, 作品上架须选择启用分类并使用已成功安装的最新确认版本]
     effects: [固化市场提交并按请求去重, 官方卡片固定作品主键与代号，其他作者的同代号技能上架返回 MARKET_SKILL_CODE_CONFLICT, 推进当前上架记录, 保留现有安装]
     sideEffects: [向官方仓库 market/shared 分支镜像对应版本源码, 插件镜像后核对包摘要与清单版本]
     evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EMarketModel, EPrivateRepository, EMarketSkillCode]
   - id: UnlistManagedPackage
     description: 停止分发作品当前上架的版本。
     entryPoint: ["DELETE /api/v1/skills/{id}/publication", "DELETE /api/v1/plugins/{id}/publication"]
-    targets: [ManagedSkill, ManagedPlugin, MarketItem, PluginListing]
+    targets: [ManagedSkill, ManagedPlugin, MarketItem]
     parameters:
-      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 仅技能，传入作者所见的 workId }
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
     logic: [UnlistOwnedPackage]
     policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, SeparateInstallationFromListing]
     changes:
       - { object: MarketItem, operation: update, properties: [status], when: 官方技能已上架 }
-      - { object: PluginListing, operation: update, properties: [enabled], when: 托管插件已上架 }
+      - { object: MarketItem, operation: update, properties: [status], when: 托管插件已上架 }
     preconditions: [操作者为作品所有者]
-    effects: [将卡片标为下架或禁用插件分发记录, 保留历史发布和固定安装, 官方技能卡片保留代号]
+    effects: [将官方卡片标为下架, 保留历史发布和固定安装, 官方卡片保留代号]
     evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EMarketModel, EPluginModel]
 
 functions:
@@ -248,9 +261,9 @@ functions:
     objects: [User, ManagedSkill, ManagedPlugin]
     evidence: [EPackageApi, EPackageFlow, EPackageDraftPath]
   - id: ReadManagedPackageDirectory
-    description: 查询本人作品的版本和分发状态、当前归属位置的安装及托管市场目录。我的技能默认含删除中的作品，archived=true 仅列本人的已归档作品。技能安装列表传 scope=effective 时仅从已生效的安装中按 skillCode 返回只读引用，同代号依次选指定项目、当前账号和系统预装。projectId 只允许本人拥有的项目，省略时排除项目安装。
+    description: 查询本人作品的版本和分发状态、当前归属位置的安装及托管市场目录。作者目录默认含删除中的作品，archived=true 仅列本人的已归档作品。技能或插件安装列表传 scope=effective 时仅从已生效的安装中按 skillCode 返回只读引用，同代号依次选指定项目、当前账号和系统预装。projectId 只允许本人拥有的项目，省略时排除项目安装。
     implementation: ManagedPackageRepository.mine / ManagedPackageRepository.owned / ManagedPackageRepository.versions / ManagedPackageRepository.publication / ManagedPackageRepository.catalog / ManagedPackageRepository.marketCategories / ManagedPackageRepository.installations / ManagedPackageRepository.projectInstallations / createManagedSkillApi / ManagedPackageRepository.effectiveInstallations
-    objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, MarketItem, PluginListing, SkillInstallation, PluginInstallation, SkillMarketCategory]
+    objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, MarketItem, SkillInstallation, PluginInstallation, SkillMarketCategory]
     evidence: [EPackageApi, EPackageFlow, EEffectiveInstallations, ESkillLifecycle]
   - id: ReadManagedPackageSources
     description: 按请求视图读取草稿、确认版本或实际安装固定的源码，已归档作品的安装仍可读取固定文件。试跑下载读取指定作者提交并生成压缩包。
@@ -258,7 +271,7 @@ functions:
     objects: [ManagedPackageDraft, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillInstallation, PluginInstallation]
     evidence: [EPackageApi, EPackageFlow, ESkillLifecycle]
   - id: SaveOwnedPackageSources
-    description: 解析作者的草稿路径，根据包类型校验源码。保存时比较目标目录与基准提交的目录树，保留其他目录的并发修改。首次尝试写入技能草稿前单独提交 draft_started_at。随后锁定作品行，在写入 Git 成功后更新 draft_commit。
+    description: 解析作者的草稿路径，根据包类型校验源码。保存时比较目标目录与基准提交的目录树，保留其他目录的并发修改。首次尝试写入作品草稿前单独提交 draft_started_at。随后锁定作品行，在写入 Git 成功后更新 draft_commit。
     implementation: ManagedPackageRepository.withDraftWrite / beginDraftWrite / writeDraft / createManagedSkillService 中的 saveSources
     objects: [ManagedSkill, ManagedPlugin, ManagedPackageDraft]
     evidence: [EPackageFlow, ESkillLifecycle]
@@ -268,17 +281,17 @@ functions:
     objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion]
     evidence: [EPackageFlow, ESkillModel, EPluginModel]
   - id: WriteManagedPackagePublication
-    description: 核对所选版本和发布资格，将确认的源码提交镜像到市场并写入发布记录及当前上架引用，官方技能卡片关联作品永久主键并保存该作品的代号。
+    description: 核对所选版本和发布资格，将确认的源码提交镜像到市场并写入发布记录及当前上架引用，官方卡片关联作品主键并保存该作品的代号。
     implementation: createManagedSkillService 中的 publish / ManagedPackageRepository.publish / ManagedPackageRepository.publicationTarget / publishOfficialCard
-    objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillMarketCategory, SkillPublication, PluginPublication, MarketSource, MarketItem, PluginListing]
+    objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillMarketCategory, SkillPublication, PluginPublication, MarketSource, MarketItem]
     evidence: [EPackageFlow, EMarketModel, EMarketSkillCode]
   - id: UnlistOwnedPackage
     description: 校验作品归属并停止当前分发，保留发布记录和已固定安装。
     implementation: ManagedPackageRepository.unlist
-    objects: [ManagedSkill, ManagedPlugin, MarketItem, PluginListing]
+    objects: [ManagedSkill, ManagedPlugin, MarketItem]
     evidence: [EPackageFlow, EMarketModel]
 
 governance:
   - id: OwnedPackageWrites
-    description: 当前成员可创建归自己的托管作品。技能代号在创建人名下唯一，归档仍占用。插件代号全平台唯一。技能按 created_by_user_id、插件按 owner_user_id 校验归属。编辑元数据、删除、归档、恢复、保存草稿、确认版本及管理发布均要求当前操作者为作品所有者。
+    description: 当前成员可创建归自己的托管作品。同一作者名下技能、插件分别按代号唯一，归档仍占用。按 created_by_user_id 校验归属。编辑元数据、删除、归档、恢复、保存草稿、确认版本及管理发布均要求当前操作者为作品所有者。
     evidence: [EPackageFlow]

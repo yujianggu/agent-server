@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { managedSkillCommitSchema, managedSkillFileBytes, managedSkillSourceBytes, repositorySkillMaxEntries,
+import { inspectPluginStructure, managedSkillCommitSchema, managedSkillFileBytes, managedSkillSourceBytes, repositorySkillMaxEntries,
   type CreateMarketItemInput, type ManagedSkillSources, type MarketItem, type RepositoryMarketSource } from '@agent-server/protocol'
 import { z } from 'zod'
 import { boundedBytes, discardBody } from '../../adapters/library/http.js'
 import { ServiceError } from '../../service-error.js'
 import { repositorySkillMetadata, validateRepositorySkillEntry } from '../managed-skills/validate-source.js'
+import { validateManagedPlugin } from '../managed-plugins/validate-source.js'
 import type { RepositoryDiscovery, SourceSyncError, SyncEntry } from './source-sync-plan.js'
 import { githubSkillArchive } from './github-skill-archive.js'
 import { canonicalRepositoryUrl, repositorySkillDirectory, requireTrustedRepositoryHost } from './links.js'
@@ -12,6 +13,11 @@ import { canonicalRepositoryUrl, repositorySkillDirectory, requireTrustedReposit
 const invalid = () => new ServiceError('SKILL_SOURCE_INVALID', 422)
 const unavailable = () => new ServiceError('MARKET_REPOSITORY_UNAVAILABLE', 502)
 const maxScanEntries = 8192
+const maxPluginScanEntries = 16384
+const pluginEntry = '.codex-plugin/plugin.json'
+const skillEntry = 'SKILL.md'
+type Kind = RepositoryMarketSource['kind']
+const entryPath = (kind: Kind) => kind === 'plugin' ? pluginEntry : skillEntry
 const maxScanSkills = 256
 const maxScanBytes = 64 * 1024 * 1024
 type Selection = Pick<CreateMarketItemInput, 'kind' | 'sourceCode' | 'repoPath' | 'repoPathType' | 'repoRef' | 'repoRefType'>
@@ -25,7 +31,7 @@ type Entry = z.infer<typeof entrySchema> & { size?: number }
 type Tree = { commit: string; entries: Entry[]; read: (entry: Entry, signal: AbortSignal, limit: number) => Promise<Buffer> }
 
 function remoteTree(commit: string, entries: (Entry & { sha: string })[], blobUrl: (entry: Entry & { sha: string }) => string,
-  accept = 'application/octet-stream', reuseBlobs = false): Tree {
+  accept = 'application/octet-stream', reuseBlobs = false, cache?: Map<string, Buffer>): Tree {
   const byPath = new Map(entries.map(entry => [entry.path, entry]))
   // Share only repeated objects within this scan, including concurrent reads. File limits, hashes
   // and aggregate byte accounting still apply to each occurrence in the tree.
@@ -34,7 +40,8 @@ function remoteTree(commit: string, entries: (Entry & { sha: string })[], blobUr
   if (reuseBlobs) for (const { sha } of entries) copies.set(sha, (copies.get(sha) ?? 0) + 1)
   return { commit, entries, async read({ path }, signal, limit) {
     const entry = byPath.get(path)!
-    const request = downloads.get(entry.sha) ?? bytes(blobUrl(entry), signal, limit, accept)
+    const cached = cache?.get(path)
+    const request = downloads.get(entry.sha) ?? (cached ? Promise.resolve(cached) : bytes(blobUrl(entry), signal, limit, accept))
     const remaining = copies.get(entry.sha) ?? 0
     if (remaining > 1) {
       downloads.set(entry.sha, request)
@@ -49,18 +56,25 @@ function remoteTree(commit: string, entries: (Entry & { sha: string })[], blobUr
   } }
 }
 
+export function packageDirectory(item: Pick<Selection, 'kind' | 'repoPath' | 'repoPathType'>) {
+  if (item.kind === 'skill') return repositorySkillDirectory(item)
+  if (item.repoPathType === 'directory') return item.repoPath
+  if (item.repoPath === pluginEntry) return ''
+  return item.repoPath.endsWith('/' + pluginEntry) ? item.repoPath.slice(0, -pluginEntry.length - 1) : null
+}
+
 function skillLocation(source: RepositoryMarketSource, item: Selection) {
-  if (source.kind !== 'skill' || item.kind !== 'skill' || source.sourceCode !== item.sourceCode) throw invalid()
+  if (source.kind !== item.kind || source.sourceCode !== item.sourceCode) throw invalid()
   const url = new URL(canonicalRepositoryUrl(source.gitProvider, source.repoUrl, source.defaultBranch))
   requireTrustedRepositoryHost(source.gitProvider, url.host)
   const parts = url.pathname.slice(1).split('/').map(decodeURIComponent)
   const repository = source.gitProvider === 'github' ? parts.slice(0, 2).join('/') : parts.join('/')
   const prefix = source.gitProvider === 'github' ? parts.slice(4) : []
-  const path = repositorySkillDirectory(item)
+  const path = packageDirectory(item)
   if (path === null) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
   const directory = [...prefix, ...(path ? path.split('/') : [])]
   if (directory.length > 32 || directory.some(part => !part || part === '.' || part === '..' || /[\\/\p{Cc}]/u.test(part))) throw invalid()
-  return { url, repository, directory }
+  return { url, repository, directory, kind: source.kind }
 }
 
 async function responseBytes(url: string, signal: AbortSignal, limit: number, accept: string) {
@@ -84,8 +98,8 @@ async function bytes(url: string, signal: AbortSignal, limit: number, accept: st
   return (await responseBytes(url, signal, limit, accept)).body
 }
 
-async function json<T>(url: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
-  const body = await bytes(url, signal, 2 * managedSkillFileBytes, 'application/json')
+async function json<T>(url: string, schema: z.ZodType<T>, signal: AbortSignal, maxBytes = 2 * managedSkillFileBytes): Promise<T> {
+  const body = await bytes(url, signal, maxBytes, 'application/json')
   return schema.parse(JSON.parse(body.toString('utf8')))
 }
 
@@ -137,12 +151,21 @@ async function githubTree(location: Location, ref: string, refType: MarketItem['
     if (!child) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
     tree = child.sha
   }
-  const listing = await json(base + '/git/trees/' + tree + '?recursive=1', githubTreeSchema, signal)
+  const plugins = scan && location.kind === 'plugin'
+  const listing = await json(base + '/git/trees/' + tree + '?recursive=1', githubTreeSchema, signal,
+    plugins ? 8 * managedSkillFileBytes : undefined)
   if (listing.truncated) throw invalid()
+  // A catalog can contain thousands of files. Use a bounded, pinned archive only as a cache.
+  // The Git tree remains authoritative and remoteTree verifies each blob hash, even on a hit.
+  let cache: Map<string, Buffer> | undefined
+  if (plugins && url.host === 'github.com' && listing.tree.length > 256 && listing.tree.length <= maxPluginScanEntries) {
+    const archive = await githubSkillArchive(repository, directory, resolved.sha, signal, true)
+    if (archive?.commit === resolved.sha) cache = new Map(archive.entries.map(entry => [entry.path, entry.content]))
+  }
   return remoteTree(resolved.sha, listing.tree, entry => url.host === 'github.com'
       ? 'https://raw.githubusercontent.com/' + repository + '/' + resolved.sha + '/' +
         [...directory, ...entry.path.split('/')].map(encodeURIComponent).join('/')
-      : base + '/git/blobs/' + entry.sha, 'application/vnd.github.raw+json', scan && url.host === 'github.com')
+      : base + '/git/blobs/' + entry.sha, 'application/vnd.github.raw+json', scan && url.host === 'github.com', cache)
 }
 
 function gitlabPagination(headers: Headers, page: number, count: number) {
@@ -165,7 +188,7 @@ async function gitlabTree(location: Location, ref: string, refType: MarketItem['
   const path = directory.join('/')
   const prefix = path ? path + '/' : ''
   const entries: (Entry & { sha: string })[] = []
-  const limit = scan ? maxScanEntries : repositorySkillMaxEntries
+  const limit = scan ? scanLimit(location.kind) : repositorySkillMaxEntries
   let total: number | undefined
   for (let page = 1; ; page++) {
     if (page > Math.ceil(limit / 100) + 1) throw invalid()
@@ -197,8 +220,12 @@ function safePath(path: string, scan: boolean) {
       || /^(?:\.git|git~1)[. ]*$/i.test(part))) throw invalid()
 }
 
-function checkEntries(entries: Entry[], scan = false) {
-  if (entries.length > (scan ? maxScanEntries : repositorySkillMaxEntries)) throw invalid()
+function scanLimit(kind: Kind) {
+  return kind === 'plugin' ? maxPluginScanEntries : maxScanEntries
+}
+
+function checkEntries(entries: Entry[], kind: Kind, scan = false) {
+  if (entries.length > (scan ? scanLimit(kind) : repositorySkillMaxEntries)) throw invalid()
   const paths = new Map<string, Entry>()
   for (const entry of entries) {
     safePath(entry.path, scan)
@@ -216,11 +243,11 @@ function checkEntries(entries: Entry[], scan = false) {
     const folder = paths.get(parent.normalize('NFC').toLowerCase())
     if (folder?.type !== 'tree' || folder.path !== parent) throw invalid()
   }
-  if (!scan && !entries.some(entry => entry.path === 'SKILL.md' && entry.type === 'blob')) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
+  if (!scan && !entries.some(entry => entry.path === entryPath(kind) && entry.type === 'blob')) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
 }
 
-async function readFiles(tree: Tree, signal: AbortSignal) {
-  checkEntries(tree.entries)
+async function readFiles(tree: Tree, signal: AbortSignal, kind: Kind) {
+  checkEntries(tree.entries, kind)
   const ordered = [...tree.entries].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   const blobs = ordered.filter(entry => entry.type === 'blob')
   if (blobs.reduce((sum, blob) => sum + (blob.size ?? 0), 0) > managedSkillSourceBytes) throw invalid()
@@ -260,7 +287,7 @@ async function withRepository<T>(source: RepositoryMarketSource, item: Selection
 
 export function fetchRepositorySkillCode(source: RepositoryMarketSource, input: CreateMarketItemInput): Promise<string> {
   return withRepository(source, input, async (location, ref, signal) => {
-    const parts = [...location.directory, 'SKILL.md']
+    const parts = [...location.directory, ...entryPath(source.kind).split('/')]
     const github = source.gitProvider === 'github'
     const base = github ? githubBase(location) : gitlabBase(location)
     const path = github
@@ -273,6 +300,7 @@ export function fetchRepositorySkillCode(source: RepositoryMarketSource, input: 
       : await gitlabCommit(base, ref, type, signal)
     const body = await bytes(base + path + '?ref=' + encodeURIComponent(revision), signal, managedSkillFileBytes,
       github ? 'application/vnd.github.raw+json' : 'application/octet-stream')
+    if (source.kind === 'plugin') return pluginName(body)
     return validateRepositorySkillEntry({ directories: [], files: [{ path: 'SKILL.md', content: body.toString('base64') }] })
   })
 }
@@ -282,18 +310,64 @@ export function fetchRepositorySkill(source: RepositoryMarketSource, item: Marke
     const fetchTree = source.gitProvider === 'github' ? githubTree : gitlabTree
     const tree = await fetchTree(location, ref, item.repoRefType, signal)
     if (item.repoRefType === 'commit' && tree.commit.toLowerCase() !== ref.toLowerCase()) throw unavailable()
-    const files = await readFiles(tree, signal)
-    validateRepositorySkillEntry(files)
+    const files = await readFiles(tree, signal, source.kind)
+    if (source.kind === 'plugin') pluginMetadata(files)
+    else validateRepositorySkillEntry(files)
     return files
   })
 }
 
-function skillRoots(tree: Tree) {
-  checkEntries(tree.entries, true)
-  const roots = tree.entries.filter(entry => entry.type === 'blob' && (entry.path === 'SKILL.md' || entry.path.endsWith('/SKILL.md')))
-    .map(entry => entry.path.slice(0, -'SKILL.md'.length)).sort()
+function manifestText(body: Buffer) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(body) }
+  catch { throw new ServiceError('PLUGIN_PACKAGE_INVALID', 422) }
+}
+
+function pluginName(body: Buffer) {
+  // Manual card validation reads only the manifest. Referenced files are checked during full sync.
+  const { name } = inspectPluginStructure([pluginEntry], manifestText(body))
+  if (!name) throw new ServiceError('PLUGIN_PACKAGE_INVALID', 422)
+  return name
+}
+
+function label(value: string, max: number) {
+  return value.replace(/[\s\p{Cc}\p{Cf}\p{Cs}]+/gu, ' ').trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+}
+
+function pluginMetadata(files: ManagedSkillSources) {
+  const body = files.files.find(entry => entry.path === pluginEntry)!
+  const info = inspectPluginStructure(files.files.map(entry => entry.path), manifestText(Buffer.from(body.content, 'base64')))
+  if (info.errors.length) throw new ServiceError('PLUGIN_PACKAGE_INVALID', 422)
+  let compatibility = info.reasons[0]
+  if (info.executable) {
+    try { validateManagedPlugin(info.name, files, true) }
+    catch (error) {
+      if (!(error instanceof ServiceError)) throw error
+      compatibility = '此插件仅支持预览（' + error.code + '）。'
+    }
+  }
+  return { skillCode: info.name, title: label(info.displayName, 80) || info.name,
+    summary: label(info.description, 500) || info.name, authorName: label(info.authorName, 128) || null,
+    upstreamVersion: info.version, ...(compatibility ? { compatibility: label(compatibility, 500) } : {}) }
+}
+
+function packageRoots(tree: Tree, kind: Kind) {
+  checkEntries(tree.entries, kind, true)
+  const paths = new Set(tree.entries.filter(entry => entry.type === 'blob').map(entry => entry.path))
+  const roots: string[] = []
+  const entry = entryPath(kind)
+  for (const path of paths) {
+    if (path !== entry && !path.endsWith('/' + entry)) continue
+    const prefix = path.slice(0, -entry.length)
+    // Embedded plugins (including fixtures) and the skills they own are part of the outer package.
+    const parts = prefix ? prefix.slice(0, -1).split('/') : []
+    const parents = parts.map((_, i) => parts.slice(0, i + 1).join('/') + '/')
+    const candidates = ['', ...parents]
+    if (kind === 'plugin') candidates.pop()
+    if (candidates.some(parent => paths.has(parent + pluginEntry))) continue
+    roots.push(prefix)
+  }
   if (roots.length > maxScanSkills) throw invalid()
-  return roots
+  return roots.sort()
 }
 
 function subtree(tree: Tree, prefix: string, count: (bytes: number) => void): Tree {
@@ -314,8 +388,8 @@ function contentHash({ directories, files }: ManagedSkillSources) {
   return hash.digest('hex')
 }
 
-async function scanSkills(tree: Tree, root: string, signal: AbortSignal): Promise<RepositoryDiscovery> {
-  const roots = skillRoots(tree)
+async function scanPackages(tree: Tree, root: string, signal: AbortSignal, kind: Kind): Promise<RepositoryDiscovery> {
+  const roots = packageRoots(tree, kind)
   const entries: SyncEntry[] = []
   const errors: SourceSyncError[] = []
   let total = 0
@@ -330,12 +404,19 @@ async function scanSkills(tree: Tree, root: string, signal: AbortSignal): Promis
       errors.push({ repoPath, errorCode: 'MARKET_SYNC_NESTED', message: '技能目录相互嵌套，请分别放在独立目录中。' })
       continue
     }
-    const files = await readFiles(subtree(tree, prefix, count), signal)
     try {
-      const metadata = repositorySkillMetadata(files)
+      const files = await readFiles(subtree(tree, prefix, count), signal, kind)
+      const metadata = kind === 'plugin' ? pluginMetadata(files) : repositorySkillMetadata(files)
       entries.push({ ...metadata, repoPath, files, contentHash: contentHash(files) })
     } catch (error) {
-      if (!(error instanceof ServiceError) || error.code !== 'SKILL_ENTRY_INVALID') throw error
+      if (!(error instanceof ServiceError) || total > maxScanBytes) throw error
+      if (kind === 'plugin' && error.status === 422) {
+        const message = error.code === 'PLUGIN_PACKAGE_INVALID'
+          ? '请检查插件清单及其引用的文件。' : '请检查插件文件的路径、类型、数量和大小限制。'
+        errors.push({ repoPath, errorCode: error.code, message })
+        continue
+      }
+      if (error.code !== 'SKILL_ENTRY_INVALID') throw error
       errors.push({ repoPath, errorCode: error.code, message: '无法解析 SKILL.md 中的技能名称或说明。' })
     }
   }
@@ -344,14 +425,14 @@ async function scanSkills(tree: Tree, root: string, signal: AbortSignal): Promis
 
 export async function discoverRepositorySkills(source: RepositoryMarketSource, skillsRoot: string,
   commit?: string): Promise<RepositoryDiscovery> {
-  if (source.sourceType !== 'repository' || source.kind !== 'skill') throw invalid()
+  if (source.sourceType !== 'repository') throw invalid()
   if (skillsRoot) safePath(skillsRoot, true)
   if (commit !== undefined && !managedSkillCommitSchema.safeParse(commit).success) throw invalid()
-  const selection: Selection = { kind: 'skill', sourceCode: source.sourceCode, repoPath: skillsRoot, repoPathType: 'directory',
+  const selection: Selection = { kind: source.kind, sourceCode: source.sourceCode, repoPath: skillsRoot, repoPathType: 'directory',
     repoRef: commit ?? null, repoRefType: commit ? 'commit' : 'branch' }
   return withRepository(source, selection, async (location, ref, signal) => {
     const fetchTree = source.gitProvider === 'github' ? githubTree : gitlabTree
     const tree = await fetchTree(location, ref, selection.repoRefType, signal, true)
-    return scanSkills(tree, skillsRoot, signal)
+    return scanPackages(tree, skillsRoot, signal, source.kind)
   })
 }

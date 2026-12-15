@@ -23,17 +23,13 @@ type PackageActions = {
   install: () => void
 }
 
-function versionLabel(kind: MarketKind, version: { version: number; packageVersion?: string }) {
-  return kind === 'plugin' ? packageVersionLabel(version) : `v${version.version}`
-}
-
-function InstallButton({ kind, item, pending, locked, statusLabel, title, install }: PackageActions & { statusLabel?: string; title?: string }) {
+function InstallButton({ item, pending, locked, statusLabel, title, install }: PackageActions & { statusLabel?: string; title?: string }) {
   const { publication, installation } = item
   const isInstalled = installation?.version === publication.version
-  const version = versionLabel(kind, publication)
+  const version = packageVersionLabel(publication)
   const label = isInstalled ? `已安装 ${version}` : !installation ? '安装'
     : installation.version < publication.version ? `更新到 ${version}` : `切换到 ${version}`
-  return <button type="button" className={'market-card-link' + (kind === 'skill' ? ' market-skill-install' : '')}
+  return <button type="button" className="market-card-link market-skill-install"
     title={title} disabled={!!statusLabel || isInstalled || !!pending || locked} onClick={install}>
     <span>{statusLabel ?? (pending === 'install' ? '正在安装…' : label)}</span>
   </button>
@@ -43,11 +39,11 @@ export function ManagedMarketCard({ kind, item, sourceName, pending, locked, ins
   const { skill, publication, installation } = item
   return <SkillCard skill={skill} kind={kind} inspect={inspect}
     labels={<>
-      {kind === 'skill' && <li>代号 <code>{skill.id}</code></li>}
+      <li>代号 <code>{skill.id}</code></li>
       <li className="market-card-category">{publication.category}</li>
-      <li>{versionLabel(kind, publication)}</li>
+      <li>{packageVersionLabel(publication)}</li>
       {installation && installation.version !== publication.version && <li>
-        已安装 {versionLabel(kind, installation)}
+        已安装 {packageVersionLabel(installation)}
       </li>}
     </>}
     meta={<>
@@ -55,7 +51,7 @@ export function ManagedMarketCard({ kind, item, sourceName, pending, locked, ins
       <time dateTime={publication.publishedAt}>{publicationDate.format(new Date(publication.publishedAt))}上架</time>
     </>}
     actions={<InstallButton kind={kind} item={item} pending={pending} locked={locked} install={install}
-      title={kind === 'skill' ? '安装到当前账号，可在详情中选择项目' : undefined} />}
+      title="安装到当前账号，可在详情中选择项目" />}
   />
 }
 
@@ -70,13 +66,13 @@ export function useManagedPackageSources(kind: MarketKind, id: string, view: 'ma
   return useProjectRequest(load, `${label}的源文件读取失败。`)
 }
 
-export function ManagedPackageSources({ sources, kind, label }: {
-  sources: ReturnType<typeof useManagedPackageSources>; kind: MarketKind; label: string
+export function ManagedPackageSources({ sources, kind, label, initialPath }: {
+  sources: ReturnType<typeof useManagedPackageSources>; kind: MarketKind; label: string; initialPath?: string
 }) {
   return <section className="skill-source-section" aria-label="源文件">
     <h3>源文件</h3>
     <ProjectStatus error={sources.error} loading={sources.loading} label={label} reload={sources.reload} />
-    {sources.data && <ReadonlySkillSources sources={sources.data} entryPath={kind === 'plugin' ? pluginEntryPath : undefined} />}
+    {sources.data && <ReadonlySkillSources sources={sources.data} initialPath={initialPath} entryPath={kind === 'plugin' ? pluginEntryPath : undefined} />}
   </section>
 }
 
@@ -95,14 +91,15 @@ export function ManagedMarketDetails({ kind, item, sourceName, pending, locked, 
     <div className="managed-market-details">
       <p>{skill.summary}</p>
       <ul className="market-card-labels" aria-label="来源和版本">
-        <li>{skill.id}</li><li>{sourceName}</li><li>{versionLabel(kind, publication)}</li>
+        <li>{skill.id}</li><li>{sourceName}</li><li>{packageVersionLabel(publication)}</li>
+        {publication.packageVersion && <li>清单版本 {publication.packageVersion}</li>}
         {skill.authorName && <li>{skill.authorName}</li>}
-        {installation && installation.version !== publication.version && <li>已安装 {versionLabel(kind, installation)}</li>}
+        {installation && installation.version !== publication.version && <li>已安装 {packageVersionLabel(installation)}</li>}
       </ul>
-      {kind === 'skill' && <div className="skill-install-location">
+      <div className="skill-install-location">
         <SkillInstallationTarget projectId={projectId} onChange={onTargetChange} disabled={locked} />
         {projectStatus?.error && <ProjectStatus error={projectStatus.error} reload={projectStatus.reload} loading={false} label="" />}
-      </div>}
+      </div>
       <ManagedPackageSources sources={sources} kind={kind} label="正在读取上架版本…" />
     </div>
     <footer className="modal-footer managed-market-footer">

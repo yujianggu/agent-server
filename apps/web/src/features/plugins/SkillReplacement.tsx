@@ -3,11 +3,12 @@ import type { SkillReplacement } from '@agent-server/protocol'
 import { ApiError, currentSessionRevision } from '../../api/client'
 import { Modal } from '../../app/Modal'
 
-const sourceNames = { mine: '我的技能', market: '官方技能市场', repository: '外部仓库' }
 type Target = { name: string; projectId?: string }
 type Prompt = Target & Pick<SkillReplacement, 'skillCode' | 'currentSource'>
 
-export function useSkillReplacement() {
+export function useSkillReplacement(kind: 'skill' | 'plugin' = 'skill') {
+  const noun = kind === 'plugin' ? '插件' : '技能'
+  const sourceNames = { mine: '我的' + noun, market: '官方' + noun + '市场', repository: '外部仓库' }
   const [prompt, setPrompt] = useState<Prompt>()
   const cancel = useRef<HTMLButtonElement>(null)
   const pending = useRef<((confirmed: boolean) => void) | undefined>(undefined)
@@ -31,7 +32,7 @@ export function useSkillReplacement() {
       try {
         return await install(token)
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'SKILL_INSTALL_REPLACEMENT_REQUIRED'
+        if (!(error instanceof ApiError) || error.status !== 409 || !['SKILL_INSTALL_REPLACEMENT_REQUIRED', 'PLUGIN_INSTALL_REPLACEMENT_REQUIRED'].includes(error.code)
           || !error.details?.skillReplacement || pending.current) throw error
         if (!mounted.current || session !== currentSessionRevision()) return
         const { skillCode, currentSource, replacementToken } = error.details.skillReplacement
@@ -46,9 +47,9 @@ export function useSkillReplacement() {
     }
   }
 
-  const dialog = prompt && <Modal title="覆盖安装技能" close={() => finish(false)} initialFocus={cancel}>
+  const dialog = prompt && <Modal title={'覆盖安装' + noun} close={() => finish(false)} initialFocus={cancel}>
     <p style={{ overflowWrap: 'anywhere' }}>
-      {prompt.projectId ? '所选项目' : '当前账号'}已从「{sourceNames[prompt.currentSource]}」安装代号为 <code>{prompt.skillCode}</code> 的技能。
+      {prompt.projectId ? '所选项目' : '当前账号'}已从「{sourceNames[prompt.currentSource]}」安装代号为 <code>{prompt.skillCode}</code> 的{noun}。
       确认后，「{prompt.name}」将替换此位置的原安装。
     </p>
     <footer className="modal-footer">

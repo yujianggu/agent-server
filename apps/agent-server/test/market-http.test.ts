@@ -2,7 +2,7 @@ import { insertOfficialMarketSources } from './official-market-fixture.js'
 import { publishInternalVersion } from './synced-skill-fixture.js'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { createProjectSchema, skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
+import { createMarketItemSchema, createProjectSchema, skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
 import { SkillInstallSync, type InstalledProjectionGit } from '../src/modules/managed-skills/install-sync.js'
 import { test, type TestContext } from 'vitest'
 import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
@@ -21,7 +21,7 @@ type Sources = { sources: MarketSource[]; canManage: boolean }
 const codeForPath = async (_source: unknown, input: { repoPath: string }) =>
   createHash('sha256').update(input.repoPath).digest('hex')
 
-async function start(t: TestContext, loadCode = codeForPath, read?: InstalledProjectionGit['read']) {
+async function start(t: TestContext, loadCode = codeForPath, read?: InstalledProjectionGit['read'], pluginGit?: InstalledProjectionGit) {
   const owner = { userId: randomUUID() }
   const member = { userId: randomUUID() }
   const other = { userId: randomUUID() }
@@ -31,7 +31,8 @@ async function start(t: TestContext, loadCode = codeForPath, read?: InstalledPro
     read: read ?? (async () => { throw new Error('Unexpected Git read') }),
     ensureInstalled: async () => undefined, removeInstalled: async () => undefined,
   })
-  const store = new Store(database, sync, loadCode)
+  const pluginSync = pluginGit && new SkillInstallSync(database, pluginGit, 'plugin')
+  const store = new Store(database, sync, loadCode, undefined, pluginSync)
   const app = createAgentServer({
     store, provider: new MockProvider(), marketAdminUserIds: [owner.userId],
     identity(request) {
@@ -467,7 +468,16 @@ test('paginates official and repository skill cards together and protects their 
   const plugins = new ManagedPluginRepository(database)
   await plugins.create(owner, { id: skillId, name: '同代号插件', summary: '官方插件' })
   await plugins.createVersion(owner, skillId, { commit, scenario: '测试', result: '通过', packageVersion: '1.0', packageDigest: 'b'.repeat(64) })
-  await plugins.publish(owner, skillId, { version: 1, category: '插件分类', requestId: randomUUID() }, async () => commit)
+  await plugins.install(owner, skillId, { source: 'mine', version: 1 })
+  await plugins.publish(owner, skillId, { version: 1, categoryId, requestId: randomUUID() }, async () => commit)
+  const publishedPlugins = skillMarketItemsSchema.parse(await data(await request('/plugins?limit=1', 'member')))
+  assert.ok(publishedPlugins.nextCursor)
+  const morePlugins = skillMarketItemsSchema.parse(await data(await request('/plugins?limit=1&cursor=' + publishedPlugins.nextCursor, 'member')))
+  const pluginCards = [...publishedPlugins.items, ...morePlugins.items]
+  assert.equal(pluginCards.length, 2)
+  assert.equal(pluginCards.find(card => card.sourceType === 'official')?.item.skill.id, skillId)
+  assert.equal(pluginCards.find(card => card.sourceType === 'repository')?.item.id, plugin.id)
+  assert.equal(morePlugins.nextCursor, null)
   assert.deepEqual((await plugins.catalog(member, { limit: 10 })).items.map(row => row.skill.name), ['同代号插件'])
   assert.deepEqual((await data<MarketPage>(await request('/items?kind=plugin'))).items.map(row => row.id), [plugin.id])
   const sortTime = new Date()
@@ -564,4 +574,78 @@ test('plugin catalogs search by manifest name and keep roots, codes and replacem
   await assert.rejects(store.market.deleteItem(owner, published.id, { ...review, pluginCode: 'old-name' }), { code: 'MARKET_ITEM_CHANGED' })
   assert.equal(await store.market.deleteItem(owner, published.id, review), published.id)
   assert.deepEqual((await data<MarketPage>(await request('/plugins', 'member'))).items, [])
+  const changed = await store.market.updateSource(owner, repo.sourceCode, { kind: 'skill', skillsRoot: 'skills' }, 'allSources')
+  assert.equal(changed.pluginsRoot, undefined)
+  assert.equal(changed.skillsRoot, 'skills')
+  await assert.rejects(store.market.updateSource(owner, repo.sourceCode, { pluginsRoot: '../unsafe' }, 'allSources'),
+    { code: 'INVALID_INPUT' })
+})
+
+test('external plugins install as one validated package, isolated from same-code skills and pinned across updates', async t => {
+  const original = '1'.repeat(40)
+  const latest = '2'.repeat(40)
+  const unsupported = '3'.repeat(40)
+  const projections: string[] = []
+  const { owner, member, store, database, request } = await start(t, async () => 'report', undefined, {
+    read: async (branch, path, commit) => {
+      assert.equal(branch, 'external/team-plugins')
+      assert.equal(path, 'plugins/report')
+      assert.ok(commit)
+      const manifest = JSON.stringify({ name: 'report', version: '1.0.0', skills: './skills/' })
+      const entry = '---\nname: review\ndescription: Review notes\n---\nSummary ' + commit
+      const files = [
+        { path: '.codex-plugin/plugin.json', content: Buffer.from(manifest).toString('base64') },
+        { path: 'skills/review/SKILL.md', content: Buffer.from(entry).toString('base64') },
+      ]
+      if (commit === unsupported) files.push({ path: '.mcp.json', content: Buffer.from('{}').toString('base64') })
+      return { directories: [], files, commit }
+    },
+    ensureInstalled: async path => { projections.push(path) },
+    removeInstalled: async () => undefined,
+  })
+  const queries = store.market
+  await queries.createSource(owner, { ...source('team-plugins', 'Team plugins'), gitProvider: 'github', kind: 'plugin',
+    repoUrl: 'https://github.com/example/plugins', enabled: true, sortOrder: 0 })
+  const input = createMarketItemSchema.parse(item('team-plugins', 'plugins/report', { kind: 'plugin', status: 'published' }))
+  const card = await queries.createItem(owner, input)
+  const publish = (commit: string, version: number) => database.transaction(tx => publishInternalVersion(tx, card.id, commit, version))
+  await publish(original, 1)
+  const installs = queries.pluginInstallations
+  assert.equal(await queries.installationKind(member, card.id), 'plugin')
+  await assert.rejects(store.market.skillInstallations.install(member, card.id), { code: 'NOT_FOUND' })
+  const path = '/items/' + card.id + '/installation'
+  await error(await request(path, 'member', 'PUT', { expectedVersion: '1' }), 400, 'INVALID_INPUT')
+  await error(await request(path, 'member', 'PUT', { expectedVersion: 2 }), 409, 'MARKET_ITEM_CHANGED')
+  assert.equal(projections.length, 0)
+  const installed = await data<Awaited<ReturnType<typeof installs.install>>>(await request(path, 'member', 'PUT', { expectedVersion: 1 }))
+  assert.equal(installed.commit, original)
+  assert.deepEqual(installed.pluginSkills, [{ id: 'review', path: 'skills/review/SKILL.md' }])
+  assert.ok(projections[0]?.endsWith('/team-plugins/report/v1'))
+  const project = await store.projectManagement.create(member, randomUUID(),
+    createProjectSchema.parse({ name: 'Project', description: 'Private project', icon: 'folder' }))
+  await installs.install(member, card.id, project.id)
+  await assert.rejects(installs.install(owner, card.id, project.id), { code: 'FORBIDDEN' })
+  await publish(latest, 2)
+  assert.equal((await installs.install(member, card.id)).commit, original)
+  await error(await request(path, 'member', 'PUT', { expectedVersion: 2 }), 409, 'MARKET_ITEM_CHANGED')
+  await error(await request(path + '/refresh', 'member', 'POST', { expectedVersion: 1 }), 409, 'MARKET_ITEM_CHANGED')
+  assert.equal((await installs.sources(member, card.id)).commit, original)
+  const refreshed = await data<{ commit: string }>(await request(path + '/refresh', 'member', 'POST', { expectedVersion: 2 }))
+  assert.equal(refreshed.commit, latest)
+  assert.equal((await installs.list(member, 'project'))[0]?.commit, original)
+  assert.equal((await installs.sources(member, card.id, project.id)).commit, original)
+  const archive = await request(path + '/download?projectId=' + project.id + '&commit=' + original, 'member')
+  assert.equal(archive.status, 200)
+  assert.equal(archive.headers.get('content-disposition'), 'attachment; filename="plugin-' + card.id + '.zip"')
+  assert.ok((await archive.arrayBuffer()).byteLength > 0)
+  assert.deepEqual(await store.market.skillInstallations.list(member, 'user'), [])
+  await publish(unsupported, 3)
+  await assert.rejects(installs.refresh(member, card.id), { code: 'PLUGIN_PACKAGE_INVALID' })
+  assert.equal((await installs.list(member, 'user'))[0]?.commit, latest)
+  await error(await request(path, 'member', 'DELETE', { expectedCommit: original }), 409, 'MARKET_INSTALLATION_CHANGED')
+  assert.equal((await installs.sources(member, card.id)).commit, latest)
+  await data(await request(path, 'member', 'DELETE', { expectedCommit: latest }))
+  assert.deepEqual(await installs.list(member, 'user'), [])
+  await installs.uninstall(member, card.id, project.id)
+  assert.deepEqual(await installs.list(member, 'project'), [])
 })

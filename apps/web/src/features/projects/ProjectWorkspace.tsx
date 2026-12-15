@@ -85,7 +85,7 @@ function ProjectDetails({ id, tab, workspaceKey, navigate, pin, startChat, revis
       {tab === 'overview' && <ProjectOverview project={project} navigate={navigate} startChat={startChat} />}
       {tab === 'chats' && <ProjectChats id={project.id} navigate={navigate} revision={revision} startChat={() => startChat(project)} />}
       {tab === 'files' && <ProjectFiles id={project.id} startChat={(file) => startChat(project, file)} />}
-      {tab === 'plugins' && <ProjectInstalledPlugins workspaceKey={workspaceKey} />}
+      {tab === 'plugins' && <ProjectInstalledPlugins projectId={id} workspaceKey={workspaceKey} />}
       {tab === 'experts' && <ProjectInstalledExperts navigate={navigate} />}
     </>}
   </>

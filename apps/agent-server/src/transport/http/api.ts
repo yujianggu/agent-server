@@ -84,6 +84,7 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
   const market = createMarketApi(store.market, marketAdminUserIds)
   const marketSourcesAdmin = createMarketSourcesAdminApi(store.market)
   const skillMarketAdmin = createSkillMarketAdminApi(store.market)
+  const pluginMarketAdmin = createSkillMarketAdminApi(store.market, 'plugin')
   const dashboards = createBusinessDashboardApi(store.businessDashboards, businessDashboardAdminUserIds, publicOrigin)
   const skills = createManagedSkillApi(managedSkills, 'skills', actor => store.listSystemSkillInstallations(actor))
   const plugins = createManagedSkillApi(managedPlugins, 'plugins')
@@ -131,6 +132,9 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
       }
       if (path === '/admin/market' || path.startsWith('/admin/market/')) {
         return marketSourcesAdmin(actor, path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/plugins' || path.startsWith('/admin/plugins/')) {
+        return pluginMarketAdmin(actor, path, params, request, response, requireAdmin)
       }
       if (path === '/admin/skills' || path.startsWith('/admin/skills/')) {
         return skillMarketAdmin(actor, path, params, request, response, requireAdmin)

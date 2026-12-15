@@ -1,3 +1,4 @@
+import { storage } from '../../modules/managed-skills/records.js'
 import { insertWithIdentity, type IdentityRow } from './generated-identity.js'
 import type { Transaction } from './database.js'
 
@@ -45,13 +46,13 @@ export async function lockInstallCatalog(tx: Transaction): Promise<void> {
 }
 
 export async function latestGitOperationId(tx: Transaction, location: Location): Promise<string | null> {
-  const [row] = await tx.rows<IdentityRow>(`SELECT id FROM skill_install_git_operations
+  const [row] = await tx.rows<IdentityRow>(`SELECT id FROM ${storage(tx).operations}
     WHERE ${locationPredicate} AND kind IN ('install','remove') ORDER BY id DESC LIMIT 1`, locationValues(location))
   return row ? String(row.id) : null
 }
 
 async function insert(tx: Transaction, input: GitOperationInput): Promise<string> {
-  const id = await insertWithIdentity(tx, `INSERT INTO skill_install_git_operations
+  const id = await insertWithIdentity(tx, `INSERT INTO ${storage(tx).operations}
     (owner_user_id, scope_type, scope_id, skill_key, kind, source, source_commit,
      version_number, release_request_id, old_path, target_path, payload, next_attempt_at, skill_code, status)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15)`,
@@ -66,7 +67,7 @@ const matchingIntent = `scope_type=$1 AND scope_id=$2 AND (skill_key=$3 OR skill
   AND kind IN ('install','remove')`
 
 export async function latestIntent(tx: Transaction, location: Location, code: string) {
-  const [row] = await tx.rows<IdentityRow>(`SELECT id FROM skill_install_git_operations
+  const [row] = await tx.rows<IdentityRow>(`SELECT id FROM ${storage(tx).operations}
     WHERE ${matchingIntent} ORDER BY id DESC LIMIT 1`, [...locationValues(location), code])
   return row ? String(row.id) : null
 }
@@ -75,14 +76,14 @@ export async function latestIntent(tx: Transaction, location: Location, code: st
 export async function insertGitOperation(tx: Transaction, input: GitOperationInput): Promise<string> {
   if (input.kind === 'cleanup') return insert(tx, input)
   const pending = await tx.rows<IdentityRow>(
-    `SELECT id FROM skill_install_git_operations WHERE ${matchingIntent} AND status='pending'`,
+    `SELECT id FROM ${storage(tx).operations} WHERE ${matchingIntent} AND status='pending'`,
     [...locationValues(input), input.skillCode ?? null])
   for (const row of pending) await cancelGitOperation(tx, String(row.id))
   return insert(tx, input)
 }
 
 export async function getGitOperation(tx: Transaction, operationId: string): Promise<GitOperation | undefined> {
-  const [row] = await tx.rows<OperationRow>('SELECT * FROM skill_install_git_operations WHERE id = CAST($1 AS BIGINT)', [operationId])
+  const [row] = await tx.rows<OperationRow>(`SELECT * FROM ${storage(tx).operations} WHERE id = CAST($1 AS BIGINT)`, [operationId])
   if (!row) return undefined
   return {
     id: String(row.id), ownerUserId: row.owner_user_id,
@@ -105,29 +106,29 @@ export async function cancelGitOperation(tx: Transaction, operationId: string,
   options: { invalidEntry?: boolean } = {}): Promise<void> {
   const operation = await getGitOperation(tx, operationId)
   if (!operation || operation.status !== 'pending' || operation.kind === 'cleanup') return
-  await tx.run("UPDATE skill_install_git_operations SET status = 'superseded' WHERE id = CAST($1 AS BIGINT)", [operationId])
+  await tx.run(`UPDATE ${storage(tx).operations} SET status = 'superseded' WHERE id = CAST($1 AS BIGINT)`, [operationId])
   // An immutable pin with the wrong entry code cannot have reached the Git write on any attempt.
   // Re-reading it in a verification job would fail permanently and block card maintenance.
   if (!options.invalidEntry) await queueCleanups(tx, operation, [operation.oldPath, operation.targetPath])
 }
 
 export async function finishGitOperation(tx: Transaction, operationId: string): Promise<void> {
-  await tx.run(`UPDATE skill_install_git_operations SET status = 'complete', last_error = NULL
+  await tx.run(`UPDATE ${storage(tx).operations} SET status = 'complete', last_error = NULL
     WHERE id = CAST($1 AS BIGINT) AND status = 'pending'`, [operationId])
 }
 
 export async function failGitOperation(tx: Transaction, operationId: string, error: string): Promise<void> {
   const [row] = await tx.rows<{ attempt_count: number }>(
-    "SELECT attempt_count FROM skill_install_git_operations WHERE id = CAST($1 AS BIGINT) AND status = 'pending' FOR UPDATE", [operationId])
+    `SELECT attempt_count FROM ${storage(tx).operations} WHERE id = CAST($1 AS BIGINT) AND status = 'pending' FOR UPDATE`, [operationId])
   if (!row) return
   const delay = Math.min(300_000, 1000 * 2 ** Math.min(row.attempt_count, 9))
-  await tx.run(`UPDATE skill_install_git_operations SET attempt_count = attempt_count + 1,
+  await tx.run(`UPDATE ${storage(tx).operations} SET attempt_count = attempt_count + 1,
     next_attempt_at = $2, last_error = $3 WHERE id = CAST($1 AS BIGINT) AND status = 'pending'`,
     [operationId, new Date(Date.now() + delay), Array.from(error).slice(0, 500).join('')])
 }
 
 export async function pendingGitOperations(tx: Transaction, limit: number): Promise<string[]> {
-  const rows = await tx.rows<IdentityRow>(`SELECT id FROM skill_install_git_operations
+  const rows = await tx.rows<IdentityRow>(`SELECT id FROM ${storage(tx).operations}
     WHERE status = 'pending' AND (attempt_count = 0 OR next_attempt_at <= $2) ORDER BY next_attempt_at, id LIMIT $1`, [limit, new Date()])
   return rows.map(row => String(row.id))
 }

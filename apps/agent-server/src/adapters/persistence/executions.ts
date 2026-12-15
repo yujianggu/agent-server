@@ -86,6 +86,7 @@ type ClaimRow = {
   username: string
   user_name: string
   project_name: string
+  project_kind: Execution['projectKind']
   library_space_id: string | number | null
   has_library_history: boolean
   has_expert_history: boolean
@@ -120,6 +121,7 @@ async function nextCandidate(tx: Transaction) {
     SELECT j.conversation_id, j.turn_id, j.state, c.owner_id,
       COALESCE(c.removed_project_id, c.project_id) AS project_id, c.library_space_id,
       u.username, u.display_name AS user_name, project.name AS project_name,
+      CASE WHEN project.personal_owner_id IS NULL THEN 'project' ELSE 'personal' END AS project_kind,
       t.status, t.user_message_id, t.expert_id, t.expert_resources, t.model_id, m.body, p.provider_thread_id, ref.provider_turn_id,
       j.lease_version, t.retry_of_turn_id,
       EXISTS (
@@ -156,7 +158,7 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
   if (!lease) return null
   const job = {
     userId: candidate.owner_id, username: candidate.username, projectId: String(candidate.project_id),
-    userDisplayName: candidate.user_name, projectName: candidate.project_name,
+    userDisplayName: candidate.user_name, projectName: candidate.project_name, projectKind: candidate.project_kind,
     librarySpaceId: candidate.library_space_id === null ? null : String(candidate.library_space_id),
     previousLibraryInputs: await previousInputs(tx, candidate.retry_of_turn_id),
     hasLibraryHistory: candidate.has_library_history,

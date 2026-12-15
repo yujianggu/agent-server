@@ -26,7 +26,7 @@ objectTypes:
       - { name: description, type: text, description: 修订中的专家描述。 }
       - { name: instruction, type: text, description: 执行指导，详情接口按所有者权限返回。 }
       - { name: skill_ids, type: text-list, description: 专家绑定的技能能力标识。 }
-      - { name: plugin_ids, type: text-list, description: 专家绑定的插件能力标识。 }
+      - { name: plugin_ids, type: text-list, description: 专家绑定的插件能力标识。托管插件包含作品主键和代号，外部插件包含市场卡片主键。 }
     evidence: [EExpertModel, EExpertAccess, EExpertCapability]
   - id: ExpertAvailabilityEvent
     description: 专家启用或停用实际发生变化时写入的审计记录。
@@ -388,9 +388,9 @@ functions:
     objects: [User, Expert, ExpertRevision, ExpertShare, ExpertInstallation]
     evidence: [EExpertAccess, EExpertTurn]
   - id: ResolveExpertCapabilities
-    description: 读取部署允许的能力和已安装托管插件，校验 ID、版本、摘要并合成技能指导。
-    implementation: createExpertCapabilityCatalog / withInstalledExpertPlugins
-    objects: [ExpertRevision, PluginInstallation, PluginVersion]
+    description: 解析部署目录及调用人安装的托管和外部插件。项目内优先选择项目安装，按主键、代号、来源、版本、提交及摘要复核实际绑定，合并相同内容的技能指导。
+    implementation: createExpertCapabilityCatalog / withInstalledExpertPlugins / managedPluginExpertCapabilities
+    objects: [ExpertRevision, Project, PluginInstallation, PluginVersion, MarketItem]
     evidence: [EExpertCapability, EExpertTurn]
 
 governance:
@@ -413,7 +413,7 @@ governance:
     description: 共享与市场安装允许使用专家。返回专家详情时，指令和原始能力绑定受所有者权限约束。
     evidence: [EExpertAccess, EExpertDistribution]
   - id: RequireExecutionCapabilityAccess
-    description: 执行时按请求人重新核验专家及能力，已派发回合记录实际引用，市场可见性只用于发现入口。
+    description: 执行时按请求人和项目重新核验专家及能力，分享不转移安装授权。已派发回合记录实际引用，重试时不得换用同代号的其他作品或不同版本。
     evidence: [EExpertCapability, EExpertTurn]
   - id: SeparateInstallationFromListing
     description: 上架记录控制新安装和浏览，已安装版本由安装记录固定。对专家执行还须核验专家启用状态。

@@ -1,3 +1,4 @@
+import { storage } from './records.js'
 import { ServiceError } from '../../service-error.js'
 import { repositorySkillKey, resolveMarketItemId } from '../../adapters/persistence/market-item-identity.js'
 import type { Transaction } from '../../adapters/persistence/database.js'
@@ -28,7 +29,7 @@ export async function effectiveKey(tx: Transaction, row: EffectiveRow) {
 }
 
 async function skillColumn(tx: Transaction, key: string) {
-  if (!key.startsWith('repo_')) return { name: 'skill_id', value: key }
+  if (!key.startsWith('repo_')) return { name: storage(tx).id, value: key }
   const value = await resolveMarketItemId(tx, key.slice(5))
   return { name: 'repository_item_id', value }
 }
@@ -38,24 +39,24 @@ export async function effective(tx: Transaction, location: InstallLocation) {
   if (!column.value) return undefined
   const scope = location.projectId ? 'project_id' : 'user_id'
   const parameter = location.projectId ? 'CAST($1 AS BIGINT)' : '$1'
-  const [row] = await tx.rows<EffectiveRow>(`SELECT * FROM managed_skill_installations
+  const [row] = await tx.rows<EffectiveRow>(`SELECT *, ${storage(tx).id} AS skill_id, ${storage(tx).code} AS skill_code FROM ${storage(tx).installations}
     WHERE ${scope} = ${parameter} AND ${column.name} = CAST($2 AS BIGINT)`,
     [location.projectId ?? location.ownerUserId, column.value])
   return row
 }
 
 export async function pathReference(tx: Transaction, op: GitOperation, path: string): Promise<EffectiveRow | 'pending' | undefined> {
-  const [pending] = await tx.rows(`SELECT 1 FROM skill_install_git_operations
+  const [pending] = await tx.rows(`SELECT 1 FROM ${storage(tx).operations}
     WHERE target_path = $1 AND kind = 'install' AND status = 'pending' LIMIT 1`, [path])
   // Current paths carry no package key. Compare the owner's actual scope rows, including a
   // different package that has since acquired this directory. Historical paths still carry a key.
   const key = installedSkillKey(path)
   const parts = path.split('/')
   const segment = parts.length === 5 ? parts[1]! : op.ownerUserId
-  const rows = await tx.rows<EffectiveRow>(`SELECT i.* FROM managed_skill_installations i
+  const rows = await tx.rows<EffectiveRow>(`SELECT i.*, i.${storage(tx).id} AS skill_id, i.${storage(tx).code} AS skill_code FROM ${storage(tx).installations} i
     LEFT JOIN projects p ON p.id=i.project_id
     WHERE (i.user_id IN ($1,$2) OR p.owner_user_id IN ($1,$2))
-      AND ($3::text IS NULL OR i.skill_code=$3)`, [op.ownerUserId, segment, key ? null : op.skillCode ?? null])
+      AND ($3::text IS NULL OR i.${storage(tx).code}=$3)`, [op.ownerUserId, segment, key ? null : op.skillCode ?? null])
   for (const row of rows) {
     const projectId = row.project_id === null ? undefined : String(row.project_id)
     const owner = projectId ? await projectSkillStorageOwner(tx, projectId) : row.user_id
@@ -89,19 +90,19 @@ export async function activate(tx: Transaction, op: Activation, current: Effecti
   if (current) {
     // Refreshing an external source keeps the original installation date.
     const stamp = repository && String(current.repository_item_id) === itemId ? '' : ', installed_at = ' + now
-    await tx.run(`UPDATE managed_skill_installations SET version_number=$2, source=$3, source_commit=$4,
-      release_request_id=$5, skill_id=CAST($6 AS BIGINT), repository_item_id=CAST($7 AS BIGINT),
+    await tx.run(`UPDATE ${storage(tx).installations} SET version_number=$2, source=$3, source_commit=$4,
+      release_request_id=$5, ${storage(tx).id}=CAST($6 AS BIGINT), repository_item_id=CAST($7 AS BIGINT),
       installation_metadata=$8::jsonb${stamp} WHERE id=CAST($1 AS BIGINT)`,
     [String(current.id), op.versionNumber, op.source, op.sourceCommit, op.releaseRequestId, skillId, itemId, metadata])
   } else {
-    await tx.run(`INSERT INTO managed_skill_installations
-      (scope_type,user_id,project_id,skill_id,repository_item_id,version_number,source,source_commit,release_request_id,installed_at,skill_code,installation_metadata)
+    await tx.run(`INSERT INTO ${storage(tx).installations}
+      (scope_type,user_id,project_id,${storage(tx).id},repository_item_id,version_number,source,source_commit,release_request_id,installed_at,${storage(tx).code},installation_metadata)
       VALUES ($1,$2,CAST($3 AS BIGINT),CAST($4 AS BIGINT),CAST($5 AS BIGINT),$6,$7,$8,$9,${now},$10,$11::jsonb)`, [op.scopeType,
       op.scopeType === 'user' ? op.scopeId : null, op.scopeType === 'project' ? op.scopeId : null,
       skillId, itemId, op.versionNumber, op.source, op.sourceCommit, op.releaseRequestId, op.skillCode, metadata])
   }
   if (!repository) {
-    await tx.run(`UPDATE managed_skill_installable_versions SET first_installed_at=now()
-      WHERE skill_id=CAST($1 AS BIGINT) AND version_number=$2 AND first_installed_at IS NULL`, [op.skillKey, op.versionNumber])
+    await tx.run(`UPDATE ${storage(tx).installableVersions} SET first_installed_at=now()
+      WHERE ${storage(tx).id}=CAST($1 AS BIGINT) AND version_number=$2 AND first_installed_at IS NULL`, [op.skillKey, op.versionNumber])
   }
 }

@@ -32,13 +32,13 @@ export class Store extends ConversationQueries implements TurnRepository {
   readonly businessSystems: BusinessSystemQueries
   readonly schedules: TaskQueries
 
-  constructor(private readonly adapter: Database, installedSync?: SkillInstallSync, loadSkillCode?: LoadMarketSkillCode, syncOptions?: MarketSyncOptions) {
+  constructor(private readonly adapter: Database, installedSync?: SkillInstallSync, loadSkillCode?: LoadMarketSkillCode, syncOptions?: MarketSyncOptions, installedPlugins?: SkillInstallSync) {
     super(adapter)
     this.jobs = new ExecutionJobs(adapter)
     this.adminProjects = new AdminProjectQueries(adapter)
-    this.projectManagement = new ProjectQueries(adapter, installedSync)
+    this.projectManagement = new ProjectQueries(adapter, installedSync, installedPlugins)
     this.expertManagement = new ExpertQueries(adapter)
-    this.market = new MarketQueries(adapter, installedSync, loadSkillCode, syncOptions)
+    this.market = new MarketQueries(adapter, installedSync, loadSkillCode, syncOptions, installedPlugins)
     this.workItems = new HomeWorkItemQueries(adapter)
     this.businessDashboards = new BusinessDashboardQueries(adapter)
     this.businessSystems = new BusinessSystemQueries(adapter)

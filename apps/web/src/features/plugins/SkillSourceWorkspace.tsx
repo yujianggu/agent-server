@@ -154,6 +154,16 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
     })
   }
 
+  async function savePluginChange(next: SkillSources, path: string, message: string) {
+    if (!draftsReady || [...drafts.keys()].some(key => {
+      const previous = sources.files.find(file => file.path === key)
+      return !previous || !next.files.includes(previous)
+    })) throw new Error('请先保存相关文件的修改，再调整内置技能。')
+    await perform('create', async () => {
+      if (await saveSources(commit, next, message, path)) setFocusPath(undefined)
+    })
+  }
+
   function changeDraft(next: SkillFileDraft, savedText: string) {
     if (next.text !== savedText) setDraft(next)
     else {
@@ -199,7 +209,7 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
       {file ? <SkillSourceBrowser key={importRevision} sources={sources} file={file} disabled={!!busy}
         autoFocus={focusPath === file.path} draft={drafts.get(file.path)} draftsReady={draftsReady} draftPending={draftPending} draftError={draftError}
         dirtyPaths={new Set(drafts.keys())} onSelect={path => { setError(''); setFocusPath(undefined); setSelectedPath(path) }}
-        onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
+        onPluginChange={plugin ? savePluginChange : undefined} onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
       {missingFileDrafts.length > 0 && <section className="skill-source-detached-drafts" aria-label="缺少源文件的草稿">
         <h3>缺少源文件的草稿</h3>
         {missingFileDrafts.map(draft => <SkillSourceDraftRecovery key={draft.path} draft={draft} />)}

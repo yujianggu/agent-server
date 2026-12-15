@@ -5,8 +5,7 @@ import { SidebarGroup } from '../../app/SidebarGroup'
 import { catalog, searchPlugins, type Plugin } from './catalog'
 import { installedPlugins, pluginDirectoryKey, readDirectory, type CustomPlugin, type Directory } from './local-directory'
 import { MarketCatalog } from './MarketCatalog'
-import { MarketHeader } from './MarketHeader'
-import { ManagedInstalledPlugins } from './ManagedInstalledPlugins'
+import { InstalledSkillsWorkspace } from './InstalledSkillsWorkspace'
 import { ManagedPluginsWorkspace } from './ManagedPluginsWorkspace'
 import { myPluginsRoute, myPluginsUrl } from './plugin-routes'
 import { mySkillsRoute, mySkillsUrl } from './skill-routes'
@@ -206,17 +205,18 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
         {sections.map(({ id, title, icon, items }) => <SidebarGroup key={id} title={title} icon={icon} expanded={sectionsOpen[id]}
           onToggle={() => setSectionsOpen(previous => ({ ...previous, [id]: !previous[id] }))}>
           {items.map(item => {
-            const isMySkills = item.id === 'develop-skills'
+            const developingItem = item.id === 'develop-skills' || item.id === 'develop-plugins'
+            const createLabel = item.id === 'develop-plugins' ? '新建插件' : '新建技能'
             const selected = view === item.id
-            const entry = <button key={item.id} className={isMySkills ? 'sidebar-row-link' : 'sidebar-item'} type="button"
+            const entry = <button key={item.id} className={developingItem ? 'sidebar-row-link' : 'sidebar-item'} type="button"
               aria-current={selected ? 'page' : undefined} onClick={() => openView(item.id)}>
               <item.icon size={17} aria-hidden="true" />{item.title}
             </button>
-            if (!isMySkills) return entry
+            if (!developingItem) return entry
             return <div key={item.id} className={'sidebar-row my-skills-row' + (selected ? ' selected' : '')}>
               {entry}
-              <button className="icon-button sidebar-create-action" type="button" aria-label="新建技能" title="新建技能"
-                aria-haspopup="dialog" onClick={() => openView('develop-skills', 'dialog')}>
+              <button className="icon-button sidebar-create-action" type="button" aria-label={createLabel} title={createLabel}
+                aria-haspopup="dialog" onClick={() => openView(item.id, 'dialog')}>
                 <Plus size={16} aria-hidden="true" />
               </button>
             </div>
@@ -231,23 +231,23 @@ export function PluginWorkspace({ workspaceKey, sidebarOpen, setSidebarOpen, rou
           aria-expanded="false" onClick={() => setSidebarOpen(true)}><PanelLeftOpen size={19} /></button>
       </div>}
       {(view === 'develop-skills' || view === 'installed-skills') && <SkillsWorkspace key={view}
-        workspaceKey={workspaceKey} plugins={installed} developing={view === 'develop-skills'}
+        workspaceKey={workspaceKey} plugins={installed} openPlugin={name => { openView('installed-plugins'); setQuery(name) }} developing={view === 'develop-skills'}
         closeSidebarEditor={creating ? closeCreation : undefined} mySkillId={skillsRoute?.skillId}
         openMySkill={openMySkill} backToMySkills={backToMySkills} />}
       {view === 'plugin-market' && <MarketCatalog kind="plugin" workspaceKey={workspaceKey} key={view} />}
       {view === 'skill-market' && <MarketCatalog kind="skill" workspaceKey={workspaceKey} key={view} />}
       {developing && <ManagedPluginsWorkspace workspaceKey={workspaceKey} myPluginId={pluginsRoute?.pluginId}
         openMyPlugin={openMyPlugin} backToMyPlugins={backToMyPlugins} closeSidebarEditor={creating ? closeCreation : undefined} />}
-      {view === 'installed-plugins' && <div className="plugin-page">
-        <MarketHeader title="已安装插件" icon={Puzzle}
-          searchLabel="搜索已安装插件" searchRef={searchInput} query={query} onSearch={setQuery}>
-          <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
-            onClick={() => setSettings(true)}><Settings size={17} /></button>
-        </MarketHeader>
-        {error && <p role="alert">{error}</p>}
-        {!!results.length && <PluginGrid plugins={results} inspect={plugin => setDetailId(plugin.id)} />}
-        <ManagedInstalledPlugins workspaceKey={workspaceKey} query={query} legacyCount={results.length} />
-      </div>}
+      {view === 'installed-plugins' && <InstalledSkillsWorkspace workspaceKey={workspaceKey} plugins={[]} pluginControls={{
+        query, onSearch: setQuery, searchRef: searchInput,
+        actions: <button className="icon-button market-action" type="button" title="插件设置" aria-label="插件设置"
+          onClick={() => setSettings(true)}><Settings size={17} /></button>,
+        records: (results.length || error) ? <section aria-label="本地记录">
+          <h2>本地记录</h2>
+          {error && <p role="alert">{error}</p>}
+          <PluginGrid plugins={results} inspect={plugin => setDetailId(plugin.id)} />
+        </section> : null,
+      }} />}
     </main>
     {settings && <Modal title="插件设置" close={() => setSettings(false)}><div className="plugin-detail">
       <p>管理此浏览器中保存的插件记录。</p>

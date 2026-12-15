@@ -54,7 +54,7 @@
 | `expert_shares` | `ExpertShare` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
 | `experts` | `Expert` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
 | `managed_plugin_installations` | `PluginInstallation` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `managed_plugin_listings` | `PluginListing` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `plugin_install_git_operations` | `PluginInstallGitOperation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
 | `managed_plugin_releases` | `PluginPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `managed_plugin_versions` | `PluginVersion` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `managed_plugins` | `ManagedPlugin` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |

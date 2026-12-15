@@ -1,3 +1,4 @@
+import { packageTransaction } from '../../modules/managed-skills/records.js'
 import type { CreateProjectInput, ProjectDetail, ProjectSummary } from '@agent-server/protocol'
 import type { LibrarySource } from '../../modules/attachments/ports/attachment-service.js'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
@@ -40,7 +41,8 @@ async function projectSummary(tx: Transaction, actor: Actor, id: string): Promis
 }
 
 export class ProjectQueries implements ProjectRepository {
-  constructor(private readonly database: Database, private readonly installedSync?: Pick<SkillInstallSync, 'removeProject' | 'run'>) {}
+  constructor(private readonly database: Database, private readonly installedSync?: Pick<SkillInstallSync, 'removeProject' | 'run'>,
+    private readonly pluginSync?: Pick<SkillInstallSync, 'removeProject' | 'run'>) {}
 
   list(actor: Actor): Promise<ProjectSummary[]> {
     return this.database.transaction(async (tx) => {
@@ -88,6 +90,7 @@ export class ProjectQueries implements ProjectRepository {
 
   async remove(actor: Actor, id: string): Promise<void> {
     const sync = this.installedSync
+    const plugins = this.pluginSync
     const operations = await this.database.transaction(async (tx) => {
       await lockInstallCatalog(tx)
       await checkAccess(tx, actor, null)
@@ -109,15 +112,18 @@ export class ProjectQueries implements ProjectRepository {
       // Record cleanup while project ownership and effective installs are still available.
       const removeSkills = sync?.removeProject ?? planProjectSkillRemoval
       const queued = await removeSkills(tx, id)
+      const removePlugins = plugins?.removeProject ?? planProjectSkillRemoval
+      const pluginQueue = await removePlugins(packageTransaction(tx, 'plugin'), id)
+      await tx.run('DELETE FROM managed_plugin_installations WHERE project_id = CAST($1 AS BIGINT)', scope)
       await tx.run('DELETE FROM managed_skill_installations WHERE project_id = CAST($1 AS BIGINT)', scope)
       const removedAt = tx.engine === 'postgres' ? "(clock_timestamp() AT TIME ZONE 'UTC')" : 'clock_timestamp()'
       await tx.rows(`
         UPDATE projects SET removed_at = ${removedAt}, directory_name_key = NULL WHERE id = CAST($1 AS BIGINT)
       `, scope)
-      return queued
+      return [...queued.map(op => () => sync?.run(op)), ...pluginQueue.map(op => () => plugins?.run(op))]
     })
     // removeProject's cleanup is durable. A failed Git attempt is retried on recovery.
-    if (sync) await Promise.allSettled(operations.map(operation => sync.run(operation)))
+    await Promise.allSettled(operations.map(operation => operation()))
   }
 
   pin(actor: Actor, id: string, pinned: boolean): Promise<ProjectSummary> {

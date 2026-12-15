@@ -93,6 +93,20 @@ test('an unsynchronized repository card never attempts an upstream or internal G
   expect(await store.list(actor, 'user')).toEqual([])
 })
 
+test('checked installs cannot silently resume an older pending operation or accept a stale card', async t => {
+  const { actor, id, store, git, publish } = await setup(t)
+  git.read.mockRejectedValueOnce(new Error('Git unavailable'))
+  await expect(store.install(actor, id)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
+  await publish(updated, 2)
+  for (const expected of [1, 2]) {
+    await expect(store.install(actor, id, undefined, undefined, expected))
+      .rejects.toMatchObject({ code: 'MARKET_ITEM_CHANGED', status: 409 })
+  }
+  expect(git.ensureInstalled).not.toHaveBeenCalled()
+  expect(await store.list(actor, 'user')).toEqual([])
+  await expect(store.install(actor, id)).resolves.toMatchObject({ version: 1, latestVersion: 2 })
+})
+
 test('a queued retry reads its original internal commit even after a later sync', async t => {
   const { actor, id, store, database, git, publish, sourceCode, sync } = await setup(t)
   git.read.mockRejectedValueOnce(new Error('Git unavailable'))

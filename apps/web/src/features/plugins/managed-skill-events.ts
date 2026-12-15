@@ -5,7 +5,7 @@ export type ManagedSkillUpdate = { kind: 'directory' } | { kind: 'sources'; skil
 type ManagedPackageKind = 'skill' | 'plugin'
 // A recreated skill can have the same code. Never use a prior work's local drafts for it.
 export function managedDraftKey(kind: ManagedPackageKind, skill: { id: string; workId?: string }) {
-  return kind === 'plugin' ? 'plugin:' + skill.id : 'work:' + (skill.workId ?? 'unidentified:' + skill.id)
+  return (kind === 'plugin' ? 'plugin:' : 'work:') + (skill.workId ?? 'unidentified:' + skill.id)
 }
 const eventKey = (workspaceKey: string, kind: ManagedPackageKind) => `managed-${kind}-change.${workspaceKey}`
 

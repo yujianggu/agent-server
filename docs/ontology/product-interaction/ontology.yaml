@@ -48,6 +48,21 @@ systemFacts:
     feature: 开发、安装和市场入口
     description: 插件工作区分组提供我的插件和技能、已安装插件和技能、插件及技能市场。内置目录的部分个人记录保存在浏览器。
     evidence: [E-PLUGIN]
+  - id: PluginAuthorLifecycle
+    page: '/plugins?view=my-plugins'
+    feature: 创建、安装、发布和退出使用
+    description: 我的插件支持卡片、搜索和空态创建。代号在同一作者名下唯一。安装时选择当前账号或本人项目，首次安装已保存的草稿需试跑并填写结果。列表和操作使用平台版本，版本详情另列清单版本。安装过的最新版本可选择分类上架。未发布作品按安装和待处理任务限制永久删除，删除中可重试。曾发布的插件下架后可归档，归档弹窗展示个人和项目安装数量。恢复后保持下架。
+    evidence: [E-PLUGIN-AUTHOR]
+  - id: PluginInstallationViews
+    page: /plugins
+    feature: 查看个人、项目和系统安装及内置技能
+    description: 已安装插件按个人、项目、系统筛选，项目按名称分组。浏览器保留的插件及其内置技能标注为本地记录，仅在全部和个人归属中展示。安装详情按已安装的版本与提交读取源码。切换来源时须确认覆盖，移除时提交所见的安装信息。已安装技能按所属插件和位置展示内置技能，可只读查看、打开所属插件列表，升级和移除随整包进行。
+    evidence: [E-PLUGIN-INSTALLED]
+  - id: ProjectEffectivePlugins
+    page: '/projects/{id}?tab=plugins'
+    feature: 项目生效插件
+    description: 项目详情的已装插件页签按服务端生效清单显示项目、个人或系统来源。卸载项目版本后重新读取清单，仍有个人安装时显示个人版本。移除个人版本前提示对其他项目的影响。本地记录独立展示，不参与项目执行。
+    evidence: [E-PLUGIN-INSTALLED, E-PLUGIN-PROJECT]
   - id: SkillAuthorLifecycle
     page: '/plugins?view=my-skills'
     feature: 作者删除、归档或恢复技能
@@ -68,6 +83,11 @@ systemFacts:
     feature: 技能和插件草稿保存、试跑和版本确认
     description: 保存成功后，页面立即采用服务端返回的 Git 提交。保存前发起的草稿读取完成时，不会将试跑包或版本确认的候选提交退回旧版本。随后发起的读取仍可反映其他标签页的修改。
     evidence: [E-MANAGED-DRAFT]
+  - id: PluginSourceStructure
+    page: /plugins
+    feature: 插件源文件、内置技能与组件预览
+    description: 插件默认打开清单，显示清单版本、内置技能数量、组件和兼容性提示。点击技能可定位到 SKILL.md。作者可在草稿中新建技能、从我的技能复制已确认版本及资源、导入单个技能 ZIP，或确认移除直接子技能。目录冲突不覆盖，后续修改独立技能不影响已复制的内容。含暂不支持的组件时可预览文件并查看原因，不能通过草稿安装。市场和已安装版本只读展示相应快照。
+    evidence: [E-PLUGIN-STRUCTURE]
   - id: MySkillsWorkspaceEmptyState
     page: '/plugins?view=my-skills'
     feature: 我的技能列表与空态创建入口
@@ -89,7 +109,7 @@ systemFacts:
     evidence: [E-ADMIN-ACCESS, E-ADMIN-NAVIGATION]
   - id: AdminNavigation
     feature: 后台管理导航
-    description: 项目管理、技能管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」提供市场卡片，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
+    description: 项目管理、技能管理、插件管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」和「插件管理」分别提供市场卡片，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
     evidence: [E-ADMIN-NAVIGATION]
   - id: AdminProjectList
     page: /admin/projects
@@ -101,6 +121,21 @@ systemFacts:
     feature: 项目详情
     description: 点击项目名称或直接访问 /admin/projects/:id 时，在列表上打开右侧只读详情抽屉。从列表打开后关闭抽屉，筛选、分页和滚动位置得以保留。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PROJECT]
+  - id: PluginMarketVersions
+    page: /plugins
+    feature: 插件市场筛选、预览和安装
+    description: 官方和外部插件共用来源标签、分类筛选、代号搜索和分页。外部仓库卡片保留仓库链接，已同步的版本可查看整包源码、下载 ZIP 和选择个人或项目安装位置。预览列出内置技能和组件。外部插件市场和已安装详情核对目标版本的可执行性，内置技能缺少正文等问题显示原因并禁用安装或更新。安装、覆盖确认和更新均提交所见版本，版本变更后须刷新并重新确认。
+    evidence: [E-PLUGIN-MARKET-VERSIONS]
+  - id: AdminPluginMarketCards
+    page: /admin/plugins
+    feature: 插件管理的市场卡片
+    description: 插件管理分组下的市场卡片独立按关键词、来源和状态查询外部插件。卡片显示插件代号，已同步卡片的来源、路径和 Git 引用只读。外部草稿或已下架卡片可发起删除并核对所见信息。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PLUGIN-CARDS]
+  - id: AdminPluginMarketSync
+    page: /admin/market/sources
+    feature: 外部插件来源同步与排除名单
+    description: 外部插件仓库使用插件根目录。来源列表显示插件数和同步状态，点击「同步插件」打开右侧抽屉，可查看记录、重试和按插件代号管理排除名单。
+    evidence: [E-ADMIN-MARKET-SYNC, E-ADMIN-PLUGIN-CARDS]
   - id: AdminMarketSourceSync
     page: /admin/market/sources
     feature: 外部技能来源同步与记录
@@ -113,7 +148,7 @@ systemFacts:
     evidence: [E-ADMIN-MARKET-SYNC]
   - id: ExternalSkillVersions
     feature: 外部市场技能源码和版本更新
-    description: 技能市场保留上游仓库链接。已同步的外部技能支持预览源码、下载所见版本 ZIP 和选择安装位置，未同步时提示等待管理员同步。个人或项目安装显示当前版本，有更新时提示可用版本。在已安装详情可下载该位置的固定版本或主动更新。
+    description: 技能市场保留上游仓库链接。已同步的外部技能支持预览源码、下载所见版本 ZIP 和选择安装位置，未同步时提示等待管理员同步。个人或项目安装显示当前版本，有更新时提示可用版本。在已安装详情可下载该位置的固定版本或主动更新。外部技能安装、覆盖确认和更新均提交所见市场版本，版本变更后须刷新并重新确认。
     evidence: [E-EXTERNAL-SKILL-VERSION]
   - id: AdminMarketSkillDeletion
     page: /admin
@@ -138,7 +173,7 @@ systemFacts:
   - id: AdminOfficialSourceConnection
     page: /admin/market/sources
     feature: 官方仓库凭据与市场来源连接测试
-    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，默认分支可选。表单和详情展示 draft/shared 和 market/shared，技能还展示 installed/shared。已配置的 Git 用户名和访问令牌不回显，绑定未变时均留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
+    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，默认分支可选。表单和详情展示 draft/shared、market/shared 和安装分支（技能为 installed/shared，插件为 installed/plugins）。已配置的 Git 用户名和访问令牌不回显，绑定未变时均留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
     evidence: [E-ADMIN-MARKET-KINDS]
   - id: AdminDictionaryTypeEdit
     page: /admin/dictionaries

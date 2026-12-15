@@ -1,4 +1,4 @@
-import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillInstallation, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView, SystemSkillInstallation } from '@agent-server/protocol'
+import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView, SystemSkillInstallation } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
 import { marketBranch } from './draft-branch.js'
@@ -13,7 +13,7 @@ type SourceGit = Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive' 
 export type ManagedSkills = {
   repository: Pick<ManagedSkillRepository, 'owned' | 'create' | 'update' | 'remove' | 'mine' | 'market' | 'catalog' | 'versions' | 'version'
     | 'archive' | 'restore' | 'usage' | 'withDraftWrite' | 'needsDraftCleanup'
-    | 'marketCategories' | 'installedSource' | 'projectInstallations' | 'effectiveInstallations' | 'createVersion' | 'publication' | 'publish' | 'unlist' | 'installations' | 'installation' | 'ownedInstallation' | 'install' | 'uninstall'>
+    | 'marketCategories' | 'installedSource' | 'projectInstallations' | 'systemInstallations' | 'effectiveInstallations' | 'createVersion' | 'publication' | 'publish' | 'unlist' | 'installations' | 'installation' | 'ownedInstallation' | 'install' | 'uninstall'>
   git: SourceGit | (() => Promise<SourceGit>)
 }
 
@@ -44,7 +44,6 @@ export function createManagedSkillService({ repository, git }: ManagedSkills, po
     install: async (...args: Parameters<Operations['install']>) => (await bind()).install(...args),
     publish: async (...args: Parameters<Operations['publish']>) => (await bind()).publish(...args),
     trialPackage: async (...args: Parameters<Operations['trialPackage']>) => (await bind()).trialPackage(...args),
-    installedSources: async (...args: Parameters<Operations['installedSources']>) => (await bind()).installedSources(...args),
   }
 }
 
@@ -65,15 +64,9 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
   const read = (branch: string, path: string, commit?: string) =>
     gitResult(() => git.read(branch, path, commit))
 
-  async function installedSources(actor: Actor, id: string, installation: ManagedSkillInstallation) {
-    if (installation.source === 'market') return read(marketBranch, policy.marketPath(id), installation.commit)
-    const owned = await repository.owned(actor, id)
-    return read(owned.draftBranch, owned.draftPath, installation.commit)
-  }
-
   async function sources(actor: Actor, id: string, view: ManagedSkillSourcesView, expectedVersion?: number, projectId?: string) {
-    if (projectId !== undefined && (view !== 'installed' || policy.kind !== 'skill')) throw new ServiceError('INVALID_INPUT', 400)
-    if (view === 'installed' && policy.kind === 'skill') {
+    if (projectId !== undefined && view !== 'installed') throw new ServiceError('INVALID_INPUT', 400)
+    if (view === 'installed') {
       const pinned = await repository.installedSource(actor, id, projectId)
       if (expectedVersion !== undefined && expectedVersion !== pinned.version) throw new ServiceError('NOT_FOUND', 404)
       const snapshot = await read(pinned.branch, pinned.path, pinned.commit)
@@ -88,11 +81,6 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
       if (expectedVersion !== undefined && expectedVersion !== publication.version) throw new ServiceError(`${errorPrefix}_MARKET_VERSION_CHANGED`, 409)
       return read(marketBranch, policy.marketPath(id), publication.commit)
     }
-    if (view === 'installed') {
-      const installation = await repository.installation(actor, id)
-      if (!installation || (expectedVersion !== undefined && expectedVersion !== installation.version)) throw new ServiceError('NOT_FOUND', 404)
-      return installedSources(actor, id, installation)
-    }
     const owned = await repository.owned(actor, id)
     if (view === 'draft') return read(owned.draftBranch, owned.draftPath)
     if (!expectedVersion) throw new ServiceError('INVALID_INPUT', 400)
@@ -106,7 +94,9 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
       if (current.commit) throw conflict()
       return
     }
-    return gitResult(() => git.removeDraft(owned.draftBranch, owned.draftPath, commit))
+    return gitResult(() => policy.kind === 'plugin'
+      ? git.removeDraft(owned.draftBranch, owned.draftPath, commit, 'plugin')
+      : git.removeDraft(owned.draftBranch, owned.draftPath, commit))
   }
 
   async function saveSources(actor: Actor, id: string, input: ManagedSkillSaveSourcesInput, workId?: string) {
@@ -115,14 +105,13 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
     if (input.renameFrom !== undefined && policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
     let source: GitSkillFiles = input
     if (policy.kind === 'skill' && input.operation === 'import') source = prepareManagedSkillImport(id, input, input.renameFrom)
-    else if (input.operation) policy.validate(id, input, policy.kind === 'plugin' && input.operation === 'import')
+    else if (input.operation) policy.validate(id, input, false)
     if (input.operation === 'initialize' && input.baseCommit !== null) throw conflict()
     async function write(owned: OwnedSkill) {
       const saved = await gitResult(() => git.write(owned.draftBranch, owned.draftPath, input.baseCommit, source, `Save ${policy.kind} ${id}`))
       if (!saved.commit) throw unavailable()
       return { ...saved, commit: saved.commit }
     }
-    if (policy.kind === 'plugin') return write(await repository.owned(actor, id))
     if (!workId) throw new ServiceError('INVALID_INPUT', 400)
     return repository.withDraftWrite(actor, id, workId, write)
   }
@@ -139,7 +128,6 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
   }
 
   async function install(actor: Actor, id: string, input: ManagedSkillInstallInput, projectId?: string, workId?: string) {
-    if ('approval' in input && policy.kind !== 'skill') throw new ServiceError('INVALID_INPUT', 400)
     return repository.install(actor, id, input, validateDraft, projectId, workId)
   }
 
@@ -164,5 +152,5 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
     return gitResult(() => git.archive(owned.draftBranch, owned.draftPath, commit))
   }
 
-  return { removeDraft, sources, saveSources, approve, install, publish, trialPackage, installedSources }
+  return { removeDraft, sources, saveSources, approve, install, publish, trialPackage }
 }

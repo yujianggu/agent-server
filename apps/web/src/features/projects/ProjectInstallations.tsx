@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Puzzle } from 'lucide-react'
-import { directoryIconOptions, expertGlyph } from '../../app/directory-icons'
+import { expertGlyph } from '../../app/directory-icons'
 import { InternalLink, type Navigate } from '../../app/navigation'
 import { expertApi } from '../experts/api'
 import { expertUrl } from '../experts/model'
 import { installedPlugins, pluginDirectoryKey, readDirectory } from '../plugins/local-directory'
-import { ManagedInstalledPluginDetails, useInstalledManagedPlugins } from '../plugins/ManagedInstalledPlugins'
-import { packageVersionLabel } from '../plugins/managed-plugins-api'
+import { InstalledSkillsWorkspace } from '../plugins/InstalledSkillsWorkspace'
 import { ProjectStatus } from './ProjectStatus'
 import { useProjectRequest } from './queries'
 
@@ -18,12 +17,9 @@ function readPlugins(key: string) {
   }
 }
 
-export function ProjectInstalledPlugins({ workspaceKey }: { workspaceKey: string }) {
+export function ProjectInstalledPlugins({ workspaceKey, projectId }: { workspaceKey: string; projectId: string }) {
   const key = pluginDirectoryKey(workspaceKey)
   const [{ plugins, error }, setResult] = useState(() => readPlugins(key))
-  const managed = useInstalledManagedPlugins(workspaceKey)
-  const [detailId, setDetailId] = useState<string>()
-  const detail = managed.installations.find(({ skill }) => skill.id === detailId)
   const reload = () => setResult(readPlugins(key))
 
   useEffect(() => {
@@ -34,37 +30,22 @@ export function ProjectInstalledPlugins({ workspaceKey }: { workspaceKey: string
     return () => window.removeEventListener('storage', sync)
   }, [key])
 
-  return <section aria-labelledby="project-installed-plugins-heading">
-    <div className="project-section-header">
-      <h2 id="project-installed-plugins-heading">当前账号已安装的插件</h2>
-    </div>
+  const legacy = <>
     <ProjectStatus error={error} loading={false} reload={reload} label="" />
-    <ProjectStatus error={managed.error} loading={managed.loading} reload={managed.reload} label="正在读取已安装插件…" />
-    {(!!plugins.length || !!managed.installations.length) && <ul className="project-list">
-      {managed.installations.map(installation => {
-        const { skill } = installation
-        const Icon = skill.icon ? directoryIconOptions[skill.icon].icon : Puzzle
-        return <li key={'managed/' + skill.id}>
-          <button className="project-list-row" type="button" onClick={() => setDetailId(skill.id)}>
-            <Icon size={19} aria-hidden="true" />
-            <span className="project-list-label"><strong>{skill.name}</strong><small>{skill.summary}</small></span>
-            <small>{packageVersionLabel(installation)}</small>
-            <ChevronRight size={17} aria-hidden="true" />
-          </button>
-        </li>
-      })}
-      {plugins.map(plugin => <li key={'legacy/' + plugin.id}>
-        <div className="project-list-row">
-          <Puzzle size={19} aria-hidden="true" />
-          <span className="project-list-label"><strong>{plugin.name}</strong>{plugin.summary && <small>{plugin.summary}</small>}</span>
-        </div>
-      </li>)}
-    </ul>}
-    {!error && !managed.error && !managed.loading && !plugins.length && !managed.installations.length &&
-      <div className="project-empty"><p>当前账号还没有已安装的插件。</p></div>}
-    {detail && <ManagedInstalledPluginDetails key={detail.skill.id} installation={detail} workspaceKey={workspaceKey}
-      close={() => setDetailId(undefined)} />}
-  </section>
+    {!!plugins.length && <section aria-labelledby="local-plugins-heading">
+      <h3 id="local-plugins-heading">本地记录</h3>
+      <p>仅保存在此浏览器，不参与项目运行。</p>
+      <ul className="project-list">
+        {plugins.map(plugin => <li key={plugin.id}>
+          <div className="project-list-row">
+            <Puzzle size={19} aria-hidden="true" />
+            <span className="project-list-label"><strong>{plugin.name}</strong>{plugin.summary && <small>{plugin.summary}</small>}</span>
+          </div>
+        </li>)}
+      </ul>
+    </section>}
+  </>
+  return <InstalledSkillsWorkspace workspaceKey={workspaceKey} plugins={[]} project={{ id: projectId, legacy }} />
 }
 
 export function ProjectInstalledExperts({ navigate }: { navigate: Navigate }) {

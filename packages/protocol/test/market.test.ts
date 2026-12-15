@@ -3,6 +3,7 @@ import {
   adminCreateMarketSourceSchema, adminUpdateMarketSourceSchema, marketSourceIdentifierSchema,
   marketGitCredentialSchema, marketSourceSchema, marketSourceConnectionSchema, marketSourceConnectionResultSchema,
   createMarketItemSchema, createMarketSourceSchema, marketItemSchema, updateMarketItemSchema, updateMarketSourceSchema,
+  managedSkillInstallSchema, repositorySkillInstallSchema, managedSkillSourcesSchema, repositorySkillSourcesSchema,
 } from '../src/index.js'
 
 const source = { sourceCode: 'supply-quality', kind: 'skill', name: '供应质量', gitProvider: 'gitlab',
@@ -10,6 +11,36 @@ const source = { sourceCode: 'supply-quality', kind: 'skill', name: '供应质�
 const item = { sourceCode: 'supply-quality', kind: 'skill', title: '质量报告', summary: '汇总质量记录' }
 
 describe('market catalog contracts', () => {
+  it('accepts optional positive version guards only for repository installs and preserves plugin readiness', () => {
+    expect(repositorySkillInstallSchema.parse({})).toEqual({})
+    expect(repositorySkillInstallSchema.parse({ expectedVersion: 2 })).toEqual({ expectedVersion: 2 })
+    for (const expectedVersion of ['1', 0, 1.2, null]) {
+      expect(repositorySkillInstallSchema.safeParse({ expectedVersion }).success).toBe(false)
+    }
+    expect(managedSkillInstallSchema.safeParse({ source: 'market', version: 1, expectedVersion: 1 }).success).toBe(false)
+    const preview = { commit: 'a'.repeat(40), files: [], directories: [], executable: false, compatibilityReason: 'SKILL_BODY_REQUIRED' }
+    for (const schema of [managedSkillSourcesSchema, repositorySkillSourcesSchema]) expect(schema.parse(preview)).toEqual(preview)
+  })
+
+  it('separates plugin and skill scan roots and prevents clients from supplying a plugin code', () => {
+    const plugin = { ...source, kind: 'plugin', pluginsRoot: 'plugins' }
+    expect(createMarketSourceSchema.parse(plugin)).toMatchObject(plugin)
+    expect(adminCreateMarketSourceSchema.parse(plugin)).toMatchObject(plugin)
+    for (const wrong of [{ ...plugin, skillsRoot: 'skills' }, { ...source, pluginsRoot: 'plugins' },
+      { ...plugin, pluginsRoot: '../unsafe' }, { ...plugin, pluginsRoot: '.git/config' }]) {
+      expect(createMarketSourceSchema.safeParse(wrong).success).toBe(false)
+      expect(adminCreateMarketSourceSchema.safeParse(wrong).success).toBe(false)
+    }
+    expect(adminCreateMarketSourceSchema.safeParse({ ...plugin, sourceType: 'official' }).success).toBe(false)
+    expect(adminUpdateMarketSourceSchema.safeParse({ kind: 'skill', pluginsRoot: 'plugins' }).success).toBe(false)
+    expect(updateMarketSourceSchema.safeParse({ pluginsRoot: '' }).success).toBe(true)
+    const pluginCard = { ...createMarketItemSchema.parse({ ...item, kind: 'plugin' }), id: '14', sourceName: source.name,
+      browseUrl: source.repoUrl, publishedAt: null, skillCode: null, pluginCode: 'review-report' }
+    expect(marketItemSchema.parse(pluginCard)).toEqual(pluginCard)
+    expect(marketItemSchema.safeParse({ ...pluginCard, kind: 'skill', skillCode: 'other' }).success).toBe(false)
+    expect(createMarketItemSchema.safeParse({ ...item, kind: 'plugin', pluginCode: 'untrusted' }).success).toBe(false)
+  })
+
   it('exposes the repository skill code only on returned cards', () => {
     const card = { ...createMarketItemSchema.parse(item), id: '12', sourceName: source.name,
       browseUrl: source.repoUrl, publishedAt: null, skillCode: 'review-report' }

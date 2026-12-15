@@ -35,10 +35,13 @@ export const marketSourceCodeSchema = z.string().min(1).max(64).regex(/^[a-z][a-
 export const marketItemStatusSchema = z.enum(['draft', 'published', 'unlisted'])
 export const marketCategorySchema = singleLine(64)
 
+const scanRoot = repoPath.refine(path => !path.split('/').some(part => /^(?:\.git|git~1)\.*$/i.test(part))).optional()
+
 const sourceFields = {
   kind: marketKindSchema,
   name: singleLine(80),
-  skillsRoot: repoPath.refine(path => !path.split('/').some(part => /^(?:\.git|git~1)\.*$/i.test(part))).optional(),
+  skillsRoot: scanRoot,
+  pluginsRoot: scanRoot,
   gitProvider: z.enum(['github', 'gitlab']),
   repoUrl: repositoryUrl,
   defaultBranch: gitRef,
@@ -70,13 +73,21 @@ export const marketSourceConnectionResultSchema = z.strictObject({
   writable: z.literal(true).optional(),
 })
 
-export const createMarketSourceSchema = z.strictObject({
+function validScanRoot(source: { kind?: string; sourceType?: string; skillsRoot?: string; pluginsRoot?: string }) {
+  const skills = source.skillsRoot !== undefined
+  const plugins = source.pluginsRoot !== undefined
+  if (source.sourceType === 'official') return !skills && !plugins
+  return !(skills && plugins) && !(skills && source.kind === 'plugin') && !(plugins && source.kind === 'skill')
+}
+
+const createSourceFields = z.strictObject({
   sourceCode: marketSourceCodeSchema,
   ...sourceFields,
   enabled: sourceFields.enabled.default(true),
   sortOrder: sourceFields.sortOrder.default(0),
 })
-export const updateMarketSourceSchema = z.strictObject(sourceFields).partial()
+export const createMarketSourceSchema = createSourceFields.refine(validScanRoot)
+export const updateMarketSourceSchema = z.strictObject(sourceFields).partial().refine(validScanRoot)
   .refine(value => Object.keys(value).length > 0)
 const officialRepositoryFields = {
   gitProvider: sourceFields.gitProvider.nullable(),
@@ -85,20 +96,20 @@ const officialRepositoryFields = {
 }
 
 export const adminCreateMarketSourceSchema = z.discriminatedUnion('sourceType', [
-  createMarketSourceSchema.extend({ sourceType: z.literal('repository').optional().default('repository') }),
-  createMarketSourceSchema.extend({
+  createSourceFields.extend({ sourceType: z.literal('repository').optional().default('repository') }),
+  createSourceFields.extend({
     sourceType: z.literal('official'),
     credential: marketGitCredentialSchema.optional(),
     defaultBranch: officialRepositoryFields.defaultBranch.default(null),
   }),
-])
+]).refine(validScanRoot)
 // The repository validates the merged record against its selected source type.
 export const adminUpdateMarketSourceSchema = z.strictObject({
   ...sourceFields,
   sourceType: z.enum(['official', 'repository']),
   credential: marketGitCredentialSchema,
   defaultBranch: sourceFields.defaultBranch.nullable(),
-}).partial().refine(value => Object.keys(value).length > 0 && !(value.sourceType === 'repository' && value.credential))
+}).partial().refine(validScanRoot).refine(value => Object.keys(value).length > 0 && !(value.sourceType === 'repository' && value.credential))
 export const marketSourceIdentifierSchema = z.strictObject({ sourceCode: marketSourceCodeSchema })
 
 const registeredSourceFields = { sourceCode: marketSourceCodeSchema, ...sourceFields }
@@ -115,6 +126,7 @@ export const marketSourceSchema = z.discriminatedUnion('sourceType', [
 export const marketSourcesSchema = z.object({ sources: z.array(marketSourceSchema), canManage: z.boolean() })
 
 export const repositorySkillInstallationSchema = z.object({
+  pluginSkills: z.array(z.object({ id: z.string(), path: z.string() })).optional(),
   itemId: marketItemIdSchema,
   sourceCode: marketSourceCodeSchema,
   sourceName: sourceFields.name,
@@ -170,11 +182,12 @@ export const marketItemSchema = z.object({
   id: marketItemIdSchema,
   ...itemFields,
   skillCode: marketSkillCodeSchema.nullable(),
+  pluginCode: marketSkillCodeSchema.nullable().optional(),
   version: z.int().positive().optional(), syncManaged: z.boolean().optional(),
   sourceName: sourceFields.name,
   publishedAt: timestamp.nullable(),
   browseUrl: httpsUrl(8192),
-}).refine(item => item.kind === 'skill' ? item.skillCode !== null : item.skillCode === null, { path: ['skillCode'] })
+}).refine(item => item.kind === 'skill' ? item.skillCode !== null && item.pluginCode == null : item.skillCode === null, { path: ['skillCode'] })
 export const marketItemsSchema = z.object({
   items: z.array(marketItemSchema),
   nextCursor: z.string().nullable(),

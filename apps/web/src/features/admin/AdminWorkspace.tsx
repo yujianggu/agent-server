@@ -14,6 +14,8 @@ export const adminUrl = () => '/admin'
 
 const adminOverview = { url: '/admin/overview', title: '后台管理', icon: ShieldCheck }
 const skillsOverview = { url: '/admin/skills/overview', title: '技能管理', icon: LayoutList }
+const pluginsOverview = { url: '/admin/plugins/overview', title: '插件管理', icon: LayoutList }
+const pluginPages = [{ id: 'plugin-items', url: '/admin/plugins', title: '市场卡片', icon: LayoutList }] as const
 const settingsOverview = { url: '/admin/settings/overview', title: '系统配置', icon: FolderCog }
 const projectsEntry = { url: adminProjectsPath, title: '项目管理', icon: FolderKanban }
 const projectsPage = { id: 'projects', url: adminProjectsPath, title: '项目列表', icon: LayoutList } as const
@@ -27,6 +29,7 @@ const settingsPages = [dictionaryPage, workDirectoriesPage, marketSourcesPage] a
 const adminGroups = [
   { ...projectsEntry, id: 'projects', pages: [projectsPage] },
   { ...skillsOverview, id: 'skills', pages: skillPages },
+  { ...pluginsOverview, id: 'plugins', pages: pluginPages },
   { ...settingsOverview, id: 'settings', pages: settingsPages },
 ] as const
 const adminPages = adminGroups.map(group => group.pages).flat()
@@ -59,7 +62,7 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
   setSidebarOpen: (open: boolean) => void
 }) {
   const sidebarId = useId()
-  const [groupsOpen, setGroupsOpen] = useState({ projects: false, skills: false, settings: false })
+  const [groupsOpen, setGroupsOpen] = useState({ projects: false, skills: false, plugins: false, settings: false })
   const collapseButton = useRef<HTMLButtonElement>(null)
   const expandButton = useRef<HTMLButtonElement>(null)
   const main = useRef<HTMLElement>(null)
@@ -68,8 +71,12 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
   const projectId = projectIdSchema.safeParse(project).data
   const pagePath = path === '/admin/skills/sources' ? marketSourcesPage.url : path === '/admin/skills' ? adminUrl() : path
   const page = projectId ? projectsPage : adminPages.find(entry => entry.url === pagePath)
-  const overview = [adminOverview, skillsOverview, settingsOverview].find(entry => entry.url === path)
-  const entries = overview === settingsOverview ? settingsPages : overview === skillsOverview ? skillPages : [projectsEntry, skillsOverview, ...settingsPages]
+  const overview = [adminOverview, skillsOverview, pluginsOverview, settingsOverview].find(entry => entry.url === path)
+  const entries = overview === settingsOverview ? settingsPages
+    : overview === skillsOverview ? skillPages
+    : overview === pluginsOverview ? pluginPages
+    : [projectsEntry, skillsOverview, pluginsOverview, ...settingsPages]
+  const marketParent = page?.id === 'sources' ? settingsOverview : page?.id === 'plugin-items' ? pluginsOverview : skillsOverview
 
   function toggleSidebar(open: boolean) {
     setSidebarOpen(open)
@@ -141,8 +148,8 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
         : page?.id === 'work-directories' ? <WorkDirectoriesWorkspace header={
           <AdminPageHeading title={page.title} parents={[adminOverview, settingsOverview]} navigate={followAdminLink} />
         } />
-        : page ? <MarketAdminWorkspace key={page.id} section={page.id} header={
-          <AdminPageHeading title={page.title} parents={[adminOverview, page.id === 'sources' ? settingsOverview : skillsOverview]} navigate={followAdminLink} />
+        : page ? <MarketAdminWorkspace key={page.id} section={page.id === 'sources' ? 'sources' : 'items'} kind={page.id === 'plugin-items' ? 'plugin' : 'skill'} header={
+          <AdminPageHeading title={page.title} parents={[adminOverview, marketParent]} navigate={followAdminLink} />
         } />
         : overview ? <section className="admin-market-workspace admin-index">
           <AdminPageHeading title={overview.title} parents={overview === adminOverview ? [] : [adminOverview]} navigate={followAdminLink} />

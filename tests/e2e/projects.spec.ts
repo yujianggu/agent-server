@@ -115,7 +115,7 @@ test('项目详情显示安装标签和空状态，旧成员链接打开基本�
   await expect(detailTabs(page).getByRole('link')).toHaveText(['基本信息', '聊天信息', '项目资料', '已装插件', '已装专家'])
   await openTab(page, '已装插件')
   await expect(page).toHaveURL(url + '?tab=plugins')
-  await expect(main(page).getByText('当前账号还没有已安装的插件。')).toBeVisible()
+  await expect(main(page).getByText('当前项目还没有生效的插件。')).toBeVisible()
   await openTab(page, '已装专家')
   await expect(page).toHaveURL(url + '?tab=experts')
   await expect(main(page).getByText('当前账号还没有已安装的专家。')).toBeVisible()
@@ -124,7 +124,7 @@ test('项目详情显示安装标签和空状态，旧成员链接打开基本�
   await expect(main(page).getByRole('heading', { name: '项目描述' })).toBeVisible()
 })
 
-test('项目详情显示当前账号安装的插件和专家，专家列表加载失败后可重试', async ({ page, request }) => {
+test('项目详情单列浏览器插件和账号安装的专家，专家列表加载失败后可重试', async ({ page, request }) => {
   await seedInstalledDirectory(page, request, { plugins: ['github'] })
   await mockEmptyManagedPluginInstallations(page)
 
@@ -136,7 +136,7 @@ test('项目详情显示当前账号安装的插件和专家，专家列表加�
   const own: Expert = { ...installed, id: '1202', code: 'own-expert', name: '自建专家', installedVersion: null, source: 'owner', canManage: true }
   const url = await createProject(page, `查看安装 ${randomUUID().slice(0, 8)}`, '查看账号安装记录')
   await page.goto(url + '?tab=plugins')
-  const plugins = main(page).getByRole('region', { name: '当前账号已安装的插件' })
+  const plugins = main(page).getByRole('region', { name: '本地记录' })
   await expect(plugins.getByRole('listitem')).toHaveCount(1)
   await expect(plugins.getByText('GitHub', { exact: true })).toBeVisible()
 

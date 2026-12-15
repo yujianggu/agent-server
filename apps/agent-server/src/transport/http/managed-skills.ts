@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
-  managedPackageVersionInstallSchema, managedPackageVersionPublishSchema, managedPluginCreateSchema, projectIdSchema,
+  managedPluginCreateSchema, projectIdSchema,
   managedSkillApprovalSchema, managedSkillCommitSchema, managedSkillCreateSchema, managedSkillIdSchema, managedSkillInstallSchema, managedSkillJsonBytes,
   managedSkillWorkIdSchema, managedSkillPublishSchema, managedSkillSaveSourcesSchema, managedSkillSourcesViewSchema, managedSkillUninstallSchema, managedSkillUpdateSchema,
   marketCategorySchema, type ManagedSkill,
@@ -17,10 +17,10 @@ function publicSkill({ id, name, summary, icon, authorName, workId, deleting }: 
 
 function installationProject(collection: 'skills' | 'plugins', path: string, method: string | undefined, query: URLSearchParams) {
   if (!query.has('projectId')) return undefined
-  if (collection !== 'skills' || query.getAll('projectId').length !== 1) throw new HttpError('INVALID_INPUT', 400)
-  const resource = /^\/skills\/[^/]+\/(detail|sources|installation)$/.exec(path)?.[1]
+  if (query.getAll('projectId').length !== 1) throw new HttpError('INVALID_INPUT', 400)
+  const resource = /^\/(?:skills|plugins)\/[^/]+\/(detail|sources|installation)$/.exec(path)?.[1]
   const scoped = method === 'GET'
-    ? path === '/skills/installations' || path === '/skills/market' || resource === 'detail'
+    ? path === `/${collection}/installations` || path === `/${collection}/market` || resource === 'detail'
       || (resource === 'sources' && query.get('view') === 'installed')
     : (method === 'PUT' || method === 'DELETE') && resource === 'installation'
   if (!scoped) throw new HttpError('INVALID_INPUT', 400)
@@ -35,18 +35,21 @@ export function createManagedSkillApi(options: ManagedSkills | undefined, collec
   return async (actor: Actor, path: string, query: URLSearchParams, request: IncomingMessage, response: ServerResponse,
     requireActiveSession: () => Promise<void>) => {
     const method = request.method
-    if (collection === 'skills' && method === 'GET' && path === '/skills/installations' && query.get('scope') === 'effective') {
+    if (method === 'GET' && path === `/${collection}/installations` && query.get('scope') === 'effective') {
       if (query.size !== (query.has('projectId') ? 2 : 1)) throw new HttpError('INVALID_INPUT', 400)
       if (!options) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
       const projectId = parse(projectIdSchema.optional(), query.get('projectId') ?? undefined)
       return success(response, await options.repository.effectiveInstallations(actor, projectId))
     }
     if (query.has('scope')) {
-      if (collection !== 'skills' || method !== 'GET' || path !== '/skills/installations' || query.size !== 1) {
+      if (method !== 'GET' || path !== `/${collection}/installations` || query.size !== 1) {
         throw new HttpError('INVALID_INPUT', 400)
       }
       const scope = query.get('scope')
-      if (scope === 'system' && listSystem) return success(response, { items: await listSystem(actor) })
+      if (scope === 'system') {
+        const items = listSystem ? await listSystem(actor) : await options?.repository.systemInstallations(actor) ?? []
+        return success(response, { items })
+      }
       if (scope !== 'project') throw new HttpError('INVALID_INPUT', 400)
       if (!options) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
       return success(response, { items: await options.repository.projectInstallations(actor) })
@@ -64,11 +67,11 @@ export function createManagedSkillApi(options: ManagedSkills | undefined, collec
     if (!options || !services) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)
     const { repository } = options
 
-    if (method === 'GET' && collection === 'skills' && path === '/skills/market/categories') {
+    if (method === 'GET' && path === `${root}/market/categories`) {
       return success(response, { items: await repository.marketCategories(actor) })
     }
     if (method === 'GET' && path === `${root}/mine`) {
-      const archived = collection === 'skills' && parse(z.enum(['true', 'false']).optional(), query.get('archived') ?? undefined) === 'true'
+      const archived = parse(z.enum(['true', 'false']).optional(), query.get('archived') ?? undefined) === 'true'
       return success(response, { items: (await repository.mine(actor, archived)).map(publicSkill) })
     }
     if (method === 'GET' && path === `${root}/installations`) {
@@ -91,9 +94,8 @@ export function createManagedSkillApi(options: ManagedSkills | undefined, collec
     if (!resource) throw new HttpError('NOT_FOUND', 404)
     const id = parse(managedSkillIdSchema, resource[1])
     const action = resource[2]
-    const workId = () => parse(managedSkillWorkIdSchema, request.headers['x-skill-id'])
-    const ownerIdentity = () => collection === 'skills' ? workId() : undefined
-    if (collection === 'skills' && method === 'POST' && (action === 'archive' || action === 'restore')) {
+    const workId = () => parse(managedSkillWorkIdSchema, request.headers[collection === 'skills' ? 'x-skill-id' : 'x-plugin-id'])
+    if (method === 'POST' && (action === 'archive' || action === 'restore')) {
       const expectedId = workId()
       await requireActiveSession()
       await repository[action](actor, id, expectedId)
@@ -103,7 +105,7 @@ export function createManagedSkillApi(options: ManagedSkills | undefined, collec
       const skill = await repository.owned(actor, id)
       const [versions, published, installation, usage] = await Promise.all([
         repository.versions(actor, id), repository.publication(actor, id), repository.ownedInstallation(actor, id, projectId),
-        collection === 'skills' ? repository.usage(actor, id) : undefined,
+        repository.usage(actor, id),
       ])
       return success(response, { skill: publicSkill(skill), versions, published, installation, usage })
     }
@@ -128,47 +130,45 @@ export function createManagedSkillApi(options: ManagedSkills | undefined, collec
     if (method === 'PATCH' && !action) {
       const input = parse(managedSkillUpdateSchema, await readJson(request))
       await requireActiveSession()
-      return success(response, publicSkill(await repository.update(actor, id, input, ownerIdentity())))
+      return success(response, publicSkill(await repository.update(actor, id, input, workId())))
     }
     if (method === 'DELETE' && !action) {
       await requireActiveSession()
-      if (collection === 'skills') await services.remove(actor, id, workId())
-      else await repository.remove(actor, id)
+      await services.remove(actor, id, workId())
       return success(response, { id })
     }
     if (method === 'PUT' && action === 'sources') {
       await repository.owned(actor, id)
       const input = parse(managedSkillSaveSourcesSchema, await readJson(request, managedSkillJsonBytes))
       await requireActiveSession()
-      return success(response, await services.saveSources(actor, id, input, ownerIdentity()))
+      return success(response, await services.saveSources(actor, id, input, workId()))
     }
     if (method === 'POST' && action === 'versions') {
       const input = parse(managedSkillApprovalSchema, await readJson(request))
       await requireActiveSession()
-      return success(response, await services.approve(actor, id, input, ownerIdentity()), 201)
+      return success(response, await services.approve(actor, id, input, workId()), 201)
     }
     if (method === 'PUT' && action === 'publication') {
       const body = await readJson(request)
-      const input = collection === 'skills' ? parse(managedSkillPublishSchema, body) : parse(managedPackageVersionPublishSchema, body)
+      const input = parse(managedSkillPublishSchema, body)
       await requireActiveSession()
-      return success(response, await services.publish(actor, id, input, ownerIdentity()))
+      return success(response, await services.publish(actor, id, input, workId()))
     }
     if (method === 'DELETE' && action === 'publication') {
       await requireActiveSession()
-      await repository.unlist(actor, id, ownerIdentity())
+      await repository.unlist(actor, id, workId())
       return success(response, { id })
     }
     if (method === 'PUT' && action === 'installation') {
-      const input = parse(collection === 'skills' ? managedSkillInstallSchema : managedPackageVersionInstallSchema, await readJson(request))
+      const input = parse(managedSkillInstallSchema, await readJson(request))
       await requireActiveSession()
-      return success(response, await services.install(actor, id, input, projectId, input.source === 'mine' ? ownerIdentity() : undefined))
+      return success(response, await services.install(actor, id, input, projectId, input.source === 'mine' ? workId() : undefined))
     }
     if (method === 'DELETE' && action === 'installation') {
       const body = Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding']
         ? await readJson(request) : {}
-      const expected = collection === 'skills' && !z.strictObject({}).safeParse(body).success
+      const expected = !z.strictObject({}).safeParse(body).success
         ? parse(managedSkillUninstallSchema, body) : undefined
-      if (collection === 'plugins') parse(z.strictObject({}), body)
       await requireActiveSession()
       await repository.uninstall(actor, id, projectId, expected)
       return success(response, { id })

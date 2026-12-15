@@ -1,3 +1,4 @@
+import { storage } from './records.js'
 import type { Transaction } from '../../adapters/persistence/database.js'
 import { insertGitOperation, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
 import { ServiceError } from '../../service-error.js'
@@ -22,7 +23,7 @@ async function sourceDirectory(tx: Transaction, pin: InstallPin) {
     return pin.metadata.sourceCode
   }
   const [source] = await tx.rows<{ source_code: string }>(
-    "SELECT source_code FROM market_sources WHERE kind='skill' AND source_type='official'")
+    `SELECT source_code FROM market_sources WHERE kind='${storage(tx).kind}' AND source_type='official'`)
   if (!source || source.source_code === 'mine') throw invalid()
   return source.source_code
 }
@@ -50,7 +51,7 @@ export async function pinPath(tx: Transaction, location: InstallLocation, pin: I
 export async function storedPath(tx: Transaction, location: InstallLocation, row: EffectiveRow) {
   const pin = { source: row.source, version: row.version_number, commit: row.source_commit, metadata: row.installation_metadata }
   const { target, legacy } = await installPaths(tx, location, pin, row.skill_code)
-  const [completed] = await tx.rows<{ target_path: string }>(`SELECT target_path FROM skill_install_git_operations
+  const [completed] = await tx.rows<{ target_path: string }>(`SELECT target_path FROM ${storage(tx).operations}
     WHERE scope_type=$1 AND scope_id=$2 AND skill_key=$3 AND owner_user_id=$4 AND source_commit=$5 AND source=$6
       AND kind='install' AND status='complete' ORDER BY id DESC LIMIT 1`,
   [location.projectId ? 'project' : 'user', location.projectId ?? location.ownerUserId,
@@ -67,7 +68,7 @@ export async function resumeInstallPath(tx: Transaction, op: GitOperation) {
   const { target, legacy } = await installPaths(tx, op, pin, op.skillCode)
   if (target === op.targetPath) return
   if (!legacy.includes(op.targetPath)) throw invalid()
-  await tx.run(`UPDATE skill_install_git_operations SET target_path=$2
+  await tx.run(`UPDATE ${storage(tx).operations} SET target_path=$2
     WHERE id=CAST($1 AS BIGINT) AND status='pending' AND kind='install'`, [op.id, target])
   await insertGitOperation(tx, { ...op, kind: 'cleanup', oldPath: op.targetPath, targetPath: null,
     payload: { ...op.payload, verify: true, verifyTarget: true } })
@@ -85,7 +86,7 @@ export async function ownsCleanupPath(tx: Transaction, owner: string, path: stri
     const [claimed] = await tx.rows('SELECT 1 FROM users WHERE username=$1', [segment])
     if (claimed) return false
   }
-  const [installed] = await tx.rows(`SELECT 1 FROM skill_install_git_operations
+  const [installed] = await tx.rows(`SELECT 1 FROM ${storage(tx).operations}
     WHERE owner_user_id=$1 AND target_path=$2 AND kind='install' AND status='complete' LIMIT 1`, [owner, path])
   return !!installed
 }

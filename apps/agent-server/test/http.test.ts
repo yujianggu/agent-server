@@ -11,6 +11,7 @@ import { createAttachmentService } from '../src/adapters/attachments/text-files.
 import { ProviderFailure, type ProviderInput, type ProviderReconcileInput, type TurnProvider } from '../src/modules/turns/ports/turn-provider.js'
 import type { Actor } from '../src/modules/conversations/ports/conversation-repository.js'
 import { openStore } from '../src/adapters/persistence/index.js'
+import { returnPath } from '../src/transport/http/auth-boundary.js'
 import { createAgentServer } from '../src/server.js'
 import { createExpertCapabilityCatalog, type ExpertCapabilityCatalog } from '../src/modules/experts/application/capabilities.js'
 
@@ -114,7 +115,8 @@ test('only the owner can permanently delete an archived chat through HTTP', asyn
 
 test('serves administration pages as deep links', async t => {
   const get = await start(t)
-  for (const path of ['/admin', '/admin/overview', '/admin/skills/overview', '/admin/skills/sources', '/admin/market/sources', '/admin/dictionaries', '/admin/work-directories', '/admin/projects']) {
+  for (const path of ['/admin', '/admin/overview', '/admin/skills/overview', '/admin/skills/sources', '/admin/plugins', '/admin/plugins/overview', '/admin/market/sources', '/admin/dictionaries', '/admin/work-directories', '/admin/projects']) {
+    assert.equal(returnPath(path), path)
     const response = await get(path)
     assert.equal(response.status, 200)
     assert.match(await response.text(), /Agent Server/)

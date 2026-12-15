@@ -57,7 +57,7 @@ export function prepareSql(engine: Dialect, source: string, values: unknown[] = 
 
 const booleans = new Set(['active', 'enabled', 'can_read', 'pinned', 'saved', 'has_library_history', 'has_expert_history',
   'reviewable', 'sync_managed'])
-const json = new Set(['payload', 'result', 'expert_resources', 'skill_ids', 'plugin_ids', 'skillIds', 'pluginIds',
+const json = new Set(['plugin_skills', 'payload', 'result', 'expert_resources', 'skill_ids', 'plugin_ids', 'skillIds', 'pluginIds',
   'space_ids', 'previous_library_inputs', 'file_refs', 'tags', 'installation_metadata', 'metadata_overrides',
   'config_snapshot', 'plan', 'before_metadata', 'after_metadata'])
 

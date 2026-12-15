@@ -22,15 +22,15 @@ export type RepositorySkillPackage = { source: RepositoryMarketSource; item: Mar
 
 export interface RepositorySkillInstallations {
   list(actor: Actor, scope: 'user' | 'project', projectId?: string): Promise<RepositorySkillInstallation[]>
-  install(actor: Actor, id: string, projectId: string | undefined, replacementToken?: string): Promise<RepositorySkillInstallation>
-  refresh(actor: Actor, id: string, projectId: string | undefined, replacementToken?: string): Promise<RepositorySkillInstallation>
+  install(actor: Actor, id: string, projectId: string | undefined, replacementToken?: string, expectedVersion?: number): Promise<RepositorySkillInstallation>
+  refresh(actor: Actor, id: string, projectId: string | undefined, replacementToken?: string, expectedVersion?: number): Promise<RepositorySkillInstallation>
   sources(actor: Actor, id: string, projectId?: string): Promise<ManagedSkillSources>
-  uninstall(actor: Actor, id: string, projectId?: string): Promise<string>
+  uninstall(actor: Actor, id: string, projectId?: string, expectedCommit?: string): Promise<string>
 }
 
 export type OfficialSourceBinding = Pick<RepositoryMarketSource, 'sourceCode' | 'kind' | 'gitProvider' | 'repoUrl'>
 export type ReviewedMarketSkill = Pick<MarketItem, 'sourceCode' | 'title' | 'status' | 'repoPath' | 'repoPathType' | 'repoRefType' | 'repoRef'>
-  & { skillCode: string }
+  & ({ skillCode: string } | { pluginCode: string | null })
 
 export type SyncFilter = { page: number; limit: number; status?: string; operator?: string; from?: Date; to?: Date }
 
@@ -49,11 +49,13 @@ export interface MarketSyncOperations {
 export interface MarketplaceRepository {
   readonly sourceSync: MarketSyncOperations
   readonly skillInstallations: RepositorySkillInstallations
+  readonly pluginInstallations: RepositorySkillInstallations
+  installationKind(actor: Actor, reference: string): Promise<MarketKind>
   sources(actor: Actor, kind: MarketKind | undefined, includeDisabled?: boolean, includeCredentialStatus?: boolean): Promise<MarketSource[]>
   officialCredential(actor: Actor, binding: OfficialSourceBinding): Promise<MarketGitCredential>
   items(actor: Actor, query: MarketQuery, includeHidden?: boolean): Promise<MarketItems>
-  skillCatalog(actor: Actor, query: SkillCatalogQuery): Promise<SkillMarketItems>
-  skillItemsPage(actor: Actor, query: SkillMarketPageQuery): Promise<MarketItemPage>
+  skillCatalog(actor: Actor, query: SkillCatalogQuery, kind?: MarketKind): Promise<SkillMarketItems>
+  skillItemsPage(actor: Actor, query: SkillMarketPageQuery, kind?: MarketKind): Promise<MarketItemPage>
   item(actor: Actor, id: string, includeHidden?: boolean, requiredKind?: MarketKind): Promise<MarketItem>
   createSource(actor: Actor, input: CreateMarketSourceInput | AdminCreateMarketSourceInput): Promise<MarketSource>
   updateSource(actor: Actor, sourceCode: string, input: AdminUpdateMarketSourceInput, scope?: MarketKind | 'allSources'): Promise<MarketSource>

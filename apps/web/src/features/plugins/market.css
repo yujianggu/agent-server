@@ -16,7 +16,7 @@
 .skill-market-catalog .market-actions { flex-wrap: wrap; max-width: 100%; }
 .skill-market-catalog .market-filters {
   display: grid; grid-template-columns: minmax(0, 3fr) minmax(min(96px, 50%), 2fr); gap: 8px;
-  width: min(100%, 244px); min-width: 0; margin: 0;
+  width: 244px; max-width: 100%; min-width: 0; margin: 0;
 }
 .skill-market-catalog .market-filters label { position: relative; min-width: 0; padding: 0; }
 .skill-market-catalog .market-filters label::after {

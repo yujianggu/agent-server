@@ -11,11 +11,11 @@ import { ServiceError } from '../../service-error.js'
 import { normalizeUsername } from '../auth/username.js'
 import { gitEnvironment, receivePackAvailable, type GitAuthentication } from './git-auth.js'
 import { pathPart } from './git-path-part.js'
-import { installedBranch, marketBranch, sharedDraftBranch } from './draft-branch.js'
+import { installedBranch, installedPluginBranch, marketBranch, sharedDraftBranch } from './draft-branch.js'
 
 export type GitSkillFiles = { directories: string[]; files: { path: string; content: string; executable?: boolean }[] }
 export type GitSkillSnapshot = GitSkillFiles & { commit: string | null }
-export type ExternalSkillChange = { skillCode: string; files: GitSkillFiles | null }
+export type ExternalSkillChange = { kind?: 'skill' | 'plugin'; skillCode: string; files: GitSkillFiles | null }
 
 export class GitSkillConflict extends Error {
   constructor() { super('技能源文件已更新，请比较版本后再保存。') }
@@ -160,8 +160,9 @@ function validSkillSegment(segment: string) {
 
 function readTarget(branch: string, path: string, commit?: string) {
   if (!branch.startsWith('external/')) return { external: false, target: scope(branch, path).join('/') }
+  const [collection, segment, extra] = path.split('/')
   if (!commit || !oidPattern.test(commit) || !marketSourceCodeSchema.safeParse(branch.slice('external/'.length)).success
-    || !path.startsWith('skills/') || !validSkillSegment(path.slice('skills/'.length))) throw new GitSkillInvalid()
+    || !sourceCollections.has(collection!) || !segment || !validSkillSegment(segment) || extra !== undefined) throw new GitSkillInvalid()
   return { external: true, target: path }
 }
 
@@ -509,6 +510,9 @@ class GitOperation {
       if (commit && !await this.includes(head, commit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
       const revision = commit ?? head
       const tree = await this.treeAt(revision, target)
+      if (external && !tree && await this.treeAt(revision, target.startsWith('plugins/') ? 'skills' : 'plugins')) {
+        throw new GitSkillInvalid('外部来源类型不匹配。')
+      }
       return tree && revision ? this.readFiles(tree, commit ?? await this.lastChanged(revision, target), external) : emptySnapshot()
     })
   }
@@ -553,16 +557,26 @@ class GitOperation {
     return replacement ?? this.makeTree([])
   }
 
-  private async versionTree(files: GitSkillFiles, repositoryFiles: boolean, emptyTrees = false) {
+  private async versionTree(files: GitSkillFiles, repositoryFiles: boolean, emptyTrees = false, kind: 'skill' | 'plugin' = 'skill') {
     const folder = fileTree(files, repositoryFiles)
-    const entry = folder.get('skill.md')
-    if (!entry || entry.name !== 'SKILL.md' || !('content' in entry)) throw new GitSkillInvalid('技能版本缺少 SKILL.md。')
+    if (kind === 'plugin') {
+      const manifest = folder.get('.codex-plugin')
+      const entry = manifest && 'children' in manifest && manifest.name === '.codex-plugin' && manifest.children.get('plugin.json')
+      if (!entry || entry.name !== 'plugin.json' || !('content' in entry)) throw new GitSkillInvalid('插件缺少清单。')
+    } else {
+      const entry = folder.get('skill.md')
+      if (!entry || entry.name !== 'SKILL.md' || !('content' in entry)) throw new GitSkillInvalid('技能版本缺少 SKILL.md。')
+    }
     return this.writeFolder(folder, new Set(), '', emptyTrees)
   }
 
   private async externalRoot(base: string | null, changes: ExternalSkillChange[]) {
-    const skills = await this.treeAt(base, 'skills')
-    const existing = skills ? entries(await this.checked(['ls-tree', '-z', skills])) : []
+    const kind = changes[0]?.kind ?? 'skill'
+    if (changes.some(change => (change.kind ?? 'skill') !== kind)) throw new GitSkillInvalid()
+    const collection = kind === 'plugin' ? 'plugins' : 'skills'
+    const previousTree = await this.treeAt(base, collection)
+    if (!previousTree && await this.treeAt(base, collection === 'skills' ? 'plugins' : 'skills')) throw new GitSkillConflict()
+    const existing = previousTree ? entries(await this.checked(['ls-tree', '-z', previousTree])) : []
     const paths = new Map(existing.map(entry => [entry.name, entry]))
     const seen = new Set<string>()
     for (const { skillCode, files } of changes) {
@@ -573,10 +587,10 @@ class GitOperation {
       const previous = paths.get(name)
       if (previous && previous.type !== 'tree') throw new GitSkillConflict()
       if (files === null) paths.delete(name)
-      else paths.set(name, treeEntry(name, await this.versionTree(files, true, true)))
+      else paths.set(name, treeEntry(name, await this.versionTree(files, true, true, kind)))
     }
     const next = paths.size ? await this.makeTree([...paths.values()]) : null
-    return next === skills ? null : this.putTree(base, ['skills'], next)
+    return next === previousTree ? null : this.putTree(base, [collection], next)
   }
 
   private async externalHead(head: string) {
@@ -620,32 +634,34 @@ class GitOperation {
     return result.commit
   }
 
-  async ensureInstalled(path: string, files: GitSkillFiles): Promise<void> {
+  async ensureInstalled(path: string, files: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
     const key = installedSkillKey(path)
-    const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'))
-    await this.changeBranch(installedBranch, async head => {
+    const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'), false, kind)
+    const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
+    await this.changeBranch(branch, async head => {
       const current = await this.treeAt(head, path)
       if (current === proposed) return true
       if (current) throw new GitSkillConflict()
       const root = await this.putTree(head, path.split('/'), proposed)
-      return await this.pushCommit(installedBranch, head, root, `Install ${path}`) ? true : null
+      return await this.pushCommit(branch, head, root, `Install ${path}`) ? true : null
     })
   }
 
-  async removeInstalled(path: string, expected?: GitSkillFiles): Promise<void> {
+  async removeInstalled(path: string, expected?: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
     const key = installedSkillKey(path)
-    const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'))
-    await this.changeBranch(installedBranch, async head => {
+    const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'), false, kind)
+    const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
+    await this.changeBranch(branch, async head => {
       const current = await this.treeAt(head, path)
       if (!current || (expectedTree !== undefined && current !== expectedTree)) return true
       const root = await this.putTree(head, path.split('/'), null)
-      return await this.pushCommit(installedBranch, head, root, `Remove ${path}`) ? true : null
+      return await this.pushCommit(branch, head, root, `Remove ${path}`) ? true : null
     })
   }
 
-  async removeDraft(branch: string, path: string, expectedCommit: string): Promise<void> {
+  async removeDraft(branch: string, path: string, expectedCommit: string, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
     const parts = scope(branch, path)
-    if (branch !== sharedDraftBranch || parts[0] !== 'skills' || path !== parts.join('/') || !oidPattern.test(expectedCommit)) {
+    if (branch !== sharedDraftBranch || parts[0] !== kind + 's' || path !== parts.join('/') || !oidPattern.test(expectedCommit)) {
       throw new GitSkillInvalid()
     }
     await this.changeBranch(branch, async head => {
@@ -653,7 +669,7 @@ class GitOperation {
       // A recreated draft can have an identical tree but must survive a stale deletion.
       if (await this.lastChanged(head, path) !== expectedCommit) throw new GitSkillConflict()
       const root = await this.putTree(head, parts, null)
-      return await this.pushCommit(branch, head, root, `Remove skill draft ${parts[2]}`) ? true : null
+      return await this.pushCommit(branch, head, root, `Remove ${kind} draft ${parts[2]}`) ? true : null
     })
   }
 

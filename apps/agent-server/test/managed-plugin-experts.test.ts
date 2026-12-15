@@ -111,3 +111,14 @@ it('resolves only a matching external card and refuses to use changed or revoked
   await expect(catalog.resolve(actor, ext, undefined, '3')).rejects.toMatchObject(unavailable)
   expect(resolved.refs[0]?.digest).toBe(external.installation.packageDigest)
 })
+
+it('fails closed when project priority or the source changes during a remote read', async () => {
+  const { catalog, effectiveInstallations, personal } = fixture()
+  effectiveInstallations.mockResolvedValueOnce({ items: [{ scope: 'user', projectId: undefined,
+    source: 'market', skillCode: 'report', version: 1, commit: personal.snapshot.commit }] })
+  await expect(catalog.resolve(actor, binding, undefined, '2')).rejects.toMatchObject(unavailable)
+  effectiveInstallations.mockResolvedValueOnce({ items: [{ scope: 'project', projectId: '3',
+    source: 'repository', itemId: '52', skillCode: 'report', version: 3, commit: '3'.repeat(40) }] })
+  effectiveInstallations.mockResolvedValueOnce({ items: [] })
+  await expect(catalog.resolve(actor, { pluginIds: ['repository-plugin/52'] }, undefined, '3')).rejects.toMatchObject(unavailable)
+})

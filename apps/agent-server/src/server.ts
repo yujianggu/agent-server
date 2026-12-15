@@ -54,6 +54,7 @@ type ServerOptions = {
   expertCapabilities?: ExpertCapabilityCatalog
   attachments?: AttachmentService
   library?: LibraryService
+  installedPlugins?: Pick<SkillInstallSync, 'backfill' | 'recover'>
   installedSkills?: Pick<SkillInstallSync, 'backfill' | 'recover'>
   managedSkills?: ManagedSkills
   managedPlugins?: ManagedSkills
@@ -76,7 +77,7 @@ export function createAgentServer(options: ServerOptions) {
   const shutdown = new AbortController()
   const configuredCapabilities = options.expertCapabilities ?? createExpertCapabilityCatalog()
   const expertCapabilities = options.managedPlugins
-    ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins)) : configuredCapabilities
+    ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins, store.market.pluginInstallations)) : configuredCapabilities
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution, expertCapabilities)
   const api = createApi({ store, modelProvider: provider, marketAdminUserIds: options.marketAdminUserIds,
     businessDashboardAdminUserIds: options.businessDashboardAdminUserIds, canAccessAdmin: managedAuth?.canAccessAdmin,
@@ -86,6 +87,7 @@ export function createAgentServer(options: ServerOptions) {
   let closing: Promise<void> | undefined
   let scheduler: Promise<void> | undefined
   let syncRecovery: Promise<void> | undefined
+  let pluginRecovery: Promise<void> | undefined
   let installRecovery: Promise<void> | undefined
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -151,6 +153,7 @@ export function createAgentServer(options: ServerOptions) {
     })
     runner.start()
     syncRecovery = store.market.sourceSync.run(shutdown.signal, report)
+    if (options.installedPlugins) pluginRecovery = recoverInstalledSkills(options.installedPlugins, shutdown.signal, report)
     if (options.installedSkills) installRecovery = recoverInstalledSkills(options.installedSkills, shutdown.signal, report)
     scheduler = runScheduler(store.schedules, shutdown.signal, report)
     const bound = server.address() as AddressInfo
@@ -166,7 +169,7 @@ export function createAgentServer(options: ServerOptions) {
     })
     const deadline = setTimeout(() => server.closeAllConnections(), 2_000)
     try {
-      await Promise.all([stopped, runner.close(), scheduler, installRecovery, syncRecovery])
+      await Promise.all([stopped, runner.close(), scheduler, installRecovery, pluginRecovery, syncRecovery])
     } finally {
       clearTimeout(deadline)
       await store.close()

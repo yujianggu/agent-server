@@ -12,18 +12,17 @@ import { managedPluginsApi } from './managed-plugins-api'
 import { managedDraftKey, notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
 import { removeSkillSourceDrafts } from './useSkillSourceDrafts'
 import type { Plugin } from './catalog'
-import { directoryIconOptions } from '../../app/directory-icons'
 import { SkillCard } from './SkillCard'
 import './skills.css'
 
 interface WorkspaceProps {
-  workspaceKey: string; plugins: Plugin[]; developing: boolean; closeSidebarEditor?: () => void
+  workspaceKey: string; plugins: Plugin[]; openPlugin?: (name: string) => void; developing: boolean; closeSidebarEditor?: () => void
   mySkillId?: string; openMySkill: (id: string) => void; backToMySkills: (id: string) => void
 }
 
 export function SkillsWorkspace(props: WorkspaceProps) {
   return props.developing ? <MySkillsWorkspace {...props} />
-    : <InstalledSkillsWorkspace workspaceKey={props.workspaceKey} plugins={props.plugins} />
+    : <InstalledSkillsWorkspace workspaceKey={props.workspaceKey} plugins={props.plugins} openPlugin={props.openPlugin} />
 }
 
 export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId, openMySkill, backToMySkills, kind = 'skill' }:
@@ -37,8 +36,8 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
   const [error, setError] = useState('')
   const [archived, setArchived] = useState(false)
   const [changing, setChanging] = useState(false)
-  const directory = useProjectRequest(archived ? managedSkillsApi.archived : api.mine,
-    archived ? '无法读取已归档技能。' : `无法读取我的${noun}。`, 0, mySkillId === undefined)
+  const directory = useProjectRequest(archived ? api.archived : api.mine,
+    archived ? `无法读取已归档${noun}。` : `无法读取我的${noun}。`, 0, mySkillId === undefined)
   const { reload } = directory
   const loadDetail = useCallback(async (signal: AbortSignal) => {
     if (!mySkillId || !managedSkillIdSchema.safeParse(mySkillId).success) return null
@@ -99,7 +98,7 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
   }
 
   async function removeSkill(item: ManagedSkill, action: 'archive' | 'delete') {
-    if (action === 'archive') await managedSkillsApi.archive(item.id, item.workId)
+    if (action === 'archive') await api.archive(item.id, item.workId)
     else await api.remove(item.id, item.workId)
     notifyManagedSkillsChanged(workspaceKey, undefined, kind)
     if (mySkillId !== undefined) backToMySkills(item.id)
@@ -115,12 +114,12 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
     try {
       if (item.deleting) await removeSkill(item, 'delete')
       else {
-        await managedSkillsApi.restore(item.id, item.workId)
-        notifyManagedSkillsChanged(workspaceKey)
+        await api.restore(item.id, item.workId)
+        notifyManagedSkillsChanged(workspaceKey, undefined, kind)
         setMessage(item.name + ' 已恢复，仍为下架状态。')
       }
     } catch (failure) {
-      setError(errorText(failure, item.deleting ? '删除失败，请稍后重试。' : '恢复技能失败，请稍后重试。'))
+      setError(errorText(failure, item.deleting ? '删除失败，请稍后重试。' : `恢复${noun}失败，请稍后重试。`))
       reload()
     } finally { setChanging(false) }
   }
@@ -140,49 +139,37 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
     {editorDialog}
   </div>
 
-  const loadingSkillDirectory = !plugin && directory.loading && !directory.data
-  const showEmptyState = !plugin && !archived && directory.data?.items.length === 0
+  const loadingSkillDirectory = directory.loading && !directory.data
+  const showEmptyState = !archived && directory.data?.items.length === 0
   const showHeaderControls = !loadingSkillDirectory && !showEmptyState
   const createButton = <button type="button" className="plugin-add-trigger" aria-haspopup="dialog" onClick={() => setEditor({})}>
     <Plus size={17} aria-hidden="true" />创建{noun}
   </button>
 
-  return <div className={plugin ? 'plugin-page' : 'plugin-page my-skills-page'} ref={page}>
-    <MarketHeader title={archived ? '已归档技能' : `我的${noun}`} description={archived ? '恢复后可继续开发，技能仍为下架状态。' : `已上架的${noun}归入${noun}市场的官方来源。`}
-      icon={plugin ? Puzzle : Box} searchLabel={archived ? '搜索已归档技能' : `搜索开发中的${noun}`} showSearch={showHeaderControls} query={query} onSearch={setQuery}>
-      {!plugin && <button type="button" className="line-button" disabled={changing} onClick={() => {
+  return <div className="plugin-page my-skills-page" ref={page}>
+    <MarketHeader title={archived ? `已归档${noun}` : `我的${noun}`} description={archived ? `恢复后可继续开发，${noun}仍为下架状态。` : `已上架的${noun}归入${noun}市场的官方来源。`}
+      icon={plugin ? Puzzle : Box} searchLabel={archived ? `搜索已归档${noun}` : `搜索开发中的${noun}`} showSearch={showHeaderControls} query={query} onSearch={setQuery}>
+      <button type="button" className="line-button" disabled={changing} onClick={() => {
         setArchived(!archived); setQuery(''); setError(''); setMessage('')
-      }}>{archived ? '返回开发中' : '已归档'}</button>}
+      }}>{archived ? '返回开发中' : '已归档'}</button>
       {showHeaderControls && !archived && createButton}
     </MarketHeader>
     {requestError}
     {error && <p role="alert" className="skill-error">{error}</p>}
     <span className="skill-live" role="status">{message}</span>
-    {visible.length > 0 && <div className={plugin ? 'skills-grid' : 'market-card-grid'}>{visible.map(item => plugin
-      ? <MyPluginRow key={item.id} plugin={item} inspect={() => inspect(item.id)} />
-      : archived || item.deleting
-        ? <SkillCard key={item.workId} skill={item} labels={<li>{item.deleting ? '删除中' : '已归档'}</li>}
+    {visible.length > 0 && <div className="market-card-grid">{visible.map(item => archived || item.deleting
+        ? <SkillCard kind={kind} key={item.workId} skill={item} labels={<li>{item.deleting ? '删除中' : '已归档'}</li>}
           actions={<button type="button" className="market-card-link" disabled={changing || directory.loading}
-            onClick={() => void changeFromDirectory(item)}>{item.deleting ? '重试删除' : '恢复技能'}</button>} />
-        : <SkillCard key={item.workId ?? item.id} skill={item} inspect={() => inspect(item.id)} />)}</div>}
+            onClick={() => void changeFromDirectory(item)}>{item.deleting ? '重试删除' : `恢复${noun}`}</button>} />
+        : <SkillCard kind={kind} key={item.workId ?? item.id} skill={item} inspect={() => inspect(item.id)} />)}</div>}
     {showEmptyState && <section className="my-skills-empty" aria-labelledby="my-skills-empty-title">
       <span className="my-skills-empty-icon"><PackageOpen size={27} aria-hidden="true" /></span>
-      <h2 id="my-skills-empty-title">还没有开发中的技能</h2>
-      <p>先填写技能名称和说明，再添加源文件并试跑。</p>
+      <h2 id="my-skills-empty-title">还没有开发中的{noun}</h2>
+      <p>先填写{noun}名称和说明，再添加源文件并试跑。</p>
       {createButton}
     </section>}
     {!showEmptyState && !directory.error && !visible.length && <p className="skill-empty">{directory.loading ? `正在读取${noun}…` : term
-      ? `没有匹配的${noun}` : archived ? '还没有已归档的技能' : `还没有开发中的${noun}`}</p>}
+      ? `没有匹配的${noun}` : archived ? `还没有已归档的${noun}` : `还没有开发中的${noun}`}</p>}
     {editorDialog}
-  </div>
-}
-
-function MyPluginRow({ plugin, inspect }: { plugin: ManagedSkill; inspect: () => void }) {
-  const Icon = plugin.icon ? directoryIconOptions[plugin.icon].icon : Puzzle
-  return <div className="skill-row">
-    <button type="button" className="skill-description" data-skill-id={plugin.id} onClick={inspect}>
-      <Icon className="skill-custom-icon" size={40} aria-hidden="true" />
-      <span><strong>{plugin.name}</strong><small>{plugin.summary}</small></span>
-    </button>
   </div>
 }

@@ -95,17 +95,17 @@ function readGitArchive(data: Buffer, directory: string[]) {
 }
 
 // The public GitHub endpoint is fixed; source URLs and upstream response URLs never supply a download host.
-export async function githubSkillArchive(repository: string, directory: string[], ref: string, signal: AbortSignal) {
+export async function githubSkillArchive(repository: string, directory: string[], ref: string, signal: AbortSignal, pluginScan = false) {
   const target = 'https://codeload.github.com/' + repository + '/tar.gz/' + ref.split('/').map(encodeURIComponent).join('/')
   try {
-    const response = await fetch(target, { signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    const response = await fetch(target, { signal: AbortSignal.any([signal, AbortSignal.timeout(pluginScan ? 30_000 : 12_000)]),
       redirect: 'error', credentials: 'omit' })
     if (!response.ok) {
       discardBody(response)
       return
     }
-    const packed = await boundedBytes(response, maxCompressed)
-    const data = await expand(packed, { maxOutputLength: maxExpanded })
+    const packed = await boundedBytes(response, pluginScan ? 48 * 1024 * 1024 : maxCompressed)
+    const data = await expand(packed, { maxOutputLength: pluginScan ? 96 * 1024 * 1024 : maxExpanded })
     return readGitArchive(data, directory)
   } catch {
     // Large repositories, unsupported archive features and CDN failures are resolved through the repository API.

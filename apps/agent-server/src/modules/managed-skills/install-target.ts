@@ -1,3 +1,4 @@
+import { storage } from './records.js'
 import { createHash } from 'node:crypto'
 import type { Transaction } from '../../adapters/persistence/database.js'
 import { latestIntent } from '../../adapters/persistence/skill-install-git-operations.js'
@@ -9,8 +10,8 @@ export type InstallOptions = { skillCode?: string; replacementToken?: string; me
 
 export async function installedByCode(tx: Transaction, location: InstallLocation, code: string) {
   const target = location.projectId ? 'project_id=CAST($1 AS BIGINT)' : 'user_id=$1'
-  const [row] = await tx.rows<EffectiveRow>(`SELECT * FROM managed_skill_installations
-    WHERE ${target} AND skill_code=$2 FOR UPDATE`, [location.projectId ?? location.ownerUserId, code])
+  const [row] = await tx.rows<EffectiveRow>(`SELECT *, ${storage(tx).id} AS skill_id, ${storage(tx).code} AS skill_code FROM ${storage(tx).installations}
+    WHERE ${target} AND ${storage(tx).code}=$2 FOR UPDATE`, [location.projectId ?? location.ownerUserId, code])
   return row
 }
 
@@ -30,7 +31,7 @@ export async function installTarget(tx: Transaction, location: InstallLocation, 
   }
 
   const replacementToken = createHash('sha256').update(JSON.stringify([
-    scope.scopeType, scope.scopeId, scope.ownerUserId, code, latest, String(current.id), previousKey,
+    storage(tx).kind, scope.scopeType, scope.scopeId, scope.ownerUserId, code, latest, String(current.id), previousKey,
     current.source, current.source_commit, current.version_number, current.release_request_id,
     location.skillKey, pin.source, pin.version, pin.commit, pin.requestId ?? null, options.metadata?.sourceCode, options.metadata?.contentHash,
   ])).digest('hex')

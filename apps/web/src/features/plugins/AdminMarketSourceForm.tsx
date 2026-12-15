@@ -21,22 +21,23 @@ type SourceFormProps = {
 export const sourceTypeNames = { official: '是', repository: '否' } as const
 const providerNames = { github: 'GitHub', gitlab: 'GitLab' } as const
 const fieldNames: Record<string, string> = {
-  sourceCode: '来源编码', skillsRoot: '技能根目录', name: '来源名称', kind: '所属市场', sourceType: '官方类型',
+  sourceCode: '来源编码', skillsRoot: '技能根目录', pluginsRoot: '插件根目录', name: '来源名称', kind: '所属市场', sourceType: '官方类型',
   gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支', sortOrder: '排序', credential: 'Git 用户名和 Access Token',
 }
 
-export function RepositorySkillFields({ code, root }: { code: string; root?: string }) {
+export function RepositoryRootFields({ code, kind, root }: { code: string; kind: string; root?: string }) {
+  const noun = kind === 'plugin' ? '插件' : '技能'
   return <>
-    <label>技能根目录<input name="skillsRoot" maxLength={1024} defaultValue={root ?? ''} placeholder="留空扫描仓库根目录" /></label>
+    <label>{noun}根目录<input name={kind + 'sRoot'} maxLength={1024} defaultValue={root ?? ''} placeholder="留空扫描仓库根目录" /></label>
     <label>内部只读分支<input readOnly value={code.trim() ? 'external/' + code.trim() : ''} placeholder="填写来源编码后自动生成" /></label>
-    <span className="market-admin-wide market-admin-hint">填写相对仓库根目录的路径，例如 skills。保存来源后，可在来源列表同步技能。</span>
+    <span className="market-admin-wide market-admin-hint">填写相对仓库根目录的路径，例如 {kind}s。保存来源后，可在来源列表同步{noun}。</span>
   </>
 }
 
 function ManagedBranches({ kind }: { kind: string }) {
   return <span className="market-admin-hint">
     请使用私有仓库。草稿写入 <code>draft/shared</code>，上架版本写入 <code>market/shared</code>
-    {kind === 'skill' && <>，安装文件写入 <code>installed/shared</code></>}。修改默认分支不会改变这些业务分支。
+    ，安装文件写入 <code>{kind === 'plugin' ? 'installed/plugins' : 'installed/shared'}</code>。修改默认分支不会改变这些业务分支。
   </span>
 }
 
@@ -50,8 +51,8 @@ function MarketSourceDetails({ source, marketName, close }: { source: MarketSour
   return <>
     <dl className="market-admin-source-details">{fields.map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      {source.kind === 'skill' && source.sourceType === 'repository' && <>
-        <div><dt>技能根目录</dt><dd>{source.skillsRoot || '仓库根目录'}</dd></div>
+      {source.sourceType === 'repository' && <>
+        <div><dt>{source.kind === 'plugin' ? '插件' : '技能'}根目录</dt><dd>{(source.kind === 'plugin' ? source.pluginsRoot : source.skillsRoot) || '仓库根目录'}</dd></div>
         <div><dt>内部只读分支</dt><dd><code>external/{source.sourceCode}</code></dd></div>
       </>}
       {source.sourceType === 'official' && <>
@@ -98,7 +99,7 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
     const result = adminCreateMarketSourceSchema.safeParse({
       sourceCode: source?.sourceCode ?? read('sourceCode'), name: read('name'), kind, sourceType,
       gitProvider, repoUrl, defaultBranch: branch.trim() || null, ...(credential ? { credential } : {}),
-      ...((repository && kind === 'skill') || source?.skillsRoot ? { skillsRoot: read('skillsRoot') } : {}),
+      ...(repository ? { [kind + 'sRoot']: read(kind + 'sRoot') } : {}),
       sortOrder: Number(read('sortOrder')), enabled: data.has('enabled'),
     })
     if (!result.success) {
@@ -133,8 +134,8 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
         onChange={event => setBranch(event.target.value)} /></label>
       <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
         value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://git.example.com/team/catalog" /></label>
-      {repository && kind === 'skill' && <RepositorySkillFields code={code}
-        root={source?.sourceType === 'repository' ? source.skillsRoot : undefined} />}
+      {repository && <RepositoryRootFields key={kind} code={code} kind={kind}
+        root={kind === 'plugin' ? source?.pluginsRoot : source?.skillsRoot} />}
       {!repository && <div className="market-admin-wide"><ManagedBranches kind={kind} /></div>}
       <MarketSourceAccess key={JSON.stringify([sourceType, kind, gitProvider, repoUrl, probeBranch])} defaultBranch={probeBranch}
         gitProvider={gitProvider} repoUrl={repoUrl} kind={kind} sourceType={sourceType} savedCode={savedCode} />

@@ -1,4 +1,4 @@
-import { repositorySkillSourcesSchema, marketItemIdResponseSchema, marketItemsSchema, skillMarketItemsSchema, marketSourcesSchema, repositorySkillInstallationSchema,
+import { repositorySkillSourcesSchema, marketItemIdResponseSchema, skillMarketItemsSchema, marketSourcesSchema, repositorySkillInstallationSchema,
   repositorySkillInstallationsSchema, type MarketKind } from '@agent-server/protocol'
 import { apiRoot, readError, request, sessionHeaders, watchAuthentication, write } from '../../api/client'
 
@@ -45,24 +45,22 @@ export const marketApi = {
     }
     return response.blob()
   },
-  personalInstallations: (signal: AbortSignal) => request('/market/skill-installations', repositorySkillInstallationsSchema, { signal }),
-  projectInstallations: (signal: AbortSignal) => request('/market/skill-installations?scope=project', repositorySkillInstallationsSchema, { signal }),
-  install: (itemId: string, projectId?: string, replacementToken?: string) =>
+  personalInstallations: (signal: AbortSignal, kind: MarketKind = 'skill') => request('/market/' + kind + '-installations', repositorySkillInstallationsSchema, { signal }),
+  projectInstallations: (signal: AbortSignal, kind: MarketKind = 'skill') => request('/market/' + kind + '-installations?scope=project', repositorySkillInstallationsSchema, { signal }),
+  install: (itemId: string, expectedVersion: number, projectId?: string, replacementToken?: string) =>
     request(installationPath(itemId, projectId), repositorySkillInstallationSchema,
-      replacementToken ? write({ replacementToken }, 'PUT') : { method: 'PUT' }),
-  refresh: (itemId: string, projectId?: string, replacementToken?: string) =>
+      write({ expectedVersion, replacementToken }, 'PUT')),
+  refresh: (itemId: string, expectedVersion: number, projectId?: string, replacementToken?: string) =>
     request(installationPath(itemId, projectId, 'refresh'), repositorySkillInstallationSchema,
-      replacementToken ? write({ replacementToken }) : { method: 'POST' }),
-  uninstall: (itemId: string, projectId?: string) => request(installationPath(itemId, projectId), marketItemIdResponseSchema, { method: 'DELETE' }),
+      write({ expectedVersion, replacementToken })),
+  uninstall: (itemId: string, projectId?: string, expectedCommit?: string) =>
+    request(installationPath(itemId, projectId), marketItemIdResponseSchema,
+      expectedCommit ? write({ expectedCommit }, 'DELETE') : { method: 'DELETE' }),
   installedSources: (itemId: string, projectId: string | undefined, signal: AbortSignal) =>
     request(installationPath(itemId, projectId, 'sources'), repositorySkillSourcesSchema, { signal }),
   sources: (kind: MarketKind, signal?: AbortSignal) => request('/market/sources?' + new URLSearchParams({ kind }), marketSourcesSchema, { signal }),
   skillItems: (filters: MarketFilters, signal?: AbortSignal) =>
     request('/market/skills?' + marketParams(filters), skillMarketItemsSchema, { signal }),
-  pluginItems: async (filters: MarketFilters, signal?: AbortSignal) => {
-    const params = marketParams(filters)
-    params.set('kind', 'plugin')
-    const page = await request('/market/items?' + params, marketItemsSchema, { signal })
-    return { ...page, items: page.items.map(item => ({ sourceType: 'repository' as const, item })) }
-  },
+  pluginItems: (filters: MarketFilters, signal?: AbortSignal) =>
+    request('/market/plugins?' + marketParams(filters), skillMarketItemsSchema, { signal }),
 }

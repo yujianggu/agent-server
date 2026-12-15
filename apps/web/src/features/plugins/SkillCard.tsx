@@ -17,7 +17,7 @@ export function SkillCard({ skill, kind = 'skill', inspect, labels, meta, action
     <header className="market-card-heading">
       <span className="market-card-icon" aria-hidden="true"><Icon size={22} /></span>
       <div>
-        <h2>{kind === 'plugin' || !inspect ? skill.name :
+        <h2>{!inspect ? skill.name :
           <button type="button" className="market-card-title" data-skill-id={skill.id} onClick={inspect}>{skill.name}</button>}
         </h2>
         {skill.authorName && <p className="market-card-author">

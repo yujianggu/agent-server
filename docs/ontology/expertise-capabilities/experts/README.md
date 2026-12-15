@@ -11,7 +11,9 @@
 ## 执行与分发边界
 
 - 新回合按会话默认专家或本轮覆盖项选择专家并核验权限。派发前再次检查专家可用性和实际能力，记录专家修订及能力的 ID、版本和摘要。重试使用原回合记录的引用进行校验。 [回合派发与证据](#实现证据)
-- 专家可绑定部署目录提供的技能及纯技能插件，托管插件也可经实际安装参与能力解析。技能的账号或项目安装与专家的技能绑定分别解析，两者使用不同的数据来源。 [能力解析证据](#实现证据)
+- 专家可绑定部署目录提供的技能及纯技能插件。能力选择列表也读取本人账号和本人项目安装的托管插件、外部插件，同一绑定仅显示一次。托管插件用 `managed-plugin/<主键>/<代号>`，外部插件用 `repository-plugin/<卡片主键>` 标识。独立技能的安装与专家的技能绑定仍分别解析。
+- 执行时使用调用人自己的安装，分享专家不会授予插件访问权。个人聊天只查账号可用的安装，项目聊天优先取当前项目的安装，未安装时可回退到个人。若同代号插件已换为其他作品或外部卡片，不会绕过当前安装使用低优先级的旧绑定。
+- 读取 Git 后再次核对生效位置和安装版本。平台将来源、平台版本、提交、适用的项目主键、清单版本及整包摘要记入回合的插件引用。派发前和重试时核对实际引用，变化时拒绝派发。相同技能正文文件按摘要去重，保留各自的绑定记录。 [能力解析证据](#实现证据)
 - 外部技能经同步进入官方技能私有仓库，用户通过统一市场卡片安装固定内部版本。 [市场与托管源码证据](../sync/README.md#实现证据)
 
 ## 专家上架并被成员安装
@@ -42,7 +44,7 @@ HTTP 路径以 `/api/v1` 为前缀。
 | EExpertAccess | 可见专家按拥有、分享和安装解析，详情指令与绑定只向所有者返回 | [访问解析](../../../../apps/agent-server/src/adapters/persistence/expert-access.ts) · [专家读取](../../../../apps/agent-server/src/adapters/persistence/experts.ts) |
 | EExpertDistribution | 直接分享核验接收成员，上架固定分发修订及分类，安装成员自行固定修订，停用影响可查询 | [专家分发](../../../../apps/agent-server/src/adapters/persistence/expert-distribution.ts) |
 | EExpertTaxonomy | 专家市场领域与分类独立维护，发布时校验两级启用状态 | [市场分类解析](../../../../apps/agent-server/src/adapters/persistence/expert-market-classification.ts) |
-| EExpertCapability | 部署目录审验能力文件和摘要，按调用人核验可用性及托管插件安装 | [能力目录](../../../../apps/agent-server/src/modules/experts/application/capabilities.ts) · [托管插件加载](../../../../apps/agent-server/src/modules/managed-plugins/expert-capabilities.ts) · [服务装配](../../../../apps/agent-server/src/server.ts) |
+| EExpertCapability | 部署目录审验能力文件和摘要，按调用人及项目核验托管和外部插件安装、主键、版本及摘要 | [能力目录](../../../../apps/agent-server/src/modules/experts/application/capabilities.ts) · [安装插件加载](../../../../apps/agent-server/src/modules/managed-plugins/expert-capabilities.ts) · [安装授权与重试校验](../../../../apps/agent-server/test/managed-plugin-experts.test.ts) · [插件与专家回合](../../../../apps/agent-server/test/managed-plugin-http.test.ts) · [服务装配](../../../../apps/agent-server/src/server.ts) |
 | EExpertTurn | 回合提交时解析专家，派发前再授权并留存专家修订和能力摘要 | [回合提交](../../../../apps/agent-server/src/adapters/persistence/submissions.ts) · [执行授权与派发](../../../../apps/agent-server/src/adapters/persistence/executions.ts) · [回合执行器](../../../../apps/agent-server/src/modules/turns/application/runner.ts) |
 
 **相关主题**　[技能与插件开发](../packages/README.md) · [个人与项目安装](../installations/README.md)

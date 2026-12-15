@@ -10,7 +10,7 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
   kind?: 'skill' | 'plugin'
 }) {
   const noun = kind === 'plugin' ? '插件' : '技能'
-  const creatingSkill = kind === 'skill' && !initial
+  const creating = !initial
   const [error, setError] = useState('')
   const [idError, setIdError] = useState('')
   const idField = useRef<HTMLInputElement>(null)
@@ -21,11 +21,11 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
   const nameId = useId()
   const codeId = nameId + '-id'
   const codeHelpId = codeId + '-help'
-  const codeDescription = [idError && codeId + '-error', codeHelpId, creatingSkill && codeId + '-example'].filter(Boolean).join(' ')
+  const codeDescription = [idError && codeId + '-error', codeHelpId, creating && codeId + '-example'].filter(Boolean).join(' ')
 
   function validateNewSkillId(id: string) {
     const result = newManagedSkillIdSchema.safeParse(id)
-    setIdError(result.success ? '' : result.error.issues[0]!.message)
+    setIdError(result.success ? '' : result.error.issues[0]!.message.replaceAll('技能', noun))
     return result.success
   }
 
@@ -36,11 +36,11 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
     const id = initial?.id ?? String(data.get('id') ?? '')
     const name = String(data.get('name') ?? '').trim()
     const summary = String(data.get('summary') ?? '').trim()
-    if (creatingSkill && !validateNewSkillId(id)) {
+    if (creating && !validateNewSkillId(id)) {
       idField.current?.focus()
       return
     }
-    if (!creatingSkill && !managedSkillIdSchema.safeParse(id).success) {
+    if (!creating && !managedSkillIdSchema.safeParse(id).success) {
       setError(`${noun}代号可使用 1–64 个小写英文字母、数字，或以单个连字符连接。`)
       return
     }
@@ -75,19 +75,18 @@ export function SkillEditor({ initial, close, onSave, kind = 'skill' }: {
               <CircleHelp size={15} aria-hidden="true" />
             </button>
             <span className="skill-id-tooltip" id={codeHelpId} role="tooltip" hidden={!idHelpOpen}>
-              {creatingSkill ? '以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。同一作者的技能代号须唯一，创建后固定。'
-                : '全平台唯一，创建后固定。例如 meeting-notes。'}
+              以小写英文字母开头，可含数字，词间用单个短横线连接，最长 64 位。同一作者的{noun}代号须唯一，创建后固定。
             </span>
           </span>}
         </div>
         <input ref={idField} id={codeId} name="id" defaultValue={initial?.id} readOnly={!!initial} required
-          maxLength={creatingSkill ? undefined : 64}
-          onBlur={creatingSkill ? event => validateNewSkillId(event.currentTarget.value) : undefined}
-          onInvalid={creatingSkill ? event => validateNewSkillId(event.currentTarget.value) : undefined}
+          maxLength={creating ? undefined : 64}
+          onBlur={creating ? event => validateNewSkillId(event.currentTarget.value) : undefined}
+          onInvalid={creating ? event => validateNewSkillId(event.currentTarget.value) : undefined}
           onChange={idError ? event => validateNewSkillId(event.currentTarget.value) : undefined}
           spellCheck={false} autoCapitalize="none" aria-invalid={idError ? true : undefined}
           aria-describedby={codeDescription} disabled={busy} />
-        {creatingSkill && <small id={codeId + '-example'} className="skill-id-example">代号示例 <code>meeting-notes</code></small>}
+        {creating && <small id={codeId + '-example'} className="skill-id-example">代号示例 <code>meeting-notes</code></small>}
         {idError && <small id={codeId + '-error'} className="skill-error" role="alert">{idError}</small>}
       </div>
       {initial && <small id={codeHelpId}>{noun}代号已固定。</small>}

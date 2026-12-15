@@ -83,7 +83,8 @@ export function createRunner(
         const models = job.modelId ? await availableModels(provider) : undefined
         if (models) validateSelectedModel(job.modelId, models)
         const hasCapabilities = expert && (expert.skillIds.length || expert.pluginIds.length)
-        const capabilities = hasCapabilities ? await expertCapabilities.resolve(job, expert, job.expertResources) : undefined
+        const projectId = job.projectKind === 'project' ? job.projectId : undefined
+        const capabilities = hasCapabilities ? await expertCapabilities.resolve(job, expert, job.expertResources, projectId) : undefined
         const instruction = [expert?.instruction, capabilities?.instruction].filter(Boolean).join('\n\n') || null
         const { libraryInputs, ...context } = await executionContext(job, attachments, library, instruction)
         await provider.run({
@@ -97,7 +98,7 @@ export function createRunner(
           beforeDispatch: async () => {
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
             await authorizeLibrary()
-            if (hasCapabilities) await expertCapabilities.resolve(job, expert, capabilities?.refs)
+            if (hasCapabilities) await expertCapabilities.resolve(job, expert, capabilities?.refs, projectId)
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
             await store.beginDispatch(job, libraryInputs, capabilities?.refs)
             dispatched = true

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { MarketSyncTask } from '@agent-server/protocol'
 import { withAuditUser } from '../../audit-actor.js'
+import { ServiceError } from '../../service-error.js'
+import { validateManagedPlugin } from '../../modules/managed-plugins/validate-source.js'
 import { GitSkillConflict, safeSkillSegment, type ManagedSkillGit } from '../../modules/managed-skills/git-repository.js'
 import { discoverRepositorySkills } from '../../modules/marketplace/repository-skill-files.js'
 import type { Database, Transaction } from './database.js'
@@ -14,6 +16,7 @@ import { requireMarketItemId } from './market-item-identity.js'
 
 export type MarketSyncOptions = {
   git: () => Promise<Pick<ManagedSkillGit, 'syncExternal' | 'read' | 'archive' | 'externalReceipt'>>
+  pluginGit?: MarketSyncOptions['git']
   discover?: typeof discoverRepositorySkills
 }
 type Job = { task: MarketSyncTask; source: Source; owner: string; worker: string; plan: Plan | null }
@@ -38,41 +41,54 @@ export class MarketSourceSync extends MarketSyncRecords {
     super(db)
   }
 
+  private git(kind: Source['kind']) {
+    const load = kind === 'plugin' ? this.options?.pluginGit : this.options?.git
+    if (!load) throw unavailable()
+    return load()
+  }
+
   private async revision(actor: Actor, reference: string, version?: number) {
     return this.db.transaction(async (tx) => {
       await checkAccess(tx, actor, null)
       const id = await requireMarketItemId(tx, reference)
       const [card] = await tx.rows<{
         source_code: string
-        skill_code: string
+        kind: Source['kind']
+        code: string
         market_commit: string
         version_number: number
       }>(
         `
-        SELECT i.source_code,i.skill_code,i.market_commit,i.version_number FROM market_items i
+        SELECT i.source_code,i.kind,COALESCE(i.skill_code,i.plugin_code) AS code,i.market_commit,i.version_number FROM market_items i
         JOIN market_sources s ON i.source_code=s.source_code WHERE i.id=CAST($1 AS BIGINT)
-        AND i.source_type='repository' AND i.kind='skill' AND s.enabled AND i.status='published'`,
+        AND i.source_type='repository' AND i.kind=s.kind AND s.enabled AND i.status='published'`,
         [id]
       )
       if (!card) throw new StoreError('NOT_FOUND', 404)
       if (!card.market_commit || !card.version_number) throw new StoreError('MARKET_SKILL_NOT_SYNCED', 409)
       if (version !== undefined && version !== card.version_number) throw stale()
-      return ['external/' + card.source_code, 'skills/' + safeSkillSegment(card.skill_code), card.market_commit] as const
+      const path = (card.kind === 'plugin' ? 'plugins/' : 'skills/') + safeSkillSegment(card.code)
+      return { kind: card.kind, code: card.code, rev: ['external/' + card.source_code, path, card.market_commit] as const }
     })
   }
 
   async files(actor: Actor, id: string, version?: number) {
-    const rev = await this.revision(actor, id, version)
-    if (!this.options) throw unavailable()
-    const files = await (await this.options.git()).read(...rev)
+    const { kind, code, rev } = await this.revision(actor, id, version)
+    const files = await (await this.git(kind)).read(...rev)
     if (files.commit !== rev[2]) throw stale()
-    return files
+    if (kind !== 'plugin') return files
+    try {
+      validateManagedPlugin(code, files, true)
+      return { ...files, executable: true }
+    } catch (error) {
+      if (!(error instanceof ServiceError) || error.status !== 422) throw error
+      return { ...files, executable: false, compatibilityReason: error.code }
+    }
   }
 
   async archive(actor: Actor, id: string, version?: number) {
-    const rev = await this.revision(actor, id, version)
-    if (!this.options) throw unavailable()
-    return (await this.options.git()).archive(...rev)
+    const { kind, rev } = await this.revision(actor, id, version)
+    return (await this.git(kind)).archive(...rev)
   }
 
   private claim(id: string) {
@@ -106,6 +122,7 @@ export class MarketSourceSync extends MarketSyncRecords {
       const s = await syncSource(tx, job.source.sourceCode)
       if (
         s.id !== job.source.id ||
+        s.kind !== job.source.kind ||
         !s.enabled ||
         s.repoUrl !== job.source.repoUrl ||
         s.defaultBranch !== job.source.defaultBranch ||
@@ -157,7 +174,7 @@ export class MarketSourceSync extends MarketSyncRecords {
       const verified = { source, taskId: task.id, plan: job.plan, commit: task.afterCommit }
       return this.guarded(job, (tx) => publishChanges(tx, verified))
     }
-    const git = await this.options.git()
+    const git = await this.git(source.kind)
     const receipt = (plan: Plan) => git.externalReceipt(source.sourceCode, plan.token, source.lastCommit)
     let plan = job.plan
     let commit = plan && task.phase === 'writing_git' ? await receipt(plan) : null
@@ -169,7 +186,10 @@ export class MarketSourceSync extends MarketSyncRecords {
       if (prepared.changes.length) {
         await this.phase(job, 'writing_git')
         try {
-          commit = await git.syncExternal(source.sourceCode, plan.token, source.lastCommit, prepared.changes)
+          const changes = source.kind === 'plugin'
+            ? prepared.changes.map(change => ({ ...change, kind: 'plugin' as const }))
+            : prepared.changes
+          commit = await git.syncExternal(source.sourceCode, plan.token, source.lastCommit, changes)
         } catch (error) {
           // A disconnected push can finish remotely after the first read. Recheck on a later lease.
           commit = await receipt(plan).catch(() => {

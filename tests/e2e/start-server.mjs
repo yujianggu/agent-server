@@ -12,7 +12,17 @@ for (const kind of ['skills', 'plugins']) {
 process.env.AGENT_MARKET_REPOSITORY_HOSTS = 'git.example.org,git.example.test'
 const realFetch = globalThis.fetch
 const fixtureGitLab = 'https://git.example.test/api/v4/projects/supply%2Fcatalog/repository/'
+const fixtureGitHub = 'https://api.github.com/repos/example/catalog/'
+const commit = 'a'.repeat(40)
 globalThis.fetch = (url, options) => {
+  if (String(url) === fixtureGitHub + 'commits/heads%2Fmain?per_page=1') {
+    return Promise.resolve(Response.json({ sha: commit, commit: { tree: { sha: 'b'.repeat(40) } } }))
+  }
+  if (String(url) === fixtureGitHub + 'contents/.codex-plugin/plugin.json?ref=' + commit ||
+    String(url) === fixtureGitLab + 'files/plugins%2Ftickets%2F.codex-plugin%2Fplugin.json/raw?ref=' + commit) {
+    return Promise.resolve(Response.json({ name: 'tickets', version: '1.0.0', skills: './skills/' }))
+  }
+  if (String(url).startsWith(fixtureGitHub)) return Promise.resolve(new Response(null, { status: 404 }))
   if (String(url) === fixtureGitLab + 'branches/main') return Promise.resolve(Response.json({ commit: { id: 'a'.repeat(40) } }))
   const entry = fixtureGitLab + 'files/skills%2Freport%2FSKILL.md/raw?ref='
   if (String(url) === entry + 'main' || String(url) === entry + 'a'.repeat(40)) {

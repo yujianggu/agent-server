@@ -38,7 +38,7 @@ function literal(value) {
 function condition(expression, names) {
   const username = "username REGEXP '^[a-z0-9][a-z0-9._-]{0,63}$'"
   const validUsername = "(username GLOB '[a-z0-9]*' AND username NOT GLOB '*[^a-z0-9._-]*' AND instr(username, char(0)) = 0)"
-  const sql = ['skill_code', 'plugin_id', 'category_id'].reduce(packageIdCheck,
+  const sql = ['skill_code', 'plugin_code', 'category_id'].reduce(packageIdCheck,
     expression.replace(username, validUsername).replace(codePattern, codeCheck).replace(sourceCodePattern, sourceCodeCheck))
   // Keep string literals and already quoted identifiers separate from names and functions.
   return sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-z_][a-z_0-9]*/gi, (token) => {

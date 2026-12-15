@@ -58,6 +58,7 @@ test('plugin projections share a tree until the last scope removes it and valida
   ] }, workId)
   const [user] = await database.transaction(tx => tx.rows<{ username: string }>(
     'SELECT username FROM users WHERE user_id = $1', [owner.userId]))
+  if (!user) throw new Error('Local plugin owner must have a login username')
   const skillPath = user.username + '/mine/' + id + '/v1'
   await git.ensureInstalled(skillPath, { directories: [], files: [file('SKILL.md', 'Independent skill')] })
   const installed = await service.install(owner, id, { source: 'mine', approval: approval(draft.commit) }, undefined, workId)

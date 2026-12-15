@@ -2,6 +2,7 @@ import type { ManagedSkillSources, MarketItemStatus } from '@agent-server/protoc
 
 export type SyncEntry = {
   skillCode: string
+  compatibility?: string
   repoPath: string
   title: string
   summary: string
@@ -55,7 +56,7 @@ function removalActions(discovery: RepositoryDiscovery, published: ExistingSyncC
   if (incomplete || abnormal) {
     if (!missing.length && (incomplete || discovery.entries.length)) return []
     return [{ kind: 'error', skillCode: '', version: null, errorCode: 'MARKET_SYNC_REMOVAL_GUARD',
-      message: incomplete ? '部分技能解析失败，已暂停自动下架。' : '扫描结果为空或移除数量异常，已暂停自动下架。' }]
+      message: incomplete ? '部分作品解析失败，已暂停自动下架。' : '扫描结果为空或移除数量异常，已暂停自动下架。' }]
   }
   return missing.map(current => ({ kind: 'unlist', current, repoPath: current.repoPath,
     skillCode: current.skillCode, version: current.version }))
@@ -75,8 +76,8 @@ export function planSourceSync(discovery: RepositoryDiscovery, existing: readonl
   const actions = discovery.entries.map(entry => {
     const current = byCode.get(entry.skillCode)
     const occupant = byPath.get(entry.repoPath)
-    const conflict = duplicates.has(entry.skillCode) ? '多个目录声明了相同的技能代号。'
-      : occupant && occupant !== current ? '此路径已关联其他技能代号，已保留原卡片。'
+    const conflict = duplicates.has(entry.skillCode) ? '多个目录声明了相同的代号。'
+      : occupant && occupant !== current ? '此路径已关联其他代号，已保留原卡片。'
       : current?.version === null && current.repoPath !== entry.repoPath ? '手动创建的同代号卡片使用其他路径。' : undefined
     return entryAction(entry, current, conflict, excluded.has(entry.skillCode))
   })

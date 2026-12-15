@@ -1,0 +1,29 @@
+.plugin-structure {
+  display: grid; gap: 9px; min-width: 0; margin-block-end: 12px; color: var(--muted);
+  font-size: 13px; overflow-wrap: anywhere;
+}
+.plugin-structure-heading, .plugin-structure ul, .plugin-structure li {
+  display: flex; align-items: center; gap: 8px;
+}
+.plugin-structure-heading { flex-wrap: wrap; gap: 8px 16px; }
+.plugin-structure-heading .skill-source-actions { margin-inline-start: auto; }
+.plugin-structure-heading strong { color: var(--ink); font-weight: 550; }
+.plugin-structure ul {
+  list-style: none; flex-wrap: wrap; margin: 0; padding: 0; max-height: 9rem; overflow-y: auto;
+}
+.plugin-structure li { gap: 0; max-width: 100%; background: var(--sidebar); border-radius: 7px; }
+.plugin-structure li button {
+  display: inline-flex; align-items: center; color: var(--ink); min-width: 0; min-height: 30px;
+  padding: 5px 9px; overflow-wrap: anywhere; border-radius: inherit;
+}
+.plugin-structure li button + button { padding-inline: 6px; color: var(--muted); }
+.plugin-structure li button:hover, .plugin-structure li button:focus-visible { background: var(--selection); }
+.plugin-structure-notice {
+  color: #854a11; padding: 8px 12px; background: #fff7e7; border-radius: 7px;
+  line-height: 1.6; max-height: 9rem; overflow-y: auto;
+}
+.plugin-skill-form select { width: 100%; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
+.plugin-skill-form label { min-width: 0; }
+@container (max-width: 560px) {
+  .plugin-structure-heading .skill-source-actions { margin-inline-start: 0; width: 100%; }
+}

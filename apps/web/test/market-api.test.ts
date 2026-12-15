@@ -104,8 +104,36 @@ test('personal and project installs retain both installed and latest versions', 
   vi.stubGlobal('fetch', fetch)
   await expect(marketApi.personalInstallations(signal)).resolves.toEqual({ items: [row] })
   await expect(marketApi.projectInstallations(signal)).resolves.toEqual({ items: [project] })
-  await expect(marketApi.install('62', '81')).resolves.toEqual(project)
-  await expect(marketApi.refresh('62', '81')).resolves.toEqual({ ...project, version: 2 })
-  expect(fetch).toHaveBeenLastCalledWith('/api/v1/market/items/62/installation/refresh?projectId=81', expect.objectContaining({ method: 'POST' }))
+  await expect(marketApi.install('62', 2, '81')).resolves.toEqual(project)
+  await expect(marketApi.refresh('62', 2, '81')).resolves.toEqual({ ...project, version: 2 })
+  expect(fetch).toHaveBeenLastCalledWith('/api/v1/market/items/62/installation/refresh?projectId=81', expect.objectContaining({ method: 'POST', body: JSON.stringify({ expectedVersion: 2 }) }))
   await expect(marketApi.installedSources('62', '81', signal)).resolves.toMatchObject({ commit: row.commit })
+})
+
+test('external removal submits the commit visible in the selected project', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(success({ id: '712' }))
+  vi.stubGlobal('fetch', fetch)
+  const commit = 'b'.repeat(40)
+  await marketApi.uninstall('712', '9', commit)
+  expect(fetch).toHaveBeenCalledWith('/api/v1/market/items/712/installation?projectId=9',
+    expect.objectContaining({ method: 'DELETE', body: JSON.stringify({ expectedCommit: commit }) }))
+})
+
+test('repository writes pin the displayed version across replacement confirmation', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({
+    success: false, error: { requestId: 'request', code: 'MARKET_ITEM_CHANGED', message: '版本已变更' },
+  }, { status: 409 }))
+  vi.stubGlobal('fetch', fetch)
+  const replacementToken = 'c'.repeat(64)
+  await expect(marketApi.install('12', 3, undefined, replacementToken)).rejects.toMatchObject({ code: 'MARKET_ITEM_CHANGED' })
+  await expect(marketApi.refresh('12', 4, '5', replacementToken)).rejects.toMatchObject({ code: 'MARKET_ITEM_CHANGED' })
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { expectedVersion: 3, replacementToken }, { expectedVersion: 4, replacementToken },
+  ])
+})
+
+test('repository preview keeps the server compatibility verdict even for complete-looking files', async () => {
+  const data = { commit: 'e'.repeat(40), directories: [], files: [], executable: false, compatibilityReason: 'SKILL_BODY_REQUIRED' }
+  vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(success(data)))
+  await expect(marketApi.marketSources('12', 3, new AbortController().signal)).resolves.toEqual(data)
 })

@@ -1,4 +1,5 @@
 import type { MarketSyncDetail, MarketItemStatus } from '@agent-server/protocol'
+import { packageDirectory } from '../../modules/marketplace/repository-skill-files.js'
 import {
   planSourceSync,
   type RepositoryDiscovery,
@@ -16,6 +17,7 @@ type Card = {
   summary: string
   author_name: string | null
   repo_path: string
+  repo_path_type: 'file' | 'directory'
   status: MarketItemStatus
   unlisted_reason: string | null
   version_number: number | null
@@ -28,20 +30,26 @@ type Action = Omit<SourceSyncAction, 'entry'> & { entry?: Omit<SyncEntry, 'files
 export type Plan = { token: string; actions: Action[]; upstream: string; verifyOnly?: boolean }
 export type Receipt = { source: Source; plan: Plan; commit: string | null; taskId: string }
 
-async function cards(tx: Transaction, code: string) {
+function codeColumn(source: Source) {
+  return source.kind === 'plugin' ? 'plugin_code' : 'skill_code'
+}
+
+async function cards(tx: Transaction, source: Source) {
   return tx.rows<Card>(
-    `SELECT * FROM market_items WHERE source_code=$1 AND kind='skill'
+    `SELECT id, ${codeColumn(source)} AS skill_code, title, summary, author_name, repo_path, repo_path_type,
+       status, unlisted_reason, version_number, content_hash, market_commit, metadata_overrides, updated_at
+    FROM market_items WHERE source_code=$1 AND kind=$2
     AND source_type='repository' ORDER BY id FOR UPDATE`,
-    [code]
+    [source.sourceCode, source.kind]
   )
 }
 
 export async function planChanges(tx: Transaction, source: Source, scan: RepositoryDiscovery, token: string) {
-  const rows = await cards(tx, source.sourceCode)
+  const rows = await cards(tx, source)
   const prior = rows.map((r) => ({
     id: String(r.id),
     skillCode: r.skill_code,
-    repoPath: r.repo_path,
+    repoPath: packageDirectory({ kind: source.kind, repoPath: r.repo_path, repoPathType: r.repo_path_type }) ?? r.repo_path,
     status: r.status,
     version: r.version_number,
     contentHash: r.content_hash,
@@ -119,9 +127,9 @@ async function applyCard(tx: Transaction, receipt: Receipt, action: Action, prev
       tx,
       `INSERT INTO market_items
       (title,summary,author_name,repo_path,version_number,content_hash,upstream_version,upstream_commit,market_commit,
-        synced_at,source_code,skill_code,kind,source_type,repo_path_type,tags,status,published_at,sync_managed)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'skill','repository','directory',$13,'published',$10,true)`,
-      [...values, source.sourceCode, action.skillCode, []]
+        synced_at,source_code,${codeColumn(source)},kind,source_type,repo_path_type,tags,status,published_at,sync_managed)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'repository','directory',$14,'published',$10,true)`,
+      [...values, source.sourceCode, action.skillCode, source.kind, []]
     )
   } else {
     id = String(previous.id)
@@ -174,14 +182,14 @@ async function detail(tx: Transaction, taskId: string, a: Action, before?: Card,
       before ? JSON.stringify(metadata(before)) : null,
       after ? JSON.stringify(metadata(after)) : null,
       a.errorCode ?? null,
-      a.message ?? (a.kind === 'manual' ? '保留手动下架状态' : a.kind === 'excluded' ? '已排除该技能' : null),
+      a.message ?? a.entry?.compatibility ?? (a.kind === 'manual' ? '保留手动下架状态' : a.kind === 'excluded' ? '已排除该作品' : null),
     ]
   )
   return status === 'failed' ? 'failed' : action
 }
 
 export async function recordFailedChanges(tx: Transaction, taskId: string, source: Source, plan: Plan, message: string) {
-  const known = new Map((await cards(tx, source.sourceCode)).map((row) => [row.skill_code, row]))
+  const known = new Map((await cards(tx, source)).map((row) => [row.skill_code, row]))
   for (const action of plan.actions) {
     const before = known.get(action.skillCode)
     const failure: Action =
@@ -192,7 +200,7 @@ export async function recordFailedChanges(tx: Transaction, taskId: string, sourc
 
 export async function publishChanges(tx: Transaction, receipt: Receipt) {
   const { taskId, source, plan, commit } = receipt
-  const known = new Map((await cards(tx, source.sourceCode)).map((row) => [row.skill_code, row]))
+  const known = new Map((await cards(tx, source)).map((row) => [row.skill_code, row]))
   const counts = { create: 0, update: 0, unchanged: 0, unlist: 0, relist: 0, skip: 0, failed: 0 }
   for (const a of plan.actions) {
     const before = known.get(a.skillCode)
@@ -220,7 +228,7 @@ export async function publishChanges(tx: Transaction, receipt: Receipt) {
       counts.skip,
       counts.failed,
       now,
-      counts.failed ? '部分技能未同步，请查看明细。' : null,
+      counts.failed ? '部分作品未同步，请查看明细。' : null,
     ]
   )
   if (status === 'failed') {

@@ -33,10 +33,10 @@ function matches(source: MarketSource, { keyword, kind, status }: typeof emptyFi
 }
 
 function SourceStatus({ source }: { source: MarketSource }) {
-  if (source.kind !== 'skill' || source.sourceType !== 'repository') return '—'
+  if (source.sourceType !== 'repository') return '—'
   const status = marketSyncStatusSchema.safeParse(source.syncStatus)
   return <>
-    <span>{status.success ? syncStatus[status.data] : '未同步'} · {source.skillCount ?? 0} 个技能</span>
+    <span>{status.success ? syncStatus[status.data] : '未同步'} · {source.skillCount ?? 0} 个{source.kind === 'plugin' ? '插件' : '技能'}</span>
     {source.lastSyncedAt && <div className="admin-market-code"><time dateTime={source.lastSyncedAt}>{syncTime(source.lastSyncedAt)}</time></div>}
   </>
 }
@@ -65,7 +65,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
 
   useEffect(() => {
     if (sources.loading || syncSource || !sources.data?.sources.some(item =>
-      item.sourceType === 'repository' && item.kind === 'skill' && activeSync(item.syncStatus))) return
+      item.sourceType === 'repository' && activeSync(item.syncStatus))) return
     const timer = window.setTimeout(sources.reload, 3000)
     return () => window.clearTimeout(timer)
   }, [sources.data, sources.loading, sources.reload, syncSource])
@@ -180,9 +180,9 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
                 {source.enabled ? '已启用' : '已停用'}
               </span></td>
               <td><div className="market-admin-actions">
-                {source.kind === 'skill' && source.sourceType === 'repository' &&
-                  <button type="button" className="market-admin-button" aria-label={'同步技能 ' + source.name}
-                    disabled={busy || sources.loading} onClick={() => setSyncSource(source)}>同步技能</button>}
+                {source.sourceType === 'repository' &&
+                  <button type="button" className="market-admin-button" aria-label={(source.kind === 'plugin' ? '同步插件 ' : '同步技能 ') + source.name}
+                    disabled={busy || sources.loading} onClick={() => setSyncSource(source)}>同步{source.kind === 'plugin' ? '插件' : '技能'}</button>}
                 {rowActions.map(([mode, label]) =>
                   <button key={mode} type="button" className="market-admin-button" aria-label={label + ' ' + source.name}
                     disabled={busy || sources.loading} onClick={() => open({ mode, source })}>{label}</button>)}

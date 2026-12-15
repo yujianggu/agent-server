@@ -12,11 +12,11 @@ import type { Actor } from '../../modules/conversations/ports/conversation-repos
 import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
 import { boundedInteger, HttpError, parse, readJson, success } from './boundary.js'
 
-export function sendArchive(response: ServerResponse, id: string, archive: Uint8Array) {
+export function sendArchive(response: ServerResponse, id: string, archive: Uint8Array, kind: 'skill' | 'plugin' = 'skill') {
   response.writeHead(200, {
     'Content-Type': 'application/zip',
     'Cache-Control': 'private, no-store',
-    'Content-Disposition': 'attachment; filename="skill-' + id + '.zip"',
+    'Content-Disposition': 'attachment; filename="' + kind + '-' + id + '.zip"',
     'Content-Length': archive.length,
     'X-Content-Type-Options': 'nosniff',
   })

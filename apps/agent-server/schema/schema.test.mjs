@@ -9,7 +9,7 @@ const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_
 const tables = schemaTables.map(({ name }) => name).sort()
 
 test('the single-platform model has no workspace storage and preserves direct ownership', () => {
-  equal(schemaVersion, 75)
+  equal(schemaVersion, 76)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     doesNotMatch(renderDatabaseSchema(engine), /\b(?:workspace_id|workspace_memberships|workspaces)\b/, engine)
   }
@@ -44,7 +44,7 @@ test('market credentials only have encrypted storage on official sources', () =>
   }
 })
 
-test('managed skills belong directly to their creator and plugins to their owner', () => {
+test('managed skills belong directly to their creator and plugins follow the same rule', () => {
   equal(tables.includes('managed_skill_spaces'), false)
   const skills = schemaTables.find(table => table.name === 'managed_skills')
   equal(skills.columns.some(column => column.name === 'owner_user_id'), false)
@@ -52,7 +52,7 @@ test('managed skills belong directly to their creator and plugins to their owner
   deepStrictEqual(skills.indexes[0].columns, ['created_by_user_id', 'archived_at', 'updated_at DESC', 'skill_code'])
   deepStrictEqual(skills.constraints.filter(key => key.kind === 'unique').map(key => key.columns),
     [['created_by_user_id', 'skill_code'], ['id', 'skill_code']])
-  for (const [name, field] of [['managed_skills', 'created_by_user_id'], ['managed_plugins', 'owner_user_id']]) {
+  for (const [name, field] of [['managed_skills', 'created_by_user_id'], ['managed_plugins', 'created_by_user_id']]) {
     const table = schemaTables.find(table => table.name === name)
     const author = table.constraints.find(key => key.kind === 'foreign' && key.columns.includes(field))
     deepStrictEqual(author?.references, { table: 'users', columns: ['user_id'] }, name)
@@ -563,11 +563,12 @@ test('audit actor columns use the same bounded text type as users.user_id', () =
 test('standalone schemas require no audit functions or triggers', () => {
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     const routines = schemaStatements(engine).filter(sql => /\bCREATE\s+(?:TEMP(?:ORARY)?\s+)?(?:TRIGGER|FUNCTION)\b/i.test(sql))
-    const operations = engine === 'mysql' ? ['insert', 'update'] : []
+    const operations = engine === 'mysql' ? ['insert', 'update', 'insert', 'update'] : []
     equal(routines.length, operations.length, engine)
     for (const [index, operation] of operations.entries()) {
       const routine = routines[index]
-      match(routine, new RegExp('CREATE TRIGGER `skill_install_scope_check_' + operation + '` BEFORE ' + operation.toUpperCase() + ' ON `managed_skill_installations`'))
+      const kind = index < 2 ? 'skill' : 'plugin'
+      match(routine, new RegExp('CREATE TRIGGER `' + kind + '_install_scope_check_' + operation + '` BEFORE ' + operation.toUpperCase() + ' ON `managed_' + kind + '_installations`'))
       match(routine, /NEW\.`scope_type` = 'user' AND NEW\.`user_id` IS NOT NULL AND NEW\.`project_id` IS NULL/)
       match(routine, /NEW\.`scope_type` = 'project' AND NEW\.`user_id` IS NULL AND NEW\.`project_id` IS NOT NULL/)
       match(routine, /NEW\.`scope_type` = 'system' AND NEW\.`user_id` IS NULL AND NEW\.`project_id` IS NULL/)

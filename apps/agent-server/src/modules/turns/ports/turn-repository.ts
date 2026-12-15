@@ -9,6 +9,7 @@ export interface Execution extends Actor {
   username: string
   projectId: string
   projectName: string
+  projectKind: 'personal' | 'project'
   userDisplayName: string
   conversationId: string
   turnId: string

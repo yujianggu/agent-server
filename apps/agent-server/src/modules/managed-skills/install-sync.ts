@@ -1,3 +1,4 @@
+import { storage, packageTransaction, type PackageKind } from './records.js'
 import type { Database, Transaction } from '../../adapters/persistence/database.js'
 import { checkAccess } from '../../adapters/persistence/model.js'
 import { projectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
@@ -30,7 +31,7 @@ function publicFailure(error: unknown) {
 /** Persist a tombstone even when the only earlier install is still awaiting Git. */
 async function planSkillRemoval(tx: Transaction, location: InstallLocation): Promise<string> {
   const current = await effective(tx, location)
-  if (current) await tx.run('DELETE FROM managed_skill_installations WHERE id=CAST($1 AS BIGINT)', [String(current.id)])
+  if (current) await tx.run(`DELETE FROM ${storage(tx).installations} WHERE id=CAST($1 AS BIGINT)`, [String(current.id)])
   return insertGitOperation(tx, { ...scopeFields(location), kind: 'remove', skillCode: current?.skill_code,
     source: current?.source ?? (location.skillKey.startsWith('repo_') ? 'repository' : 'mine'),
     versionNumber: null, sourceCommit: null, releaseRequestId: null, oldPath: current ? await storedPath(tx, location, current) : null,
@@ -40,11 +41,11 @@ async function planSkillRemoval(tx: Transaction, location: InstallLocation): Pro
 export async function planProjectSkillRemoval(tx: Transaction, projectId: string): Promise<string[]> {
   const owner = await projectSkillStorageOwner(tx, projectId)
   const pending = await tx.rows<{ skill_key: string; owner_user_id: string }>(`SELECT skill_key, owner_user_id
-    FROM skill_install_git_operations WHERE scope_type='project' AND scope_id=$1
+    FROM ${storage(tx).operations} WHERE scope_type='project' AND scope_id=$1
     AND status='pending' AND kind='install'`, [projectId])
   const targets = new Map(pending.map(row => [row.skill_key, row.owner_user_id]))
   if (owner) {
-    const current = await tx.rows<EffectiveRow>('SELECT * FROM managed_skill_installations WHERE project_id=CAST($1 AS BIGINT)',
+    const current = await tx.rows<EffectiveRow>(`SELECT *, ${storage(tx).id} AS skill_id, ${storage(tx).code} AS skill_code FROM ${storage(tx).installations} WHERE project_id=CAST($1 AS BIGINT)`,
       [projectId])
     for (const row of current) targets.set(await effectiveKey(tx, row), owner)
   }
@@ -54,12 +55,17 @@ export async function planProjectSkillRemoval(tx: Transaction, projectId: string
 }
 
 export class SkillInstallSync {
-  constructor(private readonly database: Database, private readonly git: InstalledProjectionGit | ((tx: Transaction) => Promise<InstalledProjectionGit>)) {}
+  constructor(private readonly database: Database, private readonly git: InstalledProjectionGit | ((tx: Transaction) => Promise<InstalledProjectionGit>),
+    private readonly kind: PackageKind = 'skill') {}
 
-  async readExternal(tx: Transaction, sourceCode: string, code: string, commit: string) {
+  private transaction<T>(fn: (tx: Transaction) => Promise<T>) {
+    return this.database.transaction(tx => fn(packageTransaction(tx, this.kind)))
+  }
+
+  async readExternal(tx: Transaction, sourceCode: string, code: string, commit: string, ready = false) {
     try {
       const git = typeof this.git === 'function' ? await this.git(tx) : this.git
-      return await readExternalFiles(git, sourceCode, code, commit)
+      return await readExternalFiles(git, sourceCode, code, commit, this.kind, ready)
     } catch (error) {
       throw publicFailure(error)
     }
@@ -104,7 +110,8 @@ export class SkillInstallSync {
       if (op.targetPath !== await pinPath(tx, location, pin, op.skillCode)) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
       const files = await readInstallFiles(tx, op, git)
       writing(op.targetPath)
-      await git.ensureInstalled(op.targetPath, files)
+      if (this.kind === 'plugin') await git.ensureInstalled(op.targetPath, files, this.kind)
+      else await git.ensureInstalled(op.targetPath, files)
     } catch (error) {
       // Authorization or source changes invalidate a queued install permanently. Transient Git
       // failures leave its immutable source pin and the previous effective installation intact.
@@ -128,7 +135,8 @@ export class SkillInstallSync {
       // A cancelled install may have encountered a conflicting tree that was never ours.
       const expected = op.payload.verifyTarget === true ? await readInstallFiles(tx, op, git) : undefined
       writing(op.oldPath)
-      if (expected) await git.removeInstalled(op.oldPath, expected)
+      if (this.kind === 'plugin') await git.removeInstalled(op.oldPath, expected, this.kind)
+      else if (expected) await git.removeInstalled(op.oldPath, expected)
       else await git.removeInstalled(op.oldPath)
     } else if (reference !== 'pending' && op.payload.verify === true) {
       // A previously disconnected writer may have deleted a now-active path after losing its
@@ -137,12 +145,13 @@ export class SkillInstallSync {
         payload: { metadata: reference.installation_metadata }, versionNumber: reference.version_number,
         skillCode: reference.skill_code, source: reference.source, sourceCommit: reference.source_commit }, git)
       writing(op.oldPath)
-      await git.ensureInstalled(op.oldPath, files)
+      if (this.kind === 'plugin') await git.ensureInstalled(op.oldPath, files, this.kind)
+      else await git.ensureInstalled(op.oldPath, files)
     }
   }
 
   private async recordFailure(op: GitOperation, error: ServiceError, touched: string | undefined) {
-    await this.database.transaction(async tx => {
+    await this.transaction(async tx => {
       await lockInstallCatalog(tx)
       await failGitOperation(tx, op.id, error.code)
       if (!touched) return
@@ -150,7 +159,7 @@ export class SkillInstallSync {
       // An ordinary pending install will retry its ensure, or enqueue cleanup if superseded.
       // A verification request is never superseded and will itself retry.
       if (latest?.status === 'pending' && (op.kind === 'install' || op.payload.verify === true)) return
-      const candidates = await tx.rows<{ payload: Record<string, unknown> }>(`SELECT payload FROM skill_install_git_operations
+      const candidates = await tx.rows<{ payload: Record<string, unknown> }>(`SELECT payload FROM ${storage(tx).operations}
         WHERE old_path=$1 AND kind='cleanup' AND status='pending'`, [touched])
       if (!candidates.some(row => row.payload.verify === true)) {
         await insertGitOperation(tx, { ...op, kind: 'cleanup', oldPath: touched, targetPath: null, payload: { ...op.payload, verify: true, verifyTarget: op.kind === 'install' } })
@@ -159,7 +168,7 @@ export class SkillInstallSync {
   }
 
   async run(operationId: string): Promise<void> {
-    const first = await this.database.transaction(tx => getGitOperation(tx, operationId))
+    const first = await this.transaction(tx => getGitOperation(tx, operationId))
     if (!first || first.status === 'superseded') throw superseded()
     if (first.status === 'complete') return
     let result: ServiceError | string | undefined
@@ -167,7 +176,7 @@ export class SkillInstallSync {
     const writing = (path: string) => { touched = path }
     try {
       if (first.kind === 'install' && first.targetPath && installedSkillKey(first.targetPath) !== null) {
-        await withAuditUser(first.ownerUserId, () => this.database.transaction(async tx => {
+        await withAuditUser(first.ownerUserId, () => this.transaction(async tx => {
           await lockInstallCatalog(tx)
           const op = await getGitOperation(tx, operationId)
           if (op?.status === 'pending') await resumeInstallPath(tx, op)
@@ -175,7 +184,7 @@ export class SkillInstallSync {
       }
       // Hold the same cross-instance catalog lock across the Git operation and the effective
       // state write. A crash after Git leaves a pending, idempotent intent for another worker.
-      result = await withAuditUser(first.ownerUserId, () => this.database.transaction(async tx => {
+      result = await withAuditUser(first.ownerUserId, () => this.transaction(async tx => {
         await lockInstallCatalog(tx)
         const op = await getGitOperation(tx, operationId)
         if (!op || op.status === 'superseded') return superseded()
@@ -199,7 +208,7 @@ export class SkillInstallSync {
   }
 
   async recover(limit = 32) {
-    const operations = await this.database.transaction(tx => pendingGitOperations(tx, limit))
+    const operations = await this.transaction(tx => pendingGitOperations(tx, limit))
     let failed = 0
     for (const operationId of operations) {
       try { await this.run(operationId) } catch { failed++ }
@@ -211,11 +220,11 @@ export class SkillInstallSync {
     const counts = { enqueued: 0, skipped: 0, unresolved: 0 }
     let cursor = '0'
     for (;;) {
-      const rows = await this.database.transaction(tx => tx.rows<EffectiveRow>(`SELECT * FROM managed_skill_installations
+      const rows = await this.transaction(tx => tx.rows<EffectiveRow>(`SELECT *, ${storage(tx).id} AS skill_id, ${storage(tx).code} AS skill_code FROM ${storage(tx).installations}
         WHERE scope_type <> 'system' AND id > CAST($1 AS BIGINT) ORDER BY id LIMIT 128`, [cursor]))
       if (!rows.length) return counts
       for (const row of rows) {
-        const result = await this.database.transaction(async tx => {
+        const result = await this.transaction(async tx => {
           await lockInstallCatalog(tx)
           const projectId = row.project_id === null ? undefined : String(row.project_id)
           const ownerUserId = projectId ? await projectSkillStorageOwner(tx, projectId) : row.user_id

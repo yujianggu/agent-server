@@ -190,6 +190,17 @@ test('插件市场和技能市场的工作区头部布局一致', async ({ page 
   }
 })
 
+test('浏览器里的插件内置技能标为本地记录，不能当作系统预装', async ({ page, request }) => {
+  await seedInstalledDirectory(page, request, { plugins: ['shotproof'] })
+  await page.goto('/plugins')
+  await page.getByRole('complementary', { name: '插件菜单' }).getByRole('button', { name: '已安装技能', exact: true }).click()
+  const main = page.getByRole('main')
+  const skill = main.getByRole('article', { name: '截图转网页', exact: true })
+  await expect(skill).toContainText('本地记录')
+  await main.getByRole('tab', { name: '系统' }).click()
+  await expect(skill).toHaveCount(0)
+})
+
 test('从一级菜单搜索个人插件并移除，刷新后保留个人状态', async ({ page, request }) => {
   await seedInstalledDirectory(page, request, { plugins: ['github', 'gmail'] })
   await page.goto('/')

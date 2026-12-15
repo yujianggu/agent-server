@@ -54,12 +54,16 @@ export type ExpertCapabilityRef = {
   version: string
   digest: string
   pluginId?: string
+  platformVersion?: number
+  commit?: string
+  projectId?: string
+  source?: 'mine' | 'market' | 'repository'
 }
 
 export interface ExpertCapabilityCatalog {
   list(actor: Actor, binding?: Binding): Promise<ExpertCapabilities>
   prepareValidation?(actor: Actor): Promise<(binding: Binding) => Promise<void>>
-  resolve(actor: Actor, binding: Binding, expected?: readonly ExpertCapabilityRef[]): Promise<{
+  resolve(actor: Actor, binding: Binding, expected?: readonly ExpertCapabilityRef[], projectId?: string): Promise<{
     refs: ExpertCapabilityRef[]
     instruction: string | null
   }>
@@ -125,7 +129,7 @@ export type LoadedSkill = { ref: ExpertCapabilityRef; guidance: string }
 export type InstalledExpertPlugins = {
   owns(id: string): boolean
   list(actor: Actor, ids?: readonly string[]): Promise<Option[]>
-  load(actor: Actor, id: string): Promise<{ ref: ExpertCapabilityRef; skills: LoadedSkill[] }>
+  load(actor: Actor, id: string, projectId?: string): Promise<{ ref: ExpertCapabilityRef; skills: LoadedSkill[] }>
 }
 
 async function loadSkill(root: string, skill: PinnedSkill, pluginId?: string): Promise<LoadedSkill> {
@@ -188,6 +192,8 @@ function didChange(refs: readonly ExpertCapabilityRef[], expected: readonly Expe
     const pinned = expected[index]
     return !pinned || ref.kind !== pinned.kind || ref.id !== pinned.id || ref.version !== pinned.version
       || ref.digest !== pinned.digest || ref.pluginId !== pinned.pluginId
+      || ref.platformVersion !== pinned.platformVersion || ref.commit !== pinned.commit
+      || ref.projectId !== pinned.projectId || ref.source !== pinned.source
   })
 }
 
@@ -228,17 +234,17 @@ export function withInstalledExpertPlugins(base: ExpertCapabilityCatalog, instal
       ])
       return { skills: existing.skills, plugins: [...existing.plugins.filter(plugin => !installed.owns(plugin.id)), ...plugins] }
     },
-    async resolve(actor, binding, expected) {
+    async resolve(actor, binding, expected, projectId) {
       const pluginIds = binding.pluginIds ?? []
       const managed = [...new Set(pluginIds.filter(id => installed.owns(id)))]
-      if (!managed.length) return base.resolve(actor, binding, expected)
+      if (!managed.length) return base.resolve(actor, binding, expected, projectId)
       const existing = await base.resolve(actor, { ...binding, pluginIds: pluginIds.filter(id => !installed.owns(id)) },
-        expected?.filter(ref => !belongsToInstalled(ref)))
+        expected?.filter(ref => !belongsToInstalled(ref)), projectId)
       const refs = [...existing.refs]
       const standaloneDigests = new Set(existing.refs.filter(ref => ref.kind === 'skill').map(ref => ref.digest))
       const skills: LoadedSkill[] = []
       for (const id of managed) {
-        const plugin = await installed.load(actor, id)
+        const plugin = await installed.load(actor, id, projectId)
         refs.push(plugin.ref, ...plugin.skills.map(skill => skill.ref))
         skills.push(...plugin.skills.filter(skill => !standaloneDigests.has(skill.ref.digest)))
       }
