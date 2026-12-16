@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketSourceSchema } from '@agent-server/protocol'
 import { openDatabase } from '../src/adapters/persistence/database.js'
-import { createMarketRuntime } from '../src/market-runtime.js'
+import { createMarketRuntime, marketStoragePath } from '../src/market-runtime.js'
 import { publicGit, validatePublicMarketRoot } from '../src/modules/marketplace/public-git.js'
 import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
 
@@ -114,4 +114,12 @@ test('public snapshots stay outside served directories even through an alias', a
   await symlink(base, alias)
   await expect(validatePublicMarketRoot(root, [alias])).rejects.toThrow(/overlap/)
   await validatePublicMarketRoot(root, [paths.plugin_repo_dir])
+})
+
+test('SQLite databases with the same service directory isolate local market storage', () => {
+  const path = (file: string) => marketStoragePath('/data', { engine: 'sqlite', path: file })
+  expect(path('/db/one')).toBe(path('/db/./one'))
+  expect(path('/db/one')).not.toBe(path('/db/two'))
+  expect(path(':memory:')).not.toBe(path(':memory:'))
+  expect(marketStoragePath('/data', { engine: 'pglite' })).toBe('/data.market-git')
 })
