@@ -1,0 +1,105 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, mkdir, rm, symlink, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test, vi, type TestContext } from 'vitest'
+import { createMarketSourceSchema } from '@agent-server/protocol'
+import { openDatabase } from '../src/adapters/persistence/database.js'
+import { createMarketRuntime } from '../src/market-runtime.js'
+import { publicGit } from '../src/modules/marketplace/public-git.js'
+import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
+
+const actor = { userId: 'test-owner' }
+async function fixture(t: TestContext) {
+  const base = await mkdtemp(join(tmpdir(), 'agent-public-market-'))
+  const root = join(base, 'data.market-git')
+  const paths = { skill_repo_dir: join(base, 'skills'), plugin_repo_dir: join(base, 'plugins') }
+  t.onTestFinished(async () => { await rm(base, { recursive: true, force: true }) })
+  return { base, root, paths }
+}
+
+function discovery(kind: 'skill' | 'plugin', revision: string): RepositoryDiscovery {
+  const commit = revision.repeat(40)
+  const file = (path: string, text: string) => ({ path, content: Buffer.from(text).toString('base64') })
+  const entry = '---\nname: sample\ndescription: Explain.\n---\n\nExplain the summary ' + revision
+  const files = kind === 'skill' ? [file('SKILL.md', entry)] : [
+    file('.codex-plugin/plugin.json', JSON.stringify({ name: 'sample', version: '1.0.0', skills: './skills/' })),
+    file('skills/sample/SKILL.md', entry),
+  ]
+  return { commit, entries: [{
+    skillCode: 'sample', title: 'Sample', repoPath: kind + 's/sample', authorName: null, summary: 'Example',
+    upstreamVersion: null, contentHash: revision.repeat(64), files: { directories: [], commit, files },
+  }] }
+}
+
+test.for(['skill', 'plugin'] as const)('public %s works without any official source, even after restarting offline', async (kind, t) => {
+  const { base, root, paths } = await fixture(t)
+  const dataDir = join(base, 'data')
+  const code = 'public-' + kind
+  const discover = vi.fn(async () => discovery(kind, 'a'))
+  const start = async () => {
+    const database = await openDatabase({ dataDir })
+    return { database, ...createMarketRuntime(database, root, paths, discover) }
+  }
+  let runtime = await start()
+  t.onTestFinished(() => runtime.store.close())
+  await runtime.store.ensureLocalActor(actor)
+  await runtime.database.transaction(tx => tx.run("UPDATE users SET platform_role='admin',username='owner' WHERE user_id=$1", [actor.userId]))
+  const { market } = runtime.store
+  await market.createSource(actor, createMarketSourceSchema.parse({
+    kind, sourceCode: code, gitProvider: 'github', repoUrl: 'https://github.com/example/' + kind + 's',
+    defaultBranch: 'main', name: 'Public ' + kind, enabled: false,
+  }))
+  const run = async () => {
+    const sync = runtime.store.market.sourceSync
+    const task = await sync.enqueue(actor, code)
+    await sync.process(task.id)
+    const result = await sync.record(actor, code, task.id)
+    expect(result.task).toMatchObject({ status: 'success' })
+    return result.details[0]!.marketItemId!
+  }
+  const id = await run()
+  await expect(market.sourceSync.files(actor, id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  await market.updateSource(actor, code, { enabled: true }, 'allSources')
+  await runtime.store.close()
+  runtime = await start()
+  const { sourceSync, skillInstallations, pluginInstallations } = runtime.store.market
+  const installs = kind === 'skill' ? skillInstallations : pluginInstallations
+  const snapshot = await sourceSync.files(actor, id, 1)
+  expect(snapshot.files).toEqual(discovery(kind, 'a').entries[0]!.files.files)
+  expect((await sourceSync.archive(actor, id, 1)).length).toBeGreaterThan(0)
+  expect(await installs.install(actor, id)).toMatchObject({ version: 1, commit: snapshot.commit })
+  expect(discover).toHaveBeenCalledTimes(1)
+  discover.mockResolvedValue(discovery(kind, 'b'))
+  expect(await run()).toBe(id)
+  expect((await installs.sources(actor, id)).commit).toBe(snapshot.commit)
+  expect((await installs.refresh(actor, id)).version).toBe(2)
+  await runtime.store.market.updateSource(actor, code, { enabled: false }, 'allSources')
+  expect((await installs.sources(actor, id)).files).toEqual(discovery(kind, 'b').entries[0]!.files.files)
+  await installs.uninstall(actor, id)
+  expect(await installs.list(actor, 'user')).toEqual([])
+  const repo = join(root, kind + 's.git')
+  const git = (...args: string[]) => execFileSync('git', ['--git-dir', repo, ...args], { encoding: 'utf8' })
+  expect(git('remote')).toBe('')
+  expect(git('ls-tree', kind === 'skill' ? 'installed/shared' : 'installed/plugins')).toBe('')
+  expect(git('show', snapshot.commit + ':' + kind + 's/sample/' + snapshot.files[0]!.path)).toBe(
+    Buffer.from(snapshot.files[0]!.content, 'base64').toString())
+}, 60000)
+
+test('public storage rejects symlinks and non-repositories, and allows parallel first use', async t => {
+  const { root, paths, base } = await fixture(t)
+  const storage = () => publicGit(root, 'skill', paths.skill_repo_dir)()
+  await mkdir(root, { mode: 0o700 })
+  const outside = join(base, 'outside')
+  await mkdir(outside)
+  const repo = join(root, 'skills.git')
+  await symlink(outside, repo)
+  await expect(storage()).rejects.toThrow()
+  expect(await readdir(outside)).toEqual([])
+  await rm(repo)
+  await mkdir(repo)
+  await expect(storage()).rejects.toThrow()
+  await rm(repo, { recursive: true })
+  await Promise.all([storage(), storage()])
+  expect(await readdir(root)).toEqual(['skills.git'])
+})
