@@ -6,7 +6,7 @@ import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketSourceSchema } from '@agent-server/protocol'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { createMarketRuntime } from '../src/market-runtime.js'
-import { publicGit } from '../src/modules/marketplace/public-git.js'
+import { publicGit, validatePublicMarketRoot } from '../src/modules/marketplace/public-git.js'
 import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
 
 const actor = { userId: 'test-owner' }
@@ -32,7 +32,7 @@ function discovery(kind: 'skill' | 'plugin', revision: string): RepositoryDiscov
   }] }
 }
 
-test.for(['skill', 'plugin'] as const)('public %s works without any official source, even after restarting offline', async (kind, t) => {
+for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' works without any official source, even after restarting offline', async t => {
   const { base, root, paths } = await fixture(t)
   const dataDir = join(base, 'data')
   const code = 'public-' + kind
@@ -80,6 +80,10 @@ test.for(['skill', 'plugin'] as const)('public %s works without any official sou
   expect(await installs.list(actor, 'user')).toEqual([])
   const repo = join(root, kind + 's.git')
   const git = (...args: string[]) => execFileSync('git', ['--git-dir', repo, ...args], { encoding: 'utf8' })
+  const local = await publicGit(root, kind, kind === 'plugin' ? paths.plugin_repo_dir : paths.skill_repo_dir)()
+  await local.verifyExternalBase(code, snapshot.commit!)
+  git('update-ref', '-d', 'refs/heads/external/' + code)
+  await expect(local.verifyExternalBase(code, snapshot.commit!)).rejects.toMatchObject({ code: 'MARKET_HISTORY_UNAVAILABLE' })
   expect(git('remote')).toBe('')
   expect(git('ls-tree', kind === 'skill' ? 'installed/shared' : 'installed/plugins')).toBe('')
   expect(git('show', snapshot.commit + ':' + kind + 's/sample/' + snapshot.files[0]!.path)).toBe(
@@ -102,4 +106,12 @@ test('public storage rejects symlinks and non-repositories, and allows parallel 
   await rm(repo, { recursive: true })
   await Promise.all([storage(), storage()])
   expect(await readdir(root)).toEqual(['skills.git'])
+})
+
+test('public snapshots stay outside served directories even through an alias', async t => {
+  const { root, base, paths } = await fixture(t)
+  const alias = join(base, 'alias')
+  await symlink(base, alias)
+  await expect(validatePublicMarketRoot(root, [alias])).rejects.toThrow(/overlap/)
+  await validatePublicMarketRoot(root, [paths.plugin_repo_dir])
 })
