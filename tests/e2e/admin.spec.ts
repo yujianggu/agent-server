@@ -448,9 +448,11 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await deleteSelected.click()
     await remove.getByRole('button', { name: '确认删除' }).click()
     await expect(row('新官方插件')).toHaveCount(0)
-    await page.reload()
-    await expect(row('插件仓库')).toBeVisible()
-    await expect(row('新官方插件')).toHaveCount(0)
+    await expect(page.getByText('已删除 1 个来源。')).toBeVisible()
+    const fresh = await page.context().newPage()
+    await fresh.goto(origin + '/admin/market/sources')
+    await expect(fresh.getByRole('rowheader', { name: '插件仓库', exact: true })).toBeVisible()
+    await expect(fresh.getByRole('rowheader', { name: '新官方插件', exact: true })).toHaveCount(0)
   }))
 
 test('市场卡片的代号由来源确定，同一来源的草稿占用代号，切换来源后可保存', async ({ page }) =>
@@ -572,10 +574,12 @@ test('批量删除市场来源时保留受保护的来源并逐项提示', async
     await remove.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(table.getByRole('rowheader')).toHaveText(['关联来源'])
     await expect(row.getByRole('checkbox')).toBeChecked()
-    await page.reload()
-    await expect(row).toBeVisible()
-    await expect(table.getByRole('rowheader')).toHaveCount(3)
-    await expect(deleteSelected).toBeDisabled()
+    const fresh = await page.context().newPage()
+    await fresh.goto(origin + '/admin/market/sources')
+    await expect(fresh.getByRole('rowheader', { name: '关联来源', exact: true })).toBeVisible()
+    await expect(fresh.getByRole('table', { name: '市场来源配置' }).getByRole('rowheader')).toHaveCount(3)
+    await expect(fresh.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
+    await expect(row.getByRole('checkbox')).toBeChecked()
   }))
 
 test('管理员维护数据字典、工作目录和市场卡片，普通成员直接访问时被拒绝', async ({ page }) =>
