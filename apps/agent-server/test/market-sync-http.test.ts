@@ -152,14 +152,14 @@ test('a failed scan is safe to display and only admins can retry it as a separat
 test('disabled repositories sync privately and only platform admins can preview matching current revisions', { timeout: 30_000 }, async t => {
   const { admin, member, anonymous, run, discover } = await fixture(t)
   const stats = async () => (await data(await admin('/admin/market/sources')) as { sources: unknown[] }).sources
-  expect(await stats()).toMatchObject([{ enabled: false, skillCount: 0, publishedCount: 0 }])
+  expect(await stats()).toMatchObject([{ enabled: false, skillCount: 0, publishedCount: 0, deletionBlocker: null }])
   const created = await run()
   expect(created.task).toMatchObject({ status: 'success', createdCount: 1 })
   const id = created.details[0]!.marketItemId!
   const item = '/market/items/' + id
   const preview = source + '/items/' + id + '/sources'
   const current = preview + '?version=1'
-  expect(await stats()).toMatchObject([{ enabled: false, skillCount: 1, publishedCount: 1 }])
+  expect(await stats()).toMatchObject([{ enabled: false, skillCount: 1, publishedCount: 1, deletionBlocker: 'cards' }])
   expect((await anonymous(current)).status).toBe(401)
   expect((await member(current)).status).toBe(403)
   expect((await admin(current.replace('upstream', 'other'))).status).toBe(404)
@@ -175,7 +175,7 @@ test('disabled repositories sync privately and only platform admins can preview 
   expect(await data(await member(item + '/sources?version=1'))).toEqual(files)
   expect(discover).toHaveBeenCalledTimes(1)
   await data(await admin('/admin/skills/items/' + id, 'PATCH', { status: 'unlisted' }))
-  expect(await stats()).toMatchObject([{ enabled: true, skillCount: 1, publishedCount: 0 }])
+  expect(await stats()).toMatchObject([{ enabled: true, skillCount: 1, publishedCount: 0, deletionBlocker: 'cards' }])
   expect((await member(item + '/sources?version=1')).status).toBe(404)
   expect(await data(await admin(current))).toEqual(files)
 })

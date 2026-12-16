@@ -87,6 +87,18 @@ describe('market catalog contracts', () => {
     expect(marketSourceIdentifierSchema.parse({ sourceCode: source.sourceCode })).toEqual({ sourceCode: source.sourceCode })
   })
 
+  it('accepts optional administrative deletion checks for both kinds of source', () => {
+    for (const sourceType of ['repository', 'official']) {
+      const value = { ...source, sourceType, enabled: true, sortOrder: 0 }
+      expect(marketSourceSchema.parse(value)).not.toHaveProperty('deletionBlocker')
+      for (const deletionBlocker of ['cards', 'managed', 'sync', 'history', null]) {
+        const info = { skillCount: 4, publishedCount: 1, deletionBlocker }
+        expect(marketSourceSchema.parse({ ...value, ...info })).toMatchObject(info)
+      }
+      expect(marketSourceSchema.safeParse({ ...value, deletionBlocker: 'invalid' }).success).toBe(false)
+    }
+  })
+
   it('only accepts well-formed write-only credentials for official sources', () => {
     const credential = { username: 'git-operator', token: 'example' }
     const official = { ...source, sourceType: 'official', credential }

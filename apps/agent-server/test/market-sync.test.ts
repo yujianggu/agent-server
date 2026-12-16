@@ -71,6 +71,7 @@ test.for([undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])])(
     await expect(sync.enqueue({ userId: 'other' }, code)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     const task = await sync.enqueue(actor, code)
     expect((await sync.enqueue(actor, code)).id).toBe(task.id)
+    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: 'sync' }])
     await sync.process(task.id)
     const result = marketSyncRecordSchema.parse(await sync.record(actor, code, task.id))
     expect(result.task).toMatchObject({ status: 'success', createdCount: 1, afterCommit: sha('b') })
@@ -224,6 +225,8 @@ test('protects branch ownership after deleting a card and cleans the excluded di
   const id = (await run()).details[0]!.marketItemId!
   const card = await market.updateItem(actor, id, { status: 'unlisted' })
   await market.deleteItem(actor, id, { ...card, skillCode: 'pdf' })
+  expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ skillCount: 0, deletionBlocker: 'history' }])
+  expect((await market.sources(actor, 'skill'))[0]).not.toHaveProperty('deletionBlocker')
   await expect(market.deleteSource(actor, code)).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
   expect((await run()).task.skippedCount).toBe(1)
   expect(git.syncExternal).toHaveBeenLastCalledWith(code, expect.any(String), sha('b'), [{ skillCode: 'pdf', files: null }])
@@ -251,6 +254,7 @@ test('normal upstream removal withdraws the card, then restores identical conten
 test('a visibility toggle during a scan cannot cancel the scan or change its source configuration', async t => {
   const { market, run, discover, sync } = await fixture(t, fastDb)
   discover.mockImplementationOnce(async () => {
+    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: 'sync' }])
     await expect(market.updateSource(actor, code, { enabled: false, name: 'Other' }, 'allSources'))
       .rejects.toMatchObject({ code: 'MARKET_SYNC_BUSY' })
     await market.updateSource(actor, code, { enabled: false }, 'allSources')
