@@ -442,6 +442,12 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await deleteSelected.click()
     const remove = page.getByRole('dialog', { name: '删除市场来源' })
     await expect(remove).toContainText('新官方插件')
+    await expect(remove).toContainText('官方来源')
+    await expect(remove).toContainText('平台保存的 Git 凭据')
+    await expect(remove).toContainText('不会删除远端仓库')
+    await expect(remove).toContainText('无法撤销')
+    await expect(remove).not.toContainText(credential.token)
+    await expect(remove.getByRole('button', { name: '确认删除 1 个来源' })).toBeVisible()
     await remove.getByRole('button', { name: '取消', exact: true }).click()
     await expect(row('新官方插件')).toBeVisible()
     await expect(row('新官方插件').getByRole('checkbox')).toBeChecked()
@@ -567,19 +573,62 @@ test('批量删除市场来源时保留受保护的来源并逐项提示', async
     const remove = page.getByRole('dialog', { name: '删除市场来源' })
     for (const code of ['free-plugin', 'free-skill', 'linked-source']) await expect(remove).toContainText(code)
     await expect(remove).not.toContainText('official-')
-    await remove.getByRole('button', { name: '确认删除' }).click()
-    await expect(remove.getByRole('alert')).toContainText('该来源仍在使用，无法删除')
+    await expect(remove).toContainText('已选 3 个来源，待删除 2 个，保留 1 个')
+    await expect(remove).toContainText('排除名单')
+    await expect(remove).toContainText('保留同步记录')
+    const protectedRow = remove.getByRole('listitem').filter({ hasText: 'linked-source' })
+    await expect(protectedRow).toContainText('已关联 1 张市场卡片')
+    await expect(protectedRow).toContainText('已停用')
+    await expect(protectedRow).toContainText('https://github.com/example/skills')
+    await expect(protectedRow).toContainText('main')
+    const sent: string[] = []
+    page.on('request', request => {
+      if (request.method() === 'DELETE') sent.push(new URL(request.url()).pathname.split('/').at(-1)!)
+    })
+    await remove.getByRole('button', { name: '确认删除 2 个来源' }).click()
     await expect(remove).toContainText('已删除 2 个来源')
+    expect(sent.sort()).toEqual(['free-plugin', 'free-skill'])
     await expect(remove).toContainText('关联来源')
     await remove.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(table.getByRole('rowheader')).toHaveText(['关联来源'])
     await expect(row.getByRole('checkbox')).toBeChecked()
+    await deleteSelected.click()
+    await expect(remove).toContainText('所选来源均无法删除')
+    await expect(remove.getByRole('button', { name: /确认删除/ })).toHaveCount(0)
+    await remove.getByRole('button', { name: '关闭', exact: true }).click()
     const fresh = await page.context().newPage()
     await fresh.goto(origin + '/admin/market/sources')
     await expect(fresh.getByRole('rowheader', { name: '关联来源', exact: true })).toBeVisible()
     await expect(fresh.getByRole('table', { name: '市场来源配置' }).getByRole('rowheader')).toHaveCount(3)
     await expect(fresh.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
     await expect(row.getByRole('checkbox')).toBeChecked()
+  }))
+
+test('删除确认后重新检查来源引用，部分失败时只保留失败项', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    const { data: { context } } = await (await page.request.get(origin + '/api/v1/auth/session')).json()
+    const headers = { Origin: origin, 'X-Agent-Session-Context': context }
+    const path = origin + '/api/v1/admin/skills'
+    for (const code of ['later', 'empty']) {
+      await expect(await page.request.post(path + '/sources', { headers, data: {
+        sourceCode: code, kind: 'skill', name: code, gitProvider: 'github',
+        repoUrl: 'https://github.com/example/' + code, defaultBranch: 'main',
+      } })).toBeOK()
+    }
+    await page.goto(origin + '/admin/market/sources')
+    for (const code of ['later', 'empty']) await page.getByRole('checkbox', { name: '选择 ' + code }).check()
+    await page.getByRole('button', { name: '删除', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '删除市场来源' })
+    await expect(dialog).toContainText('待删除 2 个')
+    await expect(await page.request.post(path + '/items', { headers, data: {
+      sourceCode: 'later', kind: 'skill', repoPath: 'skills/sample', title: '新增引用', summary: '确认期间新增卡片',
+    } })).toBeOK()
+    await dialog.getByRole('button', { name: '确认删除 2 个来源' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('该来源仍在使用，无法删除')
+    await expect(dialog).toContainText('已删除 1 个来源')
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(page.getByRole('checkbox', { name: '选择 later' })).toBeChecked()
+    await expect(page.getByRole('checkbox', { name: '选择 empty' })).toHaveCount(0)
   }))
 
 test('管理员维护数据字典、工作目录和市场卡片，普通成员直接访问时被拒绝', async ({ page }) =>
