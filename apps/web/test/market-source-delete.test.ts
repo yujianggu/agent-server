@@ -13,8 +13,8 @@ test('source deletion reports each failure without dropping other selected sourc
     .mockRejectedValueOnce(new Error('offline'))
   vi.stubGlobal('fetch', fetch)
   const failures = await deleteMarketSources(['linked', 'empty', 'unreachable'])
-  expect([...failures.keys()]).toEqual(['linked', 'unreachable'])
-  expect(failures.get('linked')).toBe('来源被引用')
+  expect([...failures!.keys()]).toEqual(['linked', 'unreachable'])
+  expect(failures?.get('linked')).toBe('来源被引用')
   expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual(
     ['linked', 'empty', 'unreachable'].map(code => ['/api/v1/admin/market/sources/' + code, 'DELETE']))
 })
@@ -25,6 +25,17 @@ test('source deletion stops when the active session changes', async () => {
     return success('first')
   })
   vi.stubGlobal('fetch', fetch)
-  await deleteMarketSources(['first', 'second'])
+  expect(await deleteMarketSources(['first', 'second'])).toBeNull()
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('authorization failure stops the remaining deletion requests and explains skipped rows', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
+    error: { code: 'FORBIDDEN', requestId: 'test', message: '权限不足' },
+  }, { status: 403 }))
+  vi.stubGlobal('fetch', fetch)
+  const failures = await deleteMarketSources(['first', 'second'])
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(failures?.get('first')).toContain('无权')
+  expect(failures?.get('second')).toContain('未执行删除')
 })
