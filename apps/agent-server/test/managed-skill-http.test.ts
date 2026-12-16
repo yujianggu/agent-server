@@ -109,7 +109,7 @@ test('permanent deletion releases only the author code and rejects stale tabs af
   await data(await request('', 'other', 'POST', meta), 201)
   const saved = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', skillFiles(code, 'Version one')))
   const other = await data(await request(path + '/sources', 'other', 'PUT', skillFiles(code, 'Independent')))
-  await data(await request(path + '/versions', 'owner', 'POST', { commit: saved.commit, scenario: '试跑', result: '通过' }), 201)
+  await data(await request(path + '/versions', 'owner', 'POST', { commit: saved.commit }), 201)
   assert.equal((await request(path, 'owner', 'DELETE', undefined, null)).status, 400)
   assert.equal((await request(path + '/archive', 'owner', 'POST')).status, 409)
   const head = ref(remote, 'draft/shared')
@@ -178,7 +178,6 @@ test('production managed skill installs pin complete files in the owner director
   const id = 'installed-report'
   const install = '/' + id + '/installation'
   const show = (object: string) => execFileSync('git', ['--git-dir', remote, 'show', object], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  const trial = { scenario: '阅读报告', result: '已验证' }
   await data(await request('', 'owner', 'POST', { id, name: '报告', summary: '安装投影' }), 201)
   const tree = (source: 'mine' | 'official-skill', version: number, username = usernames.owner) =>
     `installed/shared:${username}/${source}/${id}/v${version}`
@@ -186,7 +185,7 @@ test('production managed skill installs pin complete files in the owner director
   const draft = await data<{ commit: string }>(await request('/' + id + '/sources', 'owner', 'PUT', {
     ...first, files: [...first.files, { path: 'references/note.md', content: Buffer.from('pinned resource').toString('base64') }],
   }))
-  await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { ...trial, commit: draft.commit } }))
+  await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { commit: draft.commit } }))
   assert.equal(show(tree('mine', 1) + '/references/note.md'), 'pinned resource')
   const head = ref(remote, 'installed/shared')
   await data(await request(install, 'owner', 'PUT', { source: 'mine', version: 1 }))
@@ -214,7 +213,7 @@ test('production managed skill installs pin complete files in the owner director
   const memberPath = tree('official-skill', 1, usernames.member)
   assert.match(show(memberPath + '/SKILL.md'), /first version/)
   const updated = await data<{ commit: string }>(await request('/' + id + '/sources', 'owner', 'PUT', skillFiles(id, 'second version', draft.commit)))
-  await data(await confirmReplacement(request, install, { source: 'mine', approval: { ...trial, commit: updated.commit } }, 'market', id))
+  await data(await confirmReplacement(request, install, { source: 'mine', approval: { commit: updated.commit } }, 'market', id))
   assert.match(show(tree('mine', 2) + '/SKILL.md'), /second version/)
   assert.match(show(tree('official-skill', 1) + '/SKILL.md'), /first version/)
   await data(await request(install, 'owner', 'DELETE'))
@@ -235,7 +234,7 @@ test('same-code skills from different authors keep distinct source directories f
   const create = async (author: 'owner' | 'member') => {
     await data(await request('', author, 'POST', { id: code, name: '周报', summary: author }), 201)
     const { commit } = await data<{ commit: string }>(await request(path + '/sources', author, 'PUT', skillFiles(code, author + ' content')))
-    await data(await request(install, author, 'PUT', { source: 'mine', approval: { commit, scenario: '周报', result: '已验证' } }))
+    await data(await request(install, author, 'PUT', { source: 'mine', approval: { commit } }))
     const [row] = await database.transaction(tx => tx.rows<{ id: string | number }>(
       'SELECT id FROM managed_skills WHERE created_by_user_id=$1 AND skill_code=$2', [identities[author].userId, code]))
     return String(row!.id)
@@ -268,11 +267,10 @@ test('a missing pinned draft leaves the previous installation effective and the 
   const { request, identities, repository } = await start(t, 'runtime')
   const id = 'missing-installed-source'
   const install = '/' + id + '/installation'
-  const trial = { scenario: '试跑', result: '成功' }
   await data(await request('', 'owner', 'POST', { id, name: '测试', summary: '安装失败恢复' }), 201)
   const draft = await data<{ commit: string }>(await request('/' + id + '/sources', 'owner', 'PUT', skillFiles(id, 'available')))
-  await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { ...trial, commit: draft.commit } }))
-  const v2 = await repository.createVersion(identities.owner, id, { ...trial, commit: 'e'.repeat(40) })
+  await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { commit: draft.commit } }))
+  const v2 = await repository.createVersion(identities.owner, id, { commit: 'e'.repeat(40) })
   assert.equal((await request(install, 'owner', 'PUT', { source: 'mine', version: v2.version })).ok, false)
   const active = await repository.installation(identities.owner, id)
   assert.equal(active?.version, 1)
@@ -315,7 +313,7 @@ test('deleting a managed skill with a built-in ID preserves its system installat
     await request('/installations?scope=effective'))).items.filter(item => item.skillCode === id).map(item => item.scope)
   await data(await request('', 'owner', 'POST', { id, name: '自定义技能', summary: '个人创作' }), 201)
   assert.deepEqual(await data(await request('/installations')), { items: [] })
-  await repository.createVersion(identities.owner, id, { commit: 'e'.repeat(40), scenario: '创建', result: '成功' })
+  await repository.createVersion(identities.owner, id, { commit: 'e'.repeat(40) })
   await data(await request('/' + id + '/installation', 'owner', 'PUT', { source: 'mine', version: 1 }))
   assert.deepEqual(await effective(), ['user'])
   assert.equal((await request('/' + id + '/installation?scope=system', 'owner', 'DELETE')).status, 400)
@@ -347,7 +345,7 @@ test('skill creation enforces directory names while existing skills retain their
   const { commit } = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT',
     skillFiles(legacyId, '整理会议决议。')))
   const { version } = await data<{ version: number }>(await request(path + '/installation', 'owner', 'PUT', {
-    source: 'mine', approval: { commit, scenario: '会议纪要', result: '已核对决议' },
+    source: 'mine', approval: { commit },
   }))
   await data(await request(path + '/publication', 'owner', 'PUT', { version, categoryId: 'office', requestId: randomUUID() }))
   const installed = await data<{ skill: { id: string } }>(await request(path + '/installation', 'member', 'PUT', { source: 'market', version }))
@@ -364,7 +362,6 @@ test('the same skill pins independent personal and private project snapshots', a
   const install = path + '/installation'
   const source = path + '/sources'
   const installedSource = source + '?view=installed'
-  const trial = { scenario: '设备巡检', result: '核对异常设备' }
   const metadata = { id, name: '巡检', summary: '核查设备记录' }
   type Installation = { version: number; commit: string; projectId?: string }
   type Catalog = { items: { installation: Installation | null }[] }
@@ -372,7 +369,7 @@ test('the same skill pins independent personal and private project snapshots', a
   await data(await request('', 'owner', 'POST', metadata), 201)
   const v1 = await data<{ commit: string }>(await request(source, 'owner', 'PUT', skillFiles(id, 'Project approved instructions')))
   assert.equal((await request(install + '?projectId=', 'owner', 'PUT', { source: 'mine', version: 1 })).status, 400)
-  const installed = await data<Installation>(await request(install + project, 'owner', 'PUT', { source: 'mine', approval: { ...trial, commit: v1.commit } }))
+  const installed = await data<Installation>(await request(install + project, 'owner', 'PUT', { source: 'mine', approval: { commit: v1.commit } }))
   assert.equal(installed.projectId, projectId)
   assert.deepEqual(await data(await request('/installations')), { items: [] })
   for (const audience of ['member', 'other'] as const) {
@@ -387,7 +384,7 @@ test('the same skill pins independent personal and private project snapshots', a
   assert.equal((await request(installedSource, 'member')).status, 404)
 
   const v2 = await data<{ commit: string }>(await request(source, 'owner', 'PUT', skillFiles(id, 'Personal updated instructions', v1.commit)))
-  await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { ...trial, commit: v2.commit } }))
+  await data(await request(install, 'owner', 'PUT', { source: 'mine', approval: { commit: v2.commit } }))
   await data(await request(install, 'owner', 'DELETE'))
   await data(await request(path + '/publication', 'owner', 'PUT', {
     version: 2, categoryId: 'review', requestId: randomUUID(),
@@ -518,7 +515,7 @@ test('pins a private install, publishes a market snapshot and preserves old inst
   assert.equal((await request(path + '/installation', 'owner', 'PUT', { source: 'mine', version: 1 })).status, 404)
 
   const empty = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', skillFiles(id, '# 草稿')))
-  const incomplete = { commit: empty.commit, scenario: '周会', result: '已试跑' }
+  const incomplete = { commit: empty.commit }
   assert.equal((await request(path + '/publication', 'owner', 'PUT', { approval: incomplete, categoryId: 'office', requestId: randomUUID() })).status, 400)
   const rejectedInstall = await request(path + '/installation', 'owner', 'PUT', { source: 'mine', approval: incomplete })
   assert.equal(rejectedInstall.status, 422)
@@ -527,10 +524,12 @@ test('pins a private install, publishes a market snapshot and preserves old inst
   assert.match(failure.error.message, /标题下补充.*保存后重试/)
   assert.deepEqual((await data<{ versions: unknown[] }>(await request(path + '/detail'))).versions, [])
   const first = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', skillFiles(id, 'First version', empty.commit)))
-  assert.equal((await request(path + '/versions', 'owner', 'POST', { commit: first.commit })).status, 400)
-  const approval = { commit: first.commit, scenario: '周会', result: '正确整理决议' }
+  assert.equal((await request(path + '/versions', 'owner', 'POST', {})).status, 400)
+  const approval = { commit: first.commit }
   const publication = { version: 1, categoryId: 'office', requestId: randomUUID() }
-  await data(await request(path + '/versions', 'owner', 'POST', approval), 201)
+  const approved = await data<{ commit: string }>(await request(path + '/versions', 'owner', 'POST', approval), 201)
+  assert.equal(approved.commit, first.commit)
+  assert.equal('scenario' in approved || 'result' in approved, false)
   const uninstalled = await request(path + '/publication', 'owner', 'PUT', publication)
   assert.equal(uninstalled.status, 409)
   const blockedPublication = await uninstalled.json() as { error: { code: string } }
@@ -574,7 +573,7 @@ test('pins a private install, publishes a market snapshot and preserves old inst
 
   const second = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', skillFiles(id, 'Second version', first.commit)))
   assert.equal((await request(path + '/sources', 'owner', 'PUT', skillFiles(id, 'Stale write', first.commit))).status, 409)
-  const approval2 = { commit: second.commit, scenario: '复盘', result: '支持行动项' }
+  const approval2 = { commit: second.commit }
   assert.equal((await request(path + '/publication', 'owner', 'PUT', { approval: approval2, categoryId: 'office', requestId: randomUUID() })).status, 400)
   await data(await request(path + '/installation', 'owner', 'PUT', { source: 'mine', approval: approval2 }))
   const newRelease = { ...publication, version: 2, requestId: randomUUID() }

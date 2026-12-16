@@ -56,7 +56,7 @@ test('从我的技能添加时复制已选版本的入口和资源，不读后�
     return (await response.json()).data.commit as string
   }
   const commit = await save(null, '固定版本')
-  const approval = { commit, scenario: '生成一份报告', result: '内容符合模板' }
+  const approval = { commit }
   await expect(await request.put('/api/v1/skills/' + id + '/installation', { headers, data: { source: 'mine', approval } })).toBeOK()
   await save(commit, '新草稿')
   const plugin = 'demo-' + randomUUID().slice(0, 8)

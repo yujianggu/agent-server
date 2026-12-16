@@ -165,7 +165,7 @@ export function MySkillsWorkspace({ workspaceKey, closeSidebarEditor, mySkillId,
     {showEmptyState && <section className="my-skills-empty" aria-labelledby="my-skills-empty-title">
       <span className="my-skills-empty-icon"><PackageOpen size={27} aria-hidden="true" /></span>
       <h2 id="my-skills-empty-title">还没有开发中的{noun}</h2>
-      <p>先填写{noun}名称和说明，再添加源文件并试跑。</p>
+      <p>先填写{noun}名称和说明，添加并保存源文件后即可安装。</p>
       {createButton}
     </section>}
     {!showEmptyState && !directory.error && !visible.length && <p className="skill-empty">{directory.loading ? `正在读取${noun}…` : term

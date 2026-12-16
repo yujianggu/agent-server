@@ -100,15 +100,15 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   assert.equal((await request(path + '/sources', 'owner', 'PUT', { ...initial, operation: 'import', renameFrom: 'review' })).status, 400)
   const invalid = { ...initial, operation: 'import', files: [...initial.files, file('.mcp.json', '{}')] }
   const preview = await data<{commit: string}>(await request(path + '/sources', 'owner', 'PUT', invalid))
-  assert.equal((await request(path + '/versions', 'owner', 'POST', { commit: preview.commit, scenario: 'mixed', result: 'blocked' })).status, 422)
+  assert.equal((await request(path + '/versions', 'owner', 'POST', { commit: preview.commit })).status, 422)
   const v1 = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', { ...initial, baseCommit: preview.commit }))
   const trial = await request(`${path}/trial-package?commit=${v1.commit}`)
   assert.equal(trial.status, 200)
   assert.equal(trial.headers.get('content-type'), 'application/zip')
   await trial.arrayBuffer()
-  const confirmation = { scenario: 'Weekly review', result: 'Output matched the example' }
   const approved = await data<{ version: number; packageVersion: string; packageDigest: string }>(await request(path + '/versions', 'owner', 'POST',
-    { ...confirmation, commit: v1.commit }), 201)
+    { commit: v1.commit }), 201)
+  assert.equal('scenario' in approved || 'result' in approved, false)
   assert.equal(approved.packageVersion, '1.0.0')
   assert.match(approved.packageDigest, /^[a-f0-9]{64}$/)
   const release = { version: 1, requestId: randomUUID(), categoryId: 'office' }
@@ -135,7 +135,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   const expert = await data<Expert>(await request('/experts', 'member', 'POST', expertInput), 201)
 
   const second = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', source('1.1.0', 'Summarize version two.', v1.commit)))
-  await data(await request(path + '/versions', 'owner', 'POST', { ...confirmation, commit: second.commit }), 201)
+  await data(await request(path + '/versions', 'owner', 'POST', { commit: second.commit }), 201)
   await data(await request(path + '/installation', 'owner', 'PUT', { source: 'mine', version: 2 }))
   const nextRelease = { ...release, version: 2, requestId: randomUUID() }
   failAfterPublish = true

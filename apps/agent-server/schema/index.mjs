@@ -14,7 +14,7 @@ export const schemaTables = [
   'managed-plugins', 'home-work-items', 'business-dashboards', 'data-dictionaries',
   'skill-install-git-operations', 'plugin-install-git-operations', 'server-work-directories', 'auth-identity-providers',
 ].flatMap(model)
-export const schemaVersion = 76
+export const schemaVersion = 77
 
 export const systemSkills = [
   { id: 'skill-creator', name: 'Skill Creator', summary: 'Create or update reusable Codex skills' },

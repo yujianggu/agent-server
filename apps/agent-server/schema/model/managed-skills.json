@@ -39,8 +39,6 @@
       {"name":"name","type":"text","nullable":false,"limit":80},
       {"name":"summary","type":"text","nullable":false,"limit":500},
       {"name":"icon","type":"text","nullable":true,"limit":64},
-      {"name":"scenario","type":"text","nullable":false,"limit":1000},
-      {"name":"trial_result","type":"text","nullable":false,"limit":2000},
       {"name":"confirmed_by","type":"text","nullable":false,"limit":128},
       {"name":"confirmed_at","type":"instant","nullable":false,"precision":3},
       {"name":"first_installed_at","type":"instant","nullable":true,"precision":3},

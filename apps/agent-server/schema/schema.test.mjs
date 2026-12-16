@@ -9,7 +9,7 @@ const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_
 const tables = schemaTables.map(({ name }) => name).sort()
 
 test('the single-platform model has no workspace storage and preserves direct ownership', () => {
-  equal(schemaVersion, 76)
+  equal(schemaVersion, 77)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     doesNotMatch(renderDatabaseSchema(engine), /\b(?:workspace_id|workspace_memberships|workspaces)\b/, engine)
   }
@@ -24,6 +24,14 @@ test('the single-platform model has no workspace storage and preserves direct ow
   const scheduledConversation = scheduledTask.constraints.find(key => key.references?.table === 'conversations')
   deepStrictEqual(scheduledConversation.columns, ['conversation_id', 'owner_id'])
   deepStrictEqual(scheduledConversation.references.columns, ['id', 'owner_id'])
+})
+
+test('managed versions keep confirmation metadata without manual trial fields', () => {
+  for (const name of ['managed_skill_installable_versions', 'managed_plugin_versions']) {
+    const { columns } = schemaTables.find(table => table.name === name)
+    for (const field of ['scenario', 'trial_result']) equal(columns.some(column => column.name === field), false)
+    for (const field of ['confirmed_by', 'confirmed_at']) equal(columns.find(column => column.name === field)?.nullable, false)
+  }
 })
 
 test('skill deletion reserves its identity until cleanup and cannot reuse a SQLite row ID', () => {

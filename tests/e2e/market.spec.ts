@@ -152,7 +152,7 @@ test('官方技能 展示可安装的发布快照，并保留已安装的版本'
   await expect(first).toBeOK()
   const { data: { commit, directories, files } } = await first.json()
   const authorInstall = await request.put(`${endpoint}/installation`, { headers, data: {
-    source: 'mine', approval: { commit, scenario: '使用带待办项的评审纪要试跑', result: '正确提取意见和待办项' },
+    source: 'mine', approval: { commit },
   } })
   await expect(authorInstall).toBeOK()
   const { data: { version } } = await authorInstall.json()

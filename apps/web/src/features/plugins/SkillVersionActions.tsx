@@ -3,6 +3,7 @@ import { Download, Package } from 'lucide-react'
 import type { ManagedSkillDetail, ManagedSkillVersion } from '@agent-server/protocol'
 import { ApiError, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
+import { Select } from '../../app/Select'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { useProjectRequest } from '../projects/queries'
 import { managedPluginsApi, packageVersionLabel } from './managed-plugins-api'
@@ -42,24 +43,19 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
   const projectInstall = useProjectRequest(loadInstallation, `无法读取此项目的${noun}安装记录。`, 0, !!projectId)
   const projectNotReady = !!projectId && (projectInstall.loading || projectInstall.data === undefined)
   const installedVersion = projectId ? projectInstall.data?.version : personalInstalledVersion
-  const locationName = project ? '该项目' : '当前账号'
-  const installationStatus = installedVersion ? `${locationName}已安装 v${installedVersion}。` : `${locationName}尚未安装。`
   const [pending, setPending] = useState<'download' | 'submit'>()
   const busy = pending !== undefined
   const [error, setError] = useState('')
   const publication = useRef<{ key: string; requestId: string }>(undefined)
   const sending = useRef(false)
-  const [confirmed, setConfirmed] = useState(false)
-  const [trial, setTrial] = useState({ scenario: '', result: '' })
   const distributes = installing || action === 'publish'
   const offersDraft = installing && !!commit
   const [selection, setSelection] = useState(() => versions.some(item => item.version === selectedVersion)
     ? String(selectedVersion) : offersDraft ? 'draft' : String(versions[0]?.version ?? ''))
   const selected = versions.find(item => String(item.version) === selection)
   const alreadyInstalled = installing && !!selected && selected.version === installedVersion
-  const needsTrial = offersDraft && selection === 'draft'
+  const draftCommit = installing && selection === 'draft' ? commit : null
   const choosesVersion = distributes && versions.length + Number(offersDraft) > 1
-  const approvalReady = !!commit && confirmed && !!trial.scenario.trim() && !!trial.result.trim()
   const labels = {
     install: { title: `安装${noun}`, complete: '确认安装' },
     publish: { title: publicationLabel, complete: '发布到市场' },
@@ -69,16 +65,24 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
   }[action]
   const blocked = (action === 'delete' || action === 'archive') && removeBlocked
 
+  function submitLabel() {
+    if (!installing) return labels.complete
+    if (pending === 'submit') return '正在安装…'
+    if (project && projectInstall.loading) return '检查中…'
+    if (alreadyInstalled) return `已安装 v${installedVersion}`
+    return labels.complete
+  }
+
   async function downloadTrialPackage() {
-    if (!commit || sending.current) return
+    if (!draftCommit || sending.current) return
     sending.current = true
     setPending('download')
     setError('')
     try {
-      const url = URL.createObjectURL(await api.trialPackage(id, commit))
+      const url = URL.createObjectURL(await api.trialPackage(id, draftCommit))
       const link = document.createElement('a')
       link.href = url
-      link.download = id + '-' + commit.slice(0, 12) + '.zip'
+      link.download = id + '-' + draftCommit.slice(0, 12) + '.zip'
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (failure) { setError(errorText(failure, `无法下载${noun}文件包。`)) }
@@ -92,12 +96,8 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
     setPending('submit')
     setError('')
     try {
-      function readApproval() {
-        if (!commit || !approvalReady) throw new Error('请填写试跑场景和结果，并确认试跑通过。')
-        return { commit, scenario: trial.scenario.trim(), result: trial.result.trim() }
-      }
-      function distributionTarget() {
-        if (needsTrial) return { approval: readApproval() }
+      function installationTarget() {
+        if (draftCommit) return { approval: { commit: draftCommit } }
         if (!selected) throw new Error('请选择可用版本。')
         return { version: selected.version }
       }
@@ -108,7 +108,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       }
       switch (action) {
         case 'install': {
-          const input = { source: 'mine' as const, ...distributionTarget() }
+          const input = { source: 'mine' as const, ...installationTarget() }
           if (!await replacement.run({ name, projectId },
             replacementToken => api.install(id, { ...input, replacementToken }, projectId, workId))) return
           break
@@ -141,7 +141,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       {installing && <div className="skill-install-target">
         <span className="skill-install-icon"><Package size={19} aria-hidden="true" /></span>
         <div><strong>{name}</strong>
-          {needsTrial ? <p>确认安装后，草稿将生成新版本号并加入「已安装{noun}」。</p>
+          {draftCommit ? <p>将已保存的草稿安装为新版本。</p>
             : !choosesVersion && selected && <p>安装版本 {packageVersionLabel(selected)}</p>}
         </div>
       </div>}
@@ -150,49 +150,23 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
           setProject(id ? { id, name } : undefined)
           setError('')
         }} />
-        <div className="skill-install-location-note">
-          <p>仅当前账号可管理此安装。</p>
-          {project && projectInstall.error
-            ? <ProjectStatus error={projectInstall.error} loading={false} label="" reload={projectInstall.reload} />
-            : <p role="status">{project && projectInstall.loading ? '正在读取此项目的安装记录…' : installationStatus}</p>}
-        </div>
+        {project && projectInstall.error &&
+          <ProjectStatus error={projectInstall.error} loading={false} label="" reload={projectInstall.reload} />}
+        {installedVersion && !alreadyInstalled &&
+          <p role="status">{project ? '该项目' : '当前账号'}已安装 v{installedVersion}。</p>}
       </div>}
       {choosesVersion && <label>源文件版本
-        <select name="version" value={selection} disabled={busy} required onChange={event => {
+        <Select name="version" value={selection} disabled={busy} required onChange={event => {
           setSelection(event.currentTarget.value)
-          setConfirmed(false)
-          setTrial({ scenario: '', result: '' })
           setError('')
         }}>
           {offersDraft && <option value="draft">已保存的草稿</option>}
           {versions.map(version => <option key={version.version} value={version.version}>{packageVersionLabel(version)}</option>)}
-        </select>
+        </Select>
       </label>}
       {!installing && distributes && selected && !choosesVersion && <p>源文件版本：{packageVersionLabel(selected)}</p>}
-      {needsTrial && <>
-        <div className="skill-trial-download">
-          <div className="skill-install-trial-description">
-            <div><strong>本地试跑</strong><code title="草稿提交">{commit?.slice(0, 12)}</code></div>
-            <p>解压 ZIP 后，在本地客户端加载{noun}并试跑。完成后回到此处填写场景和结果。</p>
-          </div>
-          <button type="button" className="skill-source-button" disabled={busy || !commit}
-            onClick={() => void downloadTrialPackage()}><Download size={15} aria-hidden="true" />
-            {pending === 'download' ? '正在下载…' : `下载${noun}文件包`}</button>
-        </div>
-        <div className="skill-trial-fields">
-          <label>试跑场景<textarea name="scenario" required maxLength={1000} rows={2} disabled={busy}
-            placeholder="记录测试输入和预期行为" value={trial.scenario}
-            onChange={event => setTrial({ ...trial, scenario: event.currentTarget.value })} /></label>
-          <label>试跑结果<textarea name="result" required maxLength={1000} rows={2} disabled={busy}
-            placeholder="记录实际输出及是否符合预期" value={trial.result}
-            onChange={event => setTrial({ ...trial, result: event.currentTarget.value })} /></label>
-        </div>
-        <label className="skill-trial-confirm"><input type="checkbox" checked={confirmed} disabled={busy}
-          onChange={event => setConfirmed(event.currentTarget.checked)} />
-          <span>我已在本地试跑并确认通过</span></label>
-      </>}
       {action === 'publish' && <>
-        <label>分类<select name="categoryId" value={selectedCategory?.id ?? ''} required
+        <label>分类<Select name="categoryId" value={selectedCategory?.id ?? ''} required
           disabled={busy || categories.loading || !availableCategories.length} onChange={event => {
             setChosenCategoryId(event.currentTarget.value)
             setError('')
@@ -200,7 +174,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
           <option value="" disabled>{categories.loading ? '正在加载分类…'
             : categories.data && !availableCategories.length ? '暂无可用分类' : '请选择分类'}</option>
           {availableCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
+        </Select></label>
         {categories.error && <ProjectStatus error={categories.error} reload={categories.reload} loading={false} label="" />}
         {categories.data && !categories.loading && category && !selectedCategory && !availableCategories.some(item => item.id === categoryId) &&
           <p>原分类「{category}」已停用，请选择新的分类。</p>}
@@ -216,10 +190,14 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       {blocked && <p role="alert" className="skill-error">{blocked}</p>}
       {error && <p role="alert" className="skill-error">{error}</p>}
       <footer className="modal-footer">
+        {draftCommit && <button type="button" className="skill-trial-download" disabled={busy}
+          onClick={() => void downloadTrialPackage()}>
+          <Download size={16} aria-hidden="true" />{pending === 'download' ? '正在下载…' : '下载试跑包'}
+        </button>}
         <button type="button" onClick={close} disabled={busy}>取消</button>
-        <button type="submit" className={`solid-button${action === 'delete' ? ' skill-delete-confirm' : ''}`}
-          disabled={busy || !!blocked || categoryRequired || projectNotReady || alreadyInstalled || (needsTrial && !approvalReady) || (distributes && !needsTrial && !selected)}>
-          {alreadyInstalled ? `已安装 v${selected.version}` : installing && pending === 'submit' ? '正在安装…' : labels.complete}</button>
+        <button type="submit" data-installed={alreadyInstalled || undefined} className={`solid-button${action === 'delete' ? ' skill-delete-confirm' : ''}`}
+          disabled={busy || !!blocked || categoryRequired || projectNotReady || alreadyInstalled || (distributes && !draftCommit && !selected)}>
+          {submitLabel()}</button>
       </footer>
     </form>
     {replacement.dialog}

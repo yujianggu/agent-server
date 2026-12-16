@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Copy, FileText, Save } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -89,6 +89,7 @@ export function SkillSourceDraftRecovery({ draft }: { draft: SkillFileDraft }) {
 }
 
 type ReaderProps = {
+  saveNotice?: ReactNode
   sources: SkillSources; file: SkillSourceFile; disabled: boolean; autoFocus: boolean; readOnly?: boolean
   draft?: SkillFileDraft; draftsReady: boolean; draftPending: boolean; draftError?: string
   onSelect: (path: string) => void
@@ -96,26 +97,33 @@ type ReaderProps = {
   onSave: (draft: SkillFileDraft) => void
 }
 
-function FileReader({ sources, file, disabled, autoFocus, readOnly = false, draft, draftsReady, draftPending, draftError, onSelect, onDraftChange, onSave }: ReaderProps) {
+function FileReader({ sources, file, saveNotice, disabled, autoFocus, readOnly = false, draft, draftsReady, draftPending, draftError, onSelect, onDraftChange, onSave }: ReaderProps) {
   const [activeMode, setActiveMode] = useState<FileView>(readOnly ? 'preview' : 'edit')
   const [compare, setCompare] = useState(false)
   const [focusEditor, setFocusEditor] = useState(false)
   const [loaded, setLoaded] = useState<{ file: SkillSourceFile; text?: string; error?: string }>()
+  const [submittedText, setSubmittedText] = useState<string>()
   const [copied, setCopied] = useState<{ text: string; ok: boolean }>()
   const raster = rasterType(file)
   const markdown = /\.(md|markdown)$/i.test(file.path)
   const current = loaded?.file === file ? loaded : undefined
   const saved = current?.text
   const unavailable = raster || (current && saved === undefined)
-  const text = unavailable ? undefined : draft?.text ?? loaded?.text
+  // The local draft can disappear before the new file finishes decoding.
+  const saving = submittedText !== undefined && (disabled || !current)
+  const text = unavailable ? undefined : draft?.text ?? (saving ? submittedText : loaded?.text)
   const clipboard = copied?.text === text ? copied?.ok : undefined
   const conflicted = !!draft && saved !== undefined && draft.baseText !== saved && draft.text !== saved
   const comparing = compare && conflicted
   const dirty = !!draft && (saved === undefined || draft.text !== saved)
   const canSave = !!draft && draftsReady && saved !== undefined && dirty && !disabled && !readOnly && !conflicted
   const mode = markdown ? activeMode : 'edit'
-  const status = !draftsReady ? '正在读取草稿…' : !dirty ? '已保存'
+  const status = !draftsReady ? '正在读取草稿…' : saving ? '正在保存…' : !dirty ? '已保存'
     : draftError ? '草稿暂存失败' : draftPending ? '正在暂存草稿…' : '草稿已暂存'
+
+  useEffect(() => {
+    if (!disabled && current) setSubmittedText(undefined)
+  }, [disabled, current])
 
   useEffect(() => {
     if (raster) return
@@ -137,7 +145,11 @@ function FileReader({ sources, file, disabled, autoFocus, readOnly = false, draf
     }
   }
 
-  function save() { if (canSave && draft) onSave(draft) }
+  function save() {
+    if (!canSave || !draft) return
+    setSubmittedText(draft.text)
+    onSave(draft)
+  }
 
   function change(value: string) {
     if (!disabled && draftsReady && saved !== undefined) {
@@ -187,6 +199,7 @@ function FileReader({ sources, file, disabled, autoFocus, readOnly = false, draf
       </div>
     </div>
     <div className="skill-source-reader-body">
+      {saveNotice}
       {clipboard === false && <p role="alert" className="skill-error">无法复制，请在编辑器中选择所需内容。</p>}
       {current?.error && <p role="alert" className="skill-error">{current.error}</p>}
       {raster && <article aria-label="文件预览"><SourceImage file={file} alt={file.path.split('/').at(-1) ?? file.path} /></article>}

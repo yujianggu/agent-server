@@ -1,6 +1,18 @@
 import { randomUUID } from 'node:crypto'
-import type { Route } from '@playwright/test'
+import type { Locator, Route } from '@playwright/test'
 import { expect, test, type Page } from './fixture'
+
+async function openPickerBelow(location: Locator) {
+  await location.click()
+  const firstOption = location.getByRole('option', { name: '用户维度' })
+  await expect(firstOption).toBeVisible()
+  const field = (await location.boundingBox())!
+  const row = (await firstOption.boundingBox())!
+  expect(row.y - field.y - field.height).toBeGreaterThanOrEqual(0)
+  expect(row.y - field.y - field.height).toBeLessThanOrEqual(10)
+  expect(Math.abs(row.x - field.x)).toBeLessThanOrEqual(6)
+  expect(Math.abs(row.x + row.width - field.x - field.width)).toBeLessThanOrEqual(6)
+}
 
 async function whileProjectReadIsPending(page: Page, path: string, select: () => Promise<unknown>, check: () => Promise<void>) {
   const matches = (url: URL) => url.pathname === path && url.searchParams.has('projectId')
@@ -35,7 +47,7 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
     const { data: { commit } } = await saved.json()
     const installation = path + '/installation' + (projectId ? '?projectId=' + projectId : '')
     const installed = await request.put(installation, { headers, data: {
-      source: 'mine', approval: { commit, scenario: '复核记录', result: '复核结果正确' },
+      source: 'mine', approval: { commit },
     } })
     await expect(installed).toBeOK()
     const { data: { version } } = await installed.json()
@@ -54,7 +66,22 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
   const sidebar = page.getByRole('complementary', { name: '插件菜单' })
   await main.getByRole('button', { name: '安装技能', exact: true }).click()
   const install = page.getByRole('dialog', { name: '安装技能', exact: true })
-  await install.getByLabel('安装位置').selectOption({ label: project })
+  const location = install.getByLabel('安装位置')
+  await expect(location.getByRole('option', { name: project })).toBeAttached()
+  const field = (await location.boundingBox())!
+  const arrow = install.locator('.form-select svg')
+  await expect(arrow).toBeVisible()
+  const icon = (await arrow.boundingBox())!
+  expect(field.x + field.width - icon.x - icon.width).toBeGreaterThanOrEqual(12)
+  await openPickerBelow(location)
+  await page.keyboard.press('Escape')
+  await expect(install).toBeVisible()
+  await expect(location).toHaveValue('')
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 375, height: 300 })
+  await openPickerBelow(location)
+  await location.getByRole('option', { name: project, exact: true }).click()
+  await page.setViewportSize(viewport)
   const otherProjectId = await install.getByRole('option', { name: otherProject, exact: true }).getAttribute('value')
   expect(otherProjectId).toBeTruthy()
   await expect(await request.put(path + '/installation?projectId=' + otherProjectId, {
@@ -62,15 +89,31 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
   })).toBeOK()
   await install.getByRole('button', { name: '确认安装' }).click()
   await expect(install).toBeHidden()
+  const header = main.locator('.skill-detail-header')
+  const projectBadge = header.getByRole('button', { name: '项目维度 · 2 个项目' })
+  await expect(projectBadge).toBeVisible()
+  await expect(header.getByText('未安装', { exact: true })).toHaveCount(0)
+  await projectBadge.hover()
+  const installedProjects = header.getByRole('list', { name: '已安装项目' })
+  for (const target of [project, otherProject]) {
+    await expect(installedProjects.getByRole('listitem').filter({ hasText: target })).toContainText('v1')
+  }
+  await projectBadge.click()
+  await projectBadge.press('Escape')
+  await expect(installedProjects).toBeHidden()
+  await header.getByRole('button', { name: '卸载技能' }).click()
+  const chooseTarget = page.getByRole('dialog', { name: '卸载技能' })
+  await expect(chooseTarget.getByRole('button', { name: '确认卸载' })).toBeDisabled()
+  await chooseTarget.getByLabel('卸载位置').selectOption({ label: '项目 · ' + project + ' · v1' })
+  await expect(chooseTarget.getByRole('button', { name: '确认卸载' })).toBeEnabled()
+  await chooseTarget.getByRole('button', { name: '取消', exact: true }).click()
   await main.getByRole('button', { name: '安装技能', exact: true }).click()
-  const location = install.getByLabel('安装位置')
   await expect(location.getByRole('option', { name: project })).toBeAttached()
-  const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 320, height: 667 })
   const initialDialog = await install.boundingBox()
   await whileProjectReadIsPending(page, path + '/detail', () => location.selectOption({ label: project }), async () => {
     expect.soft(await install.boundingBox(), '读取安装记录时弹窗应保持原位').toEqual(initialDialog)
-    await expect(install.locator('button[type=submit]')).toBeDisabled()
+    await expect(install.getByRole('button', { name: '检查中…' })).toBeDisabled()
   })
   await expect(install.getByRole('button', { name: '已安装 v1', exact: true })).toBeDisabled()
   expect.soft(await install.boundingBox(), '显示项目安装版本时弹窗应保持原位').toEqual(initialDialog)
@@ -167,6 +210,16 @@ test('项目可从作者页安装、从市场更新，卸载后个人安装仍�
   await expect(card).toContainText('已安装 v1')
   await card.getByRole('button', { name: '查看详情' }).click()
   await expect(detail.getByRole('article', { name: '文件预览' })).toContainText('第一版评审步骤')
+  await page.unroute('**/api/v1/projects')
+  await page.goto('/plugins?view=my-skills&skill=' + id)
+  await expect(header.getByRole('button', { name: '项目维度 · 1 个项目' })).toBeVisible()
+  await header.getByRole('button', { name: '卸载技能' }).click()
+  const uninstall = page.getByRole('dialog', { name: '卸载技能' })
+  await expect(uninstall).toContainText('项目 · ' + otherProject + ' · v1')
+  const projectRemoval = page.waitForRequest(req => req.method() === 'DELETE' && new URL(req.url()).pathname === path + '/installation')
+  await uninstall.getByRole('button', { name: '确认卸载' }).click()
+  expect(new URL((await projectRemoval).url()).searchParams.get('projectId')).toBe(otherProjectId)
+  await expect(header.getByText('未安装', { exact: true })).toBeVisible()
 })
 
 test('切换项目遇到读取错误时保留市场分页，重试后恢复安装操作', async ({ page }) => {

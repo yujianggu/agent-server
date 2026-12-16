@@ -13,7 +13,7 @@ test.each([['skills', managedSkillsApi, 'X-Skill-Id'], ['plugins', managedPlugin
   const failure = new Error('request captured')
   const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(failure)
   vi.stubGlobal('fetch', fetch)
-  const approval = { commit: 'a'.repeat(40), scenario: '验收', result: '通过' }
+  const approval = { commit: 'a'.repeat(40) }
   const requests = [
     api.update(id, input, workId),
     api.saveSources(id, { baseCommit: null, files: [], directories: [] }, workId),

@@ -9,7 +9,7 @@
 | 要查的问题 | 业务规则 | 结构化定义 |
 | --- | --- | --- |
 | 谁能使用专家？分享、安装和派发分别采用哪个修订？ | [专家与回合](experts/README.md) | [定义](experts/ontology.yaml) |
-| 草稿在哪个分支？怎样保存、试跑、确认版本和发布？ | [技能与插件开发](packages/README.md) | [定义](packages/ontology.yaml) |
+| 草稿在哪个分支？怎样保存、下载试跑包、确认版本和发布？ | [技能与插件开发](packages/README.md) | [定义](packages/ontology.yaml) |
 | 作品能否删除？归档后能否复用代号、继续使用已安装版本？ | [删除、归档与恢复](lifecycle/README.md) | [定义](lifecycle/ontology.yaml) |
 | 同名技能能否上架？官方卡片怎样关联作者的作品？ | [市场卡片与技能代号](market/README.md) | [定义](market/ontology.yaml) |
 | 怎样配置官方仓库和外部来源？哪些操作需要凭据？ | [市场来源与 Git 凭据](repositories/README.md) | [定义](repositories/ontology.yaml) |

@@ -90,8 +90,8 @@ actionTypes:
     policies: [MatchSkillWorkId, ScopeProjectSkillWrites, OneSkillPerScopeAndCode, SeparateInstallationFromListing, RequirePrivateRepositoryForWrites]
     linkEffects: [ManagedSkillHasVersions, ManagedPluginHasVersions, SkillInstallationIdentifiesWork, SkillInstallationPinsVersion, SkillInstallationPinsPublication, SkillInstallationPinsRepositoryItem, ProjectHasSkillInstallations, UserHasSkillInstallations, PluginInstallationIdentifiesWork, PluginInstallationPinsVersion, PluginInstallationPinsPublication, PluginInstallationPinsRepositoryItem, ProjectHasPluginInstallations, UserHasPluginInstallations]
     changes:
-      - { object: SkillVersion, operation: create, properties: [skill_id, version_number, draft_commit], when: 安装时同时确认新技能草稿 }
-      - { object: PluginVersion, operation: create, properties: [plugin_id, version_number, draft_commit], when: 安装时同时确认新插件草稿 }
+      - { object: SkillVersion, operation: create, properties: [skill_id, version_number, draft_commit, confirmed_by, confirmed_at], when: 安装时同时确认新技能草稿 }
+      - { object: PluginVersion, operation: create, properties: [plugin_id, version_number, draft_commit, confirmed_by, confirmed_at, package_version, package_digest, plugin_skills], when: 安装时同时确认新插件草稿 }
       - { object: SkillVersion, operation: update, properties: [first_installed_at], when: 托管技能版本首次成功安装 }
       - { object: PluginVersion, operation: update, properties: [first_installed_at], when: 托管插件版本首次成功安装 }
       - { object: SkillInstallation, operation: upsert, properties: [scope_type, user_id, project_id, skill_code, skill_id, source, version_number, source_commit, release_request_id, repository_item_id, installation_metadata, installed_at], when: 技能安装完成 }
@@ -158,7 +158,7 @@ functions:
     objects: [SkillInstallation, SkillInstallGitOperation, PluginInstallation, PluginInstallGitOperation]
     evidence: [ESkillReplacement, EInstallProjection]
   - id: WriteManagedPackageInstallation
-    description: 按当前账号或所选项目定位安装。市场安装固定有效发布版本，作者可选择确认版本，作者也可随安装确认草稿。托管技能和插件各自按代号匹配安装记录，以来源、代号和版本区分同一用户的 Git 目录，Git 成功后切换有效来源并解除原来源关联。
+    description: 按当前账号或所选项目定位安装。市场安装固定有效发布版本，作者可选择已确认版本，或在安装时通过 approval.commit 指定已保存的草稿，校验提交和源码后创建或复用版本。托管技能和插件各自按代号匹配安装记录，以来源、代号和版本区分同一用户的 Git 目录，Git 成功后切换有效来源并解除原来源关联。
     implementation: ManagedPackageRepository.install / ManagedPackageRepository.uninstall
     objects: [User, Project, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, MarketItem, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EPackageFlow, EPackageApi, EInstallProjection]

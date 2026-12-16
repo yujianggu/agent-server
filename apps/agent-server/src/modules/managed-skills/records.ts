@@ -16,8 +16,8 @@ type MetadataRow = { name: string; summary: string; icon: NonNullable<ManagedSki
 export type SkillListRow = MetadataRow & { skill_code: string; author_name: string }
 export type SkillRow = SkillListRow & { skill_id: string; author_user_id: string; username: string;
   archived_at: Date | null; deleting_at?: Date | null; draft_started_at?: Date | null; draft_commit?: string | null }
-export type InstallableVersionRow = MetadataRow & { version_number: number; draft_commit: string; scenario: string;
-  trial_result: string; confirmed_at: Date; first_installed_at?: Date | null } & PackageRow
+export type InstallableVersionRow = MetadataRow & { version_number: number; draft_commit: string;
+  confirmed_at: Date; first_installed_at?: Date | null } & PackageRow
 export type MarketPublicationRow = { request_id: string; version_number: number; market_commit: string;
   category: string; category_id?: string; category_name?: string; published_at: Date } & PackageRow
 type MarketListingStateRow = MarketPublicationRow & { enabled: boolean }
@@ -84,7 +84,7 @@ function packageView(row: PackageRow): Partial<PackageMetadata> {
 
 export function installableVersionView(row: InstallableVersionRow): ManagedSkillVersion & Partial<PackageMetadata> {
   return { ...metadata(row), version: row.version_number, commit: row.draft_commit,
-    scenario: row.scenario, result: row.trial_result, createdAt: row.confirmed_at.toISOString(),
+    createdAt: row.confirmed_at.toISOString(),
     ...(row.first_installed_at ? { firstInstalledAt: row.first_installed_at.toISOString() } : {}), ...packageView(row) }
 }
 

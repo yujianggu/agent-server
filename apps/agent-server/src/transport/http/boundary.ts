@@ -127,7 +127,7 @@ const messages: Record<string, string> = {
   PLUGIN_UNAVAILABLE: '当前执行环境未启用该插件。',
   EXPERT_PLUGIN_INSTALLATION_UNAVAILABLE: '专家绑定的插件不可用，请确认已安装该插件及对应版本。',
   PLUGIN_ID_TAKEN: '插件代号已被使用。',
-  PLUGIN_PACKAGE_VERSION_TAKEN: '清单中的插件版本号已被使用，请更新清单后重新试跑。',
+  PLUGIN_PACKAGE_VERSION_TAKEN: '清单中的插件版本号已被使用，请更新清单后重试。',
   PLUGIN_STILL_PUBLISHED: '请先下架插件，再删除。',
   PLUGIN_STILL_INSTALLED: '插件仍有安装记录，卸载后才能删除。',
   PLUGIN_SOURCE_CONFLICT: '源文件已有新提交，请比较最新内容后重试。',

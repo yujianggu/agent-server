@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
-import { FileText, Folder, FolderOpen, FolderPlus, Upload } from 'lucide-react'
+import { CircleCheck, FileText, Folder, FolderOpen, FolderPlus, Upload, X } from 'lucide-react'
 import { ApiError } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { importPluginArchive, initializePluginSources, pluginEntryPath } from './plugin-sources'
@@ -59,13 +59,19 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
   const [importRevision, setImportRevision] = useState(0)
   const [pendingImport, setPendingImport] = useState<PendingImport>()
   const [busy, setBusy] = useState<'import' | 'initialize' | 'save' | 'create'>()
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ text: string; kind: 'save' | 'structure' }>()
   const [error, setError] = useState('')
   const entry = sources.files.find(file => file.path === entryPath)
   const file = sources.files.find(file => file.path === selectedPath) ?? entry ?? sources.files[0]
   const missingFileDrafts = [...drafts.values()].filter(draft => !sources.files.some(file => file.path === draft.path))
 
   useLayoutEffect(() => { latestDraft.current = { sources, commit } }, [sources, commit])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(undefined), notice.kind === 'save' ? 3200 : 6000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -79,7 +85,7 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
     running.current = true
     setBusy(kind)
     setError('')
-    setNotice('')
+    setNotice(undefined)
     try { await work() }
     catch (failure) {
       if (kind === 'create') throw failure
@@ -90,14 +96,14 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
     }
   }
 
-  async function saveSources(baseCommit: string | null, next: SkillSources, message: string, path?: string,
+  async function saveSources(baseCommit: string | null, next: SkillSources, message?: string, path?: string,
     operation?: SkillSourceOperation, renameFrom?: string) {
     if (!mounted.current) return false
     if (baseCommit !== latestDraft.current.commit) throw new Error('源文件已更新，请重新打开文件后重试。')
     await onSave(next, baseCommit, operation, renameFrom)
     if (!mounted.current) return false
     if (path !== undefined) setSelectedPath(path)
-    setNotice(message)
+    if (message) setNotice({ text: message, kind: 'structure' })
     return true
   }
 
@@ -165,6 +171,7 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
   }
 
   function changeDraft(next: SkillFileDraft, savedText: string) {
+    if (notice?.kind === 'save') setNotice(undefined)
     if (next.text !== savedText) setDraft(next)
     else {
       const existing = drafts.get(next.path)
@@ -182,9 +189,11 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
         throw new Error('源文件已更新。草稿已保留，请比较版本后重试。')
       }
       const next = withSkillSourceFile(base, draft.path, draft.text, true)
-      if (!await saveSources(baseCommit, next, '已保存 ' + draft.path)) return
-      try { await clearDraft(draft) }
-      catch { if (mounted.current) setError('文件已保存，但本地草稿未能清理。') }
+      if (!await saveSources(baseCommit, next)) return
+      try {
+        await clearDraft(draft)
+        if (mounted.current) setNotice({ text: '保存成功', kind: 'save' })
+      } catch { if (mounted.current) setError('文件已保存，但本地草稿未能清理。') }
     })
   }
 
@@ -192,6 +201,12 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
     setError('')
     setPendingImport(undefined)
   }
+
+  const feedback = notice && <div role="status" className="notice skill-source-notice" data-kind={notice.kind}>
+    <CircleCheck size={notice.kind === 'save' ? 18 : 16} aria-hidden="true" />
+    <span>{notice.text}</span>
+    <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setNotice(undefined)}><X size={16} /></button>
+  </div>
 
   return <>
     <div className="skill-source-actions skill-source-draft-actions">
@@ -204,12 +219,16 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
       </button>}
     </div>
     <div>
-      {notice && <p role="status" className="skill-source-notice">{notice}</p>}
       {error && !pendingImport && <p role="alert" className="skill-source-notice skill-error">{error}</p>}
       {file ? <SkillSourceBrowser key={importRevision} sources={sources} file={file} disabled={!!busy}
+        saveNotice={notice?.kind === 'save' && feedback}
         autoFocus={focusPath === file.path} draft={drafts.get(file.path)} draftsReady={draftsReady} draftPending={draftPending} draftError={draftError}
-        dirtyPaths={new Set(drafts.keys())} onSelect={path => { setError(''); setFocusPath(undefined); setSelectedPath(path) }}
+        dirtyPaths={new Set(drafts.keys())} onSelect={path => {
+          if (notice?.kind === 'save') setNotice(undefined)
+          setError(''); setFocusPath(undefined); setSelectedPath(path)
+        }}
         onPluginChange={plugin ? savePluginChange : undefined} onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
+      {notice?.kind === 'structure' && feedback}
       {missingFileDrafts.length > 0 && <section className="skill-source-detached-drafts" aria-label="缺少源文件的草稿">
         <h3>缺少源文件的草稿</h3>
         {missingFileDrafts.map(draft => <SkillSourceDraftRecovery key={draft.path} draft={draft} />)}

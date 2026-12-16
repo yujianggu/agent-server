@@ -42,8 +42,6 @@ export const managedSkillListSchema = z.object({ items: z.array(managedSkillSche
 
 export const managedSkillApprovalSchema = z.strictObject({
   commit: managedSkillCommitSchema,
-  scenario: textField(1000),
-  result: textField(1000),
 })
 const packageMetadata = {
   packageVersion: z.string().optional(),

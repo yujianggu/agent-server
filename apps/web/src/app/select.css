@@ -1,0 +1,86 @@
+.form-select {
+  --select-height: 40px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.form-select > select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--select-height);
+  padding: 0 12px;
+  padding-inline-end: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.form-select > svg {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.form-select > select:disabled { cursor: default; background: var(--workspace); color: var(--muted); }
+.form-select > select:enabled:hover { border-color: var(--muted); }
+.form-select > select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Keep the native form control and keyboard handling, including inside a modal dialog. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .form-select > select,
+  .form-select > select::picker(select) { appearance: base-select; }
+  .form-select > select {
+    display: flex;
+    align-items: center;
+    line-height: calc(var(--select-height) - 2px);
+  }
+  .form-select > select::picker-icon { display: none; }
+  .form-select > select:enabled:open { border-color: var(--accent); }
+  .form-select > select:open + svg { rotate: 180deg; }
+  .form-select > select::picker(select) {
+    box-sizing: border-box;
+    position-area: block-end span-inline-end;
+    position-try-order: normal;
+    position-try-fallbacks: none;
+    inline-size: anchor-size(width);
+    max-block-size: min(290px, 100% - 8px);
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: white;
+    color: var(--ink);
+    font: inherit;
+    line-height: normal;
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-shadow: 0 3px 10px #183d3714;
+  }
+  .form-select option {
+    min-height: var(--select-height);
+    align-items: center;
+    line-height: 1.5;
+    padding: 7px 11px;
+    border-radius: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .form-select option::checkmark { order: 1; margin-inline-start: auto; color: var(--accent); }
+  .form-select option:checked { color: var(--accent-dark); background: var(--selection); }
+  .form-select option:enabled:not(:checked):hover { background: var(--wash); }
+  .form-select option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+
+@media (pointer: coarse) {
+  .form-select { --select-height: 44px; }
+}

@@ -87,8 +87,8 @@ async function managedFixture(t: TestContext) {
   await withAuditUser(actor.userId, () => db.transaction(async tx => {
     await tx.run("INSERT INTO managed_skills (id,skill_code,name,summary) VALUES (CAST($1 AS BIGINT),'report','My report','Summary')",
       [location.skillKey])
-    await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,scenario,
-      trial_result,confirmed_by,confirmed_at) VALUES (CAST($2 AS BIGINT),1,$1,'My report','Summary','test','passed','owner',now())`, [pin.commit, location.skillKey])
+    await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,
+      confirmed_by,confirmed_at) VALUES (CAST($2 AS BIGINT),1,$1,'My report','Summary','owner',now())`, [pin.commit, location.skillKey])
   }))
   const mine = async (replacementToken?: string) => sync.run(await db.transaction(async tx => {
     await lockInstallCatalog(tx)

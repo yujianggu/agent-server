@@ -21,8 +21,8 @@ async function seed(db: Database) {
     await tx.run("INSERT INTO users (user_id, username, display_name) VALUES ('owner', 'report.author', 'Owner')")
     await tx.run("INSERT INTO managed_skills (id,skill_code,name,summary) VALUES (CAST($1 AS BIGINT),'report','Report','Summary')", [skillId])
     for (const version of [1, 2]) {
-      await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,scenario,
-        trial_result,confirmed_by,confirmed_at) VALUES (CAST($3 AS BIGINT),$1,$2,'Report','Summary','test','passed','owner',now())`,
+      await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,
+        confirmed_by,confirmed_at) VALUES (CAST($3 AS BIGINT),$1,$2,'Report','Summary','owner',now())`,
       [version, version === 1 ? commit : 'b'.repeat(40), skillId])
     }
   }))
@@ -348,8 +348,8 @@ test('a late cleanup cannot delete a new work using the same source, code and ve
     await tx.run("UPDATE managed_skills SET skill_code='other' WHERE id=CAST($1 AS BIGINT)", [skillId])
     await tx.run("INSERT INTO managed_skills (id,skill_code,name,summary) VALUES (CAST($1 AS BIGINT),'report','New','Summary')",
       [replacement.skillKey])
-    await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,scenario,
-      trial_result,confirmed_by,confirmed_at) VALUES (CAST($1 AS BIGINT),1,$2,'New','Summary','test','passed','owner',now())`,
+    await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,
+      confirmed_by,confirmed_at) VALUES (CAST($1 AS BIGINT),1,$2,'New','Summary','owner',now())`,
     [replacement.skillKey, commit])
   }))
   await sync.run(await db.transaction(tx => sync.planInstall(tx, replacement, pin, options)))

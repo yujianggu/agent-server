@@ -15,7 +15,6 @@ import { insertOfficialMarketSources } from './official-market-fixture.js'
 const owner = { userId: 'plugin-owner' }
 const id = 'report-kit'
 const file = (path: string, text: string) => ({ path, content: Buffer.from(text).toString('base64') })
-const approval = (commit: string) => ({ commit, scenario: 'Review records', result: 'Reviewed' })
 
 test('system plugins are read-only fallback entries, independent from system skills', async t => {
   const database = await openDatabase({})
@@ -61,7 +60,7 @@ test('plugin projections share a tree until the last scope removes it and valida
   if (!user) throw new Error('Local plugin owner must have a login username')
   const skillPath = user.username + '/mine/' + id + '/v1'
   await git.ensureInstalled(skillPath, { directories: [], files: [file('SKILL.md', 'Independent skill')] })
-  const installed = await service.install(owner, id, { source: 'mine', approval: approval(draft.commit) }, undefined, workId)
+  const installed = await service.install(owner, id, { source: 'mine', approval: { commit: draft.commit } }, undefined, workId)
   expect(installed.pluginSkills).toEqual([{ id: 'sample', path: 'skills/sample/SKILL.md' }])
   const target = (source: string) => execFileSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'installed/plugins'],
     { encoding: 'utf8' }).includes('/' + source + '/' + id + '/v1/.codex-plugin/plugin.json')

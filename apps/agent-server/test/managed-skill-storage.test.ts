@@ -17,7 +17,6 @@ const draftOne = '1'.repeat(40)
 const draftTwo = '2'.repeat(40)
 const marketOne = '3'.repeat(40)
 const marketTwo = '4'.repeat(40)
-const trial = { scenario: '整理周会记录', result: '保留了负责人和截止时间。' }
 
 function errorCode(code: string) {
   return (error: unknown) => error instanceof ServiceError && error.code === code
@@ -94,7 +93,7 @@ test('requires a configured official skill source before mirroring a publication
   const { database, store, skills } = await fixture()
   t.onTestFinished(() => store.close())
   await skills.create(author, input)
-  await skills.createVersion(author, input.id, { commit: draftOne, ...trial })
+  await skills.createVersion(author, input.id, { commit: draftOne })
   await skills.install(author, input.id, { source: 'mine', version: 1 })
   let mirrors = 0
   const publish = () => skills.publish(author, input.id, { version: 1, categoryId: 'office', requestId: 'release1' },
@@ -117,8 +116,8 @@ for (const engine of ['pglite', 'sqlite'] as const) {
       'INSERT INTO managed_skills (id, skill_code, name, summary) VALUES (CAST($1 AS BIGINT), $2, $3, $4)',
       [permanentId, input.id, input.name, input.summary])))
     const other = await skills.create(member, { ...input, name: '同代号的其他技能' })
-    await skills.createVersion(author, input.id, { commit: draftOne, ...trial })
-    await skills.createVersion(member, input.id, { commit: draftTwo, ...trial })
+    await skills.createVersion(author, input.id, { commit: draftOne })
+    await skills.createVersion(member, input.id, { commit: draftTwo })
     assert.equal((await skills.version(member, input.id, 1)).commit, draftTwo)
     assert.deepEqual((await skills.versions(author, input.id)).map(v => v.commit), [draftOne])
     await skills.install(author, input.id, { source: 'mine', version: 1 })
@@ -166,7 +165,7 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     await skills.create(author, input)
     await assert.rejects(skills.install(author, input.id, { source: 'mine', version: 1 }), errorCode('NOT_FOUND'))
 
-    const v1 = await skills.createVersion(author, input.id, { commit: draftOne, ...trial })
+    const v1 = await skills.createVersion(author, input.id, { commit: draftOne })
     assert.equal(v1.version, 1)
     const release1 = { version: 1, categoryId: 'office', requestId: 'release1', commit: marketOne }
     await assert.rejects(skills.publish(author, input.id, release1), errorCode('SKILL_INSTALL_REQUIRED'))
@@ -189,7 +188,7 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     await skills.update(author, input.id, { name: '会议纪要新版', summary: input.summary })
     assert.equal((await skills.market(member, input.id)).skill.name, input.name)
     assert.equal((await skills.market(member, input.id)).publication.version, 1)
-    const v2 = await skills.createVersion(author, input.id, { commit: draftTwo, ...trial })
+    const v2 = await skills.createVersion(author, input.id, { commit: draftTwo })
     assert.equal(v2.version, 2)
     const release2 = { ...release1, version: 2, requestId: 'release2', commit: marketTwo }
     await assert.rejects(skills.publish(author, input.id, release2), errorCode('SKILL_INSTALL_REQUIRED'))
@@ -232,7 +231,7 @@ for (const databaseUrl of [undefined, 'sqlite::memory:']) {
     const personalId = (await store.personalProject(author)).id
     const item = await skills.create(author, input)
     assert.ok(item.workId)
-    await skills.createVersion(author, input.id, { commit: draftOne, ...trial })
+    await skills.createVersion(author, input.id, { commit: draftOne })
     await assert.rejects(skills.installations(member, projectId), errorCode('FORBIDDEN'))
     await assert.rejects(skills.installations(author, personalId), errorCode('FORBIDDEN'))
     await assert.rejects(skills.install(member, input.id, { source: 'mine', version: 1 }, undefined, projectId), errorCode('FORBIDDEN'))
@@ -284,7 +283,7 @@ test('rechecks project owner access before returning an installed author snapsho
   t.onTestFinished(() => store.close())
   const { id: projectId } = await store.projectManagement.create(author, 'revocation-test', { name: '撤权测试', icon: 'folder', description: '' })
   const item = await skills.create(author, input)
-  await skills.createVersion(author, item.id, { commit: draftOne, ...trial })
+  await skills.createVersion(author, item.id, { commit: draftOne })
   await skills.install(author, item.id, { source: 'mine', version: 1 }, undefined, projectId)
   const unexpected = async (): Promise<never> => { throw new Error('Unexpected Git write or archive') }
   const service = createManagedSkillService({ repository: skills, git: {

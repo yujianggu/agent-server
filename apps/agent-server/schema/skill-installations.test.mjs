@@ -27,8 +27,8 @@ function fixtures(engine) {
         VALUES ('skill-creator', '评审', '检查记录', ${actor}),
           ('skill-creator', '同事的评审', '另一位作者', ${now}, ${now}, 'colleague', 'colleague');
       INSERT INTO managed_skill_installable_versions (skill_id, version_number, draft_commit, name, summary,
-        scenario, trial_result, confirmed_by, confirmed_at, ${audit})
-        VALUES (${skillId}, 1, ${commit}, '评审', '检查记录', '评审变更', '成功', 'member', ${now}, ${actor});
+        confirmed_by, confirmed_at, ${audit})
+        VALUES (${skillId}, 1, ${commit}, '评审', '检查记录', 'member', ${now}, ${actor});
       ${publication(engine, skillId, commit, now, audit, actor)}
       INSERT INTO market_sources (source_code, kind, name, git_provider, repo_url, default_branch, ${audit})
         VALUES ('external', 'skill', '外部', 'gitlab', 'https://git.example.org/team/skills', 'main', ${actor});

@@ -188,9 +188,9 @@ export class ManagedPackageRepository {
     const previous = await this.latestInstallableVersion(tx, id)
     const version = (previous?.version_number ?? 0) + 1
     await tx.run(`INSERT INTO ${this.tables.installableVersions} (${this.tables.id}, version_number, draft_commit, name, summary, icon,
-      scenario, trial_result, confirmed_by, confirmed_at${plugin ? ', package_version, package_digest, plugin_skills' : ''})
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()${plugin ? ', $10, $11, $12::jsonb' : ''})`,
-    [id, version, input.commit, skill.name, skill.summary, skill.icon, input.scenario, input.result, skill.author_user_id,
+      confirmed_by, confirmed_at${plugin ? ', package_version, package_digest, plugin_skills' : ''})
+      VALUES ($1, $2, $3, $4, $5, $6, $7, now()${plugin ? ', $8, $9, $10::jsonb' : ''})`,
+    [id, version, input.commit, skill.name, skill.summary, skill.icon, skill.author_user_id,
       ...(plugin ? [plugin.packageVersion, plugin.packageDigest, JSON.stringify(plugin.pluginSkills ?? [])] : [])])
     return this.records.installableVersionRow(tx, id, version)
   }

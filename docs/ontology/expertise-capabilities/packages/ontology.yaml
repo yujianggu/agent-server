@@ -25,7 +25,7 @@ objectTypes:
       - { name: draft_commit, type: text, description: 本作品最近确认的草稿提交，可为空。删除前据此核对目标目录。 }
     evidence: [ESkillModel, EPackageApi, EPackageFlow, ESkillLifecycle]
   - id: SkillVersion
-    description: 作者确认的技能源码快照及试跑记录。
+    description: 作者确认的技能源码快照。
     primaryKey: id
     tables: [managed_skill_installable_versions]
     properties:
@@ -33,6 +33,8 @@ objectTypes:
       - { name: skill_id, type: bigint, description: 托管技能主键，引用 managed_skills.id。 }
       - { name: version_number, type: integer, description: 技能内部版本号。 }
       - { name: draft_commit, type: text, description: 固定草稿源码的 Git 提交。 }
+      - { name: confirmed_by, type: text, description: 确认该版本的作者用户 ID。 }
+      - { name: confirmed_at, type: instant, description: 首次确认该版本的时间。 }
       - { name: first_installed_at, type: instant, description: 首次成功安装时间，用于校验上架资格，可为空。 }
     evidence: [ESkillModel, EPackageFlow, EInstallProjection]
   - id: SkillPublication
@@ -93,6 +95,8 @@ objectTypes:
       - { name: plugin_skills, type: json, description: 包内技能代号和相对路径。 }
       - { name: version_number, type: integer, description: 平台版本号。 }
       - { name: draft_commit, type: text, description: 固定草稿源码的 Git 提交。 }
+      - { name: confirmed_by, type: text, description: 确认该版本的作者用户 ID。 }
+      - { name: confirmed_at, type: instant, description: 首次确认该版本的时间。 }
       - { name: package_version, type: text, description: 清单声明的包版本，允许多个平台版本沿用。 }
       - { name: package_digest, type: text, description: 用于核验包内容的一致性摘要。 }
     evidence: [EPluginModel, EPackageFlow]
@@ -198,7 +202,7 @@ actionTypes:
     sideEffects: [向官方远端提交目标目录, 完成后清理临时仓库]
     evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EPackageRuntime, EPrivateRepository]
   - id: ConfirmPackageVersion
-    description: 将通过确认的草稿内容固定成可安装版本。
+    description: 作者提交草稿 commit，将校验通过的源码固定成可安装版本。
     entryPoint: ["POST /api/v1/skills/{id}/versions", "POST /api/v1/plugins/{id}/versions"]
     targets: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion]
     parameters:
@@ -210,10 +214,10 @@ actionTypes:
     policies: [MatchSkillWorkId, OwnedPackageWrites]
     linkEffects: [ManagedSkillHasVersions, ManagedPluginHasVersions]
     changes:
-      - { object: SkillVersion, operation: create, properties: [skill_id, version_number, draft_commit], when: 确认新技能快照 }
-      - { object: PluginVersion, operation: create, properties: [plugin_id, version_number, draft_commit, package_version, package_digest, plugin_skills], when: 确认新插件快照 }
+      - { object: SkillVersion, operation: create, properties: [skill_id, version_number, draft_commit, confirmed_by, confirmed_at], when: 确认新技能快照 }
+      - { object: PluginVersion, operation: create, properties: [plugin_id, version_number, draft_commit, confirmed_by, confirmed_at, package_version, package_digest, plugin_skills], when: 确认新插件快照 }
     preconditions: [操作者为作品所有者, 草稿提交和源码通过校验]
-    effects: [保存确认版本及试跑记录, 相同确认条件可复用已有版本]
+    effects: [保存确认人和确认时间, 同一作品的相同提交复用已有版本]
     evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, ESkillModel, EPluginModel]
   - id: PublishManagedPackage
     description: 将确认版本的源码发布到托管市场。
@@ -276,7 +280,7 @@ functions:
     objects: [ManagedSkill, ManagedPlugin, ManagedPackageDraft]
     evidence: [EPackageFlow, ESkillLifecycle]
   - id: ApproveOwnedPackageVersion
-    description: 核对当前草稿提交与源码清单，将确认的提交和试跑结果写入可安装版本。
+    description: 核对当前草稿提交与源码清单，按提交创建或复用可安装版本。
     implementation: createManagedSkillService 中的 approve / ManagedPackageRepository.createVersion
     objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion]
     evidence: [EPackageFlow, ESkillModel, EPluginModel]

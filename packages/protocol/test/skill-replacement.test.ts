@@ -27,9 +27,18 @@ it('parses replacement details only for a real source and a full confirmation to
   }
 })
 
+it('requires only a valid draft commit when installing an author draft', () => {
+  const parse = (approval: object) => managedSkillInstallSchema.safeParse({ source: 'mine', approval })
+  const commit = 'a'.repeat(40)
+  expect(parse({ commit }).success).toBe(true)
+  for (const invalid of [{}, { commit: 'short' }, { commit, scenario: 'example', result: 'ok' }]) {
+    expect(parse(invalid).success).toBe(false)
+  }
+})
+
 it('accepts optional confirmation for managed and repository skills, excluding plugins', () => {
   const version = { source: 'market', version: 2 }
-  const draft = { source: 'mine', approval: { commit: 'b'.repeat(40), scenario: 'test', result: 'ok' } }
+  const draft = { source: 'mine', approval: { commit: 'b'.repeat(40) } }
   for (const input of [version, draft]) {
     expect(managedSkillInstallSchema.parse(input)).toEqual(input)
     expect(managedSkillInstallSchema.parse({ ...input, replacementToken })).toEqual({ ...input, replacementToken })

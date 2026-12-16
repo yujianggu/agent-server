@@ -28,7 +28,7 @@ test('市场和项目详情显示实际安装的插件快照', async ({ page, re
     const { data: { commit } } = await saved.json()
     const installation = endpoint + '/installation' + (projectId ? '?projectId=' + projectId : '')
     const approved = await request.put(installation, { headers, data: {
-      source: 'mine', approval: { commit, scenario: '使用样例评审记录', result: '提取了结论和行动项' },
+      source: 'mine', approval: { commit },
     } })
     await expect(approved).toBeOK()
     const { data: { version } } = await approved.json()

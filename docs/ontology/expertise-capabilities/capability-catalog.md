@@ -14,7 +14,7 @@
 
 | 业务入口 | 操作与查询 | 本体 |
 | --- | --- | --- |
-| [技能与插件开发](packages/README.md#能力目录) | 托管作品元数据、草稿、确认版本和试跑、托管发布和安装 | [定义](packages/ontology.yaml) |
+| [技能与插件开发](packages/README.md#能力目录) | 托管作品元数据、草稿、版本确认和试跑包下载、托管发布和安装 | [定义](packages/ontology.yaml) |
 | [删除、归档与恢复](lifecycle/README.md#能力目录) | 作者作品与使用情况、校验作者写入对象、永久删除或重试、归档和恢复技能 | [定义](lifecycle/ontology.yaml) |
 | [市场卡片与技能代号](market/README.md#能力目录) | 统一市场目录、市场来源和卡片后台、删除外部技能卡片、市场技能代号校验、批量导入 OpenAI Skills | [定义](market/ontology.yaml) |
 | [市场来源与 Git 凭据](repositories/README.md#能力目录) | 系统配置 · 市场来源配置、官方来源删除保护、仓库来源删除条件、来源凭据维护、仓库连接测试、写入前检查、公开市场仓库定位、托管仓库定位 | [定义](repositories/ontology.yaml) |
