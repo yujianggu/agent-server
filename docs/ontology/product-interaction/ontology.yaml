@@ -207,3 +207,18 @@ recommendations:
     description: 默认使用右侧抽屉。新增和修改在抽屉内填写表单，详情在抽屉内只读展示。吸顶标题栏使用浅中性色背景，内容区使用白底。标题、字段和底部操作栏的左右边距一致，操作栏紧跟内容末尾，以细线分隔，并随内容滚动。
     rationale: 适合操作完成后仍需回到原列表继续处理的场景，可保留筛选、分页和滚动位置。
     evidence: [E-DRAWER-RECOMMENDATION, E-ADMIN-MARKET-SOURCES, E-ADMIN-PROJECT, E-ADMIN-DICTIONARY]
+  - id: ListPageSelection
+    scope: 成员端和后台新建或调整的列表页，适用于当前用户有批量操作的场景。
+    description: 默认用首列复选框替代序号。按稳定标识记录勾选，表头只全选当前页可选项，支持半选，无可选项时禁用。因类型或权限无法参与任何批量操作的记录禁选并说明原因，因状态、关联或历史记录受删除限制的对象可勾选并在确认框中保留。换页、调整每页条数、筛选、排序或切换账号与业务范围时清空选择。同页刷新后仅保留仍可见且可选的勾选项。
+    rationale: 使已选数量和实际操作范围一致，避免误操作隐藏记录。
+    evidence: [E-LIST-INTERACTION-DEFAULT, E-ADMIN-MARKET-SOURCES]
+  - id: ListDeletionConfirmation
+    scope: 成员端和后台新建或调整的列表页，适用于领域允许删除且用户有删除权限的场景。
+    description: 单条和批量删除默认共用表格右上角的删除入口，显示已选数量，未选择时禁用。确认框列明对象、待删除和保留数量、受限原因、影响及可恢复性。取消保留勾选，全部受限时只能关闭。仅提交已确认的可删除项，服务端逐项复核。完成后刷新列表，分别反馈已删除、保留和未完成情况，仅保留当页仍可选的未删除项勾选。
+    rationale: 让用户事先核准实际删除范围，部分成功时能辨明哪些对象仍需处理。
+    evidence: [E-LIST-INTERACTION-DEFAULT, E-ADMIN-MARKET-SOURCES]
+  - id: ListDetailEntry
+    scope: 成员端和后台新建或调整的列表页，适用于用户可查看详情的场景。
+    description: 默认将编码放在名称前，点击编码打开右侧只读详情抽屉，无编码时使用名称或标题。窄屏全宽。关闭后保留列表位置、查询条件和有效勾选。操作列保留修改和其他业务动作，不重复放置详情或删除。
+    rationale: 用户可从对象标识直接查看详情并返回原列表继续操作。
+    evidence: [E-LIST-INTERACTION-DEFAULT, E-ADMIN-MARKET-SOURCES, E-DRAWER-RECOMMENDATION]
