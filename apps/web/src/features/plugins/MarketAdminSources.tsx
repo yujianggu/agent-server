@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Plus, Search, Trash2 } from 'lucide-react'
 import {
   dataDictionaryDetailSchema, marketKindSchema, marketSourceSchema, marketSourcesSchema,
-  type AdminCreateMarketSourceInput, type MarketSource, type RepositoryMarketSource, marketSyncStatusSchema,
+  type AdminCreateMarketSourceInput, type MarketSource, type RepositoryMarketSource,
 } from '@agent-server/protocol'
 import { ApiError, currentSessionRevision, errorText, request, write } from '../../api/client'
 import { Modal } from '../../app/Modal'
@@ -10,7 +10,8 @@ import { useProjectRequest } from '../projects/queries'
 import { AdminMarketSourceForm, publicationHint, sourceTypeNames } from './AdminMarketSourceForm'
 import { MarketSourceDelete } from './MarketSourceDelete'
 import { MarketSourceSync } from './MarketSourceSync'
-import { activeSync, syncStatus, syncTime } from './MarketSyncRecord'
+import { sourceSyncStatus, syncTime } from './market-sync-format'
+import { activeSync } from './MarketSyncRecord'
 import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
 
 const sourcesPath = '/admin/market/sources'
@@ -34,9 +35,8 @@ function matches(source: MarketSource, { keyword, kind, status }: typeof emptyFi
 
 function SourceStatus({ source }: { source: MarketSource }) {
   if (source.sourceType !== 'repository') return '—'
-  const status = marketSyncStatusSchema.safeParse(source.syncStatus)
   return <>
-    <span>{status.success ? syncStatus[status.data] : '未同步'}</span>
+    <span>{sourceSyncStatus(source.syncStatus)}</span>
     {source.lastSyncedAt && <div className="admin-market-code"><time dateTime={source.lastSyncedAt}>{syncTime(source.lastSyncedAt)}</time></div>}
   </>
 }

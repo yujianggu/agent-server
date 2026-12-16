@@ -163,8 +163,8 @@ systemFacts:
   - id: AdminMarketSourceDirectory
     page: /admin/market/sources
     feature: 跨市场来源查询与维护
-    description: 平台管理员可按关键词、所属市场和启停状态筛选官方来源与仓库来源。「最近同步」与「市场状态」分列，仓库来源展示已上架数与总数，可单独确认启用或停用。开关不触发或取消同步，启用后仅已上架卡片可见。首列为复选框，来源编码在来源名称之前。点击编码查看详情。操作列提供修改，仓库来源还提供启停和同步。新增、详情和修改均从列表右侧打开抽屉，窄屏占满宽度。关闭抽屉后保留列表查询条件。列表和详情以「是」「否」展示官方类型，同时显示默认分支。
-    evidence: [E-ADMIN-MARKET-SOURCES, E-ADMIN-MARKET-SYNC]
+    description: 平台管理员可按关键词、所属市场和启停状态筛选官方来源与仓库来源。「最近同步」与「市场状态」分列，仓库来源展示已上架数与总数，可单独确认启用或停用。开关不触发或取消同步，启用后仅已上架卡片可见。首列为复选框，来源编码在来源名称之前。点击编码查看详情。操作列提供修改，仓库来源还提供启停和同步。新增、详情和修改均从列表右侧打开抽屉，窄屏占满宽度。关闭抽屉后保留列表查询条件。列表和详情以「是」「否」展示官方类型，同时显示默认分支。详情与修改使用相同的双列布局，窄屏单列。详情只读，补充卡片总数、已上架数。仓库来源另列同步状态、最近同步时间和实际扫描目录。官方来源展示业务分支和凭据配置状态。
+    evidence: [E-ADMIN-MARKET-SOURCES, E-ADMIN-MARKET-SYNC, E-ADMIN-MARKET-KINDS]
   - id: AdminMarketSourceDeletion
     page: /admin/market/sources
     feature: 勾选并删除市场来源
@@ -204,7 +204,7 @@ recommendations:
     evidence: [E-SECONDARY-NAVIGATION-RECOMMENDATION]
   - id: AdminListCreateDetailAndEditDrawer
     scope: 后台管理列表页面的新增、查看详情和修改操作。
-    description: 默认使用右侧抽屉。新增和修改在抽屉内填写表单，详情在抽屉内只读展示。吸顶标题栏使用浅中性色背景，内容区使用白底。标题、字段和底部操作栏的左右边距一致，操作栏紧跟内容末尾，以细线分隔，并随内容滚动。
+    description: 默认使用右侧抽屉。新增和修改在抽屉内填写表单，详情沿用修改的字段顺序、列宽、标签和间距，以只读样式展示，按业务需要补充状态、时间与关联信息。吸顶标题栏使用浅中性色背景，内容区使用白底。标题、字段和底部操作栏的左右边距一致，操作栏紧跟内容末尾，以细线分隔，并随内容滚动。
     rationale: 适合操作完成后仍需回到原列表继续处理的场景，可保留筛选、分页和滚动位置。
     evidence: [E-DRAWER-RECOMMENDATION, E-ADMIN-MARKET-SOURCES, E-ADMIN-PROJECT, E-ADMIN-DICTIONARY]
   - id: ListPageSelection
@@ -219,6 +219,6 @@ recommendations:
     evidence: [E-LIST-INTERACTION-DEFAULT, E-ADMIN-MARKET-SOURCES]
   - id: ListDetailEntry
     scope: 成员端和后台新建或调整的列表页，适用于用户可查看详情的场景。
-    description: 默认将编码放在名称前，点击编码打开右侧只读详情抽屉，无编码时使用名称或标题。窄屏全宽。关闭后保留列表位置、查询条件和有效勾选。操作列保留修改和其他业务动作，不重复放置详情或删除。
+    description: 默认将编码放在名称前，点击编码打开右侧只读详情抽屉，无编码时使用名称或标题。详情与修改的共有字段默认使用相同布局和样式，详情可补充只读信息。窄屏全宽。关闭后保留列表位置、查询条件和有效勾选。操作列保留修改和其他业务动作，不重复放置详情或删除。
     rationale: 用户可从对象标识直接查看详情并返回原列表继续操作。
     evidence: [E-LIST-INTERACTION-DEFAULT, E-ADMIN-MARKET-SOURCES, E-DRAWER-RECOMMENDATION]

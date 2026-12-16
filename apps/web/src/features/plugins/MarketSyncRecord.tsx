@@ -4,17 +4,15 @@ import { Modal } from '../../app/Modal'
 import { useProjectRequest } from '../projects/queries'
 import { ManagedPackageSources } from './ManagedMarketSkill'
 import { decodeManagedSkillSources } from './managed-skill-sources'
+import { syncStatus, syncTime } from './market-sync-format'
 import { syncApi } from './market-sync-api'
 import { marketStatusLabels } from './MarketAdminCards'
 
-export const syncStatus = { pending: '排队中', running: '同步中', success: '成功', partial_success: '部分成功', failed: '失败' }
 const phases = { preparing: '准备中', scanning: '扫描目录', validating: '校验', comparing: '比对版本',
   writing_git: '保存本地版本', publishing: '更新市场卡片', finished: '已结束' }
 const triggers = { manual: '手动同步', scheduled: '定时同步', retry: '重试' }
 const actions = { create: '新增', update: '更新', unchanged: '未变化', unlist: '下架', relist: '重新上架', skip: '跳过' }
 const outcomes = { success: '成功', skipped: '已跳过', failed: '失败' }
-const formatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
-export const syncTime = (date?: string | null) => date ? formatter.format(new Date(date)) : '—'
 export const activeSync = (status?: string | null) => status === 'running' || status === 'pending'
 const publicationStatus = (value: string | null) => value && Object.hasOwn(marketStatusLabels, value)
   ? marketStatusLabels[value as keyof typeof marketStatusLabels] : value || '—'

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { adminCreateMarketSourceSchema, type AdminCreateMarketSourceInput, type MarketSource } from '@agent-server/protocol'
+import { sourceSyncStatus, syncTime } from './market-sync-format'
 import { MarketSourceAccess, readCredential } from './MarketSourceAccess'
 
 type MarketOptions = {
@@ -70,36 +71,47 @@ export function RepositoryRootFields({ code, kind, root, repoUrl, branch, provid
   </>
 }
 
-function ManagedBranches({ kind }: { kind: string }) {
+function ManagedBranches({ kind, readOnly }: { kind: string; readOnly?: boolean }) {
   return <span className="market-admin-hint">
-    请使用私有仓库。草稿写入 <code>draft/shared</code>，上架版本写入 <code>market/shared</code>
-    ，安装文件写入 <code>{kind === 'plugin' ? 'installed/plugins' : 'installed/shared'}</code>。修改默认分支不会改变这些业务分支。
+    {!readOnly && '请使用私有仓库。'}草稿写入 <code>draft/shared</code>，上架版本写入 <code>market/shared</code>
+    ，安装文件写入 <code>{kind === 'plugin' ? 'installed/plugins' : 'installed/shared'}</code>。
+    {!readOnly && '修改默认分支不会改变这些业务分支。'}
   </span>
 }
 
 function MarketSourceDetails({ source, marketName, close }: { source: MarketSource; marketName: string; close: () => void }) {
-  const fields = [
-    ['来源编码', source.sourceCode], ['来源名称', source.name],
-    ['所属市场', marketName], ['官方类型', sourceTypeNames[source.sourceType]],
-    ['Git 平台', source.gitProvider ? providerNames[source.gitProvider] : '—'], ['默认分支', source.defaultBranch ?? '—'],
-    ['仓库地址', source.repoUrl ?? '—'], ['排序', String(source.sortOrder)], ['状态', source.enabled ? '已启用' : '已停用'],
-  ]
-  return <>
-    <dl className="market-admin-source-details">{fields.map(([label, value]) =>
-      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      {source.sourceType === 'repository' && <>
-        <div><dt>{source.kind === 'plugin' ? '插件' : '技能'}根目录</dt><dd>{scanPath(source.repoUrl, source.defaultBranch, source.kind === 'plugin' ? source.pluginsRoot : source.skillsRoot, source.gitProvider)}</dd></div>
-        <div><dt>本地版本分支</dt><dd><code>external/{source.sourceCode}</code></dd></div>
+  const repository = source.sourceType === 'repository'
+  const root = source.kind === 'plugin' ? source.pluginsRoot : source.skillsRoot
+  return <div className="market-admin-form">
+    <dl className="market-admin-source-details">
+      <div><dt>来源编码</dt><dd>{source.sourceCode}</dd></div>
+      <div><dt>来源名称</dt><dd>{source.name}</dd></div>
+      <div><dt>所属市场</dt><dd>{marketName}</dd></div>
+      <div><dt>官方类型</dt><dd>{sourceTypeNames[source.sourceType]}</dd></div>
+      <div><dt>Git 平台</dt><dd>{source.gitProvider ? providerNames[source.gitProvider] : '—'}</dd></div>
+      <div><dt>默认分支</dt><dd>{source.defaultBranch ?? '—'}</dd></div>
+      <div className="market-admin-wide"><dt>仓库地址</dt><dd>{source.repoUrl ?? '—'}</dd></div>
+      {repository ? <>
+        <div><dt>{source.kind === 'plugin' ? '插件' : '技能'}根目录</dt><dd>{root || '—'}</dd></div>
+        <div><dt>本地版本分支</dt><dd>external/{source.sourceCode}</dd></div>
+      </> : <>
+        <div className="market-admin-wide"><dt>业务分支</dt><dd><ManagedBranches kind={source.kind} readOnly /></dd></div>
+        <div className="market-admin-wide"><dt>认证方式</dt><dd>Access Token（{source.credentialConfigured ? '已配置' : '未配置'}）</dd></div>
       </>}
-      {source.sourceType === 'official' && <>
-        <div><dt>认证方式</dt><dd>Access Token（{source.credentialConfigured ? '已配置' : '未配置'}）</dd></div>
-        <div><dt>业务分支</dt><dd><ManagedBranches kind={source.kind} /></dd></div>
+      <div><dt>排序</dt><dd>{source.sortOrder}</dd></div>
+      <div><dt>状态</dt><dd>{source.enabled ? '已启用' : '已停用'}</dd></div>
+      <div><dt>卡片总数</dt><dd>{source.skillCount ?? '—'}</dd></div>
+      <div><dt>已上架数</dt><dd>{source.publishedCount ?? '—'}</dd></div>
+      {repository && <>
+        <div><dt>同步状态</dt><dd>{sourceSyncStatus(source.syncStatus)}</dd></div>
+        <div><dt>最近同步时间</dt><dd>{syncTime(source.lastSyncedAt)}</dd></div>
+        <div className="market-admin-wide"><dt>实际扫描目录</dt><dd>{scanPath(source.repoUrl, source.defaultBranch, root, source.gitProvider)}</dd></div>
       </>}
     </dl>
     <footer className="modal-footer market-admin-actions">
       <button type="button" className="market-admin-button" onClick={close}>关闭</button>
     </footer>
-  </>
+  </div>
 }
 
 export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, close, save }: SourceFormProps) {

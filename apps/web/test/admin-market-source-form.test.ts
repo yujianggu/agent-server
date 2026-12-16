@@ -20,8 +20,27 @@ test('official source details show empty repository fields, status and the confi
   expect(html).toContain('<dt>所属市场</dt><dd>自定义技能市场</dd>')
   expect(html).toContain('<dt>仓库地址</dt><dd>—</dd>')
   expect(html).toContain('<dt>状态</dt><dd>已停用</dd>')
+  expect(html).toContain('installed/shared')
+  expect(html).not.toMatch(/<(input|select|textarea|form)\b/)
+  expect(html).not.toContain('同步状态')
   expect(html).toContain('关闭')
   expect(html).not.toContain('保存来源')
+})
+
+test('source details distinguish the configured root from the scan path and show read-only market activity', () => {
+  const source: MarketSource = {
+    ...official, sourceType: 'repository', defaultBranch: 'main', gitProvider: 'github',
+    repoUrl: 'https://github.com/example/team/tree/main/tools', skillsRoot: 'skills',
+    skillCount: 3, publishedCount: 0, syncStatus: 'partial_success', lastSyncedAt: null,
+  }
+  const html = renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source, readOnly: true }))
+  expect(html).toContain('<dt>技能根目录</dt><dd>skills</dd>')
+  expect(html).toContain('<dt>实际扫描目录</dt><dd>tools/skills</dd>')
+  expect(html).toContain('<dt>卡片总数</dt><dd>3</dd>')
+  expect(html).toContain('<dt>已上架数</dt><dd>0</dd>')
+  expect(html).toContain('<dt>同步状态</dt><dd>部分成功</dd>')
+  expect(html).toContain('<dt>最近同步时间</dt><dd>—</dd>')
+  expect(html).not.toMatch(/<(input|select|textarea|form)\b/)
 })
 
 test('existing sources retain their kind when the dictionary has no currently enabled entries', () => {
