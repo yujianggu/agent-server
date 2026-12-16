@@ -249,7 +249,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
     </section>
     {syncSource && <MarketSourceSync source={syncSource} refresh={sources.reload} toggle={() => toggle(syncSource)} loading={sources.loading}
       close={() => { setSyncSource(undefined); sources.reload() }} />}
-    {deleteTargets && <MarketSourceDelete targets={deleteTargets} close={() => setDeleteTargets(undefined)} complete={finishDelete} />}
+    {deleteTargets && <MarketSourceDelete targets={deleteTargets} marketNames={marketNames} close={() => setDeleteTargets(undefined)} complete={finishDelete} />}
     {panel && <Modal title={titles[panel.mode]}
       className={confirming ? 'market-admin-modal' : 'admin-drawer market-source-drawer'}
       close={() => setPanel(undefined)}

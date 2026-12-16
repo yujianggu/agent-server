@@ -113,11 +113,15 @@ export const adminUpdateMarketSourceSchema = z.strictObject({
 }).partial().refine(validScanRoot).refine(value => Object.keys(value).length > 0 && !(value.sourceType === 'repository' && value.credential))
 export const marketSourceIdentifierSchema = z.strictObject({ sourceCode: marketSourceCodeSchema })
 
-const registeredSourceFields = { sourceCode: marketSourceCodeSchema, ...sourceFields }
+const registeredSourceFields = {
+  sourceCode: marketSourceCodeSchema, ...sourceFields,
+  skillCount: z.int().nonnegative().optional(),
+  publishedCount: z.int().nonnegative().optional(),
+  deletionBlocker: z.enum(['sync', 'cards', 'history', 'managed']).nullable().optional(),
+}
 export const marketSourceSchema = z.discriminatedUnion('sourceType', [
   z.object({ ...registeredSourceFields, sourceType: z.literal('repository'), lastSyncedAt: timestamp.nullable().optional(),
-    syncStatus: z.string().nullable().optional(), skillCount: z.int().nonnegative().optional(),
-    publishedCount: z.int().nonnegative().optional() }),
+    syncStatus: z.string().nullable().optional() }),
   z.object({
     ...registeredSourceFields,
     sourceType: z.literal('official'),

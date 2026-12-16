@@ -6,6 +6,20 @@
 
 平台管理员在「系统配置 → 市场来源配置」维护官方来源和仓库来源。新增时通过「官方类型」选择是或否，并从 `market_kinds` 字典选择所属市场。新库初始化时建立此字典，并预置 `skill`（skill市场）和 `plugin`（plugin市场）。已有库若缺少该字典，管理员可在「系统配置 → 数据字典」新建编码为 `market_kinds` 的平铺字典，添加以上两个值并启用字典和值。管理员可修改显示名称或停用某项，已有来源保留原编码。服务端在新增来源或变更所属市场时校验所选项有效。 [后台能力与入口](#能力目录)
 
+### 来源删除条件
+
+平台管理员在[市场来源配置](../../product-interaction/admin-pages.md)中勾选来源后，先核对每项的删除条件。统一来源查询返回两类来源的卡片总数 `skillCount`、已上架数 `publishedCount` 和当前的删除限制 `deletionBlocker`。这些字段由服务端按当前关联和状态计算，普通市场不返回删除限制。多项限制同时存在时，只返回下表中最先命中的一项。
+
+| `deletionBlocker` | 当前情况 | 处理方式 |
+| --- | --- | --- |
+| `sync` | 仓库来源有排队或执行中的同步任务 | 等任务结束后刷新列表，重新核对 |
+| `cards` | 来源下仍有关联卡片，包括草稿和已下架卡片 | 保留来源，核对关联卡片。仅下架卡片不会解除关联 |
+| `history` | 仓库来源已写入本地 Git | 保留来源及对应分支。需要停止分发时可停用来源 |
+| `managed` | 官方仓库仍被托管作品、安装或待处理的安装及清理任务使用 | 保留官方来源，核对托管内容和任务 |
+| `null` | 本次查询未发现限制 | 可提交删除，服务端在删除事务内重新校验 |
+
+每个来源按编码单独提交，已知受限项不发送删除请求。删除成功后清除来源配置。删除官方来源时一并清除平台保存的 Git 凭据，删除仓库来源时一并清除该来源的排除名单。同步记录和远端仓库保留。若仅需暂停市场展示，可选择停用。
+
 ## 官方市场来源
 
 新库建表后，`market_sources` 为空。平台管理员可在市场来源配置中新增官方来源，部署方也可导入。系统以 `source_type = 'official'` 和 `kind` 识别官方来源，每个市场最多一条。
@@ -53,7 +67,7 @@ HTTP 路径以 `/api/v1` 为前缀。
 
 | 能力 | 入口及范围 | 本体条目 | 证据 |
 | --- | --- | --- | --- |
-| 系统配置 · 市场来源配置 | 平台管理员通过 `GET /admin/market/sources` 查询技能与插件来源，通过 `POST /admin/market/sources` 新增官方来源或仓库来源，通过 `PATCH /admin/market/sources/{code}` 修改，在[列表中勾选来源](../../product-interaction/admin-pages.md)并确认后，按编码逐条调用 `DELETE /admin/market/sources/{code}`。每条来源独立校验并提交，已被引用或正在同步的来源不能删除。各入口新建仓库来源时 `enabled` 默认为 `false`，新建官方来源时默认为 `true`。统一来源列表中的仓库来源返回卡片总数 `skillCount` 和已上架数 `publishedCount`。已写入本地 Git 的外部来源不能删除。「所属市场」选项读取 `GET /dictionaries/market_kinds`，保存所选编码。外部技能来源可填 `skillsRoot`，外部插件来源可填 `pluginsRoot`，切换所属市场时清除原类型的扫描根目录。官方来源须填写 Git 平台和 HTTPS 仓库地址，默认分支可留空。仅官方来源可提交 `credential`（`username`、`token`），返回凭据状态 `credentialConfigured`。 | `ReadMarketDirectory`、`ManageMarketSource`、`MarketSourceUsesKindValue` | [EMarketApi](../market/README.md#实现证据) · [EMarketQuery](../market/README.md#实现证据) · [EMarketKindDictionary](#实现证据) · [来源列表交互](../../product-interaction/sources.md) |
+| 系统配置 · 市场来源配置 | 平台管理员通过 `GET /admin/market/sources` 查询技能与插件来源，通过 `POST /admin/market/sources` 新增官方来源或仓库来源，通过 `PATCH /admin/market/sources/{code}` 修改，按[删除条件](#来源删除条件)筛选确认范围，按编码逐条调用 `DELETE /admin/market/sources/{code}`。每条来源独立校验并提交。各入口新建仓库来源时 `enabled` 默认为 `false`，新建官方来源时默认为 `true`。「所属市场」选项读取 `GET /dictionaries/market_kinds`，保存所选编码。外部技能来源可填 `skillsRoot`，外部插件来源可填 `pluginsRoot`，切换所属市场时清除原类型的扫描根目录。官方来源须填写 Git 平台和 HTTPS 仓库地址，默认分支可留空。仅官方来源可提交 `credential`（`username`、`token`），返回凭据状态 `credentialConfigured`。 | `ReadMarketDirectory`、`ManageMarketSource`、`MarketSourceUsesKindValue` | [EMarketApi](../market/README.md#实现证据) · [EMarketQuery](../market/README.md#实现证据) · [EMarketKindDictionary](#实现证据) · [来源列表交互](../../product-interaction/sources.md) |
 | 来源凭据维护 | 新增官方来源必须提交 Git 用户名和访问令牌，修改时可替换凭据。相同绑定下省略凭据可保留，切换为外部来源时清除。 | `ManageMarketSource`、`ProtectMarketCredential`、`StoreMarketCredential` | [EMarketCredential](#实现证据) · [EMarketQuery](../market/README.md#实现证据) |
 | 仓库连接测试 | 平台管理员通过 `POST /admin/market/sources/test-connection` 提交 `sourceType`、`kind`、`gitProvider`、`repoUrl`、`check`。官方来源可传 `credential`，也可按 `sourceCode` 复用同一绑定的凭据。外部来源仅支持匿名 `read`，可传 `defaultBranch` 解析仓库子目录。成功返回 `data.reachable = true`，官方 `write` 成功时另返回 `data.writable = true`。不会推送提交或保存来源。 | `TestMarketSourceConnection`、`ProbeMarketRepository` | [EMarketApi](../market/README.md#实现证据) · [EMarketCredential、EPackageRuntime](#实现证据) |
 | 写入前检查 | 官方来源写入测试及每次实际推送前均无凭据检查远端。仅确认远端拒绝匿名读取后才能继续。管理员另行核对内部可见性和分支权限。 | `CheckAnonymousRepositoryAccess`、`RequirePrivateRepositoryForWrites` | [EPrivateRepository](#实现证据) |

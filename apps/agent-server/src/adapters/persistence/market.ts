@@ -322,9 +322,12 @@ function sourceStatus(row: SourceRow, configured: boolean): MarketSource {
 
 async function sourceInUse(tx: Transaction, previous: SourceRow): Promise<boolean> {
   const [card] = await tx.rows('SELECT 1 FROM market_items WHERE source_code = $1 LIMIT 1', [previous.source_code])
-  if (card || previous.source_type !== 'official') return !!card
+  return !!card || (previous.source_type === 'official' && await managedSourceInUse(tx, previous.kind))
+}
+
+async function managedSourceInUse(tx: Transaction, kind: MarketKind): Promise<boolean> {
   // Versions and releases reference their managed package, including archived packages.
-  const { items, installations, operations } = storage(packageTransaction(tx, previous.kind))
+  const { items, installations, operations } = storage(packageTransaction(tx, kind))
   if ((await tx.rows(`SELECT 1 FROM ${items} LIMIT 1`)).length) return true
   // Public projections belong to the local repository. Old cleanup rows can point to a replaced installation.
   if ((await tx.rows(`SELECT 1 FROM ${installations} WHERE source IN ('mine','market') LIMIT 1`)).length) return true
@@ -332,6 +335,22 @@ async function sourceInUse(tx: Transaction, previous: SourceRow): Promise<boolea
     `SELECT kind, source, payload FROM ${operations} WHERE status = 'pending'`
   )
   return pending.some(operation => !isExternalProjection(operation))
+}
+
+type ListedSource = SourceRow & {
+  configured?: number
+  skill_count?: string | number
+  published_count?: string | number
+  syncing?: number
+}
+
+// Advisory only. deleteSource checks live tasks and references again under its write lock.
+async function deletionBlocker(tx: Transaction, row: ListedSource): Promise<MarketSource['deletionBlocker']> {
+  if (row.source_type === 'repository' && Number(row.syncing)) return 'sync'
+  if (Number(row.skill_count)) return 'cards'
+  if (row.last_market_commit) return 'history'
+  if (row.source_type === 'official' && await managedSourceInUse(tx, row.kind)) return 'managed'
+  return null
 }
 
 export type LoadMarketSkillCode = (origin: RepositoryMarketSource, input: CreateMarketItemInput) => Promise<string>
@@ -399,20 +418,26 @@ export class MarketQueries implements MarketplaceRepository {
       const status = includeCredentialStatus ? `,
         (SELECT count(*) ${cards}) AS skill_count,
         (SELECT count(*) ${cards} AND i.status='published') AS published_count,
+        CASE WHEN EXISTS (SELECT 1 FROM market_source_sync_tasks t WHERE t.source_code=market_sources.source_code
+          AND t.status IN ('pending','running')) THEN 1 ELSE 0 END AS syncing,
         CASE WHEN git_credential_ciphertext IS NULL THEN 0 ELSE 1 END AS configured` : ''
-      const rows = await tx.rows<SourceRow & { configured?: number; skill_count?: string | number; published_count?: string | number }>(`
+      const rows = await tx.rows<ListedSource>(`
         SELECT ${sourceFields}${status} FROM market_sources WHERE ($1::text IS NULL OR kind = $1) AND ($2::boolean OR enabled)
         ORDER BY sort_order, source_code
       `, [kind ?? null, includeDisabled])
-      return rows.map(row => {
-        if (!includeCredentialStatus) return source(row)
+      if (!includeCredentialStatus) return rows.map(row => source(row))
+      const result: MarketSource[] = []
+      for (const row of rows) {
         const value = sourceStatus(row, !!row.configured)
-        if (value.sourceType !== 'repository') return value
-        return {
+        result.push({
           ...value, skillCount: Number(row.skill_count), publishedCount: Number(row.published_count),
-          syncStatus: row.sync_status, lastSyncedAt: row.last_synced_at?.toISOString() ?? null,
-        }
-      })
+          deletionBlocker: await deletionBlocker(tx, row),
+          ...(value.sourceType === 'repository' && {
+            syncStatus: row.sync_status, lastSyncedAt: row.last_synced_at?.toISOString() ?? null,
+          }),
+        })
+      }
+      return result
     })
   }
 
