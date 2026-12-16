@@ -234,8 +234,8 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
                   <button type="button" className="market-admin-button" aria-label={(source.enabled ? '停用 ' : '启用 ') + source.name}
                     disabled={locked} onClick={() => toggle(source)}>{source.enabled ? '停用' : '启用'}</button>}
                 {source.sourceType === 'repository' &&
-                  <button type="button" className="market-admin-button" aria-label={(source.kind === 'plugin' ? '同步插件 ' : '同步技能 ') + source.name}
-                    disabled={locked} onClick={() => setSyncSource(source)}>同步{source.kind === 'plugin' ? '插件' : '技能'}</button>}
+                  <button type="button" className="market-admin-button" aria-label={'同步 ' + source.name}
+                    disabled={locked} onClick={() => setSyncSource(source)}>同步</button>}
                 <button type="button" className="market-admin-button" aria-label={'修改 ' + source.name}
                   disabled={locked} onClick={() => open({ mode: 'update', source })}>修改</button>
               </div></td>
