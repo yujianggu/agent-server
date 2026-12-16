@@ -35,7 +35,7 @@ test('project deletion preserves shared installed files and recovers abandoned G
   await db.transaction(tx => tx.run('UPDATE users SET username=$1 WHERE user_id=$2', [username, actor.userId]))
   const first = await projects.create(actor, randomUUID(), { name: 'first', description: 'A', icon: 'folder' })
   const second = await projects.create(actor, randomUUID(), { name: 'second', description: 'B', icon: 'folder' })
-  await market.createSource(actor, createMarketSourceSchema.parse({ sourceCode: 'example', kind: 'skill', name: 'Examples',
+  await market.createSource(actor, createMarketSourceSchema.parse({ enabled: true, sourceCode: 'example', kind: 'skill', name: 'Examples',
     gitProvider: 'github', repoUrl: 'https://github.com/example/skills', defaultBranch: 'main' }))
   const item = await market.createItem(actor, createMarketItemSchema.parse({ sourceCode: 'example', kind: 'skill',
     title: 'Summarize', summary: 'Summarize source', repoPath: 'summary', status: 'published' }))

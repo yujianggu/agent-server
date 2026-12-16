@@ -10,7 +10,7 @@ test('插件与技能市场分别显示对应来源并打开仓库位置', async
   const plugin = '工单助手 ' + suffix
   for (const source of [pluginSource, skillSource]) {
     const created = await request.post('/api/v1/market/admin/sources', {
-      data: { ...source, gitProvider: 'gitlab', repoUrl: 'https://git.example.test/supply/catalog', defaultBranch: 'main' },
+      data: { ...source, enabled: true, gitProvider: 'gitlab', repoUrl: 'https://git.example.test/supply/catalog', defaultBranch: 'main' },
     })
     expect(created.ok()).toBe(true)
   }

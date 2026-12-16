@@ -51,7 +51,26 @@ export async function latestGitOperationId(tx: Transaction, location: Location):
   return row ? String(row.id) : null
 }
 
-async function insert(tx: Transaction, input: GitOperationInput): Promise<string> {
+type ProjectionOperation = Pick<GitOperationInput, 'kind' | 'source' | 'payload'>
+
+function cleanupOwner(op: ProjectionOperation): Pick<GitOperationInput, 'skillKey' | 'source'> | undefined {
+  const { oldSource, oldSkillKey: skillKey, verifyTarget } = op.payload
+  // Verification of an attempted target always belongs to the incoming pin.
+  if (op.kind !== 'cleanup' || verifyTarget === true || typeof skillKey !== 'string') return
+  if (oldSource === 'mine' || oldSource === 'market' || oldSource === 'repository') return { skillKey, source: oldSource }
+  // Older rows retained the incoming pin. Only the old key distinguishes the two Git stores.
+  if (skillKey.startsWith('repo_')) return { skillKey, source: 'repository' }
+  return { skillKey, source: op.source === 'market' ? 'market' : 'mine' }
+}
+
+export function isExternalProjection(op: ProjectionOperation) {
+  return (cleanupOwner(op)?.source ?? op.source) === 'repository'
+}
+
+async function insert(tx: Transaction, intent: GitOperationInput): Promise<string> {
+  const previous = cleanupOwner(intent)
+  const input = previous ? { ...intent, ...previous, versionNumber: null, sourceCommit: null, releaseRequestId: null,
+    payload: { verify: intent.payload.verify === true } } : intent
   const id = await insertWithIdentity(tx, `INSERT INTO ${storage(tx).operations}
     (owner_user_id, scope_type, scope_id, skill_key, kind, source, source_commit,
      version_number, release_request_id, old_path, target_path, payload, next_attempt_at, skill_code, status)

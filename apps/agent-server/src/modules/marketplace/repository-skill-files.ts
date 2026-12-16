@@ -8,6 +8,7 @@ import { repositorySkillMetadata, validateRepositorySkillEntry } from '../manage
 import { validateManagedPlugin } from '../managed-plugins/validate-source.js'
 import type { RepositoryDiscovery, SourceSyncError, SyncEntry } from './source-sync-plan.js'
 import { githubSkillArchive } from './github-skill-archive.js'
+import { withPublicGit } from './github-public-git.js'
 import { canonicalRepositoryUrl, repositorySkillDirectory, requireTrustedRepositoryHost } from './links.js'
 
 const invalid = () => new ServiceError('SKILL_SOURCE_INVALID', 422)
@@ -27,8 +28,9 @@ const githubTreeSchema = z.object({
   truncated: z.boolean(), tree: z.array(entrySchema.extend({ sha: managedSkillCommitSchema, size: z.int().nonnegative().optional() })),
 })
 const gitlabTreeSchema = z.array(entrySchema.extend({ id: managedSkillCommitSchema }))
-type Entry = z.infer<typeof entrySchema> & { size?: number }
-type Tree = { commit: string; entries: Entry[]; read: (entry: Entry, signal: AbortSignal, limit: number) => Promise<Buffer> }
+type Entry = z.infer<typeof entrySchema> & { size?: number; sha?: string }
+type Tree = { commit: string; entries: Entry[]; preload?: (entries: Entry[]) => Promise<void>
+  read: (entry: Entry, signal: AbortSignal, limit: number) => Promise<Buffer> }
 
 function remoteTree(commit: string, entries: (Entry & { sha: string })[], blobUrl: (entry: Entry & { sha: string }) => string,
   accept = 'application/octet-stream', reuseBlobs = false, cache?: Map<string, Buffer>): Tree {
@@ -130,7 +132,8 @@ async function gitlabCommit(base: string, ref: string, refType: MarketItem['repo
   return resolved.commit.id
 }
 
-async function githubTree(location: Location, ref: string, refType: MarketItem['repoRefType'], signal: AbortSignal, scan = false): Promise<Tree> {
+async function githubTree(location: Location, ref: string, refType: MarketItem['repoRefType'], signal: AbortSignal,
+  scan = false, onCommit?: (sha: string) => void): Promise<Tree> {
   const { url, repository, directory } = location
   const base = githubBase(location)
   const qualified = githubRef(ref, refType)
@@ -143,6 +146,7 @@ async function githubTree(location: Location, ref: string, refType: MarketItem['
   }
   const resolved = await githubCommit(base, qualified, signal)
   if (refType === 'commit' && resolved.sha !== ref) throw unavailable()
+  onCommit?.(resolved.sha)
   let tree = resolved.commit.tree.sha
   for (const part of directory) {
     const listing = await json(base + '/git/trees/' + tree, githubTreeSchema, signal)
@@ -251,6 +255,7 @@ async function readFiles(tree: Tree, signal: AbortSignal, kind: Kind) {
   const ordered = [...tree.entries].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   const blobs = ordered.filter(entry => entry.type === 'blob')
   if (blobs.reduce((sum, blob) => sum + (blob.size ?? 0), 0) > managedSkillSourceBytes) throw invalid()
+  await tree.preload?.(blobs)
   const files: ManagedSkillSources['files'] = []
   let total = 0
   for (let start = 0; start < blobs.length; start += 4) {
@@ -269,11 +274,12 @@ async function readFiles(tree: Tree, signal: AbortSignal, kind: Kind) {
 }
 
 async function withRepository<T>(source: RepositoryMarketSource, item: Selection,
-  read: (location: Location, ref: string, signal: AbortSignal) => Promise<T>) {
+  read: (location: Location, ref: string, signal: AbortSignal) => Promise<T>, scan = false) {
   const location = skillLocation(source, item)
   const ref = item.repoRefType === 'commit' ? item.repoRef!.toLowerCase() : item.repoRef ?? source.defaultBranch
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 60_000)
+  const publicPlugins = scan && source.kind === 'plugin' && source.gitProvider === 'github' && location.url.host === 'github.com'
+  const timeout = setTimeout(() => controller.abort(), publicPlugins ? 180_000 : 60_000)
   try {
     return await read(location, ref, controller.signal)
   } catch (error) {
@@ -373,7 +379,7 @@ function packageRoots(tree: Tree, kind: Kind) {
 function subtree(tree: Tree, prefix: string, count: (bytes: number) => void): Tree {
   const entries = tree.entries.filter(entry => entry.path.startsWith(prefix))
     .map(entry => ({ ...entry, path: entry.path.slice(prefix.length) }))
-  return { commit: tree.commit, entries, async read(entry, signal, limit) {
+  return { commit: tree.commit, entries, preload: tree.preload, async read(entry, signal, limit) {
     const body = await tree.read({ ...entry, path: prefix + entry.path }, signal, limit)
     count(body.length)
     return body
@@ -423,6 +429,13 @@ async function scanPackages(tree: Tree, root: string, signal: AbortSignal, kind:
   return { commit: tree.commit, entries, errors }
 }
 
+function gitRetryable(error: unknown) {
+  if (error instanceof ServiceError) return error.code === 'MARKET_REPOSITORY_RATE_LIMITED'
+  const cause = error instanceof TypeError ? error.cause as NodeJS.ErrnoException | undefined : undefined
+  return ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED',
+    'EAI_AGAIN', 'ENOTFOUND', 'ENETUNREACH', 'EHOSTUNREACH'].includes(cause?.code ?? '')
+}
+
 export async function discoverRepositorySkills(source: RepositoryMarketSource, skillsRoot: string,
   commit?: string): Promise<RepositoryDiscovery> {
   if (source.sourceType !== 'repository') throw invalid()
@@ -431,8 +444,26 @@ export async function discoverRepositorySkills(source: RepositoryMarketSource, s
   const selection: Selection = { kind: source.kind, sourceCode: source.sourceCode, repoPath: skillsRoot, repoPathType: 'directory',
     repoRef: commit ?? null, repoRefType: commit ? 'commit' : 'branch' }
   return withRepository(source, selection, async (location, ref, signal) => {
-    const fetchTree = source.gitProvider === 'github' ? githubTree : gitlabTree
-    const tree = await fetchTree(location, ref, selection.repoRefType, signal, true)
-    return scanPackages(tree, skillsRoot, signal, source.kind)
-  })
+    if (source.gitProvider !== 'github') {
+      const tree = await gitlabTree(location, ref, selection.repoRefType, signal, true)
+      return scanPackages(tree, skillsRoot, signal, source.kind)
+    }
+    const http = new AbortController()
+    const httpSignal = AbortSignal.any([signal, http.signal])
+    let pinned = commit
+    try {
+      const tree = await githubTree(location, ref, selection.repoRefType, httpSignal, true, sha => { pinned = sha })
+      return await scanPackages(tree, skillsRoot, httpSignal, source.kind)
+    } catch (error) {
+      if (signal.aborted || location.url.host !== 'github.com' || !gitRetryable(error)) throw error
+      // Stop concurrent downloads and rescan one immutable tree. Never mix HTTP and Git files.
+      http.abort()
+      return withPublicGit(location.repository, location.directory, pinned ?? ref, !!pinned, signal,
+        scanLimit(source.kind), snapshot => scanPackages(snapshot, skillsRoot, signal, source.kind))
+        .catch(failure => {
+          if (error instanceof ServiceError && failure instanceof ServiceError && failure.status === 502) throw error
+          throw failure
+        })
+    }
+  }, true)
 }

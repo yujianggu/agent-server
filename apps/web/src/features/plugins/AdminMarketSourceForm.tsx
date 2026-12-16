@@ -25,12 +25,48 @@ const fieldNames: Record<string, string> = {
   gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支', sortOrder: '排序', credential: 'Git 用户名和 Access Token',
 }
 
-export function RepositoryRootFields({ code, kind, root }: { code: string; kind: string; root?: string }) {
-  const noun = kind === 'plugin' ? '插件' : '技能'
+export function scanPath(repoUrl: string, branch: string, root = '', provider = 'github') {
+  if (provider !== 'github') return root || '仓库根目录'
+  // GitHub tree URLs already include the starting directory after the branch.
+  try {
+    const tree = decodeURIComponent(new URL(repoUrl).pathname.split('/').slice(3).join('/'))
+    const prefix = 'tree/' + branch.trim() + '/'
+    const directory = tree.startsWith(prefix) ? tree.slice(prefix.length).replace(/\/+$/, '') : ''
+    return [directory, root].filter(Boolean).join('/') || '仓库根目录'
+  } catch {
+    return root || '仓库根目录'
+  }
+}
+
+export function publicationHint(count?: number) {
+  if (count === 0) return '暂无可展示内容，请同步或检查卡片状态。'
+  return count === undefined ? '启用后用户可看到已上架卡片。' : '启用后用户将看到已上架的 ' + count + ' 张卡片。'
+}
+
+export function RepositoryVisibility({ source }: { source?: MarketSource }) {
+  const [enabled, setEnabled] = useState(source?.enabled ?? false)
+  const count = source?.sourceType === 'repository' ? source.publishedCount : 0
   return <>
-    <label>{noun}根目录<input name={kind + 'sRoot'} maxLength={1024} defaultValue={root ?? ''} placeholder="留空扫描仓库根目录" /></label>
-    <label>内部只读分支<input readOnly value={code.trim() ? 'external/' + code.trim() : ''} placeholder="填写来源编码后自动生成" /></label>
-    <span className="market-admin-wide market-admin-hint">填写相对仓库根目录的路径，例如 {kind}s。保存来源后，可在来源列表同步{noun}。</span>
+    <label className="market-admin-checkbox"><input name="enabled" type="checkbox" checked={enabled}
+      onChange={event => setEnabled(event.target.checked)} />在市场启用</label>
+    <p className="market-admin-wide market-admin-hint">{enabled
+      ? <>{publicationHint(count)}
+        后续同步成功会更新市场内容。</>
+      : '可先同步并检查内容，启用后用户才能看到已上架卡片。'}</p>
+  </>
+}
+
+export function RepositoryRootFields({ code, kind, root, repoUrl, branch, provider }: {
+  code: string; kind: string; root?: string; repoUrl: string; branch: string; provider: string
+}) {
+  const noun = kind === 'plugin' ? '插件' : '技能'
+  const [directory, setDirectory] = useState(root ?? '')
+  return <>
+    <label>{noun}根目录<input name={kind + 'sRoot'} maxLength={1024} value={directory} onChange={event => setDirectory(event.target.value)}
+      placeholder="留空从仓库地址对应的目录扫描" /></label>
+    <label>本地版本分支<input readOnly value={code.trim() ? 'external/' + code.trim() : ''} placeholder="填写来源编码后自动生成" /></label>
+    <span className="market-admin-wide market-admin-hint">公开仓库，仅读取。扫描 {branch || '待填写分支'} · {scanPath(repoUrl, branch, directory.trim(), provider)}。
+      保存后可在来源列表同步{noun}。</span>
   </>
 }
 
@@ -52,8 +88,8 @@ function MarketSourceDetails({ source, marketName, close }: { source: MarketSour
     <dl className="market-admin-source-details">{fields.map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       {source.sourceType === 'repository' && <>
-        <div><dt>{source.kind === 'plugin' ? '插件' : '技能'}根目录</dt><dd>{(source.kind === 'plugin' ? source.pluginsRoot : source.skillsRoot) || '仓库根目录'}</dd></div>
-        <div><dt>内部只读分支</dt><dd><code>external/{source.sourceCode}</code></dd></div>
+        <div><dt>{source.kind === 'plugin' ? '插件' : '技能'}根目录</dt><dd>{scanPath(source.repoUrl, source.defaultBranch, source.kind === 'plugin' ? source.pluginsRoot : source.skillsRoot, source.gitProvider)}</dd></div>
+        <div><dt>本地版本分支</dt><dd><code>external/{source.sourceCode}</code></dd></div>
       </>}
       {source.sourceType === 'official' && <>
         <div><dt>认证方式</dt><dd>Access Token（{source.credentialConfigured ? '已配置' : '未配置'}）</dd></div>
@@ -134,13 +170,14 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
         onChange={event => setBranch(event.target.value)} /></label>
       <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
         value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://git.example.com/team/catalog" /></label>
-      {repository && <RepositoryRootFields key={kind} code={code} kind={kind}
+      {repository && <RepositoryRootFields key={kind} code={code} kind={kind} repoUrl={repoUrl} branch={branch} provider={gitProvider}
         root={kind === 'plugin' ? source?.pluginsRoot : source?.skillsRoot} />}
       {!repository && <div className="market-admin-wide"><ManagedBranches kind={kind} /></div>}
       <MarketSourceAccess key={JSON.stringify([sourceType, kind, gitProvider, repoUrl, probeBranch])} defaultBranch={probeBranch}
         gitProvider={gitProvider} repoUrl={repoUrl} kind={kind} sourceType={sourceType} savedCode={savedCode} />
       <label>排序<input name="sortOrder" type="number" min="0" step="1" max="2147483647" required defaultValue={source?.sortOrder ?? 0} /></label>
-      <label className="market-admin-checkbox"><input name="enabled" type="checkbox" defaultChecked={source?.enabled ?? true} />启用来源</label>
+      {repository ? <RepositoryVisibility source={source} /> :
+        <label className="market-admin-checkbox"><input name="enabled" type="checkbox" defaultChecked={source?.enabled ?? true} />启用来源</label>}
     </fieldset>
     {!marketKinds.loading && (marketKinds.error || !options.length) && <p className="market-admin-error" role="alert">
       <span>{marketKinds.error ? '无法读取 market_kinds 字典，请确认字典已启用。' : '暂无可用市场，请检查 market_kinds 字典。'}</span>{' '}

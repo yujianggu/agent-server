@@ -57,7 +57,7 @@ async function fixture(t: TestContext, { databaseUrl, codes = ['report', 'report
   const market = new MarketQueries(db, sync, async (_source, input) => input.repoPath === 'first' ? codes[0] : codes[1])
   const item = async (repoPath: string) => {
     const sourceCode = 'upstream-' + repoPath
-    await market.createSource(actor, createMarketSourceSchema.parse({ kind: 'skill', sourceCode, name: 'Origin ' + repoPath,
+    await market.createSource(actor, createMarketSourceSchema.parse({ enabled: true, kind: 'skill', sourceCode, name: 'Origin ' + repoPath,
       gitProvider: 'github', repoUrl: 'https://github.com/example/' + repoPath, defaultBranch: 'main' }))
     return market.createItem(actor, createMarketItemSchema.parse({ kind: 'skill', sourceCode,
       title: 'Same display title', summary: 'Example', status: 'published', repoPath }))

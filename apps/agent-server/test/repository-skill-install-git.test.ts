@@ -36,7 +36,7 @@ async function setup(t: TestContext) {
   const sync = new SkillInstallSync(database, git)
   const market = new MarketQueries(database, sync, async () => 'sample')
   const sourceCode = 'origin-' + randomUUID()
-  await market.createSource(actor, createMarketSourceSchema.parse({ kind: 'skill', sourceCode, name: 'Origin',
+  await market.createSource(actor, createMarketSourceSchema.parse({ enabled: true, kind: 'skill', sourceCode, name: 'Origin',
     gitProvider: 'github', repoUrl: 'https://github.com/test/skills', defaultBranch: 'main' }))
   const card = await market.createItem(actor, createMarketItemSchema.parse({ kind: 'skill', sourceCode, title: 'Sample',
     summary: 'Sample', status: 'published', repoPath: 'sample' }))

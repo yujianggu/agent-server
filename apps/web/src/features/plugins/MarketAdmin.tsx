@@ -178,7 +178,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
         <div>
           <strong>{source.name}</strong> <code>{source.sourceCode}</code>
           {source.sourceType === 'official' ? <p>官方来源 · 只读</p> : <>
-            <p>仓库来源 · {source.gitProvider === 'github' ? 'GitHub' : 'GitLab'} · {source.enabled ? '已启用' : '已停用'}</p>
+            <p>公开仓库，仅读取 · {source.gitProvider === 'github' ? 'GitHub' : 'GitLab'} · {source.enabled ? '已启用' : '已停用，市场不可见'}</p>
             <p>{source.repoUrl}</p>
           </>}
         </div>

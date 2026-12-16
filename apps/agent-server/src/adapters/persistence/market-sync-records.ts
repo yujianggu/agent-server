@@ -77,11 +77,11 @@ export async function syncSource(tx: Transaction, code: string): Promise<Source>
   }
 }
 
-export async function assertNoSync(tx: Transaction, code?: string) {
+export async function assertNoSync(tx: Transaction, code: string) {
   const rows = await tx.rows(
     `SELECT id FROM market_source_sync_tasks WHERE status IN ('pending','running')
-    AND ($1::text IS NULL OR source_code=$1) LIMIT 1`,
-    [code ?? null]
+    AND source_code=$1 LIMIT 1`,
+    [code]
   )
   if (rows.length) throw new StoreError('MARKET_SYNC_BUSY', 409)
 }
@@ -103,7 +103,6 @@ export class MarketSyncRecords {
         await lockInstallCatalog(tx)
         const username = await requireSyncAdmin(tx, actor)
         const s = await syncSource(tx, code)
-        if (!s.enabled) throw new StoreError('MARKET_SYNC_DISABLED', 409)
         const [active] = await tx.rows(
           `SELECT * FROM market_source_sync_tasks WHERE source_id=CAST($1 AS BIGINT)
         AND status IN ('pending','running')`,

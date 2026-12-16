@@ -67,7 +67,7 @@ async function error(response: Response, status: number, code: string) {
 }
 
 function source(sourceCode: string, name: string, gitProvider = 'gitlab', kind = 'skill') {
-  return { sourceCode, name, kind, gitProvider, repoUrl: gitProvider === 'gitlab' ? 'https://git.example.org/team/apps/catalog' : 'https://github.com/team/catalog', defaultBranch: 'main' }
+  return { sourceCode, name, kind, enabled: true, gitProvider, repoUrl: gitProvider === 'gitlab' ? 'https://git.example.org/team/apps/catalog' : 'https://github.com/team/catalog', defaultBranch: 'main' }
 }
 
 function item(sourceCode: string, repoPath: string, extras: object = {}) {
@@ -648,4 +648,13 @@ test('external plugins install as one validated package, isolated from same-code
   assert.deepEqual(await installs.list(member, 'user'), [])
   await installs.uninstall(member, card.id, project.id)
   assert.deepEqual(await installs.list(member, 'project'), [])
+})
+
+test('market maintainers create disabled repository sources unless explicitly enabled', async t => {
+  const { request } = await start(t)
+  const body = { ...source('preview', 'Preview'), enabled: undefined }
+  const created = await data<MarketSource>(await request('/admin/sources', 'owner', 'POST', body), 201)
+  assert.equal(created.enabled, false)
+  const listed = await data<Sources>(await request('/sources?kind=skill', 'member'))
+  assert.ok(!listed.sources.some(row => row.sourceCode === created.sourceCode))
 })

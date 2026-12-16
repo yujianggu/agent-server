@@ -4,6 +4,7 @@ import { currentSessionRevision, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { useProjectRequest } from '../projects/queries'
 import { ProjectStatus } from '../projects/ProjectStatus'
+import { scanPath } from './AdminMarketSourceForm'
 import { MarketAdminPagination } from './MarketAdminDirectory'
 import { activeSync, SyncRecord, syncStatus, SyncSummary } from './MarketSyncRecord'
 import { syncApi, type TaskQuery } from './market-sync-api'
@@ -41,7 +42,7 @@ function TaskFilters({ apply }: { apply: (next: TaskQuery) => void }) {
   </form>
 }
 
-function Exclusions({ code, noun }: { code: string; noun: string }) {
+function Exclusions({ code, noun, refresh }: { code: string; noun: string; refresh: () => void }) {
   const load = useCallback((signal: AbortSignal) => syncApi.exclusions(code, signal), [code])
   const list = useProjectRequest(load, '排除名单加载失败。')
   const [busy, setBusy] = useState(false)
@@ -63,6 +64,7 @@ function Exclusions({ code, noun }: { code: string; noun: string }) {
       form?.reset()
       setNotice(form ? '已加入排除名单。' : '已解除排除，下次同步时将重新检查该' + noun + '。')
       list.reload()
+      refresh()
     } catch (failure) {
       if (currentSessionRevision() === session) setError(errorText(failure, '保存排除名单失败，请重试。'))
     } finally { setBusy(false) }
@@ -97,8 +99,8 @@ function Exclusions({ code, noun }: { code: string; noun: string }) {
   </section>
 }
 
-export function MarketSourceSync({ source, close, refresh }: {
-  source: RepositoryMarketSource; close: () => void; refresh: () => void
+export function MarketSourceSync({ source, close, refresh, toggle, loading }: {
+  source: RepositoryMarketSource; close: () => void; refresh: () => void; toggle: () => void; loading: boolean
 }) {
   const code = source.sourceCode
   const noun = source.kind === 'plugin' ? '插件' : '技能'
@@ -115,6 +117,8 @@ export function MarketSourceSync({ source, close, refresh }: {
   const record = useProjectRequest(loadRecord, '同步详情加载失败。', 0, !!selected && tab === 'records')
   const task = record.data?.task
   const waiting = selected ? activeSync(task?.status) : history.data?.items.some(item => activeSync(item.status))
+  const syncing = waiting || activeSync(source.syncStatus)
+  const completed = ['success', 'partial_success'].includes(task?.status ?? source.syncStatus ?? '')
   const current = selected ? record : history
   useEffect(() => {
     if (!waiting || current.loading || tab !== 'records') return
@@ -126,7 +130,7 @@ export function MarketSourceSync({ source, close, refresh }: {
   }, [task, refresh])
 
   async function start(retryId?: string) {
-    if (running.current || !source.enabled) return
+    if (running.current || syncing) return
     const session = currentSessionRevision()
     running.current = true
     setBusy(true)
@@ -152,28 +156,35 @@ export function MarketSourceSync({ source, close, refresh }: {
         <button type="button" className="market-admin-button" aria-pressed={tab === 'exclusions'} disabled={busy}
           onClick={() => { setTab('exclusions'); setError('') }}>排除名单</button>
       </div>
-      {tab === 'exclusions' && <Exclusions noun={noun} code={code} />}
+      {tab === 'exclusions' && <Exclusions noun={noun} code={code} refresh={refresh} />}
       <section className="market-sync-records" hidden={tab !== 'records'}>
         <div className="market-admin-toolbar">
           <div className="market-admin-hint">
-            <p>扫描 {source.defaultBranch} · {root || '仓库根目录'}</p>
-            <p>内部只读分支 <code>external/{code}</code></p>
+            <p>公开仓库，仅读取。</p>
+            <p>扫描 {source.defaultBranch} · {scanPath(source.repoUrl, source.defaultBranch, root, source.gitProvider)}</p>
           </div>
-          {!selected && <button className="solid-button" type="button" disabled={!source.enabled || busy || waiting}
-            onClick={() => void start()}>{busy ? '正在提交…' : waiting ? '同步中…' : '开始同步'}</button>}
+          {!selected && <button className="solid-button" type="button" disabled={busy || syncing || (history.loading && !history.data)}
+            onClick={() => void start()}>{busy ? '正在提交…' : syncing ? '同步中…' : '开始同步'}</button>}
           {selected && <button className="market-admin-button" type="button" disabled={busy}
             onClick={() => { setSelected(''); setError('') }}>返回记录</button>}
         </div>
-        {!selected && source.enabled && <p className="market-admin-hint">同步将更新市场版本，自动下架上游已移除的{noun}。已安装的版本保持不变。</p>}
-        {!source.enabled && <p className="market-admin-hint">来源已停用，请先启用来源再同步。</p>}
+        <div className="market-admin-toolbar">
+          <p className="market-admin-hint">{source.enabled ? '市场已启用。同步成功会更新市场内容，已安装的版本保持不变。'
+            : completed && !syncing
+              ? '同步已完成，来源仍未启用。市场不可见，可先预览已同步的文件。'
+              : '市场不可见。可先同步并检查内容，启用后用户才能看到已上架卡片。'}</p>
+          <button type="button" className="market-admin-button" disabled={busy || loading} onClick={toggle}>
+            {source.enabled ? '停用来源' : '启用来源'}</button>
+        </div>
+        {!selected && <p className="market-admin-hint">同步会自动下架上游已移除的{noun}。</p>}
         {error && <p className="market-admin-error" role="alert">{error}</p>}
         <div hidden={!!selected}><TaskFilters apply={next => setQuery({ ...next, limit: query.limit })} /></div>
         <ProjectStatus {...current} loading={current.loading && !current.data} label="正在加载同步记录…" />
         {selected ? record.data && <>
           {task && ['failed', 'partial_success'].includes(task.status) &&
-            <div><button type="button" className="market-admin-button" disabled={!source.enabled || busy}
+            <div><button type="button" className="market-admin-button" disabled={busy || syncing}
               onClick={() => void start(task.id)}>重试同步</button></div>}
-          <SyncRecord noun={noun} key={record.data.task.id} record={record.data} />
+          <SyncRecord source={source} key={record.data.task.id} record={record.data} />
         </> : history.data && <>
           {history.data.items.map(item => <article key={item.id} className="sync-task">
             <SyncSummary noun={noun} task={item} />

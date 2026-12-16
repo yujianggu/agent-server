@@ -7,17 +7,18 @@ import {
 import { ApiError, currentSessionRevision, errorText, request, write } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { useProjectRequest } from '../projects/queries'
-import { AdminMarketSourceForm, sourceTypeNames } from './AdminMarketSourceForm'
+import { AdminMarketSourceForm, publicationHint, sourceTypeNames } from './AdminMarketSourceForm'
 import { MarketSourceSync } from './MarketSourceSync'
 import { activeSync, syncStatus, syncTime } from './MarketSyncRecord'
 import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
 
 const sourcesPath = '/admin/market/sources'
 const emptyFilters = { keyword: '', kind: '', status: '' }
-const titles = { create: '新增市场来源', detail: '市场来源详情', update: '修改市场来源', delete: '删除市场来源' }
+const titles = { create: '新增市场来源', detail: '市场来源详情', update: '修改市场来源', delete: '删除市场来源', enable: '启用市场来源', disable: '停用市场来源' }
 const rowActions = [['detail', '详情'], ['update', '修改'], ['delete', '删除']] as const
 type Action = (typeof rowActions)[number][0]
 type Panel = { mode: 'create'; source?: undefined } | { mode: Action; source: MarketSource }
+  | { mode: 'enable' | 'disable'; source: RepositoryMarketSource }
 
 const loadSources = (signal: AbortSignal) => request(sourcesPath, marketSourcesSchema, { signal, cache: 'no-store' })
 
@@ -36,7 +37,7 @@ function SourceStatus({ source }: { source: MarketSource }) {
   if (source.sourceType !== 'repository') return '—'
   const status = marketSyncStatusSchema.safeParse(source.syncStatus)
   return <>
-    <span>{status.success ? syncStatus[status.data] : '未同步'} · {source.skillCount ?? 0} 个{source.kind === 'plugin' ? '插件' : '技能'}</span>
+    <span>{status.success ? syncStatus[status.data] : '未同步'}</span>
     {source.lastSyncedAt && <div className="admin-market-code"><time dateTime={source.lastSyncedAt}>{syncTime(source.lastSyncedAt)}</time></div>}
   </>
 }
@@ -48,13 +49,15 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   for (const { kind } of sources.data?.sources ?? []) {
     if (!marketNames.has(kind)) marketNames.set(kind, kind)
   }
-  const [syncSource, setSyncSource] = useState<RepositoryMarketSource>()
+  const [selected, setSyncSource] = useState<RepositoryMarketSource>()
+  const repositories = sources.data?.sources.filter(source => source.sourceType === 'repository')
+  const syncSource = repositories?.find(source => source.sourceCode === selected?.sourceCode) ?? selected
   const [panel, setPanel] = useState<Panel>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
-  const cancelDelete = useRef<HTMLButtonElement>(null)
+  const cancelConfirmation = useRef<HTMLButtonElement>(null)
   const [filters, setFilters] = useState(emptyFilters)
   const [requestedPage, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -64,11 +67,11 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   const offset = (page - 1) * pageSize
 
   useEffect(() => {
-    if (sources.loading || syncSource || !sources.data?.sources.some(item =>
+    if (sources.loading || !sources.data?.sources.some(item =>
       item.sourceType === 'repository' && activeSync(item.syncStatus))) return
     const timer = window.setTimeout(sources.reload, 3000)
     return () => window.clearTimeout(timer)
-  }, [sources.data, sources.loading, sources.reload, syncSource])
+  }, [sources.data, sources.loading, sources.reload])
   useEffect(() => {
     if (sources.data && !sources.loading && page < requestedPage) setPage(page)
   }, [page, requestedPage, sources.data, sources.loading])
@@ -84,7 +87,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   function open(next: Panel) {
     setError('')
     setNotice('')
-    if (next.mode !== 'delete') marketKinds.reload()
+    if (['create', 'detail', 'update'].includes(next.mode)) marketKinds.reload()
     setPanel(next)
   }
 
@@ -117,7 +120,8 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
     } else if (panel?.mode === 'update') {
       const original = panel.source
       const changed = Object.fromEntries(Object.entries(input).filter(([key, value]) =>
-        key !== 'sourceCode' && original[key as keyof MarketSource] !== value))
+        key !== 'sourceCode' && original[key as keyof MarketSource] !== value &&
+        !(value === '' && (key === 'skillsRoot' || key === 'pluginsRoot') && original.sourceType === 'repository' && !original[key])))
       if (!Object.keys(changed).length) {
         setPanel(undefined)
         sources.reload()
@@ -126,6 +130,19 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
       void change(() => request(sourcesPath + '/' + encodeURIComponent(original.sourceCode), marketSourceSchema,
         write(changed, 'PATCH')), '已保存来源。')
     }
+  }
+
+  function toggle(source: RepositoryMarketSource) {
+    open({ mode: source.enabled ? 'disable' : 'enable', source })
+  }
+
+  const confirmation = panel?.mode === 'enable' || panel?.mode === 'disable' ? panel : undefined
+  const published = repositories?.find(source => source.sourceCode === confirmation?.source.sourceCode)?.publishedCount
+  const confirming = !!confirmation || panel?.mode === 'delete'
+
+  function changeVisibility(source: RepositoryMarketSource, enabled: boolean) {
+    void change(() => request(sourcesPath + '/' + encodeURIComponent(source.sourceCode), marketSourceSchema,
+      write({ enabled }, 'PATCH')), enabled ? '已启用来源。' : '已停用来源。')
   }
 
   function remove(source: MarketSource) {
@@ -164,7 +181,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
         <table className="admin-market-table" aria-label="市场来源配置">
           <thead><tr>
             <th scope="col">序号</th><th scope="col">来源名称</th><th scope="col">来源编码</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
-            <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">最近同步</th><th scope="col">状态</th><th scope="col">操作</th>
+            <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">最近同步</th><th scope="col">市场状态</th><th scope="col">操作</th>
           </tr></thead>
           <tbody>
             {filtered.slice(offset, offset + pageSize).map((source, index) => <tr key={source.sourceCode}>
@@ -178,8 +195,16 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
               <td><SourceStatus source={source} /></td>
               <td><span className={'admin-market-status' + (source.enabled ? ' admin-market-status-active' : '')}>
                 {source.enabled ? '已启用' : '已停用'}
-              </span></td>
+              </span>
+                {source.sourceType === 'repository' && <>
+                  {!source.enabled && <div className="admin-market-code">市场不可见</div>}
+                  <div className="admin-market-code">已上架 {source.publishedCount ?? '—'} / 总计 {source.skillCount ?? '—'}</div>
+                </>}
+              </td>
               <td><div className="market-admin-actions">
+                {source.sourceType === 'repository' &&
+                  <button type="button" className="market-admin-button" aria-label={(source.enabled ? '停用 ' : '启用 ') + source.name}
+                    disabled={busy || sources.loading} onClick={() => toggle(source)}>{source.enabled ? '停用' : '启用'}</button>}
                 {source.sourceType === 'repository' &&
                   <button type="button" className="market-admin-button" aria-label={(source.kind === 'plugin' ? '同步插件 ' : '同步技能 ') + source.name}
                     disabled={busy || sources.loading} onClick={() => setSyncSource(source)}>同步{source.kind === 'plugin' ? '插件' : '技能'}</button>}
@@ -198,17 +223,28 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
       <MarketAdminPagination label="市场来源配置分页" total={sources.data ? filtered.length : undefined} page={page} pageSize={pageSize} filters={filters}
         disabled={busy || sources.loading || !sources.data} selectPage={setPage} selectPageSize={size => { setPageSize(size); setPage(1) }} />
     </section>
-    {syncSource && <MarketSourceSync source={syncSource} refresh={sources.reload}
+    {syncSource && <MarketSourceSync source={syncSource} refresh={sources.reload} toggle={() => toggle(syncSource)} loading={sources.loading}
       close={() => { setSyncSource(undefined); sources.reload() }} />}
     {panel && <Modal title={titles[panel.mode]}
-      className={panel.mode === 'delete' ? 'market-admin-modal' : 'admin-drawer market-source-drawer'}
+      className={confirming ? 'market-admin-modal' : 'admin-drawer market-source-drawer'}
       close={() => setPanel(undefined)}
-      dismissible={!busy} initialFocus={panel.mode === 'delete' ? cancelDelete : undefined}>
+      dismissible={!busy} initialFocus={confirming ? cancelConfirmation : undefined}>
       {error && <p role="alert" className="market-admin-error">{error}</p>}
-      {panel.mode === 'delete' ? <>
+      {confirmation ? <>
+        <p>确认{confirmation.source.enabled ? '停用' : '启用'}「{confirmation.source.name}」？</p>
+        {confirmation.source.enabled
+          ? <p>市场将立即隐藏该来源，用户无法下载、新装或更新。正在进行的同步和已安装的版本不受影响。</p>
+          : <p>{publicationHint(published)}启用不会发起同步。后续同步成功会更新市场内容。</p>}
+        <footer className="modal-footer market-admin-actions">
+          <button type="button" className="market-admin-button" ref={cancelConfirmation} disabled={busy} onClick={() => setPanel(undefined)}>取消</button>
+          <button type="button" className="solid-button" disabled={busy}
+            onClick={() => changeVisibility(confirmation.source, confirmation.mode === 'enable')}>
+            {busy ? '正在保存…' : confirmation.mode === 'enable' ? '确认启用' : '确认停用'}</button>
+        </footer>
+      </> : panel.mode === 'delete' ? <>
         <p>确认删除市场来源「{panel.source.name}」（<code>{panel.source.sourceCode}</code>）？</p>
         <footer className="modal-footer market-admin-actions">
-          <button type="button" className="market-admin-button" ref={cancelDelete} disabled={busy} onClick={() => setPanel(undefined)}>取消</button>
+          <button type="button" className="market-admin-button" ref={cancelConfirmation} disabled={busy} onClick={() => setPanel(undefined)}>取消</button>
           <button type="button" className="solid-button dictionary-danger-button" disabled={busy}
             onClick={() => remove(panel.source)}>{busy ? '正在删除…' : '确认删除'}</button>
         </footer>

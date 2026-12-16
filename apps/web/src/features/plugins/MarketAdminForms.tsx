@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { RepositoryRootFields } from './AdminMarketSourceForm'
+import { RepositoryRootFields, RepositoryVisibility } from './AdminMarketSourceForm'
 import { Box, ExternalLink, Puzzle, UserRound } from 'lucide-react'
 import {
   createMarketItemSchema, createMarketSourceSchema,
@@ -34,6 +34,9 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
   const [error, setError] = useState('')
   const [selectedKind, setKind] = useState<string>(source?.kind ?? kind)
   const [code, setCode] = useState(source?.sourceCode ?? '')
+  const [provider, setProvider] = useState<string>(source?.gitProvider ?? 'github')
+  const [repoUrl, setRepoUrl] = useState(source?.repoUrl ?? '')
+  const [branch, setBranch] = useState(source?.defaultBranch ?? 'main')
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -58,17 +61,17 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
       <label>所属市场{source ? <select name="kind" value={selectedKind} onChange={event => setKind(event.target.value)}>
         {catalogMarketOptions.map(value => <option key={value.code} value={value.code}>{value.name}</option>)}
       </select> : <input readOnly value={kind === 'plugin' ? '插件' : '技能'} />}</label>
-      <label>Git 平台<select name="gitProvider" aria-label="Git 平台" defaultValue={source?.gitProvider ?? 'github'}>
+      <label>Git 平台<select name="gitProvider" aria-label="Git 平台" value={provider} onChange={event => setProvider(event.target.value)}>
         <option value="github">GitHub</option><option value="gitlab">GitLab</option>
       </select></label>
-      <label>默认分支<input name="defaultBranch" maxLength={255} required defaultValue={source?.defaultBranch ?? 'main'} /></label>
+      <label>默认分支<input name="defaultBranch" maxLength={255} required value={branch} onChange={event => setBranch(event.target.value)} /></label>
       <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
-        defaultValue={source?.repoUrl} placeholder="https://git.example.com/team/catalog" /></label>
-      <RepositoryRootFields key={selectedKind} code={code} kind={selectedKind}
+        value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://git.example.com/team/catalog" /></label>
+      <RepositoryRootFields key={selectedKind} code={code} kind={selectedKind} repoUrl={repoUrl} branch={branch} provider={provider}
         root={selectedKind === 'plugin' ? source?.pluginsRoot : source?.skillsRoot} />
       {source && <p className="market-admin-hint market-admin-wide">已有卡片的来源保留原类型和仓库。迁移到其他仓库时，创建新来源后再迁移卡片。</p>}
       <label>排序<input name="sortOrder" type="number" min="0" step="1" max="2147483647" required defaultValue={source?.sortOrder ?? 0} /></label>
-      <label className="market-admin-checkbox"><input name="enabled" type="checkbox" defaultChecked={source?.enabled ?? true} />启用来源</label>
+      <RepositoryVisibility source={source} />
     </fieldset>
     {error && <p className="market-admin-error" role="alert">{error}</p>}
     <footer className="modal-footer market-admin-actions">

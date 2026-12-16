@@ -83,7 +83,7 @@ function validScanRoot(source: { kind?: string; sourceType?: string; skillsRoot?
 const createSourceFields = z.strictObject({
   sourceCode: marketSourceCodeSchema,
   ...sourceFields,
-  enabled: sourceFields.enabled.default(true),
+  enabled: sourceFields.enabled.default(false),
   sortOrder: sourceFields.sortOrder.default(0),
 })
 export const createMarketSourceSchema = createSourceFields.refine(validScanRoot)
@@ -99,6 +99,7 @@ export const adminCreateMarketSourceSchema = z.discriminatedUnion('sourceType', 
   createSourceFields.extend({ sourceType: z.literal('repository').optional().default('repository') }),
   createSourceFields.extend({
     sourceType: z.literal('official'),
+    enabled: sourceFields.enabled.default(true),
     credential: marketGitCredentialSchema.optional(),
     defaultBranch: officialRepositoryFields.defaultBranch.default(null),
   }),
@@ -115,7 +116,8 @@ export const marketSourceIdentifierSchema = z.strictObject({ sourceCode: marketS
 const registeredSourceFields = { sourceCode: marketSourceCodeSchema, ...sourceFields }
 export const marketSourceSchema = z.discriminatedUnion('sourceType', [
   z.object({ ...registeredSourceFields, sourceType: z.literal('repository'), lastSyncedAt: timestamp.nullable().optional(),
-    syncStatus: z.string().nullable().optional(), skillCount: z.int().nonnegative().optional() }),
+    syncStatus: z.string().nullable().optional(), skillCount: z.int().nonnegative().optional(),
+    publishedCount: z.int().nonnegative().optional() }),
   z.object({
     ...registeredSourceFields,
     sourceType: z.literal('official'),

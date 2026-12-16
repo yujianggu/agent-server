@@ -1065,14 +1065,14 @@ test('管理员按名称和状态查询项目，查看完整项目 ID 及已移�
 test('外部技能来源展示同步明细、失败重试和排除名单', async ({ page }) =>
   withManagedAdmin(page, async ({ origin }) => {
     const root = origin + '/api/v1/admin/market/sources'
-    const source = { kind: 'skill', sourceType: 'repository', sourceCode: 'example', name: '团队技能库', gitProvider: 'github',
+    let source = { kind: 'skill', sourceType: 'repository', sourceCode: 'example', name: '团队技能库', gitProvider: 'github',
       repoUrl: 'https://github.com/example/repo', defaultBranch: 'main', enabled: false, sortOrder: 1,
       skillsRoot: 'skills', syncStatus: 'failed', skillCount: 1, publishedCount: 0, lastSyncedAt: '2026-01-01T09:00:00Z' }
     const task = { ...source, id: '123', sourceName: source.name, repoRef: 'main', internalBranch: 'external/example',
       triggerType: 'manual', parentTaskId: null, operatorUsername: 'reviewer', upstreamCommit: 'a'.repeat(40),
       beforeCommit: null, afterCommit: null, status: 'failed', phase: 'finished', totalCount: 1, createdCount: 0,
       updatedCount: 0, unchangedCount: 0, unlistedCount: 0, relistedCount: 0, skippedCount: 0, failedCount: 1,
-      createdAt: source.lastSyncedAt, startedAt: source.lastSyncedAt, finishedAt: source.lastSyncedAt, errorMessage: '校验失败' }
+      createdAt: source.lastSyncedAt, startedAt: source.lastSyncedAt, finishedAt: source.lastSyncedAt, errorMessage: '校验失败（MARKET_GIT_CREDENTIAL_REQUIRED）' }
     const detail = { id: '45', marketItemId: null, skillCode: 'weekly', skillName: '周报', repoPath: 'skills/weekly',
       action: 'create', status: 'failed', beforeVersion: null, afterVersion: null, beforeStatus: null, afterStatus: null,
       beforeContentHash: null, afterContentHash: null, beforeCommit: null, afterCommit: null, beforeMetadata: null,
@@ -1085,9 +1085,9 @@ test('外部技能来源展示同步明细、失败重试和排除名单', async
     const ok = (data: object) => ({ json: { success: true, data } })
     await page.route(root, route => route.fulfill(ok({ sources: [source], canManage: true })))
     await page.route(root + '/example', route => {
-      expect(route.request().postDataJSON()).toEqual({ enabled: true })
+      expect(route.request().postDataJSON()).toEqual({ enabled: !source.enabled })
       expect(route.request().method()).toBe('PATCH')
-      source.enabled = true
+      source = { ...source, enabled: !source.enabled }
       return route.fulfill(ok(source))
     })
     await page.route(root + '/example/**', route => {
@@ -1096,15 +1096,14 @@ test('外部技能来源展示同步明细、失败重试和排除名单', async
       const path = url.pathname.split('/example/')[1]
       if (path === 'sync-tasks' && request.method() === 'GET') {
         query = url.searchParams
-        return route.fulfill(ok({ items: [task], total: 1 }))
+        return route.fulfill(ok({ items: [source.syncStatus === 'running' ? retry : task], total: 1 }))
       }
       if (path === 'sync-tasks' && request.method() === 'POST') return route.fulfill(ok(task))
       if (path === 'sync-tasks/123') return route.fulfill(ok({ task, details: [detail] }))
       if (path === 'sync-tasks/123/retry' && request.method() === 'POST') return route.fulfill(ok(retry))
       if (path === 'sync-tasks/124') {
         if (++polls === 1) return route.fulfill(ok({ task: retry, details: [] }))
-        source.publishedCount = 1
-        source.syncStatus = 'success'
+        source = { ...source, publishedCount: 1, syncStatus: 'success' }
         return route.fulfill(ok({
           task: { ...retry, status: 'success', phase: 'finished', createdCount: 1 },
           details: [{ ...detail, marketItemId: '20', status: 'success', afterVersion: 1, afterStatus: 'published',
@@ -1141,6 +1140,7 @@ test('外部技能来源展示同步明细、失败重试和排除名单', async
     await expectRightDrawer(page, panel)
     await panel.getByRole('button', { name: '开始同步' }).click()
     await expect(panel.getByRole('status')).toContainText('校验失败')
+    await expect(panel.getByRole('status')).toContainText('公开仓库无需凭据，可直接重试')
     await panel.getByRole('button', { name: '返回记录' }).click()
     await panel.getByLabel('同步状态').selectOption('failed')
     await panel.getByLabel('操作人').fill('reviewer')
@@ -1170,6 +1170,18 @@ test('外部技能来源展示同步明细、失败重试和排除名单', async
     await page.setViewportSize({ width: 390, height: 800 })
     await expectRightDrawer(page, panel)
     expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    // Reopen while a subsequent sync runs. Disabling visibility must leave the task alone.
+    source = { ...source, syncStatus: 'running' }
+    await page.reload()
+    await expect(row).toContainText('已上架 1 / 总计 1')
+    await row.getByRole('button', { name: '同步技能 团队技能库' }).click()
+    await expect(panel.getByRole('button', { name: '同步中…' })).toBeDisabled()
+    await panel.getByRole('button', { name: '停用来源' }).click()
+    await page.getByRole('button', { name: '确认停用' }).click()
+    await expect(panel).toContainText('市场不可见')
+    await expect(panel.getByRole('progressbar')).toBeVisible()
+    expect(source.enabled).toBe(false)
+    source = { ...source, syncStatus: 'success' }
     await panel.getByRole('button', { name: '排除名单', exact: true }).click()
     await panel.getByLabel('技能代号').fill('weekly')
     await panel.getByLabel('排除原因').fill('暂停维护')

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { zipSync, type Zippable } from 'fflate'
 import {
@@ -10,6 +10,7 @@ import {
 import { ServiceError } from '../../service-error.js'
 import { normalizeUsername } from '../auth/username.js'
 import { gitEnvironment, receivePackAvailable, type GitAuthentication } from './git-auth.js'
+import { writeExternalTrees, type Folder } from './git-external-trees.js'
 import { pathPart } from './git-path-part.js'
 import { installedBranch, installedPluginBranch, marketBranch, sharedDraftBranch } from './draft-branch.js'
 
@@ -32,8 +33,6 @@ export class GitSkillInvalid extends Error {
 type GitOptions = { remote: string; workspaceRoot: string; credential?: MarketGitCredential }
 type CommandResult = { status: number; stdout: Buffer; stderr: string }
 type Entry = { mode: string; type: string; oid: string; name: string; size?: number }
-type Folder = Map<string, SourceNode>
-type SourceNode = { name: string; children: Folder } | { name: string; content: Buffer; executable?: boolean }
 type SizedBlob = Entry & { size: number }
 
 const maxFileBytes = 1024 * 1024
@@ -89,7 +88,7 @@ function command(args: string[], input?: Buffer | string, auth?: GitAuthenticati
 
 function remoteAllowed(remote: string) {
   if (remote !== remote.trim() || remote.startsWith('-') || /[\p{Cc}\p{Cf}]/u.test(remote)) return false
-  // Local paths are supplied only by isolated test fixtures. Official sources require HTTPS.
+  // Only the server supplies local paths for public snapshots. Official sources require HTTPS.
   if (isAbsolute(remote)) return true
   try {
     const url = new URL(remote)
@@ -335,6 +334,10 @@ export class ManagedSkillGit {
       temporary = await mkdtemp(join(this.workspaceRoot, 'operation-'))
       const init = await command(['init', '--template=', '--object-format=sha1', '--quiet', temporary])
       if (init.status !== 0) throw new GitSkillUnavailable()
+      // Reuse local objects without copying all historical versions on every preview or installation.
+      if (isAbsolute(this.remote) && !/[\r\n]/.test(this.remote)) {
+        await writeFile(join(temporary, '.git/objects/info/alternates'), join(this.remote, 'objects') + '\n')
+      }
       return await operation(new GitOperation(this.remote, temporary, this.#auth))
     } catch (error) {
       if (error instanceof GitSkillInvalid || error instanceof GitSkillConflict || error instanceof ServiceError) throw error
@@ -366,6 +369,10 @@ export class ManagedSkillGit {
 
   syncExternal(...args: Parameters<GitOperation['syncExternal']>) {
     return this.run(git => git.syncExternal(...args))
+  }
+
+  verifyExternalBase(sourceCode: string, commit: string) {
+    return this.run(git => git.verifyExternalBase(sourceCode, commit))
   }
 
   externalReceipt(...args: Parameters<GitOperation['externalReceipt']>) {
@@ -522,7 +529,7 @@ class GitOperation {
     return (await this.checked(['mktree', '-z'], input)).toString('utf8').trim()
   }
 
-  private async writeFolder(folder: Folder, executables: Set<string>, prefix = '', emptyTrees = false) {
+  private async writeFolder(folder: Folder, executables: Set<string>, prefix = '') {
     const nodes: Entry[] = []
     const writeBlob = async (name: string, content: Buffer, executable: boolean) => {
       const oid = (await this.checked(['hash-object', '-w', '--stdin'], content)).toString('utf8').trim()
@@ -530,11 +537,10 @@ class GitOperation {
     }
     for (const node of folder.values()) {
       const path = prefix + node.name
-      if ('children' in node) nodes.push(treeEntry(node.name, await this.writeFolder(node.children, executables, path + '/', emptyTrees)))
+      if ('children' in node) nodes.push(treeEntry(node.name, await this.writeFolder(node.children, executables, path + '/')))
       else await writeBlob(node.name, node.content, node.executable ?? executables.has(path))
     }
-    // External mirrors store actual empty trees so a source .gitkeep remains an ordinary file.
-    if (!emptyTrees && prefix && !nodes.length) await writeBlob(marker, Buffer.alloc(0), false)
+    if (prefix && !nodes.length) await writeBlob(marker, Buffer.alloc(0), false)
     return this.makeTree(nodes)
   }
 
@@ -557,7 +563,7 @@ class GitOperation {
     return replacement ?? this.makeTree([])
   }
 
-  private async versionTree(files: GitSkillFiles, repositoryFiles: boolean, emptyTrees = false, kind: 'skill' | 'plugin' = 'skill') {
+  private versionFolder(files: GitSkillFiles, repositoryFiles: boolean, kind: 'skill' | 'plugin') {
     const folder = fileTree(files, repositoryFiles)
     if (kind === 'plugin') {
       const manifest = folder.get('.codex-plugin')
@@ -567,7 +573,11 @@ class GitOperation {
       const entry = folder.get('skill.md')
       if (!entry || entry.name !== 'SKILL.md' || !('content' in entry)) throw new GitSkillInvalid('技能版本缺少 SKILL.md。')
     }
-    return this.writeFolder(folder, new Set(), '', emptyTrees)
+    return folder
+  }
+
+  private versionTree(files: GitSkillFiles, repositoryFiles: boolean, kind: 'skill' | 'plugin') {
+    return this.writeFolder(this.versionFolder(files, repositoryFiles, kind), new Set())
   }
 
   private async externalRoot(base: string | null, changes: ExternalSkillChange[]) {
@@ -579,6 +589,7 @@ class GitOperation {
     const existing = previousTree ? entries(await this.checked(['ls-tree', '-z', previousTree])) : []
     const paths = new Map(existing.map(entry => [entry.name, entry]))
     const seen = new Set<string>()
+    const folders = new Map<string, Folder>()
     for (const { skillCode, files } of changes) {
       if (!marketSkillCodeSchema.safeParse(skillCode).success) throw new GitSkillInvalid()
       const name = safeSkillSegment(skillCode)
@@ -587,8 +598,10 @@ class GitOperation {
       const previous = paths.get(name)
       if (previous && previous.type !== 'tree') throw new GitSkillConflict()
       if (files === null) paths.delete(name)
-      else paths.set(name, treeEntry(name, await this.versionTree(files, true, true, kind)))
+      else folders.set(name, this.versionFolder(files, true, kind))
     }
+    const trees = await writeExternalTrees(this.checked.bind(this), folders)
+    for (const [name, oid] of trees) paths.set(name, treeEntry(name, oid))
     const next = paths.size ? await this.makeTree([...paths.values()]) : null
     return next === previousTree ? null : this.putTree(base, [collection], next)
   }
@@ -597,6 +610,13 @@ class GitOperation {
     const info = await this.checked(['show', '--no-patch', '--format=format:%T%x00%P%x00%B', head])
     const [tree, parents, subject] = info.toString('utf8').replace(/\n$/, '').split('\0')
     return { tree, parents, subject }
+  }
+
+  async verifyExternalBase(sourceCode: string, commit: string) {
+    if (!marketSourceCodeSchema.safeParse(sourceCode).success) throw new GitSkillInvalid()
+    return this.fetchHead('external/' + sourceCode, async head => {
+      if (!await this.includes(head, commit)) throw new ServiceError('MARKET_HISTORY_UNAVAILABLE', 503)
+    })
   }
 
   async externalReceipt(sourceCode: string, taskId: string, baseCommit: string | null): Promise<string | null> {
@@ -636,7 +656,7 @@ class GitOperation {
 
   async ensureInstalled(path: string, files: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
     const key = installedSkillKey(path)
-    const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'), false, kind)
+    const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'), kind)
     const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
     await this.changeBranch(branch, async head => {
       const current = await this.treeAt(head, path)
@@ -649,7 +669,7 @@ class GitOperation {
 
   async removeInstalled(path: string, expected?: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
     const key = installedSkillKey(path)
-    const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'), false, kind)
+    const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'), kind)
     const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
     await this.changeBranch(branch, async head => {
       const current = await this.treeAt(head, path)

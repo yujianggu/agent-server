@@ -1,13 +1,16 @@
 import { execFileSync, type SpawnOptions } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { gitEnvironment } from '../src/modules/managed-skills/git-auth.js'
+import { withPublicGit } from '../src/modules/marketplace/github-public-git.js'
 import { discoverRepositorySkills } from '../src/modules/marketplace/repository-skill-files.js'
 
 const remote = 'https://github.com/team/catalog.git'
 let fixture: string
 let commit: string
+let onFetch: ((cwd: string) => void) | undefined
 const requests: { args: string[]; cwd: string; env: NodeJS.ProcessEnv }[] = []
 vi.mock('node:child_process', async importOriginal => {
   const real = await importOriginal<typeof import('node:child_process')>()
@@ -15,6 +18,7 @@ vi.mock('node:child_process', async importOriginal => {
     if (cmd !== 'git' || !args.includes('fetch')) return real.spawn(cmd, args, options)
     requests.push({ args, cwd: String(options.cwd), env: options.env! })
     if (!args.includes(remote)) throw new Error('Unexpected Git remote')
+    onFetch?.(String(options.cwd))
     // Exercise Git with a local fixture. Only this mock can use the file protocol.
     return real.spawn(cmd, args.map(arg => arg === remote ? fixture : arg),
       { ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file' } })
@@ -27,10 +31,11 @@ const manifest = JSON.stringify({ name: 'demo', version: '1.0.0', skills: './ski
 const offline = () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }))
 function git(...args: string[]) {
   return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=fixture',
-    '-c', 'user.email=test@example.test', ...args], { cwd: fixture, encoding: 'utf8', stdio: 'pipe' }).trim()
+    '-c', 'user.email=test@example.test', ...args], { cwd: fixture, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }).trim()
 }
 beforeEach(() => {
   requests.length = 0
+  onFetch = undefined
   fixture = mkdtempSync(join(tmpdir(), 'github-fallback-test-'))
   git('init', '-b', 'main')
   mkdirSync(join(fixture, 'skills/exercise'), { recursive: true })
@@ -72,6 +77,29 @@ test('rate-limited API can restore the original plugin commit even after the bra
   expect(requests[0]?.args).toContain(commit)
 })
 
+test.each(['connection', 'rate-limit'] as const)('raw file reads can fall back on %s at the already resolved SHA', async reason => {
+  const entries = [{ path: 'exercise', type: 'tree', mode: '040000', sha: commit },
+    { path: 'exercise/SKILL.md', type: 'blob', mode: '100644', sha: git('rev-parse', 'HEAD:skills/exercise/SKILL.md') }]
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ sha: commit, commit: { tree: { sha: commit } } }))
+    .mockResolvedValueOnce(Response.json({ truncated: false, tree: [{ ...entries[0], path: 'skills' }] }))
+    .mockResolvedValueOnce(Response.json({ truncated: false, tree: entries }))
+  if (reason === 'connection') fetcher.mockImplementationOnce(offline)
+  else fetcher.mockResolvedValueOnce(new Response(null, { status: 429 }))
+  vi.stubGlobal('fetch', fetcher)
+  writeFileSync(join(fixture, 'skills/exercise/SKILL.md'), 'broken')
+  git('commit', '-am', 'move branch')
+  const scan = await discoverRepositorySkills(source, '')
+  expect(scan).toMatchObject({ commit, errors: [], entries: [{ skillCode: 'exercise' }] })
+  expect(requests[0]?.args).toContain(commit)
+})
+
+test('when Git cannot access the repository, preserve the original rate limit response', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } })))
+  await expect(discoverRepositorySkills(source, '', 'f'.repeat(40))).rejects.toMatchObject({ status: 503 })
+  expect(existsSync(requests[0]!.cwd)).toBe(false)
+})
+
 test('Git reads still reject oversize files, unsupported modes and unsafe branch references', async () => {
   writeFileSync(join(fixture, 'skills/exercise/data'), Buffer.alloc(1024 * 1024 + 1))
   git('add', '.')
@@ -92,4 +120,41 @@ test('ordinary HTTP failures and other hosts never initiate a Git fallback', asy
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   await expect(discoverRepositorySkills(source, '')).rejects.toMatchObject({ status: 502 })
   expect(requests).toHaveLength(0)
+})
+
+test('cancellation terminates a running fetch and removes the temporary repository', async () => {
+  const controller = new AbortController()
+  onFetch = () => queueMicrotask(() => controller.abort())
+  const read = vi.fn()
+  await expect(withPublicGit('team/catalog', [], 'main', false, controller.signal, 100, read))
+    .rejects.toMatchObject({ name: 'AbortError' })
+  expect(read).not.toHaveBeenCalled()
+  expect(existsSync(requests[0]!.cwd)).toBe(false)
+})
+
+test('rejects large pack directories before scanning the tree', async () => {
+  onFetch = cwd => {
+    const file = join(cwd, 'objects/pack/sparse-test-file')
+    writeFileSync(file, '')
+    truncateSync(file, 48 * 1024 * 1024 + 1)
+  }
+  await expect(discoverRepositorySkills(source, '')).rejects.toMatchObject({ status: 422 })
+  expect(existsSync(requests[0]!.cwd)).toBe(false)
+})
+
+test('the Git reader independently rejects a non-repository target, excessive entries and malformed batch requests', async () => {
+  const signal = new AbortController().signal
+  for (const repository of ['https://example.test/repo', 'team/..']) {
+    await expect(withPublicGit(repository, [], 'main', false, signal, 100, vi.fn())).rejects.toMatchObject({ status: 422 })
+  }
+  expect(requests).toHaveLength(0)
+  for (const limit of [0, 1]) {
+    await expect(withPublicGit('team/catalog', [], 'main', false, signal, limit, vi.fn())).rejects.toMatchObject({ status: 422 })
+  }
+  await withPublicGit('team/catalog', [], 'main', false, signal, 100, async snapshot => {
+    const blob = snapshot.entries.find(entry => entry.type === 'blob')!
+    await expect(snapshot.read(blob)).rejects.toMatchObject({ status: 502 })
+    await expect(snapshot.preload([{ ...blob, sha: 'HEAD\n' }])).rejects.toMatchObject({ status: 422 })
+    await expect(snapshot.preload([{ ...blob, size: 0 }])).rejects.toMatchObject({ status: 502 })
+  })
 })

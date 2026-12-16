@@ -1,10 +1,15 @@
-import { useState } from 'react'
-import type { MarketSyncTask, MarketSyncDetail, MarketSyncRecord } from '@agent-server/protocol'
+import { useCallback, useState } from 'react'
+import type { MarketSyncTask, MarketSyncDetail, MarketSyncRecord, RepositoryMarketSource } from '@agent-server/protocol'
+import { Modal } from '../../app/Modal'
+import { useProjectRequest } from '../projects/queries'
+import { ManagedPackageSources } from './ManagedMarketSkill'
+import { decodeManagedSkillSources } from './managed-skill-sources'
+import { syncApi } from './market-sync-api'
 import { marketStatusLabels } from './MarketAdminCards'
 
-export const syncStatus = { pending: '等待中', running: '同步中', success: '成功', partial_success: '部分成功', failed: '失败' }
+export const syncStatus = { pending: '排队中', running: '同步中', success: '成功', partial_success: '部分成功', failed: '失败' }
 const phases = { preparing: '准备中', scanning: '扫描目录', validating: '校验', comparing: '比对版本',
-  writing_git: '写入内部仓库', publishing: '更新市场', finished: '已结束' }
+  writing_git: '保存本地版本', publishing: '更新市场卡片', finished: '已结束' }
 const triggers = { manual: '手动同步', scheduled: '定时同步', retry: '重试' }
 const actions = { create: '新增', update: '更新', unchanged: '未变化', unlist: '下架', relist: '重新上架', skip: '跳过' }
 const outcomes = { success: '成功', skipped: '已跳过', failed: '失败' }
@@ -25,14 +30,30 @@ export function SyncSummary({ task, noun }: { task: MarketSyncTask; noun: string
       <span>跳过 {task.skippedCount}</span><span className={task.failedCount ? 'market-admin-error' : ''}>失败 {task.failedCount}</span>
     </div>
     {task.errorMessage && <p className="market-admin-error">{task.errorMessage}</p>}
+    {task.errorMessage?.includes('MARKET_GIT_CREDENTIAL_REQUIRED') &&
+      <p className="market-admin-hint">公开仓库无需凭据，可直接重试同步。</p>}
   </div>
 }
 
-function Change({ detail, noun }: { detail: MarketSyncDetail; noun: string }) {
+function FilePreview({ source: { sourceCode, kind }, itemId, name, version, close }: {
+  source: RepositoryMarketSource; itemId: string; name: string; version: number; close: () => void
+}) {
+  const load = useCallback(async (signal: AbortSignal) =>
+    decodeManagedSkillSources(name, await syncApi.preview(sourceCode, itemId, version, signal)), [sourceCode, itemId, version, name])
+  const sources = useProjectRequest(load, '预览失败，请刷新同步记录后重试。')
+  return <Modal title={'预览' + name + ' v' + version} className="market-admin-modal" close={close}>
+    <ManagedPackageSources sources={sources} kind={kind} label="正在读取同步版本…" />
+  </Modal>
+}
+
+function Change({ detail, source }: { detail: MarketSyncDetail; source: RepositoryMarketSource }) {
+  const [preview, setPreview] = useState(false)
+  const noun = source.kind === 'plugin' ? '插件' : '技能'
+  const name = detail.skillName || detail.skillCode || detail.repoPath || '未知' + noun
   const version = (value: number | null) => value ? 'v' + value : '—'
   return <details className="sync-change">
     <summary>
-      <strong>{detail.skillName || detail.skillCode || detail.repoPath || '未知' + noun}</strong>
+      <strong>{name}</strong>
       <span className={detail.status === 'failed' ? 'market-admin-error' : ''}>{actions[detail.action]} · {outcomes[detail.status]}</span>
       {(detail.beforeVersion || detail.afterVersion) && <span>{version(detail.beforeVersion)} → {version(detail.afterVersion)}</span>}
     </summary>
@@ -46,11 +67,16 @@ function Change({ detail, noun }: { detail: MarketSyncDetail; noun: string }) {
       {detail.beforeMetadata && <div><dt>同步前信息</dt><dd><pre>{JSON.stringify(detail.beforeMetadata, null, 2)}</pre></dd></div>}
       {detail.afterMetadata && <div><dt>同步后信息</dt><dd><pre>{JSON.stringify(detail.afterMetadata, null, 2)}</pre></dd></div>}
     </dl>
+    {detail.marketItemId && detail.afterVersion && <>
+      <button type="button" className="market-admin-button" onClick={() => setPreview(true)}>预览文件 v{detail.afterVersion}</button>
+      {preview && <FilePreview source={source} itemId={detail.marketItemId} name={name} version={detail.afterVersion} close={() => setPreview(false)} />}
+    </>}
     {(detail.message || detail.errorCode) && <p>{[detail.errorCode, detail.message].filter(Boolean).join(' · ')}</p>}
   </details>
 }
 
-export function SyncRecord({ record, noun }: { record: MarketSyncRecord; noun: string }) {
+export function SyncRecord({ record, source }: { record: MarketSyncRecord; source: RepositoryMarketSource }) {
+  const noun = source.kind === 'plugin' ? '插件' : '技能'
   const { task, details } = record
   const [query, setQuery] = useState('')
   const [action, setAction] = useState('')
@@ -67,7 +93,7 @@ export function SyncRecord({ record, noun }: { record: MarketSyncRecord; noun: s
         <div><dt>Git 引用</dt><dd>{task.repoRef}</dd></div>
         <div><dt>{noun}根目录</dt><dd>{task.skillsRoot || '仓库根目录'}</dd></div>
         <div><dt>上游提交</dt><dd>{task.upstreamCommit || '—'}</dd></div>
-        <div><dt>内部只读分支</dt><dd>{task.internalBranch}</dd></div>
+        <div><dt>本地版本分支</dt><dd>{task.internalBranch}</dd></div>
         <div><dt>同步前提交</dt><dd>{task.beforeCommit || '—'}</dd></div>
         <div><dt>同步后提交</dt><dd>{task.afterCommit || '—'}</dd></div>
         <div><dt>开始时间</dt><dd>{syncTime(task.startedAt)}</dd></div>
@@ -87,7 +113,7 @@ export function SyncRecord({ record, noun }: { record: MarketSyncRecord; noun: s
       </select>
     </div>
     <section aria-label="同步明细">
-      {visible.map(detail => <Change noun={noun} key={detail.id} detail={detail} />)}
+      {visible.map(detail => <Change source={source} key={detail.id} detail={detail} />)}
       {!visible.length && <p className="market-admin-hint">{activeSync(task.status) ? '等待处理结果…' : '暂无符合条件的同步明细'}</p>}
     </section>
   </>

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { ServiceError } from '../src/service-error.js'
 import { MarketSourceSync } from '../src/adapters/persistence/market-sync.js'
 import type { Database } from '../src/adapters/persistence/database.js'
 import { expect, test, vi, type TestContext } from 'vitest'
@@ -26,29 +27,31 @@ const discovery = (v: string): RepositoryDiscovery => ({
     },
   ],
 })
-async function fixture(t: TestContext, databaseUrl?: string) {
+async function fixture(t: TestContext, databaseUrl?: string, kind: 'skill' | 'plugin' = 'skill') {
   const db = await openDatabase({ databaseUrl })
   t.onTestFinished(() => db.close())
   const discover = vi.fn(async (): Promise<RepositoryDiscovery> => discovery('a'))
   const git = {
     syncExternal: vi.fn(async (): Promise<string> => sha('b')),
-    externalReceipt: vi.fn(async (): Promise<string | null> => null),
+    externalReceipt: vi.fn(async (): Promise<string | null> => sha('b')),
+    verifyExternalBase: vi.fn(async () => {}),
     read: vi.fn(async () => ({ ...discovery('a').entries[0]!.files, commit: sha('b') })),
     archive: vi.fn(async () => Buffer.from('zip')),
   }
-  const store = new Store(db, undefined, undefined, { git: async () => git, discover })
+  const store = new Store(db, undefined, undefined, { git: async () => git, pluginGit: async () => git, discover })
   await store.ensureLocalActor(actor)
   await db.transaction((tx) =>
     tx.run("UPDATE users SET platform_role='admin',username='manager' WHERE user_id=$1", [actor.userId])
   )
   const market = store.market
   const source = createMarketSourceSchema.parse({
-    kind: 'skill',
+    enabled: true,
+    kind,
     sourceCode: code,
     gitProvider: 'github',
     repoUrl: 'https://github.com/demo/skills',
     defaultBranch: 'main',
-    skillsRoot: 'skills',
+    ...(kind === 'skill' ? { skillsRoot: 'skills' } : { pluginsRoot: 'plugins' }),
     name: 'Upstream',
   })
   await market.createSource(actor, source)
@@ -81,6 +84,7 @@ test.for([undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])])(
     await market.updateItem(actor, id, { title: 'Custom', status: 'unlisted' })
     discover.mockResolvedValue(discovery('c'))
     git.syncExternal.mockResolvedValue(sha('d'))
+    git.externalReceipt.mockResolvedValue(sha('d'))
     const upgraded = await run()
     expect(upgraded.details[0]).toMatchObject({ beforeVersion: 1, afterVersion: 2, afterStatus: 'unlisted' })
     expect(await market.item(actor, id, true)).toMatchObject({ title: 'Custom', version: 2 })
@@ -140,6 +144,7 @@ test.for(['receipt', 'late receipt', 'publishing', 'details'])(
     }
     if (stage === 'receipt' || stage === 'late receipt') {
       git.syncExternal.mockRejectedValueOnce(new Error('push timed out'))
+      git.externalReceipt.mockResolvedValue(null)
       if (stage === 'receipt') git.externalReceipt.mockRejectedValueOnce(new Error('Git temporarily offline'))
     }
     const { id } = await sync.enqueue(actor, code)
@@ -147,6 +152,13 @@ test.for(['receipt', 'late receipt', 'publishing', 'details'])(
     expect((await sync.record(actor, code, id)).task.status).toBe('running')
     expect(await db.transaction((tx) => tx.rows('SELECT id FROM market_items'))).toEqual([])
     expect((await sync.enqueue(actor, code)).id).toBe(id)
+    if (stage === 'details') {
+      git.externalReceipt.mockResolvedValueOnce(null)
+      await expire(db, id)
+      await sync.process(id)
+      expect((await sync.record(actor, code, id)).task.status).toBe('running')
+      expect(await db.transaction(tx => tx.rows('SELECT id FROM market_items'))).toEqual([])
+    }
     git.externalReceipt.mockResolvedValue(sha('b'))
     discover.mockRejectedValue(new Error('upstream now offline'))
     await expire(db, id)
@@ -174,6 +186,7 @@ test('a takeover while the original push is in flight preserves the plan when th
     })
     return sha('b')
   })
+  git.externalReceipt.mockResolvedValue(null)
   const first = sync.process(id)
   await pushing
   await expire(db, id)
@@ -192,6 +205,7 @@ test('a takeover while the original push is in flight preserves the plan when th
 test('verified push failure leaves per-skill evidence and no card', async (t) => {
   const { run, git, db, sync } = await fixture(t, fastDb)
   git.syncExternal.mockRejectedValueOnce(new Error('sensitive Git detail'))
+  git.externalReceipt.mockResolvedValue(null)
   const first = await run()
   expect(first.task.status).toBe('running')
   await expire(db, first.task.id)
@@ -224,10 +238,12 @@ test('normal upstream removal withdraws the card, then restores identical conten
   const id = (await run()).details[0]!.marketItemId!
   discover.mockResolvedValue({ commit: sha('b'), entries: [other] })
   git.syncExternal.mockResolvedValue(sha('c'))
+  git.externalReceipt.mockResolvedValue(sha('c'))
   expect((await run()).task.unlistedCount).toBe(1)
   expect(await market.item(actor, id, true)).toMatchObject({ status: 'unlisted' })
   discover.mockResolvedValue(both)
   git.syncExternal.mockResolvedValue(sha('d'))
+  git.externalReceipt.mockResolvedValue(sha('d'))
   expect((await run()).task.relistedCount).toBe(1)
   expect(await market.item(actor, id)).toMatchObject({ status: 'published', version: 1 })
 })
@@ -281,4 +297,91 @@ test('external sync neither locks the official binding nor grants access to edit
   await sync.process(task.id)
   expect((await sync.record(actor, code, task.id)).task.status).toBe('success')
   expect(await market.deleteSource(actor, 'official')).toBe('official')
+})
+
+test('a returned commit is not published before the local Git receipt is readable', async t => {
+  const { run, db, git, sync, market } = await fixture(t, fastDb)
+  git.externalReceipt.mockResolvedValueOnce(null)
+  const first = await run()
+  expect(first.task.status).toBe('running')
+  expect((await market.items(actor, { kind: 'skill', limit: 10 }, true)).items).toEqual([])
+  await expire(db, first.task.id)
+  await sync.process(first.task.id)
+  expect((await sync.record(actor, code, first.task.id)).task.status).toBe('success')
+  expect(git.syncExternal).toHaveBeenCalledTimes(1)
+})
+
+test('missing local history prevents an unchanged scan from claiming success', async t => {
+  const { run, git, discover } = await fixture(t, fastDb)
+  expect((await run()).task.status).toBe('success')
+  git.verifyExternalBase.mockRejectedValueOnce(new ServiceError('MARKET_HISTORY_UNAVAILABLE', 503))
+  expect((await run()).task).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('历史') })
+  expect(git.verifyExternalBase).toHaveBeenCalledWith(code, sha('b'))
+  expect(discover).toHaveBeenCalledTimes(1)
+})
+
+test('sync errors distinguish public access, scan roots, rate limits and local storage', async t => {
+  const { run, discover } = await fixture(t, fastDb)
+  for (const [reason, hint] of [
+    ['MARKET_REPOSITORY_RATE_LIMITED', '限流'],
+    ['MARKET_REPOSITORY_UNAVAILABLE', '匿名'],
+    ['SKILL_ENTRY_INVALID', '目录'],
+    ['MARKET_STORAGE_UNAVAILABLE', '本地'],
+  ] as const) {
+    discover.mockRejectedValueOnce(new ServiceError(reason, 503))
+    expect((await run()).task.errorMessage).toContain(hint)
+  }
+})
+
+test.for(['skill', 'plugin'] as const)('disabled %s sync and relaunch preserve manual withdrawals', async (kind, t) => {
+  const { market, run, discover, sync } = await fixture(t, fastDb, kind)
+  const toggle = (enabled: boolean) => market.updateSource(actor, code, { enabled }, 'allSources')
+  const visible = async () => (await market.items(actor, { kind, limit: 20 })).items
+  const item = discovery('a').entries[0]!
+  const entries = Array.from({ length: 10 }, (_, i) => ({ ...item, skillCode: 'pdf-' + i, repoPath: 'pdf-' + i }))
+  discover.mockResolvedValue({ commit: sha('a'), entries })
+  await toggle(false)
+  const result = await run()
+  expect(result.task.createdCount).toBe(10)
+  for (const detail of result.details.slice(0, 2)) {
+    const id = detail.marketItemId!
+    await market.updateItem(actor, id, { status: 'unlisted' })
+    expect(await sync.preview(actor, code, id, 1)).toMatchObject({ commit: sha('b') })
+  }
+  expect(await visible()).toHaveLength(0)
+  expect(await market.sources(actor, kind, true, true)).toMatchObject([{ enabled: false, skillCount: 10, publishedCount: 8 }])
+  await toggle(true)
+  expect(await visible()).toHaveLength(8)
+  expect(discover).toHaveBeenCalledTimes(1)
+  discover.mockImplementationOnce(async () => {
+    await toggle(false)
+    return { commit: sha('a'), entries }
+  })
+  expect((await run()).task.status).toBe('success')
+  expect(await visible()).toHaveLength(0)
+  await toggle(true)
+  expect(await visible()).toHaveLength(8)
+})
+
+test('a receipt for a different commit cannot substitute the proposed snapshot', async t => {
+  const { run, git, db } = await fixture(t, fastDb)
+  git.externalReceipt.mockResolvedValue(sha('c'))
+  const result = await run()
+  expect(result.task).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('冲突') })
+  expect(await db.transaction(tx => tx.rows('SELECT id FROM market_items'))).toEqual([])
+})
+
+test('access revoked while reading files or downloading a snapshot takes effect before delivery', async t => {
+  const { market, sync, run, git, db } = await fixture(t, fastDb)
+  const id = (await run()).details[0]!.marketItemId!
+  git.archive.mockImplementationOnce(async () => {
+    await market.updateSource(actor, code, { enabled: false }, 'allSources')
+    return Buffer.from('zip')
+  })
+  await expect(sync.archive(actor, id, 1)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  git.read.mockImplementationOnce(async () => {
+    await db.transaction(tx => tx.run("UPDATE users SET platform_role='member' WHERE user_id=$1", [actor.userId]))
+    return { ...discovery('a').entries[0]!.files, commit: sha('b') }
+  })
+  await expect(sync.preview(actor, code, id, 1)).rejects.toMatchObject({ code: 'FORBIDDEN' })
 })

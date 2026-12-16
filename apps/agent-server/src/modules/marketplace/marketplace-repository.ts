@@ -42,6 +42,7 @@ export interface MarketSyncOperations {
   exclude(actor: Actor, code: string, skill: string, reason?: string): Promise<{ skillCode: string }>
   include(actor: Actor, code: string, skill: string): Promise<{ skillCode: string }>
   files(actor: Actor, id: string, version?: number): Promise<ManagedSkillSources>
+  preview(actor: Actor, sourceCode: string, id: string, version: number): Promise<ManagedSkillSources>
   archive(actor: Actor, id: string, version?: number): Promise<Uint8Array>
   run(signal: AbortSignal, report: (event: string) => void): Promise<void>
 }

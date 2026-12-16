@@ -3,7 +3,7 @@ import type { Database, Transaction } from '../../adapters/persistence/database.
 import { checkAccess } from '../../adapters/persistence/model.js'
 import { projectSkillStorageOwner } from '../../adapters/persistence/project-skill-owner.js'
 import { cancelGitOperation, failGitOperation, finishGitOperation, getGitOperation, insertGitOperation, latestIntent,
-  lockInstallCatalog, pendingGitOperations, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
+  isExternalProjection, lockInstallCatalog, pendingGitOperations, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
 import { withAuditUser } from '../../audit-actor.js'
 import { ServiceError } from '../../service-error.js'
 import { GitSkillConflict, GitSkillInvalid, installedSkillKey } from './git-repository.js'
@@ -14,6 +14,7 @@ import { installedByCode, installTarget, type InstallOptions } from './install-t
 import { operationMetadata, readExternalFiles, readInstallFiles, sourceStillPublished, type InstalledProjectionGit } from './install-source.js'
 
 export type { InstallLocation, InstallPin, InstalledProjectionGit }
+type ProjectionProvider = InstalledProjectionGit | ((tx: Transaction) => Promise<InstalledProjectionGit>)
 const superseded = () => new ServiceError('MARKET_INSTALLATION_CHANGED', 409)
 
 function effectiveLocation(op: GitOperation): InstallLocation {
@@ -55,8 +56,13 @@ export async function planProjectSkillRemoval(tx: Transaction, projectId: string
 }
 
 export class SkillInstallSync {
-  constructor(private readonly database: Database, private readonly git: InstalledProjectionGit | ((tx: Transaction) => Promise<InstalledProjectionGit>),
-    private readonly kind: PackageKind = 'skill') {}
+  constructor(private readonly database: Database, private readonly git: ProjectionProvider,
+    private readonly kind: PackageKind = 'skill', private readonly externalGit: ProjectionProvider = git) {}
+
+  private projection(tx: Transaction, external: boolean) {
+    const provider = external ? this.externalGit : this.git
+    return typeof provider === 'function' ? provider(tx) : provider
+  }
 
   private transaction<T>(fn: (tx: Transaction) => Promise<T>) {
     return this.database.transaction(tx => fn(packageTransaction(tx, this.kind)))
@@ -64,7 +70,7 @@ export class SkillInstallSync {
 
   async readExternal(tx: Transaction, sourceCode: string, code: string, commit: string, ready = false) {
     try {
-      const git = typeof this.git === 'function' ? await this.git(tx) : this.git
+      const git = await this.projection(tx, true)
       return await readExternalFiles(git, sourceCode, code, commit, this.kind, ready)
     } catch (error) {
       throw publicFailure(error)
@@ -73,7 +79,11 @@ export class SkillInstallSync {
 
   /** The caller has locked the installation catalog before validating the action and resolving its source. */
   async planInstall(tx: Transaction, location: InstallLocation, pin: InstallPin, options: InstallOptions = {}): Promise<string> {
-    if (typeof this.git === 'function') await this.git(tx)
+    await this.projection(tx, pin.source === 'repository')
+    return this.enqueueInstall(tx, location, pin, options)
+  }
+
+  private async enqueueInstall(tx: Transaction, location: InstallLocation, pin: InstallPin, options: InstallOptions) {
     const original = pin.source === 'repository' ? await effective(tx, location) : undefined
     const skillCode = options.skillCode ?? original?.skill_code
     if (!skillCode) throw new ServiceError('SKILL_ENTRY_INVALID', 422)
@@ -84,11 +94,11 @@ export class SkillInstallSync {
     return insertGitOperation(tx, { ...scopeFields(location), skillCode, kind: 'install', source: pin.source,
       versionNumber: pin.version, sourceCommit: pin.commit, releaseRequestId: pin.requestId ?? null,
       oldPath, targetPath: await pinPath(tx, location, { ...pin, metadata }, skillCode),
-      payload: { ...(metadata ? { metadata } : {}), ...(previousKey ? { oldSkillKey: previousKey } : {}) } })
+      payload: { ...(metadata ? { metadata } : {}), ...(previousKey ? { oldSkillKey: previousKey, oldSource: current?.source } : {}) } })
   }
 
   async planRemove(tx: Transaction, location: InstallLocation) {
-    if (typeof this.git === 'function') await this.git(tx)
+    await this.projection(tx, location.skillKey.startsWith('repo_'))
     return planSkillRemoval(tx, location)
   }
 
@@ -162,7 +172,8 @@ export class SkillInstallSync {
       const candidates = await tx.rows<{ payload: Record<string, unknown> }>(`SELECT payload FROM ${storage(tx).operations}
         WHERE old_path=$1 AND kind='cleanup' AND status='pending'`, [touched])
       if (!candidates.some(row => row.payload.verify === true)) {
-        await insertGitOperation(tx, { ...op, kind: 'cleanup', oldPath: touched, targetPath: null, payload: { ...op.payload, verify: true, verifyTarget: op.kind === 'install' } })
+        await insertGitOperation(tx, { ...op, kind: 'cleanup', oldPath: touched, targetPath: null,
+          payload: { ...op.payload, verify: true, verifyTarget: op.kind === 'install' || op.payload.verifyTarget === true } })
       }
     })
   }
@@ -190,7 +201,7 @@ export class SkillInstallSync {
         if (!op || op.status === 'superseded') return superseded()
         if (op.status === 'complete') return
         // Resolve once under the catalog lock. A disabled source leaves the operation pending.
-        const git = typeof this.git === 'function' ? await this.git(tx) : this.git
+        const git = await this.projection(tx, isExternalProjection(op))
         if (op.kind === 'install') return this.install(tx, op, git, writing)
         await this.clean(tx, op, git, writing)
         await finishGitOperation(tx, operationId)
@@ -243,7 +254,8 @@ export class SkillInstallSync {
               return 'skipped'
             }
           }
-          await this.planInstall(tx, location, pin, { skillCode: current.skill_code })
+          // Resolve Git per operation in recover(). One unavailable provider must not stop the scan.
+          await this.enqueueInstall(tx, location, pin, { skillCode: current.skill_code })
           return 'enqueued'
         })
         counts[result]++

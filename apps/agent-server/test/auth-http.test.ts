@@ -454,6 +454,7 @@ test('paginates and filters the platform’s skill market cards in the administr
   await store.ensureLocalActor(outside)
   async function addSource(owner: typeof actor, sourceCode: string, kind: 'skill' | 'plugin') {
     await store.market.createSource(owner, createMarketSourceSchema.parse({
+      enabled: true,
       sourceCode, kind, name: sourceCode, gitProvider: 'github', repoUrl: 'https://github.com/example/catalog', defaultBranch: 'main',
     }))
   }

@@ -1,4 +1,4 @@
-import { marketExclusionsSchema, marketSyncRecordSchema, marketSyncTaskSchema, marketSyncTasksSchema } from '@agent-server/protocol'
+import { marketExclusionsSchema, marketSyncRecordSchema, marketSyncTaskSchema, marketSyncTasksSchema, repositorySkillSourcesSchema } from '@agent-server/protocol'
 import { request, write } from '../../api/client'
 
 const root = (code: string) => '/admin/market/sources/' + encodeURIComponent(code)
@@ -18,6 +18,9 @@ export const syncApi = {
   },
   record: (code: string, id: string, signal: AbortSignal) =>
     request(tasks(code) + '/' + encodeURIComponent(id), marketSyncRecordSchema, { signal, cache: 'no-store' }),
+  preview: (code: string, itemId: string, version: number, signal: AbortSignal) =>
+    request(root(code) + '/items/' + encodeURIComponent(itemId) + '/sources?' + new URLSearchParams({ version: String(version) }),
+      repositorySkillSourcesSchema, { signal, cache: 'no-store' }),
   start: (code: string, retryId?: string) =>
     request(tasks(code) + (retryId ? '/' + encodeURIComponent(retryId) + '/retry' : ''), marketSyncTaskSchema, write({})),
   exclusions: (code: string, signal: AbortSignal) =>

@@ -124,7 +124,7 @@ describe('market catalog contracts', () => {
   })
 
   it('defaults new records without applying defaults to partial updates', () => {
-    expect(createMarketSourceSchema.parse(source)).toMatchObject({ kind: 'skill', enabled: true, sortOrder: 0 })
+    expect(createMarketSourceSchema.parse(source)).toMatchObject({ kind: 'skill', enabled: false, sortOrder: 0 })
     expect(createMarketSourceSchema.safeParse({ ...source, kind: 'both' }).success).toBe(false)
     expect(createMarketItemSchema.parse(item)).toMatchObject({
       status: 'draft', repoPath: '', repoPathType: 'directory', repoRef: null, tags: [],

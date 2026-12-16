@@ -52,9 +52,9 @@ export function createManagedGit(database: Database, kind: MarketKind, directory
   }
 }
 
-export function createManagedSkills(database: Database, directory: string) {
+export function createManagedSkills(database: Database, directory: string, external?: () => Promise<ManagedSkillGit>) {
   const git = createManagedGit(database, 'skill', directory)
-  const installedSync = new SkillInstallSync(database, git)
+  const installedSync = new SkillInstallSync(database, git, 'skill', external)
   const repository = new ManagedSkillRepository(database, installedSync)
   return { repository, git, installedSync }
 }

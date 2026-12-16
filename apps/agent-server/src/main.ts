@@ -1,5 +1,6 @@
-import { SkillInstallSync } from './modules/managed-skills/install-sync.js'
-import { mkdir } from 'node:fs/promises'
+import { validatePublicMarketRoot } from './modules/marketplace/public-git.js'
+import { createMarketRuntime, marketStoragePath } from './market-runtime.js'
+import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +14,6 @@ import { createFeishuOAuth } from './adapters/library-auth/service.js'
 import { initializeMarketTokenKey } from './adapters/persistence/market-credentials.js'
 import { createDatabaseAccounts } from './adapters/persistence/auth-accounts.js'
 import { databaseTarget, openDatabase } from './adapters/persistence/database.js'
-import { Store } from './adapters/persistence/index.js'
 import { IncompatibleDatabaseSchemaError } from './adapters/persistence/initialize.js'
 import { authConfig, codexRuntimeConfig, configuredIdentityProviders, localAdminSetupOrigin, runtimeStorage } from './auth-config.js'
 import { IdentityProviderConfigurationError } from './modules/auth/identity-provider-error.js'
@@ -21,8 +21,6 @@ import { createSessionAuth } from './auth-runtime.js'
 import { prepareLocalAdminSetup } from './local-admin-setup.js'
 import { assertLibraryProvider, libraryRuntime } from './library-runtime.js'
 import { createLibraryService } from './modules/library/service.js'
-import { createManagedGit, createManagedSkills } from './modules/managed-skills/runtime.js'
-import { ManagedPluginRepository } from './modules/managed-plugins/repository.js'
 import { createExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import { createAgentServer } from './server.js'
 import { indexExistingWorkingDirectories } from './named-directory-startup.js'
@@ -96,11 +94,21 @@ async function main() {
   const indexController = new AbortController()
   let indexing: Promise<void> = Promise.resolve()
 
+  const publicMarketRoot = marketStoragePath(dataDir, target)
+  async function close() {
+    await (app?.close() ?? database.close())
+    if (target.engine === 'sqlite' && target.path === ':memory:') {
+      await rm(publicMarketRoot, { recursive: true, force: true })
+    }
+  }
+
   try {
     const protectedPaths = [dataDir, dataDir + '.market-token-key', attachmentRoot, webRoot, resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'))]
     if (libraryRoot) protectedPaths.push(libraryRoot)
     if (fileStorage) protectedPaths.push(fileStorage)
     if (target.engine === 'sqlite' && target.path !== ':memory:') protectedPaths.push(target.path)
+    await validatePublicMarketRoot(publicMarketRoot, protectedPaths)
+    protectedPaths.push(publicMarketRoot)
     const configured = await new WorkDirectoryRepository(database).configured()
     const executionRoot = projectRootPath(configured[projectRootCode])
     const namedWorkspaceRoot = runtimePath('AGENT_NAMED_WORKSPACE_ROOT', resolve(executionRoot, 'by-name'))
@@ -163,11 +171,8 @@ async function main() {
           trustProxyIp: config.trustProxyIp,
         }) }
       : { identity: () => localActor }
-    const managedSkills = createManagedSkills(database, workDirectories.effectivePaths.skill_repo_dir)
-    const pluginGit = createManagedGit(database, 'plugin', workDirectories.effectivePaths.plugin_repo_dir)
-    const installedPlugins = new SkillInstallSync(database, pluginGit, 'plugin')
-    const store = new Store(database, managedSkills.installedSync, undefined, { git: managedSkills.git, pluginGit }, installedPlugins)
-    const managedPlugins = { git: pluginGit, repository: new ManagedPluginRepository(database, installedPlugins) }
+    const { store, managedSkills, managedPlugins, installedPlugins } = createMarketRuntime(
+      database, publicMarketRoot, workDirectories.effectivePaths)
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
       managedSkills, managedPlugins, installedPlugins, installedSkills: managedSkills.installedSync, dictionaries: createDictionaryApi(database),
@@ -191,13 +196,13 @@ async function main() {
       ).catch(() => console.error('Could not finish indexing existing Codex working directories'))
     }
   } catch (error) {
-    await (app?.close() ?? database.close())
+    await close()
     throw error
   }
 
   function halt() {
     indexController.abort()
-    void indexing.then(() => app?.close()).catch(() => {
+    void indexing.then(close).catch(() => {
       console.error('Agent Server shutdown failed')
       process.exitCode = 1
     })

@@ -52,6 +52,17 @@ export async function sourceSyncApi(
   response: ServerResponse,
   requireAdmin: () => Promise<void>
 ) {
+  const preview = /^\/sources\/([^/]+)\/items\/([^/]+)\/sources$/.exec(route)
+  if (preview && request.method === 'GET') {
+    await requireAdmin()
+    const source = parse(marketSourceCodeSchema, preview[1])
+    const item = parse(marketItemIdSchema, preview[2])
+    if (params.size !== 1 || !params.has('version')) throw new HttpError('INVALID_INPUT', 400)
+    const version = boundedInteger(params.get('version'), 0, 1, 2147483647)
+    const files = await sync.preview(actor, source, item, version)
+    await requireAdmin()
+    return success(response, files)
+  }
   const match = /^\/sources\/([^/]+)\/(sync-tasks|exclusions)(?:\/([^/]+)(\/retry)?)?$/.exec(route)
   if (!match) throw new HttpError('NOT_FOUND', 404)
   const code = parse(marketSourceCodeSchema, match[1])

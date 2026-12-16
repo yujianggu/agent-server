@@ -3,7 +3,7 @@ import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketItemSchema, createMarketSourceSchema, createProjectSchema } from '@agent-server/protocol'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
-import { lockInstallCatalog } from '../src/adapters/persistence/skill-install-git-operations.js'
+import { isExternalProjection, lockInstallCatalog } from '../src/adapters/persistence/skill-install-git-operations.js'
 import { withAuditUser } from '../src/audit-actor.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
 import { ServiceError } from '../src/service-error.js'
@@ -13,6 +13,13 @@ const actor = { userId: 'owner' }
 const location = { ownerUserId: actor.userId, skillKey: '723' }
 const pin = { source: 'mine' as const, version: 1, commit: 'a'.repeat(40) }
 const first = 'b'.repeat(40)
+
+test('legacy cleanup uses the previous key unless it verifies the attempted target', () => {
+  const previous = { kind: 'cleanup', source: 'mine', payload: { oldSkillKey: 'repo_123' } } as const
+  expect(isExternalProjection(previous)).toBe(true)
+  expect(isExternalProjection({ ...previous, payload: { ...previous.payload, verifyTarget: true } })).toBe(false)
+  expect(isExternalProjection({ kind: 'cleanup', source: 'repository', payload: { oldSkillKey: '723' } })).toBe(false)
+})
 
 function projection(kind: 'plugin' | 'skill' = 'skill') {
   const content = Buffer.from('---\nname: report\ndescription: Demo\n---\nReport').toString('base64')
@@ -133,4 +140,34 @@ test('replacement commits independently, then retries old directory cleanup only
   await mine(await confirm(mine()))
   expect(external.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1')
   expect(managed.removeInstalled).toHaveBeenCalledTimes(1)
+})
+
+test('repair continues with a public project when the first, managed installation cannot be reached', async t => {
+  const { platform, external, official, managed, unavailable, store, id, sync, mine, retry } = await managedFixture(t)
+  await mine()
+  const project = await platform.projectManagement.create(actor, randomUUID(),
+    createProjectSchema.parse({ name: 'Demo', description: 'Example', icon: 'folder' }))
+  await store.install(actor, id, project.id)
+  official.mockImplementation(unavailable)
+  expect(await sync.backfill({ repair: true })).toMatchObject({ enqueued: 2 })
+  expect(await sync.recover()).toEqual({ processed: 2, failed: 1 })
+  expect(external.ensureInstalled).toHaveBeenCalledTimes(2)
+  official.mockResolvedValue(managed)
+  expect(await retry()).toEqual({ processed: 1, failed: 0 })
+  expect(managed.ensureInstalled).toHaveBeenCalledTimes(2)
+})
+
+test('cancelled cross-source writes verify only the attempted public target and restore the managed tree', async t => {
+  const { db, external, managed, store, id, mine, retry, sync } = await managedFixture(t)
+  await mine()
+  external.ensureInstalled.mockRejectedValueOnce(new Error('offline'))
+  const token = await confirm(store.install(actor, id))
+  await expect(store.install(actor, id, undefined, token)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
+  await db.transaction(tx => tx.run("UPDATE market_sources SET enabled=FALSE WHERE source_code='open-source'"))
+  expect(await retry()).toEqual({ processed: 1, failed: 1 })
+  expect(await sync.recover()).toEqual({ processed: 2, failed: 0 })
+  expect(external.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1', expect.objectContaining({ commit: first }))
+  expect(managed.removeInstalled).not.toHaveBeenCalled()
+  expect(managed.ensureInstalled).toHaveBeenLastCalledWith('report.owner/mine/report/v1', expect.objectContaining({ commit: pin.commit }))
+  expect(managed.ensureInstalled).toHaveBeenCalledTimes(2)
 })

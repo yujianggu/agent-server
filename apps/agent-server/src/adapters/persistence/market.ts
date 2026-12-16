@@ -6,7 +6,7 @@ import { fetchRepositorySkillCode } from '../../modules/marketplace/repository-s
 import { ServiceError } from '../../service-error.js'
 import { hasEnabledDictionaryValue } from './enabled-dictionary-values.js'
 import type { SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
-import { lockInstallCatalog } from './skill-install-git-operations.js'
+import { isExternalProjection, lockInstallCatalog, type GitOperationInput } from './skill-install-git-operations.js'
 import { adminCreateMarketSourceSchema, createMarketItemSchema, marketItemIdSchema, marketItemReferenceSchema } from '@agent-server/protocol'
 import type {
   AdminCreateMarketSourceInput, AdminUpdateMarketSourceInput, CreateMarketItemInput, CreateMarketSourceInput, MarketItem, MarketItemPage, MarketItems, MarketKind, MarketSource, RepositoryMarketSource, UpdateMarketItemInput,
@@ -25,7 +25,7 @@ import { insertWithIdentity } from './generated-identity.js'
 import { repositorySkillKey, requireMarketItemId } from './market-item-identity.js'
 
 type SourceFields = {
-  skills_root: string; last_market_commit: string | null; last_synced_at: Date | null; sync_status: string | null; skill_count?: string | number;
+  skills_root: string; last_market_commit: string | null; last_synced_at: Date | null; sync_status: string | null;
   source_code: string; kind: MarketKind; name: string; enabled: boolean; sort_order: number;
 }
 type RepoFields = { git_provider: RepositoryMarketSource['gitProvider']; repo_url: string; default_branch: string }
@@ -326,10 +326,12 @@ async function sourceInUse(tx: Transaction, previous: SourceRow): Promise<boolea
   // Versions and releases reference their managed package, including archived packages.
   const { items, installations, operations } = storage(packageTransaction(tx, previous.kind))
   if ((await tx.rows(`SELECT 1 FROM ${items} LIMIT 1`)).length) return true
-  if ((await tx.rows('SELECT 1 FROM market_sources WHERE kind = $1 AND last_market_commit IS NOT NULL LIMIT 1', [previous.kind])).length) return true
-  // External installations also use the official repository. System presets have no Git projection.
-  if ((await tx.rows(`SELECT 1 FROM ${installations} WHERE scope_type <> 'system' LIMIT 1`)).length) return true
-  return (await tx.rows(`SELECT 1 FROM ${operations} WHERE status = 'pending' LIMIT 1`)).length > 0
+  // Public projections belong to the local repository. Old cleanup rows can point to a replaced installation.
+  if ((await tx.rows(`SELECT 1 FROM ${installations} WHERE source IN ('mine','market') LIMIT 1`)).length) return true
+  const pending = await tx.rows<Pick<GitOperationInput, 'kind' | 'source' | 'payload'>>(
+    `SELECT kind, source, payload FROM ${operations} WHERE status = 'pending'`
+  )
+  return pending.some(operation => !isExternalProjection(operation))
 }
 
 export type LoadMarketSkillCode = (origin: RepositoryMarketSource, input: CreateMarketItemInput) => Promise<string>
@@ -393,8 +395,12 @@ export class MarketQueries implements MarketplaceRepository {
     return this.database.transaction(async tx => {
       if (includeCredentialStatus) await requirePlatformAdmin(tx, actor)
       else await checkAccess(tx, actor, null)
-      const status = includeCredentialStatus ? ', (SELECT count(*) FROM market_items i WHERE i.source_code=market_sources.source_code AND i.kind=market_sources.kind) AS skill_count, CASE WHEN git_credential_ciphertext IS NULL THEN 0 ELSE 1 END AS configured' : ''
-      const rows = await tx.rows<SourceRow & { configured?: number }>(`
+      const cards = 'FROM market_items i WHERE i.source_code=market_sources.source_code AND i.kind=market_sources.kind'
+      const status = includeCredentialStatus ? `,
+        (SELECT count(*) ${cards}) AS skill_count,
+        (SELECT count(*) ${cards} AND i.status='published') AS published_count,
+        CASE WHEN git_credential_ciphertext IS NULL THEN 0 ELSE 1 END AS configured` : ''
+      const rows = await tx.rows<SourceRow & { configured?: number; skill_count?: string | number; published_count?: string | number }>(`
         SELECT ${sourceFields}${status} FROM market_sources WHERE ($1::text IS NULL OR kind = $1) AND ($2::boolean OR enabled)
         ORDER BY sort_order, source_code
       `, [kind ?? null, includeDisabled])
@@ -402,7 +408,10 @@ export class MarketQueries implements MarketplaceRepository {
         if (!includeCredentialStatus) return source(row)
         const value = sourceStatus(row, !!row.configured)
         if (value.sourceType !== 'repository') return value
-        return { ...value, skillCount:Number(row.skill_count),syncStatus:row.sync_status,lastSyncedAt:row.last_synced_at?.toISOString()??null }
+        return {
+          ...value, skillCount: Number(row.skill_count), publishedCount: Number(row.published_count),
+          syncStatus: row.sync_status, lastSyncedAt: row.last_synced_at?.toISOString() ?? null,
+        }
       })
     })
   }
@@ -560,12 +569,8 @@ export class MarketQueries implements MarketplaceRepository {
       const typeChanged = input.sourceType !== previous.source_type
       const prior = priorRepositoryUrl(previous)
       const repoChanged = prior !== null && (previous.git_provider !== input.gitProvider || prior !== url)
-      // Recovery must be able to authenticate again without changing the repository being verified.
-      const official = previous.source_type === 'official'
-      const renewing = official && input.sourceType === 'official' && input.credential && !kindChanged
-        && previous.git_provider === input.gitProvider && prior === url && previous.enabled === input.enabled
-        && previous.default_branch === input.defaultBranch && previous.name === input.name && previous.sort_order === input.sortOrder
-      if (!renewing) await assertNoSync(tx, official ? undefined : code)
+      const visibilityOnly = patch.enabled !== undefined && Object.keys(patch).length === 1
+      if (previous.source_type === 'repository' && !visibilityOnly) await assertNoSync(tx, code)
       if ((kindChanged || typeChanged || repoChanged) && (await sourceInUse(tx, previous) || !!previous.last_synced_at)) {
         throw new StoreError(typeChanged ? 'MARKET_SOURCE_IN_USE' : kindChanged ? 'MARKET_SOURCE_KIND_LOCKED' : 'MARKET_SOURCE_REPOSITORY_LOCKED', 409)
       }
@@ -583,7 +588,7 @@ export class MarketQueries implements MarketplaceRepository {
       await checkAccess(tx, actor, null)
       await lockInstallCatalog(tx)
       const previous = await sourceRow(tx, code, 'write')
-      await assertNoSync(tx,previous.source_type === 'official' ? undefined : code)
+      if (previous.source_type === 'repository') await assertNoSync(tx, code)
       if (previous.last_market_commit || await sourceInUse(tx, previous)) throw new StoreError('MARKET_SOURCE_IN_USE', 409)
       await tx.run('DELETE FROM market_sources WHERE source_code = $1', [code])
       return code

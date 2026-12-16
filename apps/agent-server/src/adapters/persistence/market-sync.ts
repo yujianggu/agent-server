@@ -5,17 +5,20 @@ import type { MarketSyncTask } from '@agent-server/protocol'
 import { withAuditUser } from '../../audit-actor.js'
 import { ServiceError } from '../../service-error.js'
 import { validateManagedPlugin } from '../../modules/managed-plugins/validate-source.js'
-import { GitSkillConflict, safeSkillSegment, type ManagedSkillGit } from '../../modules/managed-skills/git-repository.js'
+import { GitSkillConflict, GitSkillUnavailable, safeSkillSegment, type ExternalSkillChange, type ManagedSkillGit } from '../../modules/managed-skills/git-repository.js'
 import { discoverRepositorySkills } from '../../modules/marketplace/repository-skill-files.js'
 import type { Database, Transaction } from './database.js'
 import { checkAccess, StoreError, type Actor } from './model.js'
 import { lockInstallCatalog } from './skill-install-git-operations.js'
-import { MarketSyncRecords, syncSource, taskView, type Source } from './market-sync-records.js'
+import { MarketSyncRecords, requireSyncAdmin, syncSource, taskView, type Source } from './market-sync-records.js'
 import { planChanges, publishChanges, recordFailedChanges, type Plan } from './market-sync-publish.js'
 import { requireMarketItemId } from './market-item-identity.js'
 
+type ExternalGit = Pick<ManagedSkillGit, 'syncExternal' | 'read' | 'archive' | 'externalReceipt'>
+  & Partial<Pick<ManagedSkillGit, 'verifyExternalBase'>>
+
 export type MarketSyncOptions = {
-  git: () => Promise<Pick<ManagedSkillGit, 'syncExternal' | 'read' | 'archive' | 'externalReceipt'>>
+  git: () => Promise<ExternalGit>
   pluginGit?: MarketSyncOptions['git']
   discover?: typeof discoverRepositorySkills
 }
@@ -26,12 +29,25 @@ class AwaitingReceipt extends Error {}
 const lease = () => new Date(Date.now() + 120000)
 const stale = () => new StoreError('MARKET_ITEM_CHANGED', 409)
 const unavailable = () => new StoreError('SKILL_GIT_UNAVAILABLE', 503)
-const safeError = (e: unknown) =>
-  e instanceof GitSkillConflict
-    ? '内部来源分支发生冲突，请核对分支归属及最新提交。'
-    : e instanceof StoreError
-      ? '同步未完成（' + e.code + '）。请检查来源和仓库配置。'
-      : '同步未完成。请检查上游目录及内部仓库连接。'
+function safeError(error: unknown) {
+  if (error instanceof GitSkillConflict) return '本地来源分支发生冲突，请核对分支归属及最新提交。'
+  if (error instanceof RejectedWrite || error instanceof GitSkillUnavailable) return '本地保存失败，请检查存储空间和目录权限后重试。'
+  if (error instanceof ServiceError) {
+    switch (error.code) {
+      case 'MARKET_REPOSITORY_RATE_LIMITED': return '上游仓库已限流，请稍后重试。'
+      case 'MARKET_REPOSITORY_UNAVAILABLE': return '无法匿名读取上游仓库，请检查公开访问权限、仓库地址、分支和网络。'
+      case 'MARKET_REPOSITORY_HOST_UNTRUSTED': return '仓库主机不在允许访问的范围内，请核对仓库地址。'
+      case 'SKILL_ENTRY_INVALID': return '未找到有效入口，请检查分支和扫描目录。'
+      case 'SKILL_SOURCE_INVALID': return '来源文件校验失败，请检查文件路径、类型、数量和大小。'
+      case 'PLUGIN_PACKAGE_INVALID': return '插件校验失败，请检查插件清单及其引用的文件。'
+      case 'MARKET_HISTORY_UNAVAILABLE': return '本地历史版本不可用，请核对来源分支并恢复本地仓库后重试。'
+      case 'MARKET_STORAGE_UNAVAILABLE':
+      case 'SKILL_GIT_UNAVAILABLE': return '本地仓库不可用，请检查存储目录、访问权限及 Git 配置。'
+      case 'MARKET_ITEM_CHANGED': return '来源配置或市场版本已变化，请刷新后重试。'
+    }
+  }
+  return '同步未完成，请检查上游目录和本地存储后重试。'
+}
 
 export class MarketSourceSync extends MarketSyncRecords {
   constructor(
@@ -47,9 +63,10 @@ export class MarketSourceSync extends MarketSyncRecords {
     return load()
   }
 
-  private async revision(actor: Actor, reference: string, version?: number) {
+  private async revision(actor: Actor, reference: string, version?: number, previewSource?: string) {
     return this.db.transaction(async (tx) => {
       await checkAccess(tx, actor, null)
+      if (previewSource !== undefined) await requireSyncAdmin(tx, actor)
       const id = await requireMarketItemId(tx, reference)
       const [card] = await tx.rows<{
         source_code: string
@@ -61,8 +78,9 @@ export class MarketSourceSync extends MarketSyncRecords {
         `
         SELECT i.source_code,i.kind,COALESCE(i.skill_code,i.plugin_code) AS code,i.market_commit,i.version_number FROM market_items i
         JOIN market_sources s ON i.source_code=s.source_code WHERE i.id=CAST($1 AS BIGINT)
-        AND i.source_type='repository' AND i.kind=s.kind AND s.enabled AND i.status='published'`,
-        [id]
+        AND i.source_type='repository' AND s.source_type='repository' AND i.kind=s.kind
+        AND ${previewSource === undefined ? "s.enabled AND i.status='published'" : 'i.source_code=$2 AND i.sync_managed'}`,
+        previewSource === undefined ? [id] : [id, previewSource]
       )
       if (!card) throw new StoreError('NOT_FOUND', 404)
       if (!card.market_commit || !card.version_number) throw new StoreError('MARKET_SKILL_NOT_SYNCED', 409)
@@ -72,10 +90,19 @@ export class MarketSourceSync extends MarketSyncRecords {
     })
   }
 
-  async files(actor: Actor, id: string, version?: number) {
-    const { kind, code, rev } = await this.revision(actor, id, version)
+  files(actor: Actor, id: string, version?: number) {
+    return this.readFiles(actor, id, version)
+  }
+
+  preview(actor: Actor, sourceCode: string, id: string, version: number) {
+    return this.readFiles(actor, id, version, sourceCode)
+  }
+
+  private async readFiles(actor: Actor, id: string, version?: number, previewSource?: string) {
+    const revision = await this.revision(actor, id, version, previewSource)
+    const { kind, code, rev } = revision
     const files = await (await this.git(kind)).read(...rev)
-    if (files.commit !== rev[2]) throw stale()
+    if (files.commit !== rev[2] || !isDeepStrictEqual(revision, await this.revision(actor, id, version, previewSource))) throw stale()
     if (kind !== 'plugin') return files
     try {
       validateManagedPlugin(code, files, true)
@@ -87,8 +114,10 @@ export class MarketSourceSync extends MarketSyncRecords {
   }
 
   async archive(actor: Actor, id: string, version?: number) {
-    const { kind, rev } = await this.revision(actor, id, version)
-    return (await this.git(kind)).archive(...rev)
+    const revision = await this.revision(actor, id, version)
+    const archive = await (await this.git(revision.kind)).archive(...revision.rev)
+    if (!isDeepStrictEqual(revision, await this.revision(actor, id, version))) throw stale()
+    return archive
   }
 
   private claim(id: string) {
@@ -123,7 +152,6 @@ export class MarketSourceSync extends MarketSyncRecords {
       if (
         s.id !== job.source.id ||
         s.kind !== job.source.kind ||
-        !s.enabled ||
         s.repoUrl !== job.source.repoUrl ||
         s.defaultBranch !== job.source.defaultBranch ||
         s.skillsRoot !== job.source.skillsRoot ||
@@ -167,15 +195,36 @@ export class MarketSourceSync extends MarketSyncRecords {
     })
   }
 
+  private async writeSnapshot(git: ExternalGit, source: Source, plan: Plan, changes: ExternalSkillChange[]) {
+    const receipt = () => git.externalReceipt(source.sourceCode, plan.token, source.lastCommit)
+    let commit: string | null
+    try {
+      commit = await git.syncExternal(source.sourceCode, plan.token, source.lastCommit, changes)
+    } catch (error) {
+      // A worker can lose its acknowledgement after the ref update has succeeded.
+      const verified = await receipt().catch(() => { throw new AwaitingReceipt() })
+      if (verified) return verified
+      throw error instanceof GitSkillConflict ? error : new AwaitingReceipt()
+    }
+    // A removal that leaves the tree unchanged can reuse the already verified base.
+    if (commit && commit === source.lastCommit) return commit
+    const verified = await receipt().catch(() => { throw new AwaitingReceipt() })
+    if (!verified) throw new AwaitingReceipt()
+    if (verified !== commit) throw new GitSkillConflict()
+    return verified
+  }
+
   private async execute(job: Job) {
     if (!this.options) throw unavailable()
     const { source, task } = job
+    const git = await this.git(source.kind)
+    const receipt = (plan: Plan) => git.externalReceipt(source.sourceCode, plan.token, source.lastCommit)
+    if (source.lastCommit) await git.verifyExternalBase?.(source.sourceCode, source.lastCommit)
     if (job.plan && task.phase === 'publishing') {
+      if (task.afterCommit !== source.lastCommit && await receipt(job.plan) !== task.afterCommit) throw new AwaitingReceipt()
       const verified = { source, taskId: task.id, plan: job.plan, commit: task.afterCommit }
       return this.guarded(job, (tx) => publishChanges(tx, verified))
     }
-    const git = await this.git(source.kind)
-    const receipt = (plan: Plan) => git.externalReceipt(source.sourceCode, plan.token, source.lastCommit)
     let plan = job.plan
     let commit = plan && task.phase === 'writing_git' ? await receipt(plan) : null
     if (!commit && plan?.verifyOnly) throw new RejectedWrite()
@@ -185,18 +234,10 @@ export class MarketSourceSync extends MarketSyncRecords {
       commit = source.lastCommit
       if (prepared.changes.length) {
         await this.phase(job, 'writing_git')
-        try {
-          const changes = source.kind === 'plugin'
-            ? prepared.changes.map(change => ({ ...change, kind: 'plugin' as const }))
-            : prepared.changes
-          commit = await git.syncExternal(source.sourceCode, plan.token, source.lastCommit, changes)
-        } catch (error) {
-          // A disconnected push can finish remotely after the first read. Recheck on a later lease.
-          commit = await receipt(plan).catch(() => {
-            throw new AwaitingReceipt()
-          })
-          if (!commit) throw error instanceof GitSkillConflict ? error : new AwaitingReceipt()
-        }
+        const changes = source.kind === 'plugin'
+          ? prepared.changes.map(change => ({ ...change, kind: 'plugin' as const }))
+          : prepared.changes
+        commit = await this.writeSnapshot(git, source, plan, changes)
       }
     }
     const verified = { source, taskId: task.id, plan, commit }
@@ -229,7 +270,7 @@ export class MarketSourceSync extends MarketSyncRecords {
           [
             job.task.id,
             new Date(Date.now() + (uncertain ? 30000 : 10000)),
-            uncertain ? '等待核对内部仓库提交。' : '等待重试发布。',
+            uncertain || error instanceof AwaitingReceipt ? '等待核对本地仓库提交。' : '等待重试发布。',
             JSON.stringify(pending),
           ]
         )

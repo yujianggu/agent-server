@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { type RepositoryMarketSource } from '@agent-server/protocol'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { ServiceError } from '../src/service-error.js'
+import * as publicGit from '../src/modules/marketplace/github-public-git.js'
 import { discoverRepositorySkills } from '../src/modules/marketplace/repository-skill-files.js'
 
 const source: RepositoryMarketSource = {
@@ -24,6 +26,7 @@ beforeEach(() => {
   fetcher.mockReset().mockRejectedValue(new Error('Unexpected request'))
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
@@ -88,6 +91,7 @@ test('public GitHub scans request each unique blob once from pinned, encoded, an
 })
 
 test.each(['corrupt', 'oversize', 'rate-limited'] as const)('public GitHub rejects a %s raw blob', async reason => {
+  const fallback = vi.spyOn(publicGit, 'withPublicGit').mockRejectedValue(new ServiceError('MARKET_REPOSITORY_UNAVAILABLE', 502))
   respond({ sha: commit, commit: { tree: { sha: tree } } })
   respond({ truncated: false, tree: [dir('prefix')] })
   respond({ truncated: false, tree: [blob('SKILL.md')] })
@@ -95,6 +99,7 @@ test.each(['corrupt', 'oversize', 'rate-limited'] as const)('public GitHub rejec
   else raw(reason === 'corrupt' ? 'invalid' : 'a'.repeat(1024 * 1024 + 1))
   const status = { corrupt: 502, oversize: 422, 'rate-limited': 503 }[reason]
   await expect(discoverRepositorySkills(github, '')).rejects.toMatchObject({ status })
+  expect(fallback).toHaveBeenCalledTimes(reason === 'rate-limited' ? 1 : 0)
   expect(fetcher.mock.calls.at(-1)?.[0]).toBe('https://raw.githubusercontent.com/team/catalog/' + commit + '/prefix/SKILL.md')
 })
 

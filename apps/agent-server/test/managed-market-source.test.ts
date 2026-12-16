@@ -151,6 +151,13 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
         kind: 'cleanup', source: 'repository', sourceCommit: null, versionNumber: null, releaseRequestId: null,
         oldPath: 'users/author/repo_42/old/repo_42', targetPath: null, payload: {} })
     })
+    // Old replacement cleanups stored the incoming source even when removing an official directory.
+    const setLegacyPayload = (payload: object) => database.transaction(tx => tx.run(
+      "UPDATE skill_install_git_operations SET payload = $1::jsonb WHERE status = 'pending'", [JSON.stringify(payload)]
+    ))
+    await setLegacyPayload({ oldSkillKey: 'managed_42' })
+    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
+    await setLegacyPayload({})
     expect(await market.deleteSource(actor, source.sourceCode)).toBe(source.sourceCode)
   })
 })

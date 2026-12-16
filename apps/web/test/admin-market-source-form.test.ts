@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import type { MarketSource } from '@agent-server/protocol'
-import { AdminMarketSourceForm } from '../src/features/plugins/AdminMarketSourceForm'
+import { AdminMarketSourceForm, scanPath } from '../src/features/plugins/AdminMarketSourceForm'
 
 const official: MarketSource = {
   kind: 'skill', sourceType: 'official', sourceCode: 'official-skill', name: '系统技能',
@@ -47,4 +47,14 @@ test('external repositories expose their own scan root and fixed internal branch
   expect(render(plugin, true)).toContain('group/plugins')
   expect(render(plugin, true)).toContain('插件根目录')
   expect(render(official)).not.toContain('name="skillsRoot"')
+})
+
+test('scan scope combines the GitHub tree URL and optional relative directory only once', () => {
+  expect(scanPath('https://github.com/openai/skills/tree/main/skills', 'main')).toBe('skills')
+  expect(scanPath('https://github.com/team/repo/tree/team%2Fdev/skills/', 'team/dev', 'tools')).toBe('skills/tools')
+  expect(scanPath('https://github.com/openai/plugins', 'main', 'plugins')).toBe('plugins')
+  expect(scanPath('https://github.com/tree/main', 'main')).toBe('仓库根目录')
+  expect(scanPath('https://gitlab.example.org/tree/main/catalog', 'main', 'plugins')).toBe('plugins')
+  expect(scanPath('https://gitlab.example.org/research/teams/tree/main/catalog', 'main', '', 'gitlab')).toBe('仓库根目录')
+  expect(scanPath('', 'main')).toBe('仓库根目录')
 })
