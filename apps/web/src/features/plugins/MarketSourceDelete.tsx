@@ -7,19 +7,19 @@ import { deleteMarketSources } from './market-source-delete'
 export function MarketSourceDelete({ targets, close, complete }: {
   targets: MarketSource[]
   close: () => void
-  complete: (failed: string[]) => void
+  complete: (failed: string[] | null) => void
 }) {
   const cancel = useRef<HTMLButtonElement>(null)
+  const [session] = useState(currentSessionRevision)
   const [busy, setBusy] = useState(false)
   const [failures, setFailures] = useState<Map<string, string>>()
 
   async function remove() {
     if (busy || failures) return
-    const session = currentSessionRevision()
     setBusy(true)
-    const result = await deleteMarketSources(targets.map(source => source.sourceCode))
-    if (session !== currentSessionRevision()) return
+    const result = await deleteMarketSources(targets.map(source => source.sourceCode), session)
     setBusy(false)
+    if (!result) return complete(null)
     setFailures(result)
     complete([...result.keys()])
   }
@@ -39,7 +39,7 @@ export function MarketSourceDelete({ targets, close, complete }: {
       <button type="button" className="market-admin-button" ref={cancel} disabled={busy} onClick={close}>
         {failures ? '关闭' : '取消'}
       </button>
-      {!failures && <button type="button" className="solid-button dictionary-danger-button" disabled={busy}
+      {!failures && <button type="button" className="solid-button market-source-confirm-delete" disabled={busy}
         onClick={remove}>{busy ? '正在删除…' : '确认删除'}</button>}
     </footer>
   </Modal>

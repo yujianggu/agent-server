@@ -151,10 +151,10 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
       write({ enabled }, 'PATCH')), enabled ? '已启用来源。' : '已停用来源。')
   }
 
-  function finishDelete(failed: string[]) {
-    setChecked(failed)
-    if (!failed.length) {
-      setNotice('已删除 ' + deleteTargets!.length + ' 个来源。')
+  function finishDelete(failed: string[] | null) {
+    setChecked(failed ?? [])
+    if (!failed?.length) {
+      if (failed && deleteTargets) setNotice('已删除 ' + deleteTargets.length + ' 个来源。')
       setDeleteTargets(undefined)
     }
     sources.reload()
@@ -195,7 +195,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
         </div>
       </div>
       <div ref={table} className="admin-market-table-scroll" role="region" aria-label="来源列表" tabIndex={0} aria-busy={sources.loading}>
-        <table className="admin-market-table" aria-label="市场来源配置">
+        <table className="admin-market-table market-source-table" aria-label="市场来源配置">
           <thead><tr>
             <th scope="col"><input className="market-source-check" type="checkbox" aria-label="全选当前页"
               checked={allChecked} disabled={locked || !rows.length}
@@ -213,7 +213,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
               <td><button type="button" className="admin-market-title text-button" disabled={locked}
                 onClick={() => open({ mode: 'detail', source })}><code>{source.sourceCode}</code></button></td>
               <th scope="row">{source.name}</th>
-              <td>{marketNames.get(source.kind) ?? source.kind}</td>
+              <td className="market-source-kind">{marketNames.get(source.kind) ?? source.kind}</td>
               <td>{sourceTypeNames[source.sourceType]}</td>
               <td className="admin-market-source-address">{source.repoUrl ?? '—'}</td>
               <td>{source.defaultBranch ?? '—'}</td>
