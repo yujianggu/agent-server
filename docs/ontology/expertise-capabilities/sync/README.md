@@ -4,7 +4,7 @@
 
 | 场景 | 首查对象 | 判断依据 |
 | --- | --- | --- |
-| 同步、重试及按来源排除技能或插件 | `MarketSourceSyncTask`、`MarketSourceSyncDetail`、`MarketSourceSkillExclusion` | [查看单项结果](#能力目录)，按任务 ID 核对每项作品的处理结果和版本变化。 |
+| 同步、强制同步、重试及按来源排除技能或插件 | `MarketSourceSyncTask`、`MarketSourceSyncDetail`、`MarketSourceSkillExclusion` | [判断是否需要扫描](#同步预检查与强制同步)，按任务 ID [查看处理结果和版本变化](#能力目录)。 |
 
 ## 公开来源与市场可见性
 
@@ -12,12 +12,27 @@
 
 | 操作 | 对来源和卡片的影响 |
 | --- | --- |
-| 同步或重试 | 无论来源是否启用，平台管理员都可以发起。只更新同步状态和结果，保留来源开关。同步期间沿用原有版本，失败项保留此前有效版本。 |
+| 同步、强制同步或重试 | 无论来源是否启用，平台管理员都可以发起。只更新同步状态和结果，保留来源开关。同步期间沿用原有版本，失败项保留此前有效版本。 |
 | 启用来源 | 立即展示该来源下已上架的卡片。不会触发同步、恢复手动下架的卡片或更新安装。无已上架卡片时，市场没有可展示内容。 |
 | 停用来源 | 普通用户无法访问该来源的市场卡片、预览或下载市场版本，也不能新装或更新。进行中的同步继续执行，已有安装仍按固定版本和当前权限使用。 |
 | 后台核验 | 平台管理员可查看任务明细，并按来源、卡片和版本预览已同步的文件，包括停用来源和已下架卡片。 |
 
-扫描 `github.com` 仓库时，接口限流或网络连接失败可触发 HTTPS 匿名浅拉取。服务端使用临时裸仓，不检出工作树。已解析的提交保持不变，按 Git 对象哈希校验文件。内容校验失败仍按原流程报错。
+扫描 `github.com` 仓库时，接口限流或网络连接失败可触发 HTTPS 匿名浅拉取。服务端使用临时裸仓，不检出工作树。若尚未解析分支且有可比对的上游提交，先查询远端分支指向，提交相同即可跳过拉取。已解析的提交保持不变，按 Git 对象哈希校验文件。内容校验失败仍按原流程报错。
+
+## 同步预检查与强制同步
+
+技能和插件仓库共用以下规则。同一来源没有活动任务时，发起同步会新建任务记录。已有排队或运行中的任务时，直接返回该任务，不改变其执行方式。
+
+| 条件 | 处理 |
+| --- | --- |
+| 同一来源最近一次任务成功，本地基准提交一致且已有提交可验证，扫描配置、排除名单和卡片与上次成功后一致，默认分支仍指向同一上游提交 | 记录「无变化」，跳过目录扫描、版本写入和卡片发布。 |
+| 首次同步、没有可用的比对记录、上次失败或部分成功、上游提交不同，或本地同步条件变化 | 完整扫描。即使上游提交相同，修改扫描根目录或移出排除名单后也会重新处理。 |
+| 选择「强制同步」或重试失败、部分成功的任务 | 完整扫描并按内容摘要比较。内容相同仍保留原版本，手动下架及排除规则继续生效。 |
+| 已记录的本地提交无法访问，或无法确定上游提交 | 报告异常，保留既有版本。强制同步也要核验[本地历史](#本地版本与历史恢复)。 |
+
+服务端按来源主键查紧邻的上一次任务，不跨过失败或部分成功记录。成功发布后，任务快照 `config_snapshot.syncInputHash` 保存市场类型、Git 平台、仓库地址、分支、扫描根目录、排除代号及卡片信息的摘要。旧记录缺少摘要时先完整扫描一次。单独修改来源名称、排序或启停状态不会要求重新扫描。已有写入计划的任务按原计划恢复。
+
+「无变化」任务返回 `status=success` 和 `noChanges=true`，刷新来源最近同步时间，保留上游和本地提交。处理数量为 0，也没有逐项明细。完整扫描后的「未变化」按作品计入 `unchangedCount`，可在明细中查看。两种情况都不会因此增加作品版本。
 
 ## 本地版本与历史恢复
 
@@ -47,9 +62,9 @@
 
 平台管理员在「系统配置 → 市场来源配置」选择外部技能来源，点击「同步 → 开始同步」。[来源配置与凭据](../repositories/README.md) · [后台操作](../../product-interaction/admin-pages.md)
 
-`skillsRoot` 仅用于外部技能来源，留空时从仓库地址指向的目录扫描。`mine` 保留给作者安装，不可用作来源代号。同步从配置的默认分支解析一个上游提交，以该 SHA 为准匿名扫描技能根目录下的 `SKILL.md` 及配套文件。
+`skillsRoot` 仅用于外部技能来源，留空时从仓库地址指向的目录扫描。`mine` 保留给作者安装，不可用作来源代号。同步从配置的默认分支解析一个上游提交，需要扫描时以该 SHA 为准匿名读取技能根目录下的 `SKILL.md` 及配套文件。
 
-管理员可以查看每次任务的状态和逐项结果，也可以重试。每个来源同时最多一个排队或运行中的任务，重复提交返回当前任务。失败或部分成功时重试会创建关联原任务的新记录。
+管理员可查看任务状态和扫描明细。重试失败或部分成功的任务会创建关联原任务的新记录。
 
 | 情况 | 处理 |
 | --- | --- |
@@ -60,7 +75,7 @@
 | 上游移除 | 正常完整扫描中自动下架，重新出现时可恢复。扫描结果为空、解析失败或一次缺失至少 5 项且达到可自动下架的已发布卡片数一半时，暂停自动下架。 |
 | 排除名单 | 按来源和技能代号跳过，已发布的卡片同时下架。移出名单后可在后续同步中再次处理。 |
 
-上游提交只用于追溯。平台在本地技能裸仓的 `external/<来源代号>` 分支，按 `skills/<安全技能代号>/` 存放源文件。一次任务的文件变更合并提交，卡片以 `version_number` 和 `market_commit` 标识最新内部版本。没有文件变化时复用基准提交。
+上游提交用于预检查和追溯，作品升版由内容摘要决定。平台在本地技能裸仓的 `external/<来源代号>` 分支，按 `skills/<安全技能代号>/` 存放源文件。一次任务的文件变更合并提交，卡片以 `version_number` 和 `market_commit` 标识最新内部版本。没有文件变化时复用基准提交。
 
 执行期间持续续租。若本地 Git 写入结果不明，服务用原任务的计划和提交回执核对，延迟复查后再判定写入是否失败。任务执行和恢复均核对来源配置及基准提交，期间允许单独切换来源的 `enabled`。
 
@@ -72,9 +87,9 @@ HTTP 路径以 `/api/v1` 为前缀。
 
 | 能力 | 入口及范围 | 本体条目 | 证据 |
 | --- | --- | --- | --- |
-| 来源同步与重试 | 平台管理员通过 `POST /admin/market/sources/{code}/sync-tasks` 启动全量扫描，停用来源同样适用，返回 HTTP 202。已有活动任务时返回该任务，失败或部分成功可通过 `POST /admin/market/sources/{code}/sync-tasks/{id}/retry` 另建任务。 | `QueueMarketSourceSync`、`EnqueueSourceSync`、`ManageExternalSourceSync` | [EMarketSync、EMarketSyncModel](#实现证据) |
-| 同步执行与版本 | `MarketSourceSync.run` 轮询，`MarketSourceSync.process` 领取并续租任务，结果不明时凭原任务回执恢复。固定一个上游 SHA，比较目录摘要并向对应本地裸仓的 `external/<来源代号>` 写入，发布卡片、内部版本和明细。 | `ExecuteMarketSourceSync`、`DiscoverExternalSkills`、`CompareExternalSkills`、`PublishExternalSkills`、`PreserveSyncedVersions` | [EMarketDiscovery、EMarketSyncGit、EMarketSync](#实现证据) |
-| 同步记录 | `GET /admin/market/sources/{code}/sync-tasks` 支持 `status`、`operator`、`from`、`to`、`page` 和 `limit`，返回 `items` 和 `total`。`GET /admin/market/sources/{code}/sync-tasks/{id}` 查看任务与逐项明细。 | `ReadSourceSyncRecords` | [EMarketSync、EMarketSyncModel](#实现证据) |
+| 来源同步、强制同步与重试 | 平台管理员通过 `POST /admin/market/sources/{code}/sync-tasks` 创建任务，默认先检查是否需要扫描，提交 `{"force":true}` 可强制完整扫描。停用来源同样适用，返回 HTTP 202。已有活动任务时返回该任务。失败或部分成功可通过 `POST /admin/market/sources/{code}/sync-tasks/{id}/retry` 另建任务，重试接口不接受 `force`。 | `QueueMarketSourceSync`、`EnqueueSourceSync`、`ManageExternalSourceSync` | [EMarketSync、EMarketSyncModel](#实现证据) |
+| 同步执行与版本 | `MarketSourceSync.run` 轮询，`MarketSourceSync.process` 领取并续租任务，结果不明时凭原任务回执恢复。按[预检查规则](#同步预检查与强制同步)决定是否扫描。需要扫描时固定一个上游 SHA，比较目录摘要并向对应本地裸仓的 `external/<来源代号>` 写入，发布卡片、内部版本和明细。 | `ExecuteMarketSourceSync`、`CheckMarketSyncBaseline`、`DiscoverExternalSkills`、`CompareExternalSkills`、`PublishExternalSkills`、`PreserveSyncedVersions` | [EMarketDiscovery、EMarketSyncGit、EMarketSync](#实现证据) |
+| 同步记录 | `GET /admin/market/sources/{code}/sync-tasks` 支持 `status`、`operator`、`from`、`to`、`page` 和 `limit`，返回 `items` 和 `total`。`GET /admin/market/sources/{code}/sync-tasks/{id}` 查看任务与逐项明细。任务可选字段 `force` 表示强制同步，`noChanges` 表示预检查后无需扫描。 | `ReadSourceSyncRecords` | [EMarketSync、EMarketSyncModel](#实现证据) |
 | 来源排除名单 | `GET /admin/market/sources/{code}/exclusions` 查询。向同一路径 `POST` 提交 `skillCode` 和可选 `reason`（最多 500 字符），排除并下架。`DELETE /admin/market/sources/{code}/exclusions?skillCode=...` 恢复下次同步资格，另支持 `/exclusions/{skillCode}` 路径形式。 | `ManageMarketExclusions`、`SetSourceExclusion` | [EMarketSync](#实现证据) |
 | 管理员预览 | 平台管理员通过 `GET /admin/market/sources/{sourceCode}/items/{itemId}/sources?version={version}` 预览同来源已同步卡片，`version` 必须是单个正整数，版本已变化时返回 HTTP 409。 | `ReadExternalMarketFiles` | [EMarketSync、EMarketSyncGit](#实现证据) |
 | 外部市场源码和下载 | `GET /market/items/{id}/sources` 和 `GET /market/items/{id}/download` 从已启用来源的已上架卡片读取本地提交的源码和 ZIP。可选 `version` 核对页面所见版本，版本变化时刷新卡片。外部插件预览按安装规则检查整包，返回 `executable`。无法安装时保留源码并返回 `compatibilityReason` 错误码，例如包内技能仅有标题时返回 `SKILL_BODY_REQUIRED`。 | `ReadExternalMarketFiles` | [EMarketSync、EMarketSyncGit](#实现证据) |
@@ -83,8 +98,8 @@ HTTP 路径以 `/api/v1` 为前缀。
 
 | 证据 ID | 支持的事实 | 来源 |
 | --- | --- | --- |
-| EMarketSync | 同步排队、重试、历史过滤、名单、逐项发布和管理员预览权限 | [任务与排除接口](../../../../apps/agent-server/src/transport/http/market-sync.ts) · [启动](../../../../apps/agent-server/src/server.ts) · [执行与恢复](../../../../apps/agent-server/src/adapters/persistence/market-sync.ts) · [HTTP 与 Git 集成测试](../../../../apps/agent-server/test/market-sync-http.test.ts) · [管理与记录](../../../../apps/agent-server/src/adapters/persistence/market-sync-records.ts) · [发布事务](../../../../apps/agent-server/src/adapters/persistence/market-sync-publish.ts) · [同步测试](../../../../apps/agent-server/test/market-sync.test.ts) |
-| EMarketDiscovery | 固定上游提交，按清单确定插件边界，扫描技能或插件目录，处理冲突、排除、移除保护及版本变化 | [仓库发现](../../../../apps/agent-server/src/modules/marketplace/repository-skill-files.ts) · [匿名浅拉取](../../../../apps/agent-server/src/modules/marketplace/github-public-git.ts) · [匿名拉取测试](../../../../apps/agent-server/test/github-public-git.test.ts) · [GitHub 归档读取](../../../../apps/agent-server/src/modules/marketplace/github-skill-archive.ts) · [插件结构](../../../../packages/protocol/src/plugin-structure.ts) · [插件内容校验](../../../../apps/agent-server/src/modules/managed-plugins/validate-source.ts) · [插件发现与镜像测试](../../../../apps/agent-server/test/plugin-source-sync.test.ts) · [技能元数据](../../../../apps/agent-server/src/modules/managed-skills/validate-source.ts) · [差异计算](../../../../apps/agent-server/src/modules/marketplace/source-sync-plan.ts) · [差异测试](../../../../apps/agent-server/test/source-sync-plan.test.ts) · [扫描测试](../../../../apps/agent-server/test/repository-skill-discovery.test.ts) |
+| EMarketSync | 普通与强制同步排队、预检查、重试、历史过滤、名单、逐项发布和管理员预览权限 | [任务与排除接口](../../../../apps/agent-server/src/transport/http/market-sync.ts) · [启动](../../../../apps/agent-server/src/server.ts) · [执行与恢复](../../../../apps/agent-server/src/adapters/persistence/market-sync.ts) · [同步条件比对和无变化结果](../../../../apps/agent-server/src/adapters/persistence/market-sync-baseline.ts) · [HTTP 与 Git 集成测试](../../../../apps/agent-server/test/market-sync-http.test.ts) · [管理与记录](../../../../apps/agent-server/src/adapters/persistence/market-sync-records.ts) · [发布事务](../../../../apps/agent-server/src/adapters/persistence/market-sync-publish.ts) · [同步测试](../../../../apps/agent-server/test/market-sync.test.ts) |
+| EMarketDiscovery | 解析分支提交，相同时可跳过扫描。需要扫描时固定上游提交，按清单确定插件边界，扫描技能或插件目录，处理冲突、排除、移除保护及版本变化 | [仓库发现](../../../../apps/agent-server/src/modules/marketplace/repository-skill-files.ts) · [匿名浅拉取](../../../../apps/agent-server/src/modules/marketplace/github-public-git.ts) · [匿名拉取测试](../../../../apps/agent-server/test/github-public-git.test.ts) · [GitHub 归档读取](../../../../apps/agent-server/src/modules/marketplace/github-skill-archive.ts) · [插件结构](../../../../packages/protocol/src/plugin-structure.ts) · [插件内容校验](../../../../apps/agent-server/src/modules/managed-plugins/validate-source.ts) · [插件发现与镜像测试](../../../../apps/agent-server/test/plugin-source-sync.test.ts) · [技能元数据](../../../../apps/agent-server/src/modules/managed-skills/validate-source.ts) · [差异计算](../../../../apps/agent-server/src/modules/marketplace/source-sync-plan.ts) · [差异测试](../../../../apps/agent-server/test/source-sync-plan.test.ts) · [扫描测试](../../../../apps/agent-server/test/repository-skill-discovery.test.ts) |
 | EMarketSyncModel | 同步任务、逐项结果与来源排除名单，任务历史与当前卡片解耦 | [共享模型](../../../../apps/agent-server/schema/model/market-source-sync.json) · [约束测试](../../../../apps/agent-server/schema/market-sync.test.mjs) · [同步协议](../../../../packages/protocol/src/market-sync.ts) |
 | EMarketSyncGit | 本地裸仓按市场和来源隔离，按代号写入和读取固定版本 | [启动装配](../../../../apps/agent-server/src/main.ts) · [市场运行装配](../../../../apps/agent-server/src/market-runtime.ts) · [公开仓库定位](../../../../apps/agent-server/src/modules/marketplace/public-git.ts) · [公开来源运行测试](../../../../apps/agent-server/test/public-market-runtime.test.ts) · [分支提交与读取](../../../../apps/agent-server/src/modules/managed-skills/git-repository.ts) · [插件整包校验](../../../../apps/agent-server/src/modules/managed-plugins/validate-source.ts) · [预览响应协议](../../../../packages/protocol/src/managed-skills.ts) · [插件安装与 Git 树测试](../../../../apps/agent-server/test/plugin-source-sync.test.ts) · [Git 测试](../../../../apps/agent-server/test/managed-skill-git.test.ts) |
 

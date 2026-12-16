@@ -4,6 +4,7 @@ import {
   marketItemIdSchema,
   marketSkillCodeSchema,
   marketSourceCodeSchema,
+  marketSyncStartSchema,
   marketSyncStatusSchema,
   type ManagedSkillSources,
 } from '@agent-server/protocol'
@@ -108,9 +109,11 @@ export async function sourceSyncApi(
     )
   }
   if (method === 'POST' && (!taskId || match[4])) {
-    if (Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding'])
-      parse(z.strictObject({}), await readJson(request))
-    return success(response, await sync.enqueue(actor, code, taskId), 202)
+    const body = Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding']
+      ? await readJson(request) : {}
+    if (taskId) parse(z.strictObject({}), body)
+    const { force } = parse(marketSyncStartSchema, body)
+    return success(response, await sync.enqueue(actor, code, taskId, force), 202)
   }
   throw new HttpError('NOT_FOUND', 404)
 }

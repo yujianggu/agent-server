@@ -8,7 +8,7 @@ import { scanPath } from './AdminMarketSourceForm'
 import { MarketAdminPagination } from './MarketAdminDirectory'
 import { syncStatus } from './market-sync-format'
 import { activeSync, SyncRecord, SyncSummary } from './MarketSyncRecord'
-import { syncApi, type TaskQuery } from './market-sync-api'
+import { syncApi, type SyncAction, type TaskQuery } from './market-sync-api'
 import './market-sync.css'
 
 const initialQuery: TaskQuery = { page: 1, limit: 20, status: '', operator: '', from: '', to: '' }
@@ -119,6 +119,7 @@ export function MarketSourceSync({ source, close, refresh, toggle, loading }: {
   const task = record.data?.task
   const waiting = selected ? activeSync(task?.status) : history.data?.items.some(item => activeSync(item.status))
   const syncing = waiting || activeSync(source.syncStatus)
+  const startDisabled = busy || syncing || (history.loading && !history.data)
   const completed = ['success', 'partial_success'].includes(task?.status ?? source.syncStatus ?? '')
   const current = selected ? record : history
   useEffect(() => {
@@ -130,14 +131,14 @@ export function MarketSourceSync({ source, close, refresh, toggle, loading }: {
     if (task && !activeSync(task.status)) refresh()
   }, [task, refresh])
 
-  async function start(retryId?: string) {
+  async function start(action?: SyncAction) {
     if (running.current || syncing) return
     const session = currentSessionRevision()
     running.current = true
     setBusy(true)
     setError('')
     try {
-      const next = await syncApi.start(code, retryId)
+      const next = await syncApi.start(code, action)
       if (session !== currentSessionRevision()) return
       setSelected(next.id)
       refresh()
@@ -164,27 +165,32 @@ export function MarketSourceSync({ source, close, refresh, toggle, loading }: {
             <p>公开仓库，仅读取。</p>
             <p>扫描 {source.defaultBranch} · {scanPath(source.repoUrl, source.defaultBranch, root, source.gitProvider)}</p>
           </div>
-          {!selected && <button className="solid-button" type="button" disabled={busy || syncing || (history.loading && !history.data)}
-            onClick={() => void start()}>{busy ? '正在提交…' : syncing ? '同步中…' : '开始同步'}</button>}
+          {!selected && <div className="market-admin-actions">
+            <button className="market-admin-button" type="button" disabled={startDisabled}
+              onClick={() => void start({ force: true })}>强制同步</button>
+            <button className="solid-button" type="button" disabled={startDisabled}
+              onClick={() => void start()}>{busy ? '正在提交…' : syncing ? '同步中…' : '开始同步'}</button>
+          </div>}
           {selected && <button className="market-admin-button" type="button" disabled={busy}
             onClick={() => { setSelected(''); setError('') }}>返回记录</button>}
         </div>
         <div className="market-admin-toolbar">
           <p className="market-admin-hint">{source.enabled ? '市场已启用。同步成功会更新市场内容，已安装的版本保持不变。'
+            : selected && task?.noChanges ? '来源仍未启用，市场不可见。'
             : completed && !syncing
               ? '同步已完成，来源仍未启用。市场不可见，可先预览已同步的文件。'
               : '市场不可见。可先同步并检查内容，启用后用户才能看到已上架卡片。'}</p>
           <button type="button" className="market-admin-button" disabled={busy || loading} onClick={toggle}>
             {source.enabled ? '停用来源' : '启用来源'}</button>
         </div>
-        {!selected && <p className="market-admin-hint">同步会自动下架上游已移除的{noun}。</p>}
+        {!selected && <p className="market-admin-hint">默认先检查变化，无变化时跳过扫描。强制同步会重新扫描全部{noun}。同步会自动下架上游已移除的{noun}。</p>}
         {error && <p className="market-admin-error" role="alert">{error}</p>}
         <div hidden={!!selected}><TaskFilters apply={next => setQuery({ ...next, limit: query.limit })} /></div>
         <ProjectStatus {...current} loading={current.loading && !current.data} label="正在加载同步记录…" />
         {selected ? record.data && <>
           {task && ['failed', 'partial_success'].includes(task.status) &&
             <div><button type="button" className="market-admin-button" disabled={busy || syncing}
-              onClick={() => void start(task.id)}>重试同步</button></div>}
+              onClick={() => void start({ retryId: task.id })}>重试同步</button></div>}
           <SyncRecord source={source} key={record.data.task.id} record={record.data} />
         </> : history.data && <>
           {history.data.items.map(item => <article key={item.id} className="sync-task">

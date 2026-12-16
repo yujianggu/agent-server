@@ -35,7 +35,7 @@ export type ReviewedMarketSkill = Pick<MarketItem, 'sourceCode' | 'title' | 'sta
 export type SyncFilter = { page: number; limit: number; status?: string; operator?: string; from?: Date; to?: Date }
 
 export interface MarketSyncOperations {
-  enqueue(actor: Actor, code: string, parent?: string): Promise<MarketSyncTask>
+  enqueue(actor: Actor, code: string, parent?: string, force?: boolean): Promise<MarketSyncTask>
   history(actor: Actor, code: string, filter: SyncFilter): Promise<{ items: MarketSyncTask[]; total: number }>
   record(actor: Actor, code: string, id: string): Promise<MarketSyncRecord>
   exclusions(actor: Actor, code: string): Promise<MarketExclusions>

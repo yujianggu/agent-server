@@ -18,7 +18,7 @@
 | [删除、归档与恢复](lifecycle/README.md#能力目录) | 作者作品与使用情况、校验作者写入对象、永久删除或重试、归档和恢复技能 | [定义](lifecycle/ontology.yaml) |
 | [市场卡片与技能代号](market/README.md#能力目录) | 统一市场目录、市场来源和卡片后台、删除外部技能卡片、市场技能代号校验、批量导入 OpenAI Skills | [定义](market/ontology.yaml) |
 | [市场来源与 Git 凭据](repositories/README.md#能力目录) | 系统配置 · 市场来源配置、官方来源删除保护、仓库来源删除条件、来源凭据维护、仓库连接测试、写入前检查、公开市场仓库定位、托管仓库定位 | [定义](repositories/ontology.yaml) |
-| [外部技能和插件同步与版本](sync/README.md#能力目录) | 来源同步与重试、同步执行与版本、同步记录、来源排除名单、管理员预览、外部市场源码和下载 | [定义](sync/ontology.yaml) |
+| [外部技能和插件同步与版本](sync/README.md#能力目录) | 来源同步、强制同步与重试、同步预检查与版本、同步记录、来源排除名单、管理员预览、外部市场源码和下载 | [定义](sync/ontology.yaml) |
 | [个人与项目安装](installations/README.md#能力目录) | 有效版本、同名替换、安装与更新、卸载、Git 恢复 | [定义](installations/ontology.yaml) |
 
 ## 证据与核验范围

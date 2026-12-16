@@ -19,14 +19,14 @@ const publicationStatus = (value: string | null) => value && Object.hasOwn(marke
 
 export function SyncSummary({ task, noun }: { task: MarketSyncTask; noun: string }) {
   return <div className="sync-summary" role="status">
-    <strong>{triggers[task.triggerType]} #{task.id} · {syncStatus[task.status]}</strong>
+    <strong>{task.force ? '强制同步' : triggers[task.triggerType]} #{task.id} · {task.noChanges ? '无变化' : syncStatus[task.status]}</strong>
     <span>{task.operatorUsername} · {syncTime(task.createdAt)}</span>
     {activeSync(task.status) && <><progress aria-label="同步进度" /><span>{phases[task.phase]}{task.phase === 'validating' && noun}</span></>}
-    <div className="sync-totals">
+    {task.noChanges ? <span>上游仓库未发生变化，无需重复同步。</span> : <div className="sync-totals">
       <span>共 {task.totalCount} 个</span><span>新增 {task.createdCount}</span><span>更新 {task.updatedCount}</span>
       <span>未变化 {task.unchangedCount}</span><span>下架 {task.unlistedCount}</span><span>重新上架 {task.relistedCount}</span>
       <span>跳过 {task.skippedCount}</span><span className={task.failedCount ? 'market-admin-error' : ''}>失败 {task.failedCount}</span>
-    </div>
+    </div>}
     {task.errorMessage && <p className="market-admin-error">{task.errorMessage}</p>}
     {task.errorMessage?.includes('MARKET_GIT_CREDENTIAL_REQUIRED') &&
       <p className="market-admin-hint">公开仓库无需凭据，可直接重试同步。</p>}
@@ -99,7 +99,7 @@ export function SyncRecord({ record, source }: { record: MarketSyncRecord; sourc
         {task.parentTaskId && <div><dt>原任务</dt><dd>#{task.parentTaskId}</dd></div>}
       </dl>
     </details>
-    <div className="market-admin-form sync-filters">
+    {!task.noChanges && <div className="market-admin-form sync-filters">
       <input type="search" aria-label="搜索同步明细" placeholder="名称、代号或路径" value={query} onChange={event => setQuery(event.target.value)} />
       <select aria-label="变更类型" value={action} onChange={event => setAction(event.target.value)}>
         <option value="">全部变更</option>
@@ -109,10 +109,10 @@ export function SyncRecord({ record, source }: { record: MarketSyncRecord; sourc
         <option value="">全部结果</option>
         {Object.entries(outcomes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
-    </div>
-    <section aria-label="同步明细">
+    </div>}
+    {!task.noChanges && <section aria-label="同步明细">
       {visible.map(detail => <Change source={source} key={detail.id} detail={detail} />)}
       {!visible.length && <p className="market-admin-hint">{activeSync(task.status) ? '等待处理结果…' : '暂无符合条件的同步明细'}</p>}
-    </section>
+    </section>}
   </>
 }

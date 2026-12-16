@@ -25,7 +25,7 @@ const markdown = '---\nname: review\ndescription: review\n---\n# Review'
 const bundle = { [manifest]: app, '.app.json': '{}', 'skills/review/SKILL.md': markdown, ['fixtures/a/' + manifest]: app }
 const prefix = (path: string) => Object.fromEntries(Object.entries(bundle).map(([name, text]) => [path + name, text]))
 
-function mockTree(files: Record<string, string>) {
+function mockTree(files: Record<string, string>, revision = commit) {
   const dirs = new Set<string>()
   const data = new Map<string, string>()
   const blobs = Object.entries(files).map(([path, body]) => {
@@ -38,7 +38,7 @@ function mockTree(files: Record<string, string>) {
   const tree = [...[...dirs].map(path => ({ path, id: commit, type: 'tree', mode: '040000' })), ...blobs]
   const fetcher = vi.fn(async (url: string) => {
     if (url.includes('/tree?')) return Response.json(tree)
-    if (url.includes('/branches/')) return Response.json({ commit: { id: commit } })
+    if (url.includes('/branches/')) return Response.json({ commit: { id: revision } })
     const hash = url.split('/').at(-2)!
     if (!data.has(hash)) throw new Error('unexpected request')
     return new Response(data.get(hash))
@@ -103,7 +103,7 @@ test('plugin mirror uses a dedicated Git repository, archives the entire package
     await sync.process(id)
     return sync.record(actor, source.sourceCode, id)
   }
-  mockTree(bundle)
+  const requests = mockTree(bundle)
   const first = await run()
   expect(first.task).toMatchObject({ status: 'success', createdCount: 1 })
   expect(first.details[0]).toMatchObject({ skillCode: 'tool', message: expect.any(String) })
@@ -113,8 +113,11 @@ test('plugin mirror uses a dedicated Git repository, archives the entire package
   expect((await sync.files(actor, id, 1)).files).toHaveLength(4)
   expect(await sync.files(actor, id, 1)).toMatchObject({ executable: false, compatibilityReason: 'PLUGIN_PACKAGE_INVALID' })
   expect((await sync.archive(actor, id, 1)).length).toBeGreaterThan(10)
-  expect((await run()).task.unchangedCount).toBe(1)
-  mockTree({ ...bundle, 'README.md': 'updated' })
+  requests.mockClear()
+  expect((await run()).task.noChanges).toBe(true)
+  expect(requests).toHaveBeenCalledTimes(1)
+  expect(requests.mock.calls[0]![0]).toContain('/branches/')
+  mockTree({ ...bundle, 'README.md': 'updated' }, 'b'.repeat(40))
   expect((await run()).details[0]).toMatchObject({ beforeVersion: 1, afterVersion: 2 })
   await sync.exclude(actor, source.sourceCode, 'tool')
   await expect(sync.files(actor, id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
@@ -130,7 +133,7 @@ test('plugin mirror uses a dedicated Git repository, archives the entire package
   const matched = await run()
   expect(matched.details[0]).toMatchObject({ status: 'success', marketItemId: manual.id, afterVersion: 1 })
   expect(await sync.files(actor, manual.id, 1)).toMatchObject({ executable: false, compatibilityReason: 'SKILL_BODY_REQUIRED' })
-  mockTree({ ['catalog/other/' + manifest]: other, 'catalog/other/skills/review/SKILL.md': markdown + '\nCheck the notes.' })
+  mockTree({ ['catalog/other/' + manifest]: other, 'catalog/other/skills/review/SKILL.md': markdown + '\nCheck the notes.' }, 'c'.repeat(40))
   await run()
   const ready = await sync.files(actor, manual.id, 2)
   expect(ready).toMatchObject({ executable: true })

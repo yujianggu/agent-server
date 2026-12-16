@@ -30,7 +30,8 @@ const discovery = (v: string): RepositoryDiscovery => ({
 async function fixture(t: TestContext, databaseUrl?: string, kind: 'skill' | 'plugin' = 'skill') {
   const db = await openDatabase({ databaseUrl })
   t.onTestFinished(() => db.close())
-  const discover = vi.fn(async (): Promise<RepositoryDiscovery> => discovery('a'))
+  const discover = vi.fn(async (_source: unknown, _root: string, _pinned?: string, baseline?: string): Promise<RepositoryDiscovery> =>
+    baseline === sha('a') ? { commit: baseline, entries: [], unchanged: true } : discovery('a'))
   const git = {
     syncExternal: vi.fn(async (): Promise<string> => sha('b')),
     externalReceipt: vi.fn(async (): Promise<string | null> => sha('b')),
@@ -56,8 +57,8 @@ async function fixture(t: TestContext, databaseUrl?: string, kind: 'skill' | 'pl
   })
   await market.createSource(actor, source)
   const sync = market.sourceSync
-  const run = async (parent?: string) => {
-    const task = await sync.enqueue(actor, code, parent)
+  const run = async (parent?: string, force = false) => {
+    const task = await sync.enqueue(actor, code, parent, force)
     await sync.process(task.id)
     return sync.record(actor, code, task.id)
   }
@@ -71,6 +72,7 @@ test.for([undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])])(
     await expect(sync.enqueue({ userId: 'other' }, code)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     const task = await sync.enqueue(actor, code)
     expect((await sync.enqueue(actor, code)).id).toBe(task.id)
+    expect(await sync.enqueue(actor, code, undefined, true)).toMatchObject({ id: task.id, force: false })
     expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: 'sync' }])
     await sync.process(task.id)
     const result = marketSyncRecordSchema.parse(await sync.record(actor, code, task.id))
@@ -80,7 +82,10 @@ test.for([undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])])(
     expect(await market.item(actor, id)).toMatchObject({ version: 1, syncManaged: true, status: 'published' })
     expect(await sync.files(actor, id, 1)).toMatchObject({ commit: sha('b') })
     await expect(sync.files(actor, id, 2)).rejects.toMatchObject({ code: 'MARKET_ITEM_CHANGED' })
-    expect((await run()).task.unchangedCount).toBe(1)
+    const checked = await run()
+    expect(checked.task).toMatchObject({ status: 'success', noChanges: true, totalCount: 0, upstreamCommit: sha('a'),
+      beforeCommit: sha('b'), afterCommit: sha('b') })
+    expect(checked.details).toEqual([])
     expect(git.syncExternal).toHaveBeenCalledTimes(1)
     await market.updateItem(actor, id, { title: 'Custom', status: 'unlisted' })
     discover.mockResolvedValue(discovery('c'))
@@ -120,6 +125,49 @@ async function expire(db: Database, id: string) {
 }
 
 const fastDb = isBuiltin('node:sqlite') ? 'sqlite::memory:' : undefined
+
+test('only matching successful local and upstream states can skip scanning', async t => {
+  const { run, discover, market, sync, git } = await fixture(t, fastDb)
+  const first = await run()
+  const id = first.details[0]!.marketItemId!
+  for (let i = 0; i < 2; i++) expect((await run()).task.noChanges).toBe(true)
+  const forced = await run(undefined, true)
+  expect(forced.task).toMatchObject({ force: true, unchangedCount: 1, status: 'success' })
+  expect(forced.task.noChanges).toBeFalsy()
+  expect(forced.details[0]).toMatchObject({ beforeVersion: 1, afterVersion: 1 })
+  expect((await run()).task.noChanges).toBe(true)
+  expect(git.syncExternal).toHaveBeenCalledTimes(1)
+  await market.updateSource(actor, code, { skillsRoot: 'other' }, 'allSources')
+  expect((await run()).task.unchangedCount).toBe(1)
+  await sync.exclude(actor, code, 'missing')
+  expect((await run()).task.unchangedCount).toBe(1)
+  await sync.include(actor, code, 'missing')
+  expect((await run()).task.unchangedCount).toBe(1)
+  await market.updateItem(actor, id, { status: 'unlisted' })
+  expect((await run()).details[0]?.afterStatus).toBe('unlisted')
+  // An excluded code without a card requires checking for an orphaned Git directory.
+  expect(git.syncExternal).toHaveBeenCalledTimes(2)
+  discover.mockRejectedValueOnce(new ServiceError('MARKET_REPOSITORY_UNAVAILABLE', 502))
+  const failed = await run()
+  expect(failed.task.status).toBe('failed')
+  expect((await run()).task.totalCount).toBe(1)
+  expect((await run(failed.task.id)).task.totalCount).toBe(1)
+  expect((await sync.history(actor, code, { page: 1, limit: 20 })).items[1]).not.toHaveProperty('configSnapshot')
+})
+
+test('partial sync, legacy snapshots and unverified Git history never provide a skip baseline', async t => {
+  const { run, discover, db, git } = await fixture(t, fastDb)
+  discover.mockResolvedValueOnce({ ...discovery('a'), errors: [{ repoPath: 'bad', errorCode: 'SKILL_SOURCE_INVALID', message: 'bad' }] })
+  expect((await run()).task.status).toBe('partial_success')
+  const full = await run()
+  expect(full.task.unchangedCount).toBe(1)
+  await db.transaction(tx => tx.run('UPDATE market_source_sync_tasks SET config_snapshot=NULL WHERE id=CAST($1 AS BIGINT)',
+    [full.task.id]))
+  expect((await run()).task.unchangedCount).toBe(1)
+  git.verifyExternalBase.mockRejectedValueOnce(new ServiceError('MARKET_HISTORY_UNAVAILABLE', 503))
+  expect((await run()).task.status).toBe('failed')
+  expect(discover).toHaveBeenCalledTimes(3)
+})
 test.for(['receipt', 'late receipt', 'publishing', 'details'])(
   'recovers the original Git receipt after losing %s without rescanning or bumping twice',
   async (stage, t) => {
@@ -265,7 +313,7 @@ test('a visibility toggle during a scan cannot cancel the scan or change its sou
   const id = result.details[0]!.marketItemId!
   await expect(sync.files(actor, id, 1)).rejects.toMatchObject({ code: 'NOT_FOUND' })
   expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ enabled: false, name: 'Upstream', publishedCount: 1 }])
-  expect((await run()).task.unchangedCount).toBe(1)
+  expect((await run()).task.noChanges).toBe(true)
 })
 
 test('external sync neither locks the official binding nor grants access to edit it', async (t) => {

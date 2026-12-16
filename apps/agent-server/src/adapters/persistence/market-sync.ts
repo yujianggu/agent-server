@@ -11,6 +11,7 @@ import type { Database, Transaction } from './database.js'
 import { checkAccess, StoreError, type Actor } from './model.js'
 import { lockInstallCatalog } from './skill-install-git-operations.js'
 import { MarketSyncRecords, requireSyncAdmin, syncSource, taskView, type Source } from './market-sync-records.js'
+import { finishUnchanged, previousSync } from './market-sync-baseline.js'
 import { planChanges, publishChanges, recordFailedChanges, type Plan } from './market-sync-publish.js'
 import { requireMarketItemId } from './market-item-identity.js'
 
@@ -152,6 +153,7 @@ export class MarketSourceSync extends MarketSyncRecords {
       if (
         s.id !== job.source.id ||
         s.kind !== job.source.kind ||
+        s.gitProvider !== job.source.gitProvider ||
         s.repoUrl !== job.source.repoUrl ||
         s.defaultBranch !== job.source.defaultBranch ||
         s.skillsRoot !== job.source.skillsRoot ||
@@ -172,10 +174,18 @@ export class MarketSourceSync extends MarketSyncRecords {
     )
   }
 
-  private async prepare(job: Job) {
+  private async prepare(job: Job, canSkip: boolean) {
     const discovery = this.options?.discover ?? discoverRepositorySkills
     if (!job.plan) await this.phase(job, 'scanning')
-    const scan = await discovery(job.source, job.source.skillsRoot, job.plan?.upstream)
+    const baseline = canSkip && !job.plan && !job.task.force && job.task.triggerType !== 'retry'
+      ? await this.guarded(job, tx => previousSync(tx, job.source, job.task.id)) : undefined
+    const scan = await discovery(job.source, job.source.skillsRoot, job.plan?.upstream, baseline?.upstream)
+    if (scan.unchanged) {
+      if (!baseline || scan.commit !== baseline.upstream) throw stale()
+      // Source edits, card writes and exclusions are blocked while this job is active.
+      await this.guarded(job, tx => finishUnchanged(tx, job.source, job.task.id, scan.commit, baseline.hash))
+      return
+    }
     if (job.plan && scan.commit !== job.plan.upstream) throw stale()
     if (!job.plan) await this.phase(job, 'validating')
     return this.guarded(job, async (tx) => {
@@ -229,7 +239,8 @@ export class MarketSourceSync extends MarketSyncRecords {
     let commit = plan && task.phase === 'writing_git' ? await receipt(plan) : null
     if (!commit && plan?.verifyOnly) throw new RejectedWrite()
     if (!commit || !plan) {
-      const prepared = await this.prepare(job)
+      const prepared = await this.prepare(job, !source.lastCommit || !!git.verifyExternalBase)
+      if (!prepared) return
       plan = prepared.plan
       commit = source.lastCommit
       if (prepared.changes.length) {

@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { SyncSummary } from '../src/features/plugins/MarketSyncRecord'
+import { SyncRecord, SyncSummary } from '../src/features/plugins/MarketSyncRecord'
 import { afterEach, expect, test, vi } from 'vitest'
 import { syncApi } from '../src/features/plugins/market-sync-api'
 
@@ -54,6 +54,32 @@ test('past credential failures retain the original reason and offer an anonymous
   expect(html).toContain('公开仓库无需凭据，可直接重试')
 })
 
+test('the no-change result keeps the commit history but does not imply an empty scan', () => {
+  const result = { ...task, status: 'success', phase: 'finished', noChanges: true, upstreamCommit: 'a'.repeat(40) } as const
+  const html = renderToStaticMarkup(createElement(SyncRecord, {
+    source: { kind: 'skill', sourceType: 'repository', sourceCode: task.sourceCode, name: task.sourceName,
+      gitProvider: 'github', repoUrl: task.repoUrl, defaultBranch: task.repoRef, enabled: false, sortOrder: 0 },
+    record: { task: result, details: [] },
+  }))
+  expect(html).toContain('手动同步 #2 · 无变化')
+  expect(html).toContain('上游仓库未发生变化，无需重复同步。')
+  expect(html).toContain(result.upstreamCommit)
+  expect(html).not.toMatch(/共 0 个|搜索同步明细|暂无符合条件的同步明细/)
+})
+
+test('a forced scan is explicitly requested and displays the full scan totals', async () => {
+  const data = { ...task, status: 'success', phase: 'finished', totalCount: 1, unchangedCount: 1, force: true }
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ success: true, data }))
+  vi.stubGlobal('fetch', fetch)
+  const result = await syncApi.start('samples', { force: true })
+  expect(fetch).toHaveBeenCalledWith('/api/v1/admin/market/sources/samples/sync-tasks',
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ force: true }) }))
+  const html = renderToStaticMarkup(createElement(SyncSummary, { task: result, noun: '插件' }))
+  expect(html).toContain('强制同步 #2 · 成功')
+  expect(html).toContain('未变化 1')
+  expect(html).not.toContain('无需重复同步')
+})
+
 test('manual sync and retry have distinct routes and read the returned task record', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({ success: true, data: task }))
     .mockResolvedValueOnce(Response.json({ success: true, data: { ...task, id: '3', triggerType: 'retry', parentTaskId: '2' } }))
@@ -64,9 +90,9 @@ test('manual sync and retry have distinct routes and read the returned task reco
   const signal = new AbortController().signal
   const root = '/api/v1/admin/market/sources/samples/sync-tasks'
   await expect(syncApi.start('samples')).resolves.toMatchObject({ triggerType: 'manual' })
-  expect(fetch).toHaveBeenLastCalledWith(root, expect.objectContaining({ method: 'POST' }))
-  await expect(syncApi.start('samples', '2')).resolves.toMatchObject({ triggerType: 'retry', parentTaskId: '2' })
-  expect(fetch).toHaveBeenLastCalledWith(root + '/2/retry', expect.objectContaining({ method: 'POST' }))
+  expect(fetch).toHaveBeenLastCalledWith(root, expect.objectContaining({ method: 'POST', body: '{}' }))
+  await expect(syncApi.start('samples', { retryId: '2' })).resolves.toMatchObject({ triggerType: 'retry', parentTaskId: '2' })
+  expect(fetch).toHaveBeenLastCalledWith(root + '/2/retry', expect.objectContaining({ method: 'POST', body: '{}' }))
   await expect(syncApi.record('samples', '2', signal)).resolves.toMatchObject({ task: { id: '2' } })
   expect(fetch).toHaveBeenLastCalledWith(root + '/2', expect.objectContaining({ signal }))
   await expect(syncApi.exclusions('samples', signal)).resolves.toEqual({ items: [{ skillCode: 'qa', reason: '停用' }] })

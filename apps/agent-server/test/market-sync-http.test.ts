@@ -51,7 +51,8 @@ async function fixture(t: TestContext) {
   execFileSync('git', ['init', '--quiet', '--template=', '--initial-branch=unused', remote])
   const git = new ManagedSkillGit({ remote, workspaceRoot: join(root, 'workspace') })
   const db = await openDatabase({})
-  const discover = vi.fn(async () => discovery(1))
+  const discover = vi.fn(async (_source: unknown, _root: string, _pinned?: string, baseline?: string): Promise<RepositoryDiscovery> =>
+    baseline === discovery(1).commit ? { commit: baseline, entries: [], unchanged: true } : discovery(1))
   const store = new Store(db, new SkillInstallSync(db, git), undefined, { git: async () => git, discover })
   const sessions = createDatabaseSessionAuth(db)
   const accounts = createDatabaseAccounts(db)
@@ -91,9 +92,9 @@ async function fixture(t: TestContext) {
   const member = await client('reader')
   await data(await admin('/admin/market/sources', 'POST', { kind: 'skill', sourceType: 'repository', sourceCode: 'upstream',
     name: 'Upstream', gitProvider: 'github', repoUrl: 'https://github.com/demo/skills', defaultBranch: 'main', skillsRoot: 'skills' }))
-  async function run(retryId?: string) {
+  async function run(retryId?: string, body = {}) {
     const path = retryId ? tasks + '/' + retryId + '/retry' : tasks
-    const task = marketSyncTaskSchema.parse(await data(await admin(path, 'POST', {})))
+    const task = marketSyncTaskSchema.parse(await data(await admin(path, 'POST', body)))
     await store.market.sourceSync.process(task.id)
     const record = async () => marketSyncRecordSchema.parse(await data(await admin(tasks + '/' + task.id)))
     await expect.poll(async () => (await record()).task.status, { timeout: 10_000 }).not.toMatch(/^(pending|running)$/)
@@ -132,6 +133,16 @@ test('source sync history and exclusion changes are restricted to platform admin
   const history = marketSyncTasksSchema.parse(await data(await admin(tasks + '?page=1&limit=1&operator=manager')))
   expect(history.total).toBe(2)
   expect(history.items.map(task => task.id)).toEqual([created.task.id])
+  expect((await member(tasks, 'POST', { force: true })).status).toBe(403)
+  expect((await admin(tasks, 'POST', { force: 'true' })).status).toBe(400)
+  expect((await admin(tasks, 'POST', { force: true, other: 1 })).status).toBe(400)
+  const forced = await run(undefined, { force: true })
+  expect(forced.task).toMatchObject({ force: true, status: 'success', unchangedCount: 1 })
+  expect(forced.task).not.toHaveProperty('configSnapshot')
+  const checked = await run()
+  expect(checked).toMatchObject({ task: { force: false, noChanges: true, status: 'success', afterCommit: forced.task.afterCommit }, details: [] })
+  const recent = marketSyncTasksSchema.parse(await data(await admin(tasks + '?page=1&limit=2&status=success')))
+  expect(recent.items).toMatchObject([{ id: checked.task.id, noChanges: true }, { id: forced.task.id, force: true }])
   expect(network).not.toHaveBeenCalled()
 })
 
@@ -142,6 +153,7 @@ test('a failed scan is safe to display and only admins can retry it as a separat
   expect(failed.task.status).toBe('failed')
   expect(JSON.stringify(failed)).not.toContain('private upstream failure details')
   const prior = tasks + '/' + failed.task.id
+  expect((await admin(prior + '/retry', 'POST', { force: true })).status).toBe(400)
   expect((await member(prior + '/retry', 'POST', {})).status).toBe(403)
   const retry = await run(failed.task.id)
   expect(retry.task).toMatchObject({ triggerType: 'retry', parentTaskId: failed.task.id, status: 'success' })

@@ -26,7 +26,7 @@
 | 我的插件、安装详情、内置技能与项目生效版本 | `PluginAuthorLifecycle`、`PluginInstallationViews`、`ProjectEffectivePlugins` | [托管作品](../expertise-capabilities/packages/README.md) · [安装范围](../expertise-capabilities/installations/README.md) |
 | 插件市场筛选与版本预览、插件卡片和同步 | `PluginMarketVersions`、`AdminPluginMarketCards`、`AdminPluginMarketSync` | [插件与技能](../expertise-capabilities/README.md) · [后台操作](admin-pages.md) |
 | 技能代号说明、市场搜索与后台卡片校验和删除 | `SkillCodeDiscovery`、`AdminMarketSkillCode`、`AdminMarketSkillDeletion` | [市场卡片与技能代号](../expertise-capabilities/market/README.md#市场卡片与技能代号) |
-| 市场来源详情、官方来源删除保护、仓库来源多选删除与删除限制、外部来源启停、同步与重试、后台预览和排除名单 | `AdminMarketSourceDirectory`、`AdminMarketSourceDeletion`、`AdminMarketSourceSync`、`AdminPluginMarketSync`、`AdminMarketExclusions` | [后台操作](admin-pages.md) · [来源与市场可见性](../expertise-capabilities/sync/README.md#公开来源与市场可见性) |
+| 市场来源详情、官方来源删除保护、仓库来源多选删除与删除限制、外部来源启停、同步预检查、强制同步、重试、后台预览和排除名单 | `AdminMarketSourceDirectory`、`AdminMarketSourceDeletion`、`AdminMarketSourceSync`、`AdminPluginMarketSync`、`AdminMarketExclusions` | [后台操作](admin-pages.md) · [来源与市场可见性](../expertise-capabilities/sync/README.md#公开来源与市场可见性) · [同步预检查与强制同步](../expertise-capabilities/sync/README.md#同步预检查与强制同步) |
 | 外部技能市场预览、版本下载与安装更新 | `ExternalSkillVersions` | [外部技能同步与版本](../expertise-capabilities/sync/README.md#外部技能同步与版本) |
 | 个人和项目同代号技能覆盖确认 | `SkillInstallationReplacement` | [安装位置与代号](../expertise-capabilities/installations/README.md#安装位置与代号) |
 | 技能和插件草稿保存、试跑和版本确认 | `ManagedDraftSave` | [托管作品草稿](../expertise-capabilities/packages/README.md#托管作品草稿) |

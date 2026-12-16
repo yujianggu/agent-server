@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { bigintIdSchema, timestamp } from './primitives.js'
 
 export const marketSyncStatusSchema = z.enum(['pending', 'running', 'success', 'partial_success', 'failed'])
+export const marketSyncStartSchema = z.strictObject({ force: z.boolean().optional() })
 const count = z.int().nonnegative()
 const optionalText = z.string().nullable()
 export const marketSyncTaskSchema = z.object({
@@ -13,6 +14,8 @@ export const marketSyncTaskSchema = z.object({
   skillsRoot: z.string(),
   internalBranch: z.string(),
   triggerType: z.enum(['manual', 'retry', 'scheduled']),
+  force: z.boolean().optional(),
+  noChanges: z.boolean().optional(),
   parentTaskId: bigintIdSchema.nullable(),
   operatorUsername: z.string(),
   upstreamCommit: optionalText,

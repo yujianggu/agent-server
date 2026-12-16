@@ -31,6 +31,25 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+test.each([source, github])('$gitProvider compares an eligible branch before reading the tree or package files', async repository => {
+  respond(repository.gitProvider === 'github' ? { sha: commit, commit: { tree: { sha: tree } } } : { commit: { id: commit } })
+  const result = await discoverRepositorySkills(repository, 'skills', undefined, commit)
+  expect(result).toEqual({ commit, entries: [], unchanged: true })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+test.each([source, github])('$gitProvider still scans a pinned recovery commit even if it matches the baseline', async repository => {
+  if (repository.gitProvider === 'github') {
+    respond({ sha: commit, commit: { tree: { sha: tree } } })
+    respond({ truncated: false, tree: [dir('prefix')] })
+    respond({ truncated: false, tree: [blob('SKILL.md')] })
+  } else respond([blob('SKILL.md')])
+  raw(text)
+  const result = await discoverRepositorySkills(repository, '', commit, commit)
+  expect(result).toMatchObject({ commit, entries: [{ skillCode: 'review' }] })
+  expect(result.unchanged).toBeUndefined()
+})
+
 test('GitLab resolves once, follows validated pagination at the pinned SHA and ignores files outside each skill', async () => {
   respond({ commit: { id: commit } })
   respond([dir('skills/group'), dir('skills/group/entry')], { 'x-next-page': '2', 'x-total': '5' })
@@ -38,7 +57,7 @@ test('GitLab resolves once, follows validated pagination at the pinned SHA and i
     { 'x-next-page': '', 'x-total': '5' })
   raw(text)
   raw('test')
-  const result = await discoverRepositorySkills(source, 'skills')
+  const result = await discoverRepositorySkills(source, 'skills', undefined, tree)
   expect(result).toMatchObject({ commit, entries: [{ repoPath: 'skills/group/entry', title: 'ReView', skillCode: 'review',
     summary: 'Review changes', authorName: 'Team', upstreamVersion: '1.0', contentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
     files: { commit, files: [{ path: 'SKILL.md' }, { path: 'run', executable: true }] } }] })
@@ -58,8 +77,9 @@ test('GitHub resolves the selected subtree and downloads only that commit, inclu
   respond({ truncated: false, tree: [dir('skills')] })
   respond({ truncated: false, tree: [blob('SKILL.md')] })
   raw(text)
-  const result = await discoverRepositorySkills(github, 'skills')
+  const result = await discoverRepositorySkills(github, 'skills', undefined, tree)
   expect(result.entries[0]?.repoPath).toBe('skills')
+  expect(fetcher).toHaveBeenCalledTimes(5)
   expect(fetcher.mock.calls[0]?.[0]).toBe('https://api.github.com/repos/team/catalog/commits/heads%2Fmain?per_page=1')
   expect(fetcher.mock.calls.at(-1)?.[0]).toBe('https://raw.githubusercontent.com/team/catalog/' + commit + '/prefix/skills/SKILL.md')
 })

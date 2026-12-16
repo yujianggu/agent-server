@@ -1301,6 +1301,8 @@ test('外部技能来源展示同步明细、失败重试和排除名单', async
     await expect(row).toContainText('已上架 1 / 总计 1')
     await syncButton.click()
     await expect(panel.getByRole('button', { name: '同步中…' })).toBeDisabled()
+    await expect(panel.getByRole('button', { name: '强制同步' })).toBeDisabled()
+    expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
     await panel.getByRole('button', { name: '停用来源' }).click()
     await page.getByRole('button', { name: '确认停用' }).click()
     await expect(panel).toContainText('市场不可见')
@@ -1334,6 +1336,29 @@ test('插件市场卡片独立管理并在来源配置中提供插件同步', as
     })
     await expect(result).toBeOK()
     await page.goto(origin + '/admin/market/sources')
+    const tasks = origin + '/api/v1/admin/market/sources/plugins-team/sync-tasks'
+    const time = '2026-01-01T09:00:00Z'
+    const unchanged = { id: '123', sourceCode: 'plugins-team', sourceName: '团队插件源', repoRef: 'main',
+      repoUrl: 'https://github.com/openai/plugins', skillsRoot: 'plugins', internalBranch: 'external/plugins-team',
+      triggerType: 'manual', parentTaskId: null, operatorUsername: 'reviewer', upstreamCommit: 'a'.repeat(40),
+      beforeCommit: 'b'.repeat(40), afterCommit: 'b'.repeat(40), status: 'success', phase: 'finished', totalCount: 0,
+      createdCount: 0, updatedCount: 0, unchangedCount: 0, unlistedCount: 0, relistedCount: 0, skippedCount: 0,
+      failedCount: 0, createdAt: time, startedAt: time, finishedAt: time, errorMessage: null, noChanges: true }
+    const forced = { ...unchanged, id: '124', noChanges: false, force: true, totalCount: 1, unchangedCount: 1 }
+    const ok = (data: object) => ({ json: { success: true, data } })
+    let starts = 0
+    await page.route(tasks + '**', route => {
+      const request = route.request()
+      if (request.method() === 'POST') {
+        expect(request.postDataJSON()).toEqual(starts === 0 ? {} : { force: true })
+        return route.fulfill(ok(++starts === 1 ? unchanged : forced))
+      }
+      if (request.url().startsWith(tasks + '/')) {
+        const task = request.url().endsWith('/123') ? unchanged : forced
+        return route.fulfill(ok({ task, details: [] }))
+      }
+      return route.fulfill(ok({ items: starts ? [unchanged] : [], total: starts }))
+    })
     const syncButton = page.getByRole('button', { name: '同步 团队插件源', exact: true })
     await expect(syncButton).toHaveText('同步')
     await syncButton.click()
@@ -1341,6 +1366,15 @@ test('插件市场卡片独立管理并在来源配置中提供插件同步', as
     await expect(sync).toContainText('扫描 main · plugins')
     await expect(sync.getByRole('button', { name: '开始同步' })).toBeEnabled()
     await expect(sync).toContainText('市场不可见')
+    await sync.getByRole('button', { name: '开始同步' }).click()
+    await expect(sync.getByRole('status')).toContainText('上游仓库未发生变化，无需重复同步。')
+    await expect(sync).not.toContainText('共 0 个')
+    await expect(sync.getByLabel('搜索同步明细')).toHaveCount(0)
+    await sync.getByRole('button', { name: '返回记录' }).click()
+    await expect(sync.getByRole('article')).toContainText('手动同步 #123 · 无变化')
+    await sync.getByRole('button', { name: '强制同步' }).click()
+    await expect(sync.getByRole('status')).toContainText('强制同步 #124 · 成功')
+    await expect(sync.getByRole('status')).toContainText('未变化 1')
     await sync.getByRole('button', { name: '排除名单' }).click()
     await expect(sync.getByLabel('插件代号', { exact: true })).toBeVisible()
     await page.goto(origin + '/admin/plugins')

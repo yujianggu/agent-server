@@ -31,7 +31,12 @@ function publicFields(row: Row) {
   )
 }
 
-export const taskView = (row: Row) => marketSyncTaskSchema.parse(publicFields(row))
+export function taskView(row: Row) {
+  const snapshot = row.config_snapshot as { force?: boolean; noChanges?: boolean } | null
+  return marketSyncTaskSchema.parse({
+    ...publicFields(row), force: snapshot?.force === true, noChanges: snapshot?.noChanges === true,
+  })
+}
 export async function requireSyncAdmin(tx: Transaction, actor: Actor) {
   const [admin] = await tx.rows<{ username: string }>(
     `SELECT username FROM users
@@ -97,7 +102,7 @@ export async function addExclusion(tx: Transaction, sourceId: string, skillCode:
 export class MarketSyncRecords {
   constructor(protected readonly db: Database) {}
 
-  enqueue(actor: Actor, code: string, parent?: string): Promise<MarketSyncTask> {
+  enqueue(actor: Actor, code: string, parent?: string, force = false): Promise<MarketSyncTask> {
     return withAuditUser(actor.userId, () =>
       this.db.transaction(async (tx) => {
         await lockInstallCatalog(tx)
@@ -134,7 +139,7 @@ export class MarketSyncRecords {
             parent ?? null,
             username,
             s.lastCommit,
-            JSON.stringify(s),
+            JSON.stringify({ ...s, force }),
           ]
         )
         await tx.run("UPDATE market_sources SET sync_status='pending' WHERE source_code=$1", [code])

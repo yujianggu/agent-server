@@ -15,7 +15,7 @@ const requests: { args: string[]; cwd: string; env: NodeJS.ProcessEnv }[] = []
 vi.mock('node:child_process', async importOriginal => {
   const real = await importOriginal<typeof import('node:child_process')>()
   return { ...real, spawn(cmd: string, args: string[], options: SpawnOptions) {
-    if (cmd !== 'git' || !args.includes('fetch')) return real.spawn(cmd, args, options)
+    if (cmd !== 'git' || !(args.includes('fetch') || args.includes('ls-remote'))) return real.spawn(cmd, args, options)
     requests.push({ args, cwd: String(options.cwd), env: options.env! })
     if (!args.includes(remote)) throw new Error('Unexpected Git remote')
     onFetch?.(String(options.cwd))
@@ -68,11 +68,27 @@ test('timeout falls back to anonymous shallow Git for a branch with a configured
   expect(existsSync(cwd)).toBe(false)
 })
 
+test('an unchanged public branch needs only a Git ref lookup when the API is unavailable', async () => {
+  const scan = await discoverRepositorySkills(source, '', undefined, commit)
+  expect(scan).toEqual({ commit, entries: [], unchanged: true })
+  expect(requests).toHaveLength(1)
+  expect(requests[0]?.args).toEqual(expect.arrayContaining(['ls-remote', remote, 'refs/heads/main']))
+  expect(existsSync(requests[0]!.cwd)).toBe(false)
+})
+
+test('when the ref changes the fallback fetches the exact commit returned by the lookup', async () => {
+  const scan = await discoverRepositorySkills(source, '', undefined, 'f'.repeat(40))
+  expect(scan).toMatchObject({ commit, entries: [{ skillCode: 'exercise' }] })
+  expect(requests).toHaveLength(2)
+  expect(requests[0]?.args).toContain('ls-remote')
+  expect(requests[1]?.args).toEqual(expect.arrayContaining(['fetch', commit]))
+})
+
 test('rate-limited API can restore the original plugin commit even after the branch moves', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 429 })))
   writeFileSync(join(fixture, 'plugins/demo/.codex-plugin/plugin.json'), '{}')
   git('commit', '-am', 'move')
-  const scan = await discoverRepositorySkills({ ...source, kind: 'plugin', repoUrl: 'https://github.com/team/catalog' }, 'plugins', commit)
+  const scan = await discoverRepositorySkills({ ...source, kind: 'plugin', repoUrl: 'https://github.com/team/catalog' }, 'plugins', commit, commit)
   expect(scan).toMatchObject({ commit, errors: [], entries: [{ skillCode: 'demo', repoPath: 'plugins/demo' }] })
   expect(requests[0]?.args).toContain(commit)
 })
@@ -98,6 +114,10 @@ test('when Git cannot access the repository, preserve the original rate limit re
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403, headers: { 'x-ratelimit-remaining': '0' } })))
   await expect(discoverRepositorySkills(source, '', 'f'.repeat(40))).rejects.toMatchObject({ status: 503 })
   expect(existsSync(requests[0]!.cwd)).toBe(false)
+  const missing = { ...source, repoUrl: 'https://github.com/team/catalog', defaultBranch: 'missing' }
+  await expect(discoverRepositorySkills(missing, '', undefined, commit)).rejects.toMatchObject({ status: 503 })
+  expect(requests[1]?.args).toContain('ls-remote')
+  expect(existsSync(requests[1]!.cwd)).toBe(false)
 })
 
 test('Git reads still reject oversize files, unsupported modes and unsafe branch references', async () => {

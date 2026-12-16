@@ -64,23 +64,33 @@ async function checkPack(path: string) {
   if (bytes > maxPackBytes) throw invalid()
 }
 
-async function fetchCommit(cwd: string, signal: AbortSignal, repository: string, ref: string, pinned: boolean) {
+async function fetchCommit(cwd: string, signal: AbortSignal, repository: string, ref: string, pinned: boolean,
+  unchangedCommit?: string) {
   const controller = new AbortController()
   const git = command(cwd, AbortSignal.any([signal, controller.signal]))
   const remote = 'https://github.com/' + repository + '.git'
-  const target = pinned ? managedSkillCommitSchema.parse(ref) : 'refs/heads/' + ref
+  const branch = 'refs/heads/' + ref
+  let revision = pinned ? managedSkillCommitSchema.parse(ref) : undefined
   await git(['init', '--bare', '--template='])
-  if (!pinned) await git(['check-ref-format', target])
+  if (!pinned) await git(['check-ref-format', branch])
+  if (!pinned && unchangedCommit) {
+    // Check just the advertised ref. If it moved, pin the fetch to this exact revision.
+    const output = await git(['ls-remote', '--refs', '--exit-code', '--', remote, branch])
+    const [sha, name, extra] = output.toString().trimEnd().split(/\t|\n/)
+    if (name !== branch || extra !== undefined) throw unavailable()
+    revision = managedSkillCommitSchema.parse(sha)
+    if (revision === unchangedCommit) return revision
+  }
   const packDir = join(cwd, 'objects', 'pack')
   const timer = setInterval(() => void checkPack(packDir).catch(error => controller.abort(error)), 100)
   try {
-    await git(['fetch', '--depth=1', '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', '--', remote, target])
+    await git(['fetch', '--depth=1', '--no-tags', '--no-recurse-submodules', '--no-auto-maintenance', '--', remote, revision ?? branch])
     await checkPack(packDir)
   } finally {
     clearInterval(timer)
   }
   const commit = managedSkillCommitSchema.parse((await git(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'])).toString().trim())
-  if (pinned && commit !== ref) throw unavailable()
+  if (revision && commit !== revision) throw unavailable()
   return commit
 }
 
@@ -138,11 +148,13 @@ async function snapshot(git: Command, commit: string, directory: string[], limit
 }
 
 export async function withPublicGit<T>(repository: string, directory: string[], ref: string, pinned: boolean,
-  signal: AbortSignal, maxEntries: number, read: (tree: Awaited<ReturnType<typeof snapshot>>) => Promise<T>) {
+  signal: AbortSignal, maxEntries: number, read: (tree: Awaited<ReturnType<typeof snapshot>>) => Promise<T>,
+  unchanged?: T & { commit: string }) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || repository.split('/').some(x => x === '.' || x === '..')) throw invalid()
   const cwd = await mkdtemp(join(tmpdir(), 'public-market-'))
   try {
-    const commit = await fetchCommit(cwd, signal, repository, ref, pinned)
+    const commit = await fetchCommit(cwd, signal, repository, ref, pinned, unchanged?.commit)
+    if (!pinned && unchanged && commit === unchanged.commit) return unchanged
     return await read(await snapshot(command(cwd, signal), commit, directory, maxEntries))
   } finally {
     await rm(cwd, { recursive: true, force: true })

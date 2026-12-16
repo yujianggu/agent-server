@@ -7,6 +7,7 @@ const exclusions = (code: string) => root(code) + '/exclusions'
 const excludedCode = marketExclusionsSchema.shape.items.element.pick({ skillCode: true })
 
 export type TaskQuery = { page: number; limit: number; status: string; operator: string; from: string; to: string }
+export type SyncAction = { force: true } | { retryId: string }
 
 export const syncApi = {
   tasks(code: string, query: TaskQuery, signal: AbortSignal) {
@@ -21,8 +22,10 @@ export const syncApi = {
   preview: (code: string, itemId: string, version: number, signal: AbortSignal) =>
     request(root(code) + '/items/' + encodeURIComponent(itemId) + '/sources?' + new URLSearchParams({ version: String(version) }),
       repositorySkillSourcesSchema, { signal, cache: 'no-store' }),
-  start: (code: string, retryId?: string) =>
-    request(tasks(code) + (retryId ? '/' + encodeURIComponent(retryId) + '/retry' : ''), marketSyncTaskSchema, write({})),
+  start: (code: string, action?: SyncAction) => {
+    const path = action && 'retryId' in action ? '/' + encodeURIComponent(action.retryId) + '/retry' : ''
+    return request(tasks(code) + path, marketSyncTaskSchema, write(action && 'force' in action ? { force: true } : {}))
+  },
   exclusions: (code: string, signal: AbortSignal) =>
     request(exclusions(code), marketExclusionsSchema, { signal, cache: 'no-store' }),
   exclude: (code: string, skillCode: string, reason: string) =>

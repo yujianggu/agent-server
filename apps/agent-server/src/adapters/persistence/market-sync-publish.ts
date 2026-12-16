@@ -9,6 +9,7 @@ import {
 import type { Transaction } from './database.js'
 import { insertWithIdentity } from './generated-identity.js'
 import type { Source } from './market-sync-records.js'
+import { syncInputHash } from './market-sync-baseline.js'
 
 type Card = {
   id: string | number
@@ -210,11 +211,13 @@ export async function publishChanges(tx: Transaction, receipt: Receipt) {
   }
   const total = plan.actions.length
   const status = !counts.failed ? 'success' : counts.failed === total ? 'failed' : 'partial_success'
+  const snapshot = status === 'success' ? { ...source, syncInputHash: await syncInputHash(tx, source) } : source
   const now = new Date()
   await tx.run(
     `UPDATE market_source_sync_tasks SET status=$2,phase='finished',after_commit=$3,total_count=$4,
     created_count=$5,updated_count=$6,unchanged_count=$7,unlisted_count=$8,relisted_count=$9,skipped_count=$10,
-    failed_count=$11,finished_at=$12,lease_until=NULL,worker_id=NULL,plan=NULL,error_message=$13 WHERE id=CAST($1 AS BIGINT)`,
+    failed_count=$11,finished_at=$12,lease_until=NULL,worker_id=NULL,plan=NULL,error_message=$13,
+    config_snapshot=$14::jsonb WHERE id=CAST($1 AS BIGINT)`,
     [
       taskId,
       status,
@@ -229,6 +232,7 @@ export async function publishChanges(tx: Transaction, receipt: Receipt) {
       counts.failed,
       now,
       counts.failed ? '部分作品未同步，请查看明细。' : null,
+      JSON.stringify(snapshot),
     ]
   )
   if (status === 'failed') {

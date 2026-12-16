@@ -132,12 +132,11 @@ async function gitlabCommit(base: string, ref: string, refType: MarketItem['repo
   return resolved.commit.id
 }
 
-async function githubTree(location: Location, ref: string, refType: MarketItem['repoRefType'], signal: AbortSignal,
-  scan = false, onCommit?: (sha: string) => void): Promise<Tree> {
+async function githubTree(location: Location, ref: string, refType: MarketItem['repoRefType'], signal: AbortSignal): Promise<Tree> {
   const { url, repository, directory } = location
   const base = githubBase(location)
   const qualified = githubRef(ref, refType)
-  if (!scan && url.host === 'github.com') {
+  if (url.host === 'github.com') {
     const archive = await githubSkillArchive(repository, directory, refType === 'commit' ? ref : 'refs/' + qualified, signal)
     if (archive) {
       const content = new Map(archive.entries.map(entry => [entry.path, entry.content]))
@@ -146,7 +145,13 @@ async function githubTree(location: Location, ref: string, refType: MarketItem['
   }
   const resolved = await githubCommit(base, qualified, signal)
   if (refType === 'commit' && resolved.sha !== ref) throw unavailable()
-  onCommit?.(resolved.sha)
+  return githubResolvedTree(location, resolved, signal, false)
+}
+
+async function githubResolvedTree(location: Location, resolved: Awaited<ReturnType<typeof githubCommit>>,
+  signal: AbortSignal, scan: boolean): Promise<Tree> {
+  const { url, repository, directory } = location
+  const base = githubBase(location)
   let tree = resolved.commit.tree.sha
   for (const part of directory) {
     const listing = await json(base + '/git/trees/' + tree, githubTreeSchema, signal)
@@ -437,29 +442,38 @@ function gitRetryable(error: unknown) {
 }
 
 export async function discoverRepositorySkills(source: RepositoryMarketSource, skillsRoot: string,
-  commit?: string): Promise<RepositoryDiscovery> {
+  commit?: string, unchangedCommit?: string): Promise<RepositoryDiscovery> {
   if (source.sourceType !== 'repository') throw invalid()
   if (skillsRoot) safePath(skillsRoot, true)
   if (commit !== undefined && !managedSkillCommitSchema.safeParse(commit).success) throw invalid()
   const selection: Selection = { kind: source.kind, sourceCode: source.sourceCode, repoPath: skillsRoot, repoPathType: 'directory',
     repoRef: commit ?? null, repoRefType: commit ? 'commit' : 'branch' }
+  // Recovery always needs the full pinned snapshot, even if the branch points to the same commit.
+  const unchanged: RepositoryDiscovery | undefined = !commit && unchangedCommit
+    ? { commit: unchangedCommit, entries: [], unchanged: true } : undefined
   return withRepository(source, selection, async (location, ref, signal) => {
     if (source.gitProvider !== 'github') {
-      const tree = await gitlabTree(location, ref, selection.repoRefType, signal, true)
+      const sha = await gitlabCommit(gitlabBase(location), ref, selection.repoRefType, signal)
+      if (unchanged && sha === unchanged.commit) return unchanged
+      const tree = await gitlabTree(location, sha, 'commit', signal, true)
       return scanPackages(tree, skillsRoot, signal, source.kind)
     }
     const http = new AbortController()
     const httpSignal = AbortSignal.any([signal, http.signal])
     let pinned = commit
     try {
-      const tree = await githubTree(location, ref, selection.repoRefType, httpSignal, true, sha => { pinned = sha })
+      const resolved = await githubCommit(githubBase(location), githubRef(ref, selection.repoRefType), httpSignal)
+      if (commit && resolved.sha !== commit) throw unavailable()
+      if (unchanged && resolved.sha === unchanged.commit) return unchanged
+      pinned = resolved.sha
+      const tree = await githubResolvedTree(location, resolved, httpSignal, true)
       return await scanPackages(tree, skillsRoot, httpSignal, source.kind)
     } catch (error) {
       if (signal.aborted || location.url.host !== 'github.com' || !gitRetryable(error)) throw error
       // Stop concurrent downloads and rescan one immutable tree. Never mix HTTP and Git files.
       http.abort()
       return withPublicGit(location.repository, location.directory, pinned ?? ref, !!pinned, signal,
-        scanLimit(source.kind), snapshot => scanPackages(snapshot, skillsRoot, signal, source.kind))
+        scanLimit(source.kind), snapshot => scanPackages(snapshot, skillsRoot, signal, source.kind), unchanged)
         .catch(failure => {
           if (error instanceof ServiceError && failure instanceof ServiceError && failure.status === 502) throw error
           throw failure

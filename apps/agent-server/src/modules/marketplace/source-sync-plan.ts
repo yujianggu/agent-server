@@ -13,7 +13,7 @@ export type SyncEntry = {
 }
 
 export type SourceSyncError = { repoPath: string; errorCode: string; message: string; skillCode?: string }
-export type RepositoryDiscovery = { commit: string; entries: SyncEntry[]; errors?: SourceSyncError[] }
+export type RepositoryDiscovery = { commit: string; entries: SyncEntry[]; errors?: SourceSyncError[]; unchanged?: true }
 
 export type ExistingSyncCard = {
   id: string
