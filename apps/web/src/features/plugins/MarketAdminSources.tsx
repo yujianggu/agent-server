@@ -1,23 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { Plus, Search, Trash2 } from 'lucide-react'
 import {
-  dataDictionaryDetailSchema, marketKindSchema, marketSourceIdentifierSchema, marketSourceSchema, marketSourcesSchema,
+  dataDictionaryDetailSchema, marketKindSchema, marketSourceSchema, marketSourcesSchema,
   type AdminCreateMarketSourceInput, type MarketSource, type RepositoryMarketSource, marketSyncStatusSchema,
 } from '@agent-server/protocol'
 import { ApiError, currentSessionRevision, errorText, request, write } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { useProjectRequest } from '../projects/queries'
 import { AdminMarketSourceForm, publicationHint, sourceTypeNames } from './AdminMarketSourceForm'
+import { MarketSourceDelete } from './MarketSourceDelete'
 import { MarketSourceSync } from './MarketSourceSync'
 import { activeSync, syncStatus, syncTime } from './MarketSyncRecord'
 import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
 
 const sourcesPath = '/admin/market/sources'
 const emptyFilters = { keyword: '', kind: '', status: '' }
-const titles = { create: '新增市场来源', detail: '市场来源详情', update: '修改市场来源', delete: '删除市场来源', enable: '启用市场来源', disable: '停用市场来源' }
-const rowActions = [['detail', '详情'], ['update', '修改'], ['delete', '删除']] as const
-type Action = (typeof rowActions)[number][0]
-type Panel = { mode: 'create'; source?: undefined } | { mode: Action; source: MarketSource }
+const titles = { create: '新增市场来源', detail: '市场来源详情', update: '修改市场来源', enable: '启用市场来源', disable: '停用市场来源' }
+type Panel = { mode: 'create'; source?: undefined } | { mode: 'detail' | 'update'; source: MarketSource }
   | { mode: 'enable' | 'disable'; source: RepositoryMarketSource }
 
 const loadSources = (signal: AbortSignal) => request(sourcesPath, marketSourcesSchema, { signal, cache: 'no-store' })
@@ -49,9 +48,11 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   for (const { kind } of sources.data?.sources ?? []) {
     if (!marketNames.has(kind)) marketNames.set(kind, kind)
   }
-  const [selected, setSyncSource] = useState<RepositoryMarketSource>()
+  const [syncTarget, setSyncSource] = useState<RepositoryMarketSource>()
   const repositories = sources.data?.sources.filter(source => source.sourceType === 'repository')
-  const syncSource = repositories?.find(source => source.sourceCode === selected?.sourceCode) ?? selected
+  const syncSource = repositories?.find(source => source.sourceCode === syncTarget?.sourceCode) ?? syncTarget
+  const [checked, setChecked] = useState<string[]>([])
+  const [deleteTargets, setDeleteTargets] = useState<MarketSource[]>()
   const [panel, setPanel] = useState<Panel>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -65,6 +66,10 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   const filtered = sources.data?.sources.filter(source => matches(source, filters)) ?? []
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(filtered.length / pageSize)))
   const offset = (page - 1) * pageSize
+  const rows = filtered.slice(offset, offset + pageSize)
+  const selected = rows.filter(source => checked.includes(source.sourceCode))
+  const allChecked = rows.length > 0 && selected.length === rows.length
+  const locked = busy || sources.loading
 
   useEffect(() => {
     if (sources.loading || !sources.data?.sources.some(item =>
@@ -76,6 +81,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
     if (sources.data && !sources.loading && page < requestedPage) setPage(page)
   }, [page, requestedPage, sources.data, sources.loading])
   useLayoutEffect(() => {
+    setChecked([])
     if (table.current) table.current.scrollTop = 0
   }, [filters, page, pageSize])
 
@@ -138,16 +144,20 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
 
   const confirmation = panel?.mode === 'enable' || panel?.mode === 'disable' ? panel : undefined
   const published = repositories?.find(source => source.sourceCode === confirmation?.source.sourceCode)?.publishedCount
-  const confirming = !!confirmation || panel?.mode === 'delete'
+  const confirming = !!confirmation
 
   function changeVisibility(source: RepositoryMarketSource, enabled: boolean) {
     void change(() => request(sourcesPath + '/' + encodeURIComponent(source.sourceCode), marketSourceSchema,
       write({ enabled }, 'PATCH')), enabled ? '已启用来源。' : '已停用来源。')
   }
 
-  function remove(source: MarketSource) {
-    void change(() => request(sourcesPath + '/' + encodeURIComponent(source.sourceCode), marketSourceIdentifierSchema,
-      { method: 'DELETE' }), '已删除来源。')
+  function finishDelete(failed: string[]) {
+    setChecked(failed)
+    if (!failed.length) {
+      setNotice('已删除 ' + deleteTargets!.length + ' 个来源。')
+      setDeleteTargets(undefined)
+    }
+    sources.reload()
   }
 
   return <section className="admin-market-workspace admin-market-table-workspace">
@@ -176,18 +186,33 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
         <button type="button" className="solid-button" disabled={busy} onClick={() => open({ mode: 'create' })}>
           <Plus size={16} aria-hidden="true" />新增来源
         </button>
+        <div className="market-source-selection">
+          <span aria-live="polite">{selected.length > 0 && `已选 ${selected.length} 项`}</span>
+          <button type="button" className="market-admin-button market-admin-delete" disabled={locked || !selected.length}
+            onClick={() => { setNotice(''); setDeleteTargets(selected) }}>
+            <Trash2 size={15} aria-hidden="true" />删除
+          </button>
+        </div>
       </div>
       <div ref={table} className="admin-market-table-scroll" role="region" aria-label="来源列表" tabIndex={0} aria-busy={sources.loading}>
         <table className="admin-market-table" aria-label="市场来源配置">
           <thead><tr>
-            <th scope="col">序号</th><th scope="col">来源名称</th><th scope="col">来源编码</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
+            <th scope="col"><input className="market-source-check" type="checkbox" aria-label="全选当前页"
+              checked={allChecked} disabled={locked || !rows.length}
+              ref={input => { if (input) input.indeterminate = selected.length > 0 && !allChecked }}
+              onChange={event => setChecked(event.target.checked ? rows.map(source => source.sourceCode) : [])} /></th>
+            <th scope="col">来源编码</th><th scope="col">来源名称</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
             <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">最近同步</th><th scope="col">市场状态</th><th scope="col">操作</th>
           </tr></thead>
           <tbody>
-            {filtered.slice(offset, offset + pageSize).map((source, index) => <tr key={source.sourceCode}>
-              <td>{offset + index + 1}</td>
+            {rows.map(source => <tr key={source.sourceCode} className={checked.includes(source.sourceCode) ? 'market-source-selected' : undefined}>
+              <td><input type="checkbox" className="market-source-check" aria-label={'选择 ' + source.name}
+                disabled={locked} checked={checked.includes(source.sourceCode)}
+                onChange={event => setChecked(event.target.checked
+                  ? [...checked, source.sourceCode] : checked.filter(code => code !== source.sourceCode))} /></td>
+              <td><button type="button" className="admin-market-title text-button" disabled={locked}
+                onClick={() => open({ mode: 'detail', source })}><code>{source.sourceCode}</code></button></td>
               <th scope="row">{source.name}</th>
-              <td><code>{source.sourceCode}</code></td>
               <td>{marketNames.get(source.kind) ?? source.kind}</td>
               <td>{sourceTypeNames[source.sourceType]}</td>
               <td className="admin-market-source-address">{source.repoUrl ?? '—'}</td>
@@ -204,13 +229,12 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
               <td><div className="market-admin-actions">
                 {source.sourceType === 'repository' &&
                   <button type="button" className="market-admin-button" aria-label={(source.enabled ? '停用 ' : '启用 ') + source.name}
-                    disabled={busy || sources.loading} onClick={() => toggle(source)}>{source.enabled ? '停用' : '启用'}</button>}
+                    disabled={locked} onClick={() => toggle(source)}>{source.enabled ? '停用' : '启用'}</button>}
                 {source.sourceType === 'repository' &&
                   <button type="button" className="market-admin-button" aria-label={(source.kind === 'plugin' ? '同步插件 ' : '同步技能 ') + source.name}
-                    disabled={busy || sources.loading} onClick={() => setSyncSource(source)}>同步{source.kind === 'plugin' ? '插件' : '技能'}</button>}
-                {rowActions.map(([mode, label]) =>
-                  <button key={mode} type="button" className="market-admin-button" aria-label={label + ' ' + source.name}
-                    disabled={busy || sources.loading} onClick={() => open({ mode, source })}>{label}</button>)}
+                    disabled={locked} onClick={() => setSyncSource(source)}>同步{source.kind === 'plugin' ? '插件' : '技能'}</button>}
+                <button type="button" className="market-admin-button" aria-label={'修改 ' + source.name}
+                  disabled={locked} onClick={() => open({ mode: 'update', source })}>修改</button>
               </div></td>
             </tr>)}
             {filtered.length === 0 && <tr><td colSpan={10} className="admin-market-table-message">
@@ -225,6 +249,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
     </section>
     {syncSource && <MarketSourceSync source={syncSource} refresh={sources.reload} toggle={() => toggle(syncSource)} loading={sources.loading}
       close={() => { setSyncSource(undefined); sources.reload() }} />}
+    {deleteTargets && <MarketSourceDelete targets={deleteTargets} close={() => setDeleteTargets(undefined)} complete={finishDelete} />}
     {panel && <Modal title={titles[panel.mode]}
       className={confirming ? 'market-admin-modal' : 'admin-drawer market-source-drawer'}
       close={() => setPanel(undefined)}
@@ -240,13 +265,6 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
           <button type="button" className="solid-button" disabled={busy}
             onClick={() => changeVisibility(confirmation.source, confirmation.mode === 'enable')}>
             {busy ? '正在保存…' : confirmation.mode === 'enable' ? '确认启用' : '确认停用'}</button>
-        </footer>
-      </> : panel.mode === 'delete' ? <>
-        <p>确认删除市场来源「{panel.source.name}」（<code>{panel.source.sourceCode}</code>）？</p>
-        <footer className="modal-footer market-admin-actions">
-          <button type="button" className="market-admin-button" ref={cancelConfirmation} disabled={busy} onClick={() => setPanel(undefined)}>取消</button>
-          <button type="button" className="solid-button dictionary-danger-button" disabled={busy}
-            onClick={() => remove(panel.source)}>{busy ? '正在删除…' : '确认删除'}</button>
         </footer>
       </> : <AdminMarketSourceForm source={panel.source} readOnly={panel.mode === 'detail'} marketKinds={marketKinds}
         busy={busy} close={() => setPanel(undefined)} save={save} />}

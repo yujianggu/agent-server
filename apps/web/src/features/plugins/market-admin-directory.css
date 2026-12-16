@@ -84,3 +84,18 @@
   .admin-market-search-fields label > :is(select, .search-field) { min-width: min(160px, 100%); }
   .admin-market-pagination { justify-content: flex-start; }
 }
+
+.market-source-selection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.market-source-selection button { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; }
+.market-source-check { display: block; width: 16px; height: 16px; margin: auto; accent-color: var(--accent-dark); cursor: pointer; }
+.market-source-check:disabled { cursor: default; }
+.admin-market-table tbody .market-source-selected { background: var(--selection); }
+.market-source-delete-list { max-height: 45vh; overflow-y: auto; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.market-source-delete-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.market-source-delete-list code { color: var(--muted); }
