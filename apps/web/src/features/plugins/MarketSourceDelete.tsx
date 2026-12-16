@@ -7,10 +7,10 @@ import { scanPath } from './AdminMarketSourceForm'
 import { deleteMarketSources } from './market-source-delete'
 
 function protection(source: MarketSource) {
-  switch (source.deletionBlocker) {
+  switch (source.sourceType === 'official' ? 'official' : source.deletionBlocker) {
+    case 'official': return '官方来源不支持删除。'
     case 'sync': return '同步任务正在排队或执行，请等同步完成后重新检查。'
     case 'history': return '该来源已保存本地版本，即使清空卡片也无法删除。要隐藏来源，请将其停用。'
-    case 'managed': return '官方仓库仍关联托管作品、安装记录或待处理任务，请先核对这些引用。'
     case 'cards': return '已关联' + (source.skillCount ? ` ${source.skillCount} 张` : '') + '市场卡片。仅下架卡片无法解除关联。'
   }
 }
@@ -38,14 +38,11 @@ function SourceSummary({ source, marketName, error }: { source: MarketSource; ma
 }
 
 function DeletionImpact({ candidates }: { candidates: MarketSource[] }) {
-  const official = candidates.some(source => source.sourceType === 'official')
-  const repository = candidates.some(source => source.sourceType === 'repository')
   return <div className="source-delete-impact">
     <TriangleAlert size={17} aria-hidden="true" />
     <div>
       <strong>删除来源配置后无法撤销。</strong>
-      {repository && <p>清除仓库来源的排除名单，保留同步记录。</p>}
-      {official && <p>清除官方来源在平台保存的 Git 凭据，重新接入时需再次配置。</p>}
+      <p>清除仓库来源的排除名单，保留同步记录。</p>
       <p>不会删除远端仓库或文件。{candidates.some(item => item.enabled) && '如需暂时隐藏，请停用来源。'}</p>
     </div>
   </div>
@@ -61,11 +58,11 @@ export function MarketSourceDelete({ targets, marketNames, close, complete }: {
   const [session] = useState(currentSessionRevision)
   const [busy, setBusy] = useState(false)
   const [failures, setFailures] = useState<Map<string, string>>()
-  const candidates = targets.filter(source => !source.deletionBlocker)
+  const candidates = targets.filter(source => source.sourceType === 'repository' && !source.deletionBlocker)
   const protectedCount = targets.length - candidates.length
   const canDelete = !failures && candidates.length > 0
   const remaining = (errors: Map<string, string>) =>
-    targets.filter(source => source.deletionBlocker || errors.has(source.sourceCode))
+    targets.filter(source => !candidates.includes(source) || errors.has(source.sourceCode))
 
   async function remove() {
     if (busy || !canDelete) return

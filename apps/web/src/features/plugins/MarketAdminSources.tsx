@@ -67,8 +67,10 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(filtered.length / pageSize)))
   const offset = (page - 1) * pageSize
   const rows = filtered.slice(offset, offset + pageSize)
-  const selected = rows.filter(source => checked.includes(source.sourceCode))
-  const allChecked = rows.length > 0 && selected.length === rows.length
+  const selectable = rows.filter(source => source.sourceType === 'repository')
+  const isSelected = (source: MarketSource) => source.sourceType === 'repository' && checked.includes(source.sourceCode)
+  const selected = selectable.filter(isSelected)
+  const allChecked = selectable.length > 0 && selected.length === selectable.length
   const locked = busy || sources.loading
 
   useEffect(() => {
@@ -198,16 +200,17 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
         <table className="admin-market-table market-source-table" aria-label="市场来源配置">
           <thead><tr>
             <th scope="col"><input className="market-source-check" type="checkbox" aria-label="全选当前页"
-              checked={allChecked} disabled={locked || !rows.length}
+              checked={allChecked} disabled={locked || !selectable.length}
               ref={input => { if (input) input.indeterminate = selected.length > 0 && !allChecked }}
-              onChange={event => setChecked(event.target.checked ? rows.map(source => source.sourceCode) : [])} /></th>
+              onChange={event => setChecked(event.target.checked ? selectable.map(source => source.sourceCode) : [])} /></th>
             <th scope="col">来源编码</th><th scope="col">来源名称</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
             <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">最近同步</th><th scope="col">市场状态</th><th scope="col">操作</th>
           </tr></thead>
           <tbody>
-            {rows.map(source => <tr key={source.sourceCode} className={checked.includes(source.sourceCode) ? 'market-source-selected' : undefined}>
+            {rows.map(source => <tr key={source.sourceCode} className={isSelected(source) ? 'market-source-selected' : undefined}>
               <td><input type="checkbox" className="market-source-check" aria-label={'选择 ' + source.name}
-                disabled={locked} checked={checked.includes(source.sourceCode)}
+                title={source.sourceType === 'official' ? '官方来源不支持删除。' : undefined}
+                disabled={locked || source.sourceType === 'official'} checked={isSelected(source)}
                 onChange={event => setChecked(event.target.checked
                   ? [...checked, source.sourceCode] : checked.filter(code => code !== source.sourceCode))} /></td>
               <td><button type="button" className="admin-market-title text-button" disabled={locked}

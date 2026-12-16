@@ -163,6 +163,7 @@ const messages: Record<string, string> = {
   SKILL_MARKET_CATEGORY_UNAVAILABLE: '所选技能分类已停用或不存在，请重新选择。',
   SKILL_VERSION_CHANGED: '市场版本已更新，请确认新版本后再安装。',
   MARKET_SOURCE_CONFLICT: '来源编码、名称或该市场的官方来源已存在。',
+  MARKET_OFFICIAL_SOURCE_DELETE_FORBIDDEN: '官方来源不支持删除。',
   MARKET_SOURCE_IN_USE: '该来源仍在使用，无法删除或变更来源类型。',
   MARKET_REPOSITORY_HOST_UNTRUSTED: '此仓库主机尚未受信任，请联系管理员配置该主机。',
   MARKET_REPOSITORY_UNAVAILABLE: '无法读取仓库内容。请确认仓库、版本和目录可匿名访问，然后重试。',

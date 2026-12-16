@@ -126,9 +126,9 @@ functions:
     objects: [MarketSource, MarketItem, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketSkillCode]
   - id: ReadMarketDirectory
-    description: 按来源和作品类型返回统一市场来源及卡片。技能与插件卡片可按代号搜索。普通市场要求来源启用且卡片已上架。统一来源配置列表支持跨市场查询，为官方来源和仓库来源返回卡片总数 skillCount、已上架数 publishedCount 和删除限制 deletionBlocker。普通市场不返回删除限制。技能及插件后台支持页码且可查看平时隐藏的条目。
-    implementation: MarketQueries.sources / deletionBlocker / managedSourceInUse / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage
-    objects: [MarketSource, MarketItem, MarketSourceSyncTask, ManagedSkill, ManagedPlugin, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
+    description: 按来源和作品类型返回统一市场来源及卡片。技能与插件卡片可按代号搜索。普通市场要求来源启用且卡片已上架。统一来源配置列表支持跨市场查询，为官方来源和仓库来源返回卡片总数 skillCount、已上架数 publishedCount 和删除限制 deletionBlocker。官方来源固定返回 official，仓库来源按同步任务、卡片和本地历史依次判断，均未命中时返回 null。普通市场不返回删除限制。技能及插件后台支持页码且可查看平时隐藏的条目。
+    implementation: MarketQueries.sources / deletionBlocker / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage
+    objects: [MarketSource, MarketItem, MarketSourceSyncTask]
     evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketSyncModel]
   - id: ListSkillMarketCatalog
     description: 查询可浏览的官方及仓库来源的技能或插件卡片，按来源、分类和关键字过滤。

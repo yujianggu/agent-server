@@ -117,7 +117,7 @@ const registeredSourceFields = {
   sourceCode: marketSourceCodeSchema, ...sourceFields,
   skillCount: z.int().nonnegative().optional(),
   publishedCount: z.int().nonnegative().optional(),
-  deletionBlocker: z.enum(['sync', 'cards', 'history', 'managed']).nullable().optional(),
+  deletionBlocker: z.enum(['official', 'sync', 'cards', 'history']).nullable().optional(),
 }
 export const marketSourceSchema = z.discriminatedUnion('sourceType', [
   z.object({ ...registeredSourceFields, sourceType: z.literal('repository'), lastSyncedAt: timestamp.nullable().optional(),

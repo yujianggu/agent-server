@@ -345,11 +345,11 @@ type ListedSource = SourceRow & {
 }
 
 // Advisory only. deleteSource checks live tasks and references again under its write lock.
-async function deletionBlocker(tx: Transaction, row: ListedSource): Promise<MarketSource['deletionBlocker']> {
-  if (row.source_type === 'repository' && Number(row.syncing)) return 'sync'
+function deletionBlocker(row: ListedSource): MarketSource['deletionBlocker'] {
+  if (row.source_type === 'official') return 'official'
+  if (Number(row.syncing)) return 'sync'
   if (Number(row.skill_count)) return 'cards'
   if (row.last_market_commit) return 'history'
-  if (row.source_type === 'official' && await managedSourceInUse(tx, row.kind)) return 'managed'
   return null
 }
 
@@ -426,18 +426,16 @@ export class MarketQueries implements MarketplaceRepository {
         ORDER BY sort_order, source_code
       `, [kind ?? null, includeDisabled])
       if (!includeCredentialStatus) return rows.map(row => source(row))
-      const result: MarketSource[] = []
-      for (const row of rows) {
+      return rows.map(row => {
         const value = sourceStatus(row, !!row.configured)
-        result.push({
+        return {
           ...value, skillCount: Number(row.skill_count), publishedCount: Number(row.published_count),
-          deletionBlocker: await deletionBlocker(tx, row),
+          deletionBlocker: deletionBlocker(row),
           ...(value.sourceType === 'repository' && {
             syncStatus: row.sync_status, lastSyncedAt: row.last_synced_at?.toISOString() ?? null,
           }),
-        })
-      }
-      return result
+        }
+      })
     })
   }
 
@@ -613,7 +611,8 @@ export class MarketQueries implements MarketplaceRepository {
       await checkAccess(tx, actor, null)
       await lockInstallCatalog(tx)
       const previous = await sourceRow(tx, code, 'write')
-      if (previous.source_type === 'repository') await assertNoSync(tx, code)
+      if (previous.source_type === 'official') throw new StoreError('MARKET_OFFICIAL_SOURCE_DELETE_FORBIDDEN', 409)
+      await assertNoSync(tx, code)
       if (previous.last_market_commit || await sourceInUse(tx, previous)) throw new StoreError('MARKET_SOURCE_IN_USE', 409)
       await tx.run('DELETE FROM market_sources WHERE source_code = $1', [code])
       return code
