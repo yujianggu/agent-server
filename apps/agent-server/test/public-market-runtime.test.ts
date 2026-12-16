@@ -7,6 +7,7 @@ import { createMarketSourceSchema } from '@agent-server/protocol'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { createMarketRuntime, marketStoragePath } from '../src/market-runtime.js'
 import { publicGit, validatePublicMarketRoot } from '../src/modules/marketplace/public-git.js'
+import { publicError } from '../src/transport/http/boundary.js'
 import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
 
 const actor = { userId: 'test-owner' }
@@ -122,4 +123,9 @@ test('SQLite databases with the same service directory isolate local market stor
   expect(path('/db/one')).not.toBe(path('/db/two'))
   expect(path(':memory:')).not.toBe(path(':memory:'))
   expect(marketStoragePath('/data', { engine: 'pglite' })).toBe('/data.market-git')
+})
+
+test('local storage errors explain the recovery action without asking for official credentials', () => {
+  expect(publicError('MARKET_HISTORY_UNAVAILABLE', 'req').message).toContain('恢复')
+  expect(publicError('MARKET_STORAGE_UNAVAILABLE', 'req').message).toContain('存储')
 })
