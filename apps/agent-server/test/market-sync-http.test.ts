@@ -149,6 +149,37 @@ test('a failed scan is safe to display and only admins can retry it as a separat
   expect(marketSyncRecordSchema.parse(await data(await admin(prior))).task).toEqual(failed.task)
 })
 
+test('disabled repositories sync privately and only platform admins can preview matching current revisions', { timeout: 30_000 }, async t => {
+  const { admin, member, anonymous, run, discover } = await fixture(t)
+  const stats = async () => (await data(await admin('/admin/market/sources')) as { sources: unknown[] }).sources
+  expect(await stats()).toMatchObject([{ enabled: false, skillCount: 0, publishedCount: 0 }])
+  const created = await run()
+  expect(created.task).toMatchObject({ status: 'success', createdCount: 1 })
+  const id = created.details[0]!.marketItemId!
+  const item = '/market/items/' + id
+  const preview = source + '/items/' + id + '/sources'
+  const current = preview + '?version=1'
+  expect(await stats()).toMatchObject([{ enabled: false, skillCount: 1, publishedCount: 1 }])
+  expect((await anonymous(current)).status).toBe(401)
+  expect((await member(current)).status).toBe(403)
+  expect((await admin(current.replace('upstream', 'other'))).status).toBe(404)
+  for (const query of ['', '?version=0', '?version=1&version=1']) expect((await admin(preview + query)).status).toBe(400)
+  expect((await admin(preview + '?version=2')).status).toBe(409)
+  const files = repositorySkillSourcesSchema.parse(await data(await admin(current)))
+  expect(files.commit).toBe(created.task.afterCommit)
+  expect((await member(item)).status).toBe(404)
+  expect((await admin(item + '/sources?version=1')).status).toBe(404)
+  expect((await member(item + '/download?version=1')).status).toBe(404)
+  expect((await member(item + '/installation', 'PUT')).status).toBe(404)
+  await data(await admin(source, 'PATCH', { enabled: true }))
+  expect(await data(await member(item + '/sources?version=1'))).toEqual(files)
+  expect(discover).toHaveBeenCalledTimes(1)
+  await data(await admin('/admin/skills/items/' + id, 'PATCH', { status: 'unlisted' }))
+  expect(await stats()).toMatchObject([{ enabled: true, skillCount: 1, publishedCount: 0 }])
+  expect((await member(item + '/sources?version=1')).status).toBe(404)
+  expect(await data(await admin(current))).toEqual(files)
+})
+
 test('market downloads follow the published version while installed files stay pinned across sync and withdrawal', { timeout: 30_000 }, async t => {
   const { admin, member, anonymous, run, discover, network } = await fixture(t)
   const created = await run()
@@ -158,6 +189,7 @@ test('market downloads follow the published version while installed files stay p
   const install = item + '/installation'
   expect((await anonymous(item + '/download?version=1')).status).toBe(401)
   const files = async (path: string) => repositorySkillSourcesSchema.parse(await data(await member(path)))
+  await data(await admin(source, 'PATCH', { enabled: true }))
   const first = await files(item + '/sources?version=1')
   expect(first.commit).toBe(created.task.afterCommit)
   expect(first.commit).not.toBe(discovery(1).commit)

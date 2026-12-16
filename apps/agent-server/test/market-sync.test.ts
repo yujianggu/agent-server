@@ -232,7 +232,23 @@ test('normal upstream removal withdraws the card, then restores identical conten
   expect(await market.item(actor, id)).toMatchObject({ status: 'published', version: 1 })
 })
 
-test('only a platform admin may renew credentials on an unchanged official binding during recovery', async (t) => {
+test('a visibility toggle during a scan cannot cancel the scan or change its source configuration', async t => {
+  const { market, run, discover, sync } = await fixture(t, fastDb)
+  discover.mockImplementationOnce(async () => {
+    await expect(market.updateSource(actor, code, { enabled: false, name: 'Other' }, 'allSources'))
+      .rejects.toMatchObject({ code: 'MARKET_SYNC_BUSY' })
+    await market.updateSource(actor, code, { enabled: false }, 'allSources')
+    return discovery('a')
+  })
+  const result = await run()
+  expect(result.task).toMatchObject({ status: 'success', createdCount: 1 })
+  const id = result.details[0]!.marketItemId!
+  await expect(sync.files(actor, id, 1)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ enabled: false, name: 'Upstream', publishedCount: 1 }])
+  expect((await run()).task.unchangedCount).toBe(1)
+})
+
+test('external sync neither locks the official binding nor grants access to edit it', async (t) => {
   const key = () => randomBytes(32).toString('base64url')
   vi.stubEnv('AGENT_MARKET_TOKEN_KEY', key())
   t.onTestFinished(() => {
@@ -255,16 +271,14 @@ test('only a platform admin may renew credentials on an unchanged official bindi
     sortOrder: 0,
     credential: { ...credential, token: key() },
   })
-  await sync.enqueue(actor, code)
-  await expect(market.updateSource(actor, 'official', { credential, enabled: false }, 'allSources')).rejects.toMatchObject({
-    code: 'MARKET_SYNC_BUSY',
-  })
-  await expect(
-    market.updateSource(actor, 'official', { credential, repoUrl: 'https://github.com/demo/other' }, 'allSources')
-  ).rejects.toMatchObject({ code: 'MARKET_SYNC_BUSY' })
+  const task = await sync.enqueue(actor, code)
+  await market.updateSource(actor, 'official', { credential, enabled: false }, 'allSources')
   await expect(market.updateSource({ userId: 'other' }, 'official', { credential }, 'allSources')).rejects.toMatchObject({
     code: 'FORBIDDEN',
   })
-  await market.updateSource(actor, 'official', { credential }, 'allSources')
   expect(await market.officialCredential(actor, binding)).toEqual(credential)
+  await market.updateSource(actor, 'official', { credential, repoUrl: 'https://github.com/demo/other' }, 'allSources')
+  await sync.process(task.id)
+  expect((await sync.record(actor, code, task.id)).task.status).toBe('success')
+  expect(await market.deleteSource(actor, 'official')).toBe('official')
 })

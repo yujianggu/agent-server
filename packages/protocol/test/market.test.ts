@@ -25,7 +25,7 @@ describe('market catalog contracts', () => {
   it('separates plugin and skill scan roots and prevents clients from supplying a plugin code', () => {
     const plugin = { ...source, kind: 'plugin', pluginsRoot: 'plugins' }
     expect(createMarketSourceSchema.parse(plugin)).toMatchObject(plugin)
-    expect(adminCreateMarketSourceSchema.parse(plugin)).toMatchObject(plugin)
+    expect(adminCreateMarketSourceSchema.parse(plugin)).toMatchObject({ ...plugin, enabled: false })
     for (const wrong of [{ ...plugin, skillsRoot: 'skills' }, { ...source, pluginsRoot: 'plugins' },
       { ...plugin, pluginsRoot: '../unsafe' }, { ...plugin, pluginsRoot: '.git/config' }]) {
       expect(createMarketSourceSchema.safeParse(wrong).success).toBe(false)
@@ -67,7 +67,8 @@ describe('market catalog contracts', () => {
     })
     expect(adminCreateMarketSourceSchema.safeParse({ ...configured, defaultBranch: 'main' }).success).toBe(true)
     expect(adminCreateMarketSourceSchema.safeParse({ ...configured, repoUrl: 'https://git.example.com/?token=abc' }).success).toBe(false)
-    expect(adminCreateMarketSourceSchema.parse(source)).toMatchObject({ sourceType: 'repository' })
+    expect(adminCreateMarketSourceSchema.parse(source)).toMatchObject({ sourceType: 'repository', enabled: false })
+    expect(adminCreateMarketSourceSchema.parse({ ...source, enabled: true }).enabled).toBe(true)
     expect(adminCreateMarketSourceSchema.parse({ ...source, sourceType: 'repository' })).toMatchObject(source)
     expect(adminCreateMarketSourceSchema.safeParse({ ...official, sourceType: 'repository' }).success).toBe(false)
     expect(createMarketSourceSchema.safeParse(official).success).toBe(false)

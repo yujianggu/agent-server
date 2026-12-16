@@ -142,7 +142,7 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     expect(await market.officialCredential(actor, source)).toEqual(credential)
   })
 
-  test('protects the official installation branch while external skill cleanup is pending', async t => {
+  test('allows deleting the official binding while only external cleanup is pending', async t => {
     const { database, market } = await fixture(t)
     await market.createSource(actor, { ...source, credential })
     await database.transaction(async tx => {
@@ -151,8 +151,6 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
         kind: 'cleanup', source: 'repository', sourceCommit: null, versionNumber: null, releaseRequestId: null,
         oldPath: 'users/author/repo_42/old/repo_42', targetPath: null, payload: {} })
     })
-    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
-    await database.transaction(tx => tx.run("UPDATE skill_install_git_operations SET status = 'complete' WHERE status = 'pending'"))
     expect(await market.deleteSource(actor, source.sourceCode)).toBe(source.sourceCode)
   })
 })
