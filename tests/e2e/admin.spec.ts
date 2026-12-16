@@ -316,7 +316,7 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await expect(table.getByRole('checkbox', { name: '全选当前页' })).toBeDisabled()
 
     await expect(table.getByRole('columnheader')).toHaveText([
-      '', '来源编码', '来源名称', '所属市场', '官方类型', '仓库地址', '默认分支', '最近同步', '市场状态', '操作',
+      '', '来源编码', '来源名称', '所属市场', '官方类型', '仓库地址', '分支', '最近同步', '市场状态', '操作',
     ])
     await expect(row('官方插件').getByRole('cell').last().getByRole('button')).toHaveText(['修改'])
     await row('官方插件').getByRole('button', { name: 'official-plugin', exact: true }).click()
@@ -362,7 +362,7 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await expect(edit.getByRole('button', { name: '验证写入权限' })).toHaveCount(0)
     await expect(edit.getByLabel('Git 用户名')).toHaveCount(0)
     await expect(edit.getByLabel('Access Token', { exact: true })).toHaveCount(0)
-    await edit.getByLabel('默认分支').fill('release/latest')
+    await edit.getByLabel('分支', { exact: true }).fill('release/latest')
     const endpoint = origin + '/api/v1/admin/market/sources/test-connection'
     await page.route(endpoint, route => route.fulfill({ json: { success: true, data: { reachable: true } } }))
     const anonymous = page.waitForRequest(endpoint)
@@ -372,7 +372,7 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await edit.getByLabel('来源名称').fill('插件仓库')
     await edit.getByLabel('Git 平台').selectOption('gitlab')
     await edit.getByLabel('仓库地址').fill('https://git.example.org/fixtures/plugins')
-    await edit.getByLabel('默认分支').fill('main')
+    await edit.getByLabel('分支', { exact: true }).fill('main')
     await edit.getByRole('button', { name: '保存来源' }).click()
     await expect(row('插件仓库')).toBeVisible()
 
@@ -390,8 +390,8 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await expect(probe).toBeDisabled()
     await expect(create.getByLabel('Git 平台')).toHaveJSProperty('required', true)
     await expect(create.getByLabel('仓库地址')).toHaveJSProperty('required', true)
-    await expect(create.getByLabel('默认分支')).toHaveJSProperty('required', false)
-    await create.getByLabel('默认分支').clear()
+    await expect(create.getByLabel('分支', { exact: true })).toHaveJSProperty('required', false)
+    await create.getByLabel('分支', { exact: true }).clear()
     await create.getByLabel('Git 平台').selectOption('gitlab')
     const repoUrl = 'https://git.example.org/fixtures/new-plugins'
     await create.getByLabel('仓库地址').fill(repoUrl)

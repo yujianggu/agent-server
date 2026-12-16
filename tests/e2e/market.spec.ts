@@ -101,7 +101,7 @@ test('维护者可以配置来源、预览草稿、上架卡片和停用来源',
   await dialog.getByLabel('来源名称').fill(sourceName)
   await dialog.getByLabel('Git 平台').selectOption('github')
   await dialog.getByLabel('仓库地址').fill('https://github.com/example/catalog')
-  await dialog.getByLabel('默认分支').fill('main')
+  await dialog.getByLabel('分支', { exact: true }).fill('main')
   await dialog.getByRole('button', { name: '保存来源', exact: true }).click()
   await expect(dialog.getByText(sourceName, { exact: true })).toBeVisible()
 

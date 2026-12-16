@@ -13,7 +13,7 @@ objectTypes:
       - { name: enabled, type: boolean, description: 来源是否对普通市场开放。仓库来源停用时仍可同步及重试，官方来源停用会阻止对应托管 Git 操作。 }
       - { name: name, type: text, description: 来源显示名称，按保存值全局唯一且区分大小写。 }
       - { name: repo_url, type: text, description: 外部仓库规范化 URL 或官方托管仓库的 HTTPS 地址。 }
-      - { name: skills_root, type: text, description: 外部来源在默认分支内扫描的根目录。技能用 skillsRoot，插件用 pluginsRoot。 }
+      - { name: skills_root, type: text, description: 外部来源在分支内扫描的根目录。技能用 skillsRoot，插件用 pluginsRoot。 }
       - { name: last_sync_commit, type: text, description: 来源上次同步所固定的上游提交。 }
       - { name: last_market_commit, type: text, description: 来源上次同步确认的本地裸仓提交。 }
       - { name: last_synced_at, type: instant, description: 上次同步时间。 }

@@ -163,7 +163,7 @@ systemFacts:
   - id: AdminMarketSourceDirectory
     page: /admin/market/sources
     feature: 跨市场来源查询与维护
-    description: 平台管理员可按关键词、所属市场和启停状态筛选官方来源与仓库来源。「最近同步」与「市场状态」分列，仓库来源展示已上架数与总数，可单独确认启用或停用。开关不触发或取消同步，启用后仅已上架卡片可见。首列为复选框，来源编码在来源名称之前。点击编码查看详情。操作列提供修改，仓库来源还提供启停和同步。新增、详情和修改均从列表右侧打开抽屉，窄屏占满宽度。关闭抽屉后保留列表查询条件。列表和详情以「是」「否」展示官方类型，同时显示默认分支。详情与修改使用相同的双列布局，窄屏单列。详情只读，补充卡片总数、已上架数。仓库来源另列同步状态、最近同步时间和实际扫描目录。官方来源展示业务分支和凭据配置状态。
+    description: 平台管理员可按关键词、所属市场和启停状态筛选官方来源与仓库来源。「最近同步」与「市场状态」分列，仓库来源展示已上架数与总数，可单独确认启用或停用。开关不触发或取消同步，启用后仅已上架卡片可见。首列为复选框，来源编码在来源名称之前。点击编码查看详情。操作列提供修改，仓库来源还提供启停和同步。新增、详情和修改均从列表右侧打开抽屉，窄屏占满宽度。关闭抽屉后保留列表查询条件。列表和详情以「是」「否」展示官方类型，同时显示分支。详情与修改使用相同的双列布局，窄屏单列。详情只读，补充卡片总数、已上架数。仓库来源另列同步状态、最近同步时间和实际扫描目录。官方来源展示业务分支和凭据配置状态。
     evidence: [E-ADMIN-MARKET-SOURCES, E-ADMIN-MARKET-SYNC, E-ADMIN-MARKET-KINDS]
   - id: AdminMarketSourceDeletion
     page: /admin/market/sources
@@ -173,12 +173,12 @@ systemFacts:
   - id: AdminMarketSourceCreation
     page: /admin/market/sources
     feature: 新增与修改市场来源
-    description: 平台管理员从「系统配置 → 市场来源配置」进入统一来源列表，旧地址 /admin/skills/sources 也可打开同一页面。新增和修改表单均提供「官方类型」和「默认分支」，官方类型可选「是」或「否」。新建仓库来源时「在市场启用」默认关闭。新增时，「所属市场」列出 market_kinds 中已启用且受支持的字典值，选项显示字典名称，保存对应编码 skill 或 plugin。没有可用选项时，表单提示检查字典并禁用保存。
+    description: 平台管理员从「系统配置 → 市场来源配置」进入统一来源列表，旧地址 /admin/skills/sources 也可打开同一页面。新增和修改表单均提供「官方类型」和「分支」，官方类型可选「是」或「否」。新建仓库来源时「在市场启用」默认关闭。新增时，「所属市场」列出 market_kinds 中已启用且受支持的字典值，选项显示字典名称，保存对应编码 skill 或 plugin。没有可用选项时，表单提示检查字典并禁用保存。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-MARKET-KINDS]
   - id: AdminOfficialSourceConnection
     page: /admin/market/sources
     feature: 官方仓库凭据与市场来源连接测试
-    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，默认分支可选。表单和详情展示 draft/shared、market/shared 和安装分支（技能为 installed/shared，插件为 installed/plugins）。已配置的 Git 用户名和访问令牌不回显，绑定未变时均留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
+    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，分支可选。表单和详情展示 draft/shared、market/shared 和安装分支（技能为 installed/shared，插件为 installed/plugins）。已配置的 Git 用户名和访问令牌不回显，绑定未变时均留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
     evidence: [E-ADMIN-MARKET-KINDS]
   - id: AdminDictionaryTypeEdit
     page: /admin/dictionaries

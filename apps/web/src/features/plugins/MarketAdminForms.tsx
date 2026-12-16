@@ -7,7 +7,7 @@ import {
 } from '@agent-server/protocol'
 
 const fieldNames: Record<string, string> = {
-  sourceCode: '来源编码', skillsRoot: '技能根目录', pluginsRoot: '插件根目录', kind: '所属市场', name: '来源名称', gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支',
+  sourceCode: '来源编码', skillsRoot: '技能根目录', pluginsRoot: '插件根目录', kind: '所属市场', name: '来源名称', gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '分支',
   sortOrder: '排序', title: '标题', summary: '简介', iconUrl: '图标地址', authorName: '作者',
   authorAvatarUrl: '作者头像地址', category: '分类', tags: '标签', repoPath: '仓库内路径',
   repoPathType: '路径类型', repoRefType: 'Git 引用类型', repoRef: 'Git 引用',
@@ -64,7 +64,7 @@ export function MarketSourceForm({ kind, source, busy, close, save }: {
       <label>Git 平台<select name="gitProvider" aria-label="Git 平台" value={provider} onChange={event => setProvider(event.target.value)}>
         <option value="github">GitHub</option><option value="gitlab">GitLab</option>
       </select></label>
-      <label>默认分支<input name="defaultBranch" maxLength={255} required value={branch} onChange={event => setBranch(event.target.value)} /></label>
+      <label>分支<input name="defaultBranch" maxLength={255} required value={branch} onChange={event => setBranch(event.target.value)} /></label>
       <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
         value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://git.example.com/team/catalog" /></label>
       <RepositoryRootFields key={selectedKind} code={code} kind={selectedKind} repoUrl={repoUrl} branch={branch} provider={provider}
@@ -184,7 +184,7 @@ export function MarketItemForm({ kind, item, sources, busy, close, save }: {
           <option value="directory">目录</option><option value="file">文件</option>
         </select></label>
         <label>Git 引用类型<select name="repoRefType" disabled={item?.syncManaged} aria-label="Git 引用类型" value={refType} onChange={event => setRefType(event.target.value)}>
-          <option value="">来源默认分支</option><option value="branch">分支</option><option value="tag">标签</option><option value="commit">提交</option>
+          <option value="">来源分支</option><option value="branch">分支</option><option value="tag">标签</option><option value="commit">提交</option>
         </select></label>
         <label>Git 引用<input name="repoRef" readOnly={item?.syncManaged} maxLength={255} defaultValue={item?.repoRef ?? ''} disabled={!refType} required={!!refType} /></label>
         {item?.syncManaged ? <p className="market-admin-wide market-admin-hint">

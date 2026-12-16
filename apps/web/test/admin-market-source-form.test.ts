@@ -18,6 +18,7 @@ test('official source details show empty repository fields, status and the confi
   }))
   expect(html).toContain('<dt>官方类型</dt><dd>是</dd>')
   expect(html).toContain('<dt>所属市场</dt><dd>自定义技能市场</dd>')
+  expect(html).toContain('<dt>分支</dt><dd>—</dd>')
   expect(html).toContain('<dt>仓库地址</dt><dd>—</dd>')
   expect(html).toContain('<dt>状态</dt><dd>已停用</dd>')
   expect(html).toContain('installed/shared')

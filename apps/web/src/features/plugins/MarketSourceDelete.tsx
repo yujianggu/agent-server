@@ -31,7 +31,7 @@ function SourceSummary({ source, marketName, error }: { source: MarketSource; ma
       {source.skillCount !== undefined && <> · 卡片 {source.skillCount} 张{source.publishedCount !== undefined && `（已上架 ${source.publishedCount} 张）`}</>}
     </p>
     <p>仓库　{source.repoUrl || '未配置'}</p>
-    <p>默认分支　{source.defaultBranch || '未指定'}{root && <>　·　扫描目录　{root}</>}</p>
+    <p>分支　{source.defaultBranch || '未指定'}{root && <>　·　扫描目录　{root}</>}</p>
     {reason && <p className="source-delete-reason">{reason}</p>}
     {error && <p className="market-admin-error" role="alert">{error}</p>}
   </li>

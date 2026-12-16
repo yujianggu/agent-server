@@ -204,7 +204,7 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
               ref={input => { if (input) input.indeterminate = selected.length > 0 && !allChecked }}
               onChange={event => setChecked(event.target.checked ? selectable.map(source => source.sourceCode) : [])} /></th>
             <th scope="col">来源编码</th><th scope="col">来源名称</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
-            <th scope="col">仓库地址</th><th scope="col">默认分支</th><th scope="col">最近同步</th><th scope="col">市场状态</th><th scope="col">操作</th>
+            <th scope="col">仓库地址</th><th scope="col">分支</th><th scope="col">最近同步</th><th scope="col">市场状态</th><th scope="col">操作</th>
           </tr></thead>
           <tbody>
             {rows.map(source => <tr key={source.sourceCode} className={isSelected(source) ? 'market-source-selected' : undefined}>

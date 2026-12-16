@@ -23,7 +23,7 @@ export const sourceTypeNames = { official: '是', repository: '否' } as const
 const providerNames = { github: 'GitHub', gitlab: 'GitLab' } as const
 const fieldNames: Record<string, string> = {
   sourceCode: '来源编码', skillsRoot: '技能根目录', pluginsRoot: '插件根目录', name: '来源名称', kind: '所属市场', sourceType: '官方类型',
-  gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '默认分支', sortOrder: '排序', credential: 'Git 用户名和 Access Token',
+  gitProvider: 'Git 平台', repoUrl: '仓库地址', defaultBranch: '分支', sortOrder: '排序', credential: 'Git 用户名和 Access Token',
 }
 
 export function scanPath(repoUrl: string, branch: string, root = '', provider = 'github') {
@@ -75,7 +75,7 @@ function ManagedBranches({ kind, readOnly }: { kind: string; readOnly?: boolean 
   return <span className="market-admin-hint">
     {!readOnly && '请使用私有仓库。'}草稿写入 <code>draft/shared</code>，上架版本写入 <code>market/shared</code>
     ，安装文件写入 <code>{kind === 'plugin' ? 'installed/plugins' : 'installed/shared'}</code>。
-    {!readOnly && '修改默认分支不会改变这些业务分支。'}
+    {!readOnly && '修改「分支」不会改变这些业务分支。'}
   </span>
 }
 
@@ -89,7 +89,7 @@ function MarketSourceDetails({ source, marketName, close }: { source: MarketSour
       <div><dt>所属市场</dt><dd>{marketName}</dd></div>
       <div><dt>官方类型</dt><dd>{sourceTypeNames[source.sourceType]}</dd></div>
       <div><dt>Git 平台</dt><dd>{source.gitProvider ? providerNames[source.gitProvider] : '—'}</dd></div>
-      <div><dt>默认分支</dt><dd>{source.defaultBranch ?? '—'}</dd></div>
+      <div><dt>分支</dt><dd>{source.defaultBranch ?? '—'}</dd></div>
       <div className="market-admin-wide"><dt>仓库地址</dt><dd>{source.repoUrl ?? '—'}</dd></div>
       {repository ? <>
         <div><dt>{source.kind === 'plugin' ? '插件' : '技能'}根目录</dt><dd>{root || '—'}</dd></div>
@@ -178,7 +178,7 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
         {!repository && <option value="" disabled>请选择 Git 平台</option>}
         <option value="github">GitHub</option><option value="gitlab">GitLab</option>
       </select></label>
-      <label>默认分支<input name="defaultBranch" maxLength={255} required={repository} value={branch}
+      <label>分支<input name="defaultBranch" maxLength={255} required={repository} value={branch}
         onChange={event => setBranch(event.target.value)} /></label>
       <label className="market-admin-wide">仓库地址<input name="repoUrl" type="url" maxLength={1024} required
         value={repoUrl} onChange={event => setRepoUrl(event.target.value)} placeholder="https://git.example.com/team/catalog" /></label>
