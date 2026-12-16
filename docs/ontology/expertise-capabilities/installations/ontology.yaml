@@ -16,7 +16,7 @@ objectTypes:
       - { name: release_request_id, type: text, description: 官方市场发布请求，其他来源为空。 }
       - { name: source, type: text, description: "安装渠道取值为 mine、market、repository 或 system。" }
       - { name: version_number, type: integer, description: 托管技能确认版本号或外部技能同步版本号，系统预装为空。 }
-      - { name: source_commit, type: text, description: 已固定的源码提交，系统预装为空。 }
+      - { name: source_commit, type: text, description: 已固定的源码提交，外部安装取本地裸仓提交，系统预装为空。 }
       - { name: installation_metadata, type: json, description: 外部安装当时的来源和展示元数据，不含源码。 }
       - { name: repository_item_id, type: bigint, description: 外部技能市场卡片的数据库主键，其他渠道为空。 }
     evidence: [ESkillModel, ERepositoryInstall, EInstallProjection, ESkillReplacement]
@@ -67,11 +67,11 @@ linkTypes:
   - { id: SkillInstallationPinsPublication, from: SkillInstallation, to: SkillPublication, cardinality: "N:0..1", description: 官方市场渠道安装带发布请求引用。, evidence: [ESkillModel, EPackageFlow] }
   - { id: ProjectHasSkillInstallations, from: Project, to: SkillInstallation, cardinality: "1:N", description: 项目作用域的安装引用已验证所有权的项目，项目所有者管理。, evidence: [ESkillModel, EPackageApi, EInstallProjection] }
   - { id: UserHasSkillInstallations, from: User, to: SkillInstallation, cardinality: "1:N", description: 个人作用域安装引用当前用户。, evidence: [ESkillModel, EPackageApi] }
-  - { id: SkillInstallationPinsRepositoryItem, from: SkillInstallation, to: MarketItem, cardinality: "N:0..1", description: 外部安装引用市场卡片并固定同步时的内部提交与版本号。, evidence: [EMarketModel, ERepositoryInstall] }
+  - { id: SkillInstallationPinsRepositoryItem, from: SkillInstallation, to: MarketItem, cardinality: "N:0..1", description: 外部安装引用市场卡片并固定同步时的本地提交与版本号。, evidence: [EMarketModel, ERepositoryInstall] }
 
   - { id: PluginInstallationIdentifiesWork, from: PluginInstallation, to: ManagedPlugin, cardinality: "N:0..1", description: 作者和官方安装通过 plugin_id 和 plugin_code 引用插件主键（id）和代号。, evidence: [EPluginModel, EPluginInstallGit] }
   - { id: PluginInstallationPinsPublication, from: PluginInstallation, to: PluginPublication, cardinality: "N:0..1", description: 官方市场安装固定发布请求。, evidence: [EPluginModel, EPackageFlow] }
-  - { id: PluginInstallationPinsRepositoryItem, from: PluginInstallation, to: MarketItem, cardinality: "N:0..1", description: 外部插件固定来源卡片和内部版本。, evidence: [EPluginModel, ERepositoryInstall] }
+  - { id: PluginInstallationPinsRepositoryItem, from: PluginInstallation, to: MarketItem, cardinality: "N:0..1", description: 外部插件固定来源卡片、本地提交和平台版本。, evidence: [EPluginModel, ERepositoryInstall] }
   - { id: ProjectHasPluginInstallations, from: Project, to: PluginInstallation, cardinality: "1:N", description: 项目所有者管理项目安装的插件。, evidence: [EPluginModel, EPluginInstallGit, EPackageApi] }
 
 actionTypes:
@@ -112,8 +112,8 @@ actionTypes:
       - { name: id, source: path, type: marketItemReferenceSchema, required: true }
       - { name: projectId, source: query, type: projectIdSchema, required: false }
       - { name: body, source: body, type: repositorySkillInstallSchema, required: false, when: 安装或刷新可提交页面所见版本 expectedVersion，替换确认时提交 replacementToken }
-    logic: [ConfirmSkillReplacement, WriteRepositorySkillInstallation, ReadInternalMarketVersion, ResolveSkillInstallationPath, ReconcileInstalledSkillProjection, CheckAnonymousRepositoryAccess]
-    policies: [ScopeProjectSkillWrites, OneSkillCodePerMarketSource, OneSkillPerScopeAndCode, SeparateInstallationFromListing, RequirePrivateRepositoryForWrites]
+    logic: [ConfirmSkillReplacement, WriteRepositorySkillInstallation, ResolvePublicRepository, ReadInternalMarketVersion, ResolveSkillInstallationPath, ReconcileInstalledSkillProjection]
+    policies: [ScopeProjectSkillWrites, OneSkillCodePerMarketSource, OneSkillPerScopeAndCode, SeparateInstallationFromListing]
     linkEffects: [SkillInstallationIdentifiesWork, SkillInstallationPinsVersion, SkillInstallationPinsPublication, SkillInstallationPinsRepositoryItem, ProjectHasSkillInstallations, UserHasSkillInstallations, PluginInstallationIdentifiesWork, PluginInstallationPinsVersion, PluginInstallationPinsPublication, PluginInstallationPinsRepositoryItem, ProjectHasPluginInstallations, UserHasPluginInstallations]
     changes:
       - { object: SkillInstallation, operation: upsert, properties: [scope_type, user_id, project_id, skill_code, skill_id, source, version_number, source_commit, release_request_id, repository_item_id, installation_metadata, installed_at], when: 外部技能安装或刷新完成 }
@@ -122,10 +122,10 @@ actionTypes:
       - { object: PluginInstallation, operation: delete, when: 从已有安装位置卸载 }
       - { object: SkillInstallGitOperation, operation: create, properties: [owner_user_id, scope_type, scope_id, skill_code, skill_key, kind, source, version_number, source_commit, old_path, target_path, status, next_attempt_at], when: 登记外部版本安装意图或卸载时安排清理 }
       - { object: PluginInstallGitOperation, operation: create, properties: [owner_user_id, scope_type, scope_id, skill_code, skill_key, kind, source, version_number, source_commit, old_path, target_path, status, next_attempt_at], when: 登记外部版本安装意图或卸载时安排清理 }
-    preconditions: [同类作品安装替换同代号的不同来源时须提交与当前安装及目标版本匹配的 replacementToken, 当前用户有权操作所选个人或项目位置, 安装与更新要求当前来源启用、卡片已上架且已有可用内部版本]
-    effects: [固定最新同步版本号、内部提交和安装元数据, 同代号更新原记录，不同代号新增, 卸载不恢复旧来源]
-    sideEffects: [读取对应官方仓库的外部来源分支, 校验插件包及所含技能, 按类型向 installed/shared 或 installed/plugins 同步完整文件或安排清理]
-    evidence: [EMarketApi, ERepositoryInstall, EInstallProjection, EInstallPath, EPrivateRepository, ESkillReplacement, EMarketSkillCode, EMarketSyncGit]
+    preconditions: [同类作品安装替换同代号的不同来源时须提交与当前安装及目标版本匹配的 replacementToken, 当前用户有权操作所选个人或项目位置, 安装与更新要求当前来源启用、卡片已上架且已有可用本地版本]
+    effects: [首次安装或主动更新固定最新同步版本号、本地提交和安装元数据, 同代号更新原记录，不同代号新增, 卸载不恢复旧来源]
+    sideEffects: [读取对应本地裸仓的外部来源分支, 校验插件包及所含技能, 按类型向 installed/shared 或 installed/plugins 同步完整文件或安排清理]
+    evidence: [EMarketApi, ERepositoryInstall, EInstallProjection, EInstallPath, ESkillReplacement, EMarketSkillCode, EMarketSyncGit]
   - id: ReconcileSkillInstallOperation
     description: 启动时回填生效安装，按队列恢复待执行的 Git 写入与清理。
     entryPoint: ["SkillInstallSync.run", "SkillInstallSync.backfill", "SkillInstallSync.recover"]
@@ -134,7 +134,7 @@ actionTypes:
       - { name: operationId, source: context, type: bigint, required: true, when: 处理指定持久化操作 }
       - { name: options.repair, source: context, type: boolean, required: false, when: 回填时是否复核已按当前路径完成的安装 }
       - { name: limit, source: context, type: integer, required: false, when: 恢复一批到期操作 }
-    logic: [ResolveManagedRepository, ResolveSkillInstallationPath, ReconcileInstalledSkillProjection, CheckAnonymousRepositoryAccess]
+    logic: [ResolveManagedRepository, ResolvePublicRepository, ResolveSkillInstallationPath, ReconcileInstalledSkillProjection, CheckAnonymousRepositoryAccess]
     policies: [ScopeProjectSkillWrites, OneSkillPerScopeAndCode, GuardSkillGitProjection, RequirePrivateRepositoryForWrites]
     linkEffects: [SkillInstallationIdentifiesWork, SkillInstallationPinsVersion, SkillInstallationPinsPublication, SkillInstallationPinsRepositoryItem, ProjectHasSkillInstallations, UserHasSkillInstallations, PluginInstallationIdentifiesWork, PluginInstallationPinsVersion, PluginInstallationPinsPublication, PluginInstallationPinsRepositoryItem, ProjectHasPluginInstallations, UserHasPluginInstallations]
     changes:
@@ -148,7 +148,7 @@ actionTypes:
       - { object: PluginVersion, operation: update, properties: [first_installed_at], when: 托管插件版本首次生效 }
     preconditions: [按所属位置、代号及来源标识复核安装意图仍有效, 恢复按到期时间处理]
     effects: [持久化生效安装或同步可恢复状态, 回填保留原来源与固定版本, 按任务历史核验旧目录, 旧安装任务保留原操作 ID、skill_key 和顺序, 已撤销意图不覆盖更新的安装]
-    sideEffects: [复制或移除 Git 目录, 清理前检查该路径仍无有效引用]
+    sideEffects: [按实际来源在官方仓库或本地裸仓复制或移除 Git 目录, 清理前检查该路径仍无有效引用]
     evidence: [EInstallProjection, EInstallPath, EPackageFlow, EPrivateRepository, ESkillReplacement]
 
 functions:
@@ -163,17 +163,17 @@ functions:
     objects: [User, Project, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillPublication, PluginPublication, MarketItem, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EPackageFlow, EPackageApi, EInstallProjection]
   - id: WriteRepositorySkillInstallation
-    description: 校验位置、卡片状态、来源及最新内部版本。首次安装与主动更新使用最新内部版本，重复安装沿用原固定版本。传入 expectedVersion 时，在安装目录锁内核对卡片及实际安装版本，复用待处理任务时同样核对。版本不符返回 409 MARKET_ITEM_CHANGED。Git 成功后切换安装并保存安装元数据。
-    implementation: RepositorySkillInstallationQueries.install / RepositorySkillInstallationQueries.refresh / RepositorySkillInstallationQueries.installPublished / RepositorySkillInstallationQueries.uninstall
+    description: 校验位置、卡片状态、来源及最新内部版本。首次安装与主动更新使用最新内部版本，重复安装沿用原固定版本。传入 expectedVersion 时，在安装目录锁内核对卡片及实际安装版本，复用待处理任务时同样核对。版本不符返回 409 MARKET_ITEM_CHANGED。在安装生效事务中复核来源启用及卡片上架状态，Git 写入成功后切换安装并保存安装元数据。
+    implementation: RepositorySkillInstallationQueries.install / RepositorySkillInstallationQueries.refresh / RepositorySkillInstallationQueries.installPublished / SkillInstallSync.install / sourceStillPublished / RepositorySkillInstallationQueries.uninstall
     objects: [User, Project, MarketSource, MarketItem, SkillInstallation, SkillInstallGitOperation, PluginInstallation, PluginInstallGitOperation]
     evidence: [ERepositoryInstall, EInstallProjection, EMarketSkillCode]
   - id: ReadInternalMarketVersion
-    description: 从所属市场的官方仓库 external/<来源代号> 分支读取固定内部提交，外部插件安装前校验整包。市场查询核验可见版本，已安装查询按安装记录定位。
+    description: 从所属市场的本地裸仓 external/<来源代号> 分支读取固定提交，外部插件安装前校验整包。市场查询核验可见版本，已安装查询按安装记录定位。
     implementation: readExternalFiles / validateManagedPlugin / ManagedSkillGit.read
     objects: [MarketSource, MarketItem]
     evidence: [EMarketApi, ERepositoryInstall, EMarketSyncGit, EPluginInstallGit]
   - id: ReadRepositorySkillInstallation
-    description: 查询个人或项目安装及可更新版本，按安装记录固定的内部提交读取源码。
+    description: 查询个人或项目安装及可更新版本，按安装记录固定的本地提交读取源码。停用来源不影响既有安装的授权读取和卸载。
     implementation: RepositorySkillInstallationQueries.list / RepositorySkillInstallationQueries.sources / installedZip
     objects: [Project, User, SkillInstallation, PluginInstallation, MarketItem]
     evidence: [EMarketApi, ERepositoryInstall]
@@ -183,8 +183,8 @@ functions:
     objects: [User, Project, MarketSource, MarketItem, SkillInstallGitOperation, SkillInstallation, PluginInstallGitOperation, PluginInstallation]
     evidence: [EInstallPath, EInstallProjection]
   - id: ReconcileInstalledSkillProjection
-    description: 推进待处理 Git 操作，按类型和操作顺序向对应官方仓库的 installed/shared 或 installed/plugins 分支提交、清理或恢复安装目录。仅最新有效操作可切换安装记录，旧目录失去引用后才清理。
-    implementation: SkillInstallSync.run / SkillInstallSync.backfill / SkillInstallSync.recover
+    description: 推进待处理 Git 操作，作者和官方市场使用对应官方仓库，外部市场使用对应本地裸仓。按类型和操作顺序向 installed/shared 或 installed/plugins 分支提交、清理或恢复安装目录。跨来源替换的清理按旧来源和旧作品标识选择仓库。仅最新有效操作可切换安装记录，旧目录失去引用后才清理。
+    implementation: SkillInstallSync.run / SkillInstallSync.backfill / SkillInstallSync.recover / isExternalProjection
     objects: [SkillInstallGitOperation, SkillInstallation, SkillVersion, PluginInstallGitOperation, PluginInstallation, PluginVersion]
     evidence: [EPluginInstallGit, EInstallProjection, EInstallPath]
 
@@ -196,10 +196,10 @@ governance:
     description: 项目安装由项目所有者操作，确认项目目录归属与项目所有者一致后使用所有者的登录用户名。权限和安装归属仍按 ID 核验。系统预装由初始化维护，个人与项目安装各自固定版本。
     evidence: [ESkillModel, EPackageApi, EInstallProjection, EInstallPath]
   - id: GuardSkillGitProjection
-    description: 通过 schema_migrations 中的当前版本记录串行化安装与清理。同一安装位置按代号或来源标识核对最新安装和卸载意图，过期操作不得覆盖后续操作。生效前复核授权与来源。用户名、来源、代号及版本均相同时复用目录。回填时先确认新目录就绪，再检查所有生效安装和待处理安装的路径引用。仅清理已完成安装日志证明归属且无人引用的旧路径，旧用户 ID 已被其他账号用作登录用户名时保留。短暂 Git 故障保留原有有效安装或等待重试。
+    description: 通过 schema_migrations 中的当前版本记录串行化安装与清理。同一安装位置按代号或来源标识核对最新安装和卸载意图，过期操作不得覆盖后续操作。新装和更新生效前复核授权与来源，来源停用时保留原安装。既有安装回填按原固定版本处理。用户名、来源、代号及版本均相同时复用目录。回填时先确认新目录就绪，再检查所有生效安装和待处理安装的路径引用。仅清理已完成安装日志证明归属且无人引用的旧路径，旧用户 ID 已被其他账号用作登录用户名时保留。短暂 Git 故障保留原有有效安装或等待重试。
     evidence: [EInstallProjection, EInstallPath, ESkillReplacement]
 
 knownGaps:
   - id: InstalledProjectionEnvironmentVerification
-    description: 当前文档依据源码说明安装投影、恢复和市场镜像。远程仓库凭据及生产队列补偿结果需在实际启用该能力的环境核验。
+    description: 当前文档依据源码说明安装投影、恢复和市场镜像。官方仓库凭据、公开来源本地存储持久化及生产队列补偿结果需在实际启用该能力的环境核验。
     evidence: [EPackageRuntime, EPackageFlow, EInstallProjection]

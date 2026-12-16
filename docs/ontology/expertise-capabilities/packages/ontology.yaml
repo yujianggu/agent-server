@@ -125,8 +125,8 @@ objectTypes:
       - { name: installed_at, type: instant, description: 安装时间。 }
       - { name: user_id, type: text, description: 安装插件的成员。 }
       - { name: version_number, type: integer, description: 实际安装的版本号。 }
-      - { name: source_commit, type: text, description: 实际安装的 Git 提交。 }
-    evidence: [EPluginModel, EPackageFlow, EExpertCapability]
+      - { name: source_commit, type: text, description: 实际安装的 Git 提交，外部插件取本地裸仓提交。 }
+    evidence: [EPluginModel, EPackageFlow, EExpertCapability, ERepositoryInstall]
 
 linkTypes:
   - { id: UserCreatesManagedSkills, from: User, to: ManagedSkill, cardinality: "1:N", description: 技能通过 created_by_user_id 归属创建人。, evidence: [ESkillModel, EPackageFlow] }

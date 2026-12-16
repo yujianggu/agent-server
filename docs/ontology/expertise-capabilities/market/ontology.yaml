@@ -28,7 +28,7 @@ objectTypes:
       - { name: status, type: text, valueType: MarketItemStatus, description: 市场卡片的生命周期状态。 }
       - { name: request_id, type: text, description: 官方技能或插件当前发布请求，外部卡片为空。 }
       - { name: version_number, type: integer, description: 外部作品的市场内部版本号，首次同步为 1。 }
-      - { name: market_commit, type: text, description: 外部作品当前版本在官方私有仓库的固定提交。 }
+      - { name: market_commit, type: text, description: 外部作品当前版本在对应市场本地裸仓的固定提交。 }
       - { name: upstream_commit, type: text, description: 追溯用的上游提交。 }
       - { name: upstream_version, type: text, description: 上游声明的版本文本。 }
       - { name: content_hash, type: text, description: 作品目录内容的 SHA-256 摘要，决定是否增加内部版本。 }
@@ -126,7 +126,7 @@ functions:
     objects: [MarketSource, MarketItem, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketSkillCode]
   - id: ReadMarketDirectory
-    description: 按来源和作品类型返回统一市场来源及卡片。技能与插件卡片可按代号搜索。平台后台来源列表支持跨市场查询，并返回来源类型和仓库信息。技能及插件后台支持页码且可查看平时隐藏的条目。
+    description: 按来源和作品类型返回统一市场来源及卡片。技能与插件卡片可按代号搜索。普通市场要求来源启用且卡片已上架。平台后台来源列表支持跨市场查询，仓库来源另返回 skillCount 卡片总数和 publishedCount 已上架数。技能及插件后台支持页码且可查看平时隐藏的条目。
     implementation: MarketQueries.sources / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage
     objects: [MarketSource, MarketItem]
     evidence: [EMarketApi, EMarketQuery, EMarketModel]

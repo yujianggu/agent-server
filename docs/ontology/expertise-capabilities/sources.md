@@ -18,5 +18,5 @@
 | [删除、归档与恢复](lifecycle/README.md#实现证据) | `ESkillLifecycle`、`ESkillDraftDeletion` |
 | [市场卡片与技能代号](market/README.md#实现证据) | `EMarketModel`、`EMarketApi`、`EMarketQuery`、`EMarketSkillDelete`、`EMarketSkillCode`、`EMarketSkillSeed` |
 | [市场来源与 Git 凭据](repositories/README.md#实现证据) | `EOfficialMarketSources`、`EMarketKindDictionary`、`EPrivateRepository`、`EMarketCredential`、`EPackageRuntime` |
-| [外部技能同步与版本](sync/README.md#实现证据) | `EMarketSync`、`EMarketDiscovery`、`EMarketSyncModel`、`EMarketSyncGit` |
+| [外部技能和插件同步与版本](sync/README.md#实现证据) | `EMarketSync`、`EMarketDiscovery`、`EMarketSyncModel`、`EMarketSyncGit` |
 | [个人与项目安装](installations/README.md#实现证据) | `ERepositoryInstall`、`EEffectiveInstallations`、`ESkillReplacement`、`EInstallPath`、`EInstallProjection` |

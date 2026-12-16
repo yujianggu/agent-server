@@ -10,12 +10,12 @@ objectTypes:
       - { name: source_code, type: text, description: 全局唯一的来源业务标识。本地开发脚本使用 official-skill 和 official-plugin 标识官方来源，使用 openai-skills 和 openai-plugins 标识 OpenAI 外部来源。 }
       - { name: kind, type: text, valueType: MarketItemKind, description: 来源所属市场编码。后台新增市场来源时取自 market_kinds 字典，skill 表示技能市场，plugin 表示插件市场。 }
       - { name: source_type, type: text, description: "取值为 official 或 repository。" }
-      - { name: enabled, type: boolean, description: 来源是否对普通市场查询可见。停用官方来源也会阻止对应托管 Git 操作。 }
+      - { name: enabled, type: boolean, description: 来源是否对普通市场开放。仓库来源停用时仍可同步及重试，官方来源停用会阻止对应托管 Git 操作。 }
       - { name: name, type: text, description: 来源显示名称，按保存值全局唯一且区分大小写。 }
       - { name: repo_url, type: text, description: 外部仓库规范化 URL 或官方托管仓库的 HTTPS 地址。 }
       - { name: skills_root, type: text, description: 外部来源在默认分支内扫描的根目录。技能用 skillsRoot，插件用 pluginsRoot。 }
       - { name: last_sync_commit, type: text, description: 来源上次同步所固定的上游提交。 }
-      - { name: last_market_commit, type: text, description: 来源上次同步确认的内部市场提交。 }
+      - { name: last_market_commit, type: text, description: 来源上次同步确认的本地裸仓提交。 }
       - { name: last_synced_at, type: instant, description: 上次同步时间。 }
       - { name: sync_status, type: text, valueType: MarketSyncStatus, description: 来源最近一次同步的状态。 }
       - { name: default_branch, type: text, description: 外部来源必填。官方来源可留空，不覆盖固定业务分支。 }
@@ -59,9 +59,9 @@ actionTypes:
       - { object: MarketSource, operation: create, properties: [source_code, kind, source_type, enabled, name, repo_url, default_branch, skills_root, git_provider, git_credential_ciphertext, sort_order], when: 新建来源 }
       - { object: MarketSource, operation: update, properties: [kind, source_type, enabled, name, repo_url, default_branch, skills_root, git_provider, git_credential_ciphertext, sort_order], when: 修改来源 }
       - { object: MarketSourceSkillExclusion, operation: delete, when: 删除来源时级联清除排除名单，保留来源同步历史 }
-      - { object: MarketSource, operation: delete, when: 在统一来源配置删除未被使用、未写入内部 Git 的来源 }
+      - { object: MarketSource, operation: delete, when: 在统一来源配置删除未被使用、未写入本地 Git 的来源 }
     preconditions: [通过入口对应的后台授权, 保存官方来源时 Git 平台和 HTTPS 仓库地址必填, 新增官方来源或更换官方绑定须提供包含 username 和 token 的 credential，外部来源禁用该参数, /admin/skills 仅允许操作技能类型，/admin/plugins 仅允许操作插件类型, 新增来源或变更所属市场时所选编码须为 market_kinds 的有效启用项]
-    effects: [新增时写入来源类型和所属市场编码, 同一绑定下可保留或替换凭据，转为外部来源时清除密文, 活动同步期间可单独更新官方仓库凭据, 启用状态影响普通成员的目录可见性和后续托管 Git 操作, 删除后解除市场字典编码关联]
+    effects: [新增时写入来源类型和所属市场编码, 同一绑定下可保留或替换凭据，转为外部来源时清除密文, 活动同步期间只可单独修改该仓库来源的 enabled, 启停仓库来源只切换市场分发，不创建或取消任务，保留已有卡片状态和安装, 官方来源启停影响对应托管 Git 操作, 删除后解除市场字典编码关联]
     evidence: [EMarketApi, EMarketModel, EMarketQuery, EMarketCredential]
 
 functions:
@@ -75,8 +75,13 @@ functions:
     implementation: marketApi / MarketQueries.officialCredential / testMarketConnection / probeManagedRemote / receivePackAvailable
     objects: [MarketSource]
     evidence: [EMarketApi, EPackageRuntime, EMarketCredential]
+  - id: ResolvePublicRepository
+    description: 公开仓库来源按数据库和市场类型选择本地裸仓。SQLite 文件库按数据库绝对路径摘要隔离，内存库使用独立临时目录。裸仓供同步、读取与安装使用。独立于官方来源和凭据，不向远端推送。
+    implementation: marketStoragePath / validatePublicMarketRoot / createMarketRuntime / publicGit
+    objects: [MarketSource, MarketSourceSyncTask, MarketItem, SkillInstallGitOperation, PluginInstallGitOperation]
+    evidence: [EMarketSyncGit]
   - id: ResolveManagedRepository
-    description: 每次 Git 操作按市场读取启用的官方来源，按绑定解密凭据。来源缺失、停用、凭据不可用或远端无法访问时拒绝操作，无本地回退。
+    description: 每次托管 Git 操作按市场读取启用的官方来源，按绑定解密凭据。来源缺失、停用、凭据不可用或远端无法访问时拒绝操作，无本地回退。
     implementation: createManagedGit / managedMarketSource / managedMarketSourceInTransaction / managedRemoteUrl / openMarketCredential
     objects: [MarketSource, ManagedPackageDraft, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EPackageRuntime, EMarketCredential]
@@ -86,10 +91,10 @@ functions:
     objects: [MarketSource]
     evidence: [EMarketCredential, EMarketQuery]
   - id: WriteMarketSource
-    description: 新建来源或更换所属市场时，在写入事务内校验字典值。来源名称全局唯一，每个市场最多可配置一条官方来源。修改绑定或删除前检查来源引用。
+    description: 新建来源或更换所属市场时，在写入事务内校验字典值。各入口新建仓库来源时 enabled 默认为 false，新建官方来源时默认为 true。来源名称全局唯一，每个市场最多可配置一条官方来源。修改绑定或删除前检查来源引用。
     implementation: MarketQueries.createSource / MarketQueries.updateSource / MarketQueries.deleteSource / validateSourceKind / sourceInUse
     objects: [MarketSource, MarketItem, ManagedSkill, ManagedPlugin, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation, DataDictionaryValue]
-    evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketKindDictionary]
+    evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketKindDictionary, EOfficialMarketSources]
 
 governance:
   - id: ManageSourceAccessByApi
@@ -102,5 +107,5 @@ governance:
     description: 仅官方来源使用访问令牌。密文绑定来源编码、来源类型、所属市场、Git 平台和规范化仓库地址。绑定不一致时禁止复用。外部来源不存凭据，只允许匿名读取。接口不返回 Git 用户名、令牌或密文。服务端从 Codex 子进程环境中移除 AGENT_MARKET_TOKEN_KEY。
     evidence: [EMarketCredential, EMarketApi, EMarketQuery]
   - id: ProtectMarketRepositoryOrigin
-    description: 统一来源配置支持维护官方来源，市场专用管理接口对官方来源只读。mine 是保留来源名，skillsRoot 仅适用于外部技能，pluginsRoot 仅适用于外部插件。同步期间保护来源、卡片和排除名单，已同步卡片的来源、路径和引用由同步管理。已有内部市场提交时保护对应市场的官方仓库绑定。写入过内部 Git 的外部来源可以停用，禁止删除，防止其他来源复用代号接管历史分支。有卡片引用的来源和已有托管作品的官方来源禁止删除、变更所属市场或来源类型，以及替换已绑定的 Git 平台和仓库地址。归档作品仍参与检查。非系统安装、待处理安装或清理操作也保护对应官方来源。手工卡片有安装或关联任务时限制变更来源、目录和代号。
+    description: 统一来源配置支持维护官方来源，市场专用管理接口对官方来源只读。mine 是保留来源名，skillsRoot 仅适用于外部技能，pluginsRoot 仅适用于外部插件。同步期间允许单独修改该来源的 enabled，保护其余配置、卡片和排除名单。已同步卡片的来源、路径和引用由同步管理。写入过本地 Git 的外部来源可以停用，禁止删除，防止其他来源复用代号接管历史分支。有卡片引用的来源和已有托管作品的官方来源禁止删除、变更所属市场或来源类型，以及替换已绑定的 Git 平台和仓库地址。归档作品仍参与检查。托管安装及涉及官方仓库的待处理安装或清理操作也保护对应官方来源。公开同步、版本与纯本地安装任务不影响官方绑定。手工卡片有安装或关联任务时限制变更来源、目录和代号。
     evidence: [EMarketApi, EMarketQuery, ERepositoryInstall, EOfficialMarketSources, EMarketSync]

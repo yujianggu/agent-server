@@ -21,6 +21,6 @@
 
 页面入口和编辑方式见 [后台管理页面事实](../product-interaction/admin-pages.md#页面事实)。字段约束、保存校验和业务引用保护见 [领域证据](sources.md)。
 
-`skill_repo_dir` 和 `plugin_repo_dir` 指定服务端创建临时 Git 仓库的父目录。工作目录的变更在重启后生效，托管仓库地址来自[官方市场来源](../expertise-capabilities/repositories/README.md#官方市场来源)。[目录校验证据](sources.md)
+`skill_repo_dir` 和 `plugin_repo_dir` 指定服务端创建临时 Git 仓库的父目录。工作目录的变更在重启后生效，托管仓库地址来自[官方市场来源](../expertise-capabilities/repositories/README.md#官方市场来源)。[公开市场版本](../expertise-capabilities/sync/README.md#本地版本与历史恢复)使用按数据库确定的独立存储路径。启动时校验临时 Git 目录和项目根目录与该路径互不重叠。[目录校验证据](sources.md)
 
 导出以版本 1 文档读取完整字典。导入预览比较当前状态与拟导入文档，返回差异与确认版本。确认时重新核验版本和工作目录引用，再同步字典类型、值和父子关系。 [导入和导出能力](capability-catalog.md#字典与工作目录)

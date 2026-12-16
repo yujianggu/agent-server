@@ -13,7 +13,7 @@
 | 作品能否删除？归档后能否复用代号、继续使用已安装版本？ | [删除、归档与恢复](lifecycle/README.md) | [定义](lifecycle/ontology.yaml) |
 | 同名技能能否上架？官方卡片怎样关联作者的作品？ | [市场卡片与技能代号](market/README.md) | [定义](market/ontology.yaml) |
 | 怎样配置官方仓库和外部来源？哪些操作需要凭据？ | [市场来源与 Git 凭据](repositories/README.md) | [定义](repositories/ontology.yaml) |
-| 同步怎样升版、下架和恢复？如何排除技能、查询记录和重试？ | [外部技能同步与版本](sync/README.md) | [定义](sync/ontology.yaml) |
+| 停用时怎样同步、预览和重试？如何管理上架与排除名单？ | [外部技能和插件同步与版本](sync/README.md) | [定义](sync/ontology.yaml) |
 | 同代号安装如何替换？项目、个人和预装版本哪个生效？文件存在哪里？ | [个人与项目安装](installations/README.md) | [定义](installations/ontology.yaml) |
 
 专家是可用于对话的执行角色。其修订固定指令及能力标识，分享和市场安装决定成员如何取得使用权。托管技能与插件各自维护草稿、可用版本、发布及安装。市场卡片用于发现可分发作品，执行时由具体安装记录、部署能力目录和回合记录确定实际使用的版本。
@@ -34,7 +34,7 @@
 
 ### 外部技能同步与版本
 
-[查看升版、下架与排除规则](sync/README.md#外部技能同步与版本) · [同步任务、明细与重试接口](sync/README.md#能力目录)
+[启停与同步的关系](sync/README.md#公开来源与市场可见性) · [插件整包同步](sync/README.md#外部插件同步与版本) · [查看升版、下架与排除规则](sync/README.md#外部技能同步与版本) · [同步任务、明细与重试接口](sync/README.md#能力目录)
 
 ### 安装位置与代号
 
