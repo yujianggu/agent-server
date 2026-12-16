@@ -21,6 +21,17 @@
 - **配置检查。** 新增、修改官方来源时必须提供 Git 平台和 HTTPS 仓库根地址。允许补齐历史空字段或修正无法用作仓库根地址的旧链接。缺少有效配置时，依赖该仓库的操作返回 `MARKET_OFFICIAL_SOURCE_UNCONFIGURED`，停用时返回 `MARKET_OFFICIAL_SOURCE_DISABLED`。两种情况均不回退到本地仓库。
 - **绑定保护。** 官方技能和插件来源分别关联各自的市场卡片。存在市场卡片或对应市场的托管作品（含已归档作品）时，禁止删除来源、变更所属市场或来源类型、替换已绑定的 Git 平台和仓库地址。存在外部市场的内部提交、非系统安装或待处理的安装及清理任务时，对应市场的官方仓库也受绑定保护。外部来源一旦写入内部 Git，即使已删除全部卡片，也只能停用，不能删除。保留来源代号可防止新来源接管已有的 `external/<来源代号>` 分支。 [市场来源与托管运行证据](#实现证据)
 
+## OpenAI 外部来源
+
+本机开发脚本 `.agent-server/init-dev-data.sql` 补齐以下 GitHub 仓库来源，默认启用，分支为 `main`。两者均使用 `source_type = 'repository'`，匿名读取，保留原有官方私有仓库。脚本只登记来源，不执行同步或上架。
+
+| 来源编码 | 名称 | 扫描目录 | 配置方式 |
+| --- | --- | --- | --- |
+| `openai-plugins` | OpenAI Plugins | [plugins/](https://github.com/openai/plugins/tree/main/plugins) | 仓库地址为 `https://github.com/openai/plugins`，插件根目录填 `plugins`。 |
+| `openai-skills` | OpenAI Skills | [skills/](https://github.com/openai/skills/tree/main/skills) | 沿用[技能快照导入工具](../../../../apps/agent-server/src/adapters/persistence/seed-openai-skills.ts)的 `https://github.com/openai/skills/tree/main/skills`，根目录留空，避免重复拼接。 |
+
+同一市场已有相应仓库地址或上述目录地址时，脚本保留其配置。编码或名称被其他来源占用时回滚整批。完成[官方仓库凭据配置](#官方仓库凭据与连接测试)后，可在「系统配置 → 市场来源配置」分别发起同步。
+
 ## 官方仓库凭据与连接测试
 
 平台管理员新增官方 GitLab 或 GitHub 私有仓库时，须提交 Git 用户名和访问令牌（Access Token）。服务端以 AES-256-GCM 加密，密文与来源编码、来源类型、所属市场、Git 平台和规范仓库地址绑定。接口仅用 `credentialConfigured` 表示凭据配置状态。已配置且绑定未变时，编辑留空保留原凭据。更换绑定不得复用旧凭据，转为外部来源时清除密文。

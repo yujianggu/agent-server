@@ -7,7 +7,7 @@ objectTypes:
     tables: [market_sources]
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
-      - { name: source_code, type: text, description: 全局唯一的来源业务标识。本地开发脚本写入官方技能与官方插件时使用的编码为 official-skill 和 official-plugin。 }
+      - { name: source_code, type: text, description: 全局唯一的来源业务标识。本地开发脚本使用 official-skill 和 official-plugin 标识官方来源，使用 openai-skills 和 openai-plugins 标识 OpenAI 外部来源。 }
       - { name: kind, type: text, valueType: MarketItemKind, description: 来源所属市场编码。后台新增市场来源时取自 market_kinds 字典，skill 表示技能市场，plugin 表示插件市场。 }
       - { name: source_type, type: text, description: "取值为 official 或 repository。" }
       - { name: enabled, type: boolean, description: 来源是否对普通市场查询可见。停用官方来源也会阻止对应托管 Git 操作。 }
