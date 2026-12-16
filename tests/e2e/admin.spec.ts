@@ -312,7 +312,11 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await expect(row('官方插件')).toBeVisible()
     await expect(row('官方技能')).toHaveCount(0)
 
-    await row('官方插件').getByRole('button', { name: '详情 官方插件' }).click()
+    await expect(table.getByRole('columnheader')).toHaveText([
+      '', '来源编码', '来源名称', '所属市场', '官方类型', '仓库地址', '默认分支', '最近同步', '市场状态', '操作',
+    ])
+    await expect(row('官方插件').getByRole('cell').last().getByRole('button')).toHaveText(['修改'])
+    await row('官方插件').getByRole('button', { name: 'official-plugin', exact: true }).click()
     const detail = page.getByRole('dialog', { name: '市场来源详情' })
     await expectRightDrawer(page, detail)
     await expect(detail.getByText('是', { exact: true })).toBeVisible()
@@ -404,7 +408,7 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await create.getByRole('button', { name: '保存来源' }).click()
     await expect(row('新官方插件').getByRole('cell', { name: '是', exact: true })).toBeVisible()
 
-    await row('新官方插件').getByRole('button', { name: '详情 新官方插件' }).click()
+    await row('新官方插件').getByRole('button', { name: 'new-official-plugin', exact: true }).click()
     await expect(detail).toContainText('已配置')
     await expect(detail).not.toContainText(credential.username)
     await expect(detail).not.toContainText(credential.token)
@@ -432,12 +436,16 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     expect((await patch).postDataJSON()).toEqual({ sortOrder: 3 })
     await expect(edit).toBeHidden()
 
-    await row('新官方插件').getByRole('button', { name: '删除 新官方插件' }).click()
+    const deleteSelected = page.getByRole('button', { name: '删除', exact: true })
+    await expect(deleteSelected).toBeDisabled()
+    await row('新官方插件').getByRole('checkbox').check()
+    await deleteSelected.click()
     const remove = page.getByRole('dialog', { name: '删除市场来源' })
     await expect(remove).toContainText('新官方插件')
     await remove.getByRole('button', { name: '取消', exact: true }).click()
     await expect(row('新官方插件')).toBeVisible()
-    await row('新官方插件').getByRole('button', { name: '删除 新官方插件' }).click()
+    await expect(row('新官方插件').getByRole('checkbox')).toBeChecked()
+    await deleteSelected.click()
     await remove.getByRole('button', { name: '确认删除' }).click()
     await expect(row('新官方插件')).toHaveCount(0)
     await page.reload()
@@ -518,7 +526,7 @@ test('市场卡片的代号由来源确定，同一来源的草稿占用代号�
     await expect(table.getByRole('row').filter({ hasText: '报告草稿' })).toContainText('report')
   }))
 
-test('已有卡片的来源保留在列表并提示删除受限', async ({ page }) =>
+test('批量删除市场来源时保留受保护的来源并逐项提示', async ({ page }) =>
   withManagedAdmin(page, async ({ origin }) => {
     const session = await page.request.get(origin + '/api/v1/auth/session')
     const { data: { context } } = await session.json()
@@ -531,15 +539,43 @@ test('已有卡片的来源保留在列表并提示删除受限', async ({ page 
     await expect(await page.request.post(path + '/items', { headers, data: {
       sourceCode: 'linked-source', kind: 'skill', repoPath: 'skills/example', title: '关联卡片', summary: '来源引用测试',
     } })).toBeOK()
+    for (const kind of ['skill', 'plugin']) {
+      await expect(await page.request.post(origin + '/api/v1/admin/market/sources', { headers, data: {
+        sourceCode: 'free-' + kind, kind, sourceType: 'repository', name: '空来源 ' + kind,
+        gitProvider: 'github', repoUrl: 'https://github.com/example/' + kind, defaultBranch: 'main',
+      } })).toBeOK()
+    }
     await page.goto(origin + '/admin/market/sources')
-    const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: '关联来源' }) })
-    await row.getByRole('button', { name: '删除 关联来源' }).click()
+    const table = page.getByRole('table', { name: '市场来源配置' })
+    const row = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: '关联来源' }) })
+    const selectAll = table.getByRole('checkbox', { name: '全选当前页' })
+    const deleteSelected = page.getByRole('button', { name: '删除', exact: true })
+    await row.getByRole('checkbox').check()
+    await expect(selectAll).toHaveJSProperty('indeterminate', true)
+    const search = page.getByRole('search', { name: '市场来源配置查询' })
+    await search.getByRole('searchbox').fill('来源')
+    await search.getByRole('button', { name: '查询', exact: true }).click()
+    await expect(deleteSelected).toBeDisabled()
+    await selectAll.check()
+    await expect(table.locator('tbody input:checked')).toHaveCount(3)
+    await selectAll.uncheck()
+    await expect(deleteSelected).toBeDisabled()
+    await selectAll.check()
+    await deleteSelected.click()
     const remove = page.getByRole('dialog', { name: '删除市场来源' })
+    for (const code of ['free-plugin', 'free-skill', 'linked-source']) await expect(remove).toContainText(code)
+    await expect(remove).not.toContainText('official-')
     await remove.getByRole('button', { name: '确认删除' }).click()
-    await expect(page.getByRole('alert')).toContainText('该来源仍在使用，无法删除')
-    await remove.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(remove.getByRole('alert')).toContainText('该来源仍在使用，无法删除')
+    await expect(remove).toContainText('已删除 2 个来源')
+    await expect(remove).toContainText('关联来源')
+    await remove.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(table.getByRole('rowheader')).toHaveText(['关联来源'])
+    await expect(row.getByRole('checkbox')).toBeChecked()
     await page.reload()
     await expect(row).toBeVisible()
+    await expect(table.getByRole('rowheader')).toHaveCount(3)
+    await expect(deleteSelected).toBeDisabled()
   }))
 
 test('管理员维护数据字典、工作目录和市场卡片，普通成员直接访问时被拒绝', async ({ page }) =>
@@ -798,7 +834,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await expect(breadcrumb.getByRole('heading', { name: '市场来源配置' })).toHaveAttribute('aria-current', 'page')
       const table = main.getByRole('table', { name: '市场来源配置' })
       const official = table.getByRole('row').filter({ hasText: '官方技能' })
-      await expect(official.getByRole('button')).toHaveText(['详情', '修改', '删除'])
+      await expect(official.getByRole('button')).toHaveText(['official-skill', '修改'])
 
       await main.getByRole('button', { name: '新增来源' }).click()
       const editor = page.getByRole('dialog', { name: '新增市场来源' })
@@ -849,13 +885,18 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await page.reload()
       await expect(pages.getByText('共 22 条')).toBeVisible()
       await pages.getByRole('combobox', { name: '每页条数' }).selectOption('10')
+      const selectAll = table.getByRole('checkbox', { name: '全选当前页' })
+      await selectAll.check()
+      await expect(table.locator('tbody input:checked')).toHaveCount(10)
       const tableRegion = main.getByRole('region', { name: '来源列表' })
       await tableRegion.evaluate(region => { region.scrollTop = region.scrollHeight })
       await expect.poll(() => tableRegion.evaluate(region => region.scrollTop)).toBeGreaterThan(0)
       const jump = pages.getByRole('spinbutton', { name: '跳转页码' })
       await jump.fill('3')
       await pages.getByRole('button', { name: '下一页' }).click()
-      await expect(table.getByRole('cell', { name: '11', exact: true })).toBeVisible()
+      await expect(jump).toHaveValue('2')
+      await expect(table.locator('tbody input:checked')).toHaveCount(0)
+      await expect(selectAll).not.toBeChecked()
       await expect.poll(() => tableRegion.evaluate(region => region.scrollTop)).toBe(0)
       await pages.getByRole('button', { name: '上一页' }).click()
       await expect(jump).toHaveValue('1')
