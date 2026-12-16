@@ -17,6 +17,7 @@ const source = { sourceCode: 'team-skills', sourceType: 'official', kind: 'skill
   sortOrder: 0, defaultBranch: null, gitProvider: 'gitlab', repoUrl: 'https://git.example.org/team/skills' } as const
 const plugin = { ...source, kind: 'plugin', sourceCode: 'team-plugins', name: '官方插件', repoUrl: 'https://git.example.org/team/plugins' } as const
 const missing = { code: 'MARKET_OFFICIAL_SOURCE_UNCONFIGURED', status: 409 }
+const cannotDelete = { code: 'MARKET_OFFICIAL_SOURCE_DELETE_FORBIDDEN', status: 409 }
 const locked = { code: 'MARKET_SOURCE_REPOSITORY_LOCKED', status: 409 }
 const engines = [
   { engine: 'postgres', databaseUrl: undefined },
@@ -74,11 +75,12 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     await expect(update({ gitProvider: 'github' })).rejects.toMatchObject(locked)
     await expect(update({ kind: 'plugin' })).rejects.toMatchObject({ code: 'MARKET_SOURCE_KIND_LOCKED' })
     await expect(update({ sourceType: 'repository', defaultBranch: 'main' })).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
-    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ skillCount: 0, deletionBlocker: 'managed' }])
-    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
+    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ skillCount: 0, deletionBlocker: 'official' }])
+    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject(cannotDelete)
     await update({ name: '平台自研', enabled: false })
     await market.createSource(actor, { ...plugin, credential })
-    expect(await market.deleteSource(actor, plugin.sourceCode)).toBe(plugin.sourceCode)
+    await expect(market.deleteSource(actor, plugin.sourceCode)).rejects.toMatchObject(cannotDelete)
+    expect(await market.officialCredential(actor, plugin)).toEqual(credential)
   })
 
   test('stores only encrypted official credentials, rotates them and limits status visibility to platform management', async t => {
@@ -95,7 +97,7 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     expect(await market.sources(actor, 'skill')).toEqual([source])
     expect(await market.sources(actor, 'skill', true)).toEqual([source])
     expect(await market.sources(actor, undefined, true, true)).toEqual([
-      { ...created, skillCount: 0, publishedCount: 0, deletionBlocker: null },
+      { ...created, skillCount: 0, publishedCount: 0, deletionBlocker: 'official' },
     ])
     await expect(market.officialCredential({ userId: 'other' }, source)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(await market.officialCredential(actor, source)).toEqual(credential)
@@ -139,13 +141,14 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     const { database, market } = await fixture(t)
     await database.transaction(tx => tx.run(`INSERT INTO market_sources (source_code, kind, source_type, name, git_provider, repo_url)
       VALUES ($1, 'skill', 'official', $2, $3, $4)`, [source.sourceCode, source.name, source.gitProvider, source.repoUrl]))
+    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject(cannotDelete)
     expect(await market.updateSource(actor, source.sourceCode, { name: '旧来源' }, 'allSources')).toMatchObject({ credentialConfigured: false })
     await expect(managedMarketSource(database, 'skill')).rejects.toMatchObject(required)
     await market.updateSource(actor, source.sourceCode, { credential }, 'allSources')
     expect(await market.officialCredential(actor, source)).toEqual(credential)
   })
 
-  test('allows deleting the official binding while only external cleanup is pending', async t => {
+  test('allows changing an unused official binding during external cleanup but always prevents deletion', async t => {
     const { database, market } = await fixture(t)
     await market.createSource(actor, { ...source, credential })
     await database.transaction(async tx => {
@@ -159,10 +162,14 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
       "UPDATE skill_install_git_operations SET payload = $1::jsonb WHERE status = 'pending'", [JSON.stringify(payload)]
     ))
     await setLegacyPayload({ oldSkillKey: 'managed_42' })
-    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ skillCount: 0, deletionBlocker: 'managed' }])
-    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject({ code: 'MARKET_SOURCE_IN_USE' })
+    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ skillCount: 0, deletionBlocker: 'official' }])
+    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject(cannotDelete)
+    const rebind = () => market.updateSource(actor, source.sourceCode,
+      { repoUrl: 'https://git.example.org/team/other', credential }, 'allSources')
+    await expect(rebind()).rejects.toMatchObject(locked)
     await setLegacyPayload({})
-    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: null }])
-    expect(await market.deleteSource(actor, source.sourceCode)).toBe(source.sourceCode)
+    await expect(rebind()).resolves.toMatchObject({ repoUrl: 'https://git.example.org/team/other' })
+    expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: 'official' }])
+    await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject(cannotDelete)
   })
 })

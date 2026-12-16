@@ -327,7 +327,7 @@ test('only platform administrators can probe trusted official repository address
   expect(await (await post(path, source, cookie)).json()).toMatchObject({ error: { code: 'MARKET_REPOSITORY_HOST_UNTRUSTED' } })
 })
 
-test('platform administrators can change source type and delete unused market sources', async t => {
+test('platform administrators can change source type but only delete unused repository sources', async t => {
   const { email, token, actor, accounts, request, post, sessionHeaders } =
     await fixture(t, undefined, undefined, undefined, true)
   await post('/auth/invitations/accept', { token, password })
@@ -350,7 +350,7 @@ test('platform administrators can change source type and delete unused market so
   const response = await created.json()
   expect(response).toMatchObject({ data: { ...official, defaultBranch: null, credentialConfigured: true } })
   const listed = await (await request(path, { headers })).json()
-  expect(listed).toMatchObject({ data: { sources: [{ credentialConfigured: true }] } })
+  expect(listed).toMatchObject({ data: { sources: [{ credentialConfigured: true, deletionBlocker: 'official' }] } })
   for (const secret of [auth.username, auth.token, 'git_credential_ciphertext']) {
     expect(JSON.stringify([response, listed])).not.toContain(secret)
   }
@@ -392,8 +392,15 @@ test('platform administrators can change source type and delete unused market so
   expect((await patch('test-official', { sourceType: 'official' })).status).toBe(409)
   const reverted = await patch('test-official', { sourceType: 'official', credential: auth })
   expect(await reverted.json()).toMatchObject({ data: { sourceType: 'official', defaultBranch: 'main' } })
-  expect(await (await remove('test-official')).json()).toMatchObject({ data: { sourceCode: 'test-official' } })
-  expect((await remove('test-official')).status).toBe(404)
+  const blocked = await remove('test-official')
+  expect(blocked.status).toBe(409)
+  expect(await blocked.json()).toMatchObject({ error: { code: 'MARKET_OFFICIAL_SOURCE_DELETE_FORBIDDEN', message: '官方来源不支持删除。' } })
+  expect(await (await request(path, { headers })).json()).toMatchObject({
+    data: { sources: [{ sourceCode: 'test-official', enabled: false, credentialConfigured: true, deletionBlocker: 'official' }] },
+  })
+  expect((await post(path, { ...repository, sourceCode: 'unused', name: '空仓库', kind: 'skill' }, cookie)).status).toBe(201)
+  expect(await (await remove('unused')).json()).toMatchObject({ data: { sourceCode: 'unused' } })
+  expect((await remove('unused')).status).toBe(404)
 
   expect((await post(path, { ...repository, sourceCode: 'repo', name: '测试仓库', kind: 'skill' }, cookie)).status).toBe(201)
   expect((await post('/admin/skills/items', { kind: 'skill', sourceCode: 'repo', title: '草稿', summary: '引用来源', repoPath: 'skills/example' }, cookie)).status).toBe(201)

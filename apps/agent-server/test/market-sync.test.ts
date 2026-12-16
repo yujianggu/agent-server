@@ -300,7 +300,7 @@ test('external sync neither locks the official binding nor grants access to edit
   await market.updateSource(actor, 'official', { credential, repoUrl: 'https://github.com/demo/other' }, 'allSources')
   await sync.process(task.id)
   expect((await sync.record(actor, code, task.id)).task.status).toBe('success')
-  expect(await market.deleteSource(actor, 'official')).toBe('official')
+  await expect(market.deleteSource(actor, 'official')).rejects.toMatchObject({ code: 'MARKET_OFFICIAL_SOURCE_DELETE_FORBIDDEN' })
 })
 
 test('a returned commit is not published before the local Git receipt is readable', async t => {

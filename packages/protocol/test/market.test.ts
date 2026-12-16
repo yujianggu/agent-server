@@ -91,7 +91,7 @@ describe('market catalog contracts', () => {
     for (const sourceType of ['repository', 'official']) {
       const value = { ...source, sourceType, enabled: true, sortOrder: 0 }
       expect(marketSourceSchema.parse(value)).not.toHaveProperty('deletionBlocker')
-      for (const deletionBlocker of ['cards', 'managed', 'sync', 'history', null]) {
+      for (const deletionBlocker of ['cards', 'official', 'sync', 'history', null]) {
         const info = { skillCount: 4, publishedCount: 1, deletionBlocker }
         expect(marketSourceSchema.parse({ ...value, ...info })).toMatchObject(info)
       }
