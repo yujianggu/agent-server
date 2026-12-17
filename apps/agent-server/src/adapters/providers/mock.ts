@@ -35,6 +35,7 @@ export class MockProvider implements TurnProvider {
     ].filter(Boolean)
     try {
       signal.throwIfAborted()
+      await input.inspectSkills?.(null)
       await input.bindThread(input.threadId ?? 'mock-thread-' + input.clientUserMessageId)
       await input.beforeDispatch()
       dispatched = true

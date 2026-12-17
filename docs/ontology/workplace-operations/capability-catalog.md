@@ -43,5 +43,5 @@
 | `POST /admin/dictionaries/import` | `ConfirmDataDictionaryImport` | 后台管理员提交文档和原预览版本，核验后以文档同步字典及值。 `E-DICTIONARY`、`E-DIRECTORY` |
 | `GET /admin/work-directories`、`GET /admin/work-directories/{id}` | `QueryAdministrativeWorkDirectories` | 后台管理员读取工作目录全量配置、可选目录类型或指定记录。 `E-DIRECTORY` |
 | `POST /admin/work-directories`、`PUT` 或 `DELETE /admin/work-directories/{id}` | `CreateServerWorkDirectory`、`UpdateServerWorkDirectory`、`DeleteServerWorkDirectory` | 后台管理员维护目录记录，新增及更新校验目录类型，宿主路径在服务启动时校验。 `E-DIRECTORY` |
-| `npm run dev` 或服务启动 | `InitializeLocalProjectRoot`、`ResolveConfiguredWorkDirectories` | 本地开发的 PGlite 和 SQLite 在空库执行 Schema 初始化并登记项目根目录，重启沿用已保存的配置。 `E-LOCAL-STORAGE`、`E-DIRECTORY` |
+| `npm run dev` 或服务启动 | `InitializeLocalProjectRoot`、`ResolveConfiguredWorkDirectories` | 本地 PGlite 和 SQLite 空库由 SQL 初始化项目、技能和插件三项工作目录。启动只读取数据库配置，缺少任一项则报错。 `E-LOCAL-STORAGE`、`E-DIRECTORY` |
 | `npm run config:project-root -- <absolutePath>`、`WorkDirectoryRepository.configured` | `ConfigureProjectRootOffline`、`ResolveConfiguredWorkDirectories` | 宿主命令按需登记项目根目录。服务启动时以各启用类型的最新记录解出候选路径。 `E-DIRECTORY-OFFLINE`、`E-DIRECTORY` |

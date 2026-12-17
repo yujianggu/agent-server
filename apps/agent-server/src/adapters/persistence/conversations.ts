@@ -1,4 +1,4 @@
-import { conversationEventSchema, conversationIdSchema } from '@agent-server/protocol'
+import { conversationEventSchema, conversationIdSchema, turnSkillNoticesSchema, type Turn, type TurnSkillNotice } from '@agent-server/protocol'
 import type { Conversation, ConversationDetail, ConversationEvent, ConversationMessagesPage, FileRef, Message, Page, Project, TurnFeedback, ViewStateInput } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
 import { createPlatformUser } from './create-platform-user.js'
@@ -48,6 +48,27 @@ async function messagePage(tx: Transaction, id: string, before: number | null, l
   const refs = await messageFiles(tx, page.map(row => row.message_id))
   const items = page.map(row => message({ ...row, file_refs: refs.get(row.message_id) }))
   return { items, nextCursor: rows.length > limit ? String(items[0]?.sequence) : null }
+}
+
+// Notices belong to a turn, not to the model answer. Read only this page's
+// public events so a reconnect can resume at the conversation's normal cursor.
+async function turnsWithNotices(tx: Transaction, id: string, rows: TurnRow[]): Promise<Turn[]> {
+  if (!rows.length) return []
+  const events = await tx.rows<{ turn_id: string; payload: unknown }>(`
+    SELECT turn_id, payload FROM conversation_events
+    WHERE conversation_id=CAST($1 AS BIGINT) AND type='turn.skill_notice'
+      AND turn_id IN (${rows.map((_, i) => '$' + (i + 2)).join(', ')}) ORDER BY seq
+  `, [id, ...rows.map(row => row.turn_id)])
+  const byTurn = new Map<string, TurnSkillNotice[]>()
+  for (const event of events) {
+    const notices = byTurn.get(event.turn_id) ?? []
+    notices.push(...turnSkillNoticesSchema.parse(event.payload).notices)
+    byTurn.set(event.turn_id, notices)
+  }
+  return rows.map(row => {
+    const skillNotices = byTurn.get(row.turn_id)
+    return skillNotices ? { ...turn(row), skillNotices } : turn(row)
+  })
 }
 
 async function requireStandaloneChat(tx: Transaction, id: string) {
@@ -150,7 +171,7 @@ export class ConversationQueries implements ConversationRepository {
     return this.database.transaction(async (tx) => {
       const row = await visibleConversation(tx, actor, id)
       const page = await messagePage(tx, id, null, limit)
-      const turns = (await tx.rows<TurnRow>(`
+      const turns = await turnsWithNotices(tx, id, await tx.rows<TurnRow>(`
         SELECT ${rowColumns('turns', 't.')} FROM turns t JOIN messages m ON m.message_id = t.user_message_id
         WHERE t.conversation_id = CAST($1 AS BIGINT) AND (
           m.message_seq >= $2 OR t.${activeTurnPredicate} OR EXISTS (
@@ -158,7 +179,7 @@ export class ConversationQueries implements ConversationRepository {
           )
         )
         ORDER BY m.message_seq, t.attempt
-      `, [id, page.items[0]?.sequence ?? 0])).map(turn)
+      `, [id, page.items[0]?.sequence ?? 0]))
       return {
         conversation: conversation(row),
         messages: page.items,
@@ -212,13 +233,21 @@ export class ConversationQueries implements ConversationRepository {
     return this.database.transaction(async (tx) => {
       const row = await visibleConversation(tx, actor, id)
       const page = await messagePage(tx, id, sequence, limit)
-      const replyTurns = page.items.flatMap(item => item.turnId ? [item.turnId] : [])
-      const rows = replyTurns.length ? await tx.rows<TurnRow>(`
+      const replies = page.items.flatMap(item => item.turnId ? [item.turnId] : [])
+      // An explicitly requested skill may fail before an assistant message exists.
+      const users = page.items.filter(item => item.role === 'user').map(item => item.id)
+      const predicates = [
+        ...(replies.length ? [`t.turn_id IN (${replies.map((_, i) => '$' + (i + 2)).join(', ')})`] : []),
+        ...(users.length ? [`(t.user_message_id IN (${users.map((_, i) => '$' + (i + replies.length + 2)).join(', ')})
+          AND EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=t.conversation_id
+            AND e.turn_id=t.turn_id AND e.type='turn.skill_notice'))`] : []),
+      ]
+      const rows = predicates.length ? await tx.rows<TurnRow>(`
         SELECT ${rowColumns('turns', 't.')} FROM turns t JOIN messages m ON m.message_id = t.user_message_id
-        WHERE t.conversation_id = CAST($1 AS BIGINT) AND t.turn_id IN (${replyTurns.map((_, i) => `$${i + 2}`).join(', ')})
+        WHERE t.conversation_id = CAST($1 AS BIGINT) AND (${predicates.join(' OR ')})
         ORDER BY m.message_seq, t.attempt
-      `, [id, ...replyTurns]) : []
-      return { ...page, turns: rows.map(turn), cursor: row.last_event_seq }
+      `, [id, ...replies, ...users]) : []
+      return { ...page, turns: await turnsWithNotices(tx, id, rows), cursor: row.last_event_seq }
     })
   }
 

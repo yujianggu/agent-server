@@ -21,7 +21,11 @@ for arg in "$@"; do
         echo "fatal: could not read Username for 'https://git.example.org': terminal prompts disabled" >&2
         exit 128
       fi
-      arg="$root/\${arg##*/}"
+      if [[ " $* " == *" clone "* ]]; then
+        args=("-c" "url.$root/.insteadOf=https://git.example.org/fixtures/" "\${args[@]}")
+      else
+        arg="$root/\${arg##*/}"
+      fi
       ;;
     https://*) exit 1 ;;
   esac

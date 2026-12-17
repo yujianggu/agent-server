@@ -21,6 +21,14 @@
 
 页面入口和编辑方式见 [后台管理页面事实](../product-interaction/admin-pages.md#页面事实)。字段约束、保存校验和业务引用保护见 [领域证据](sources.md)。
 
-`skill_repo_dir` 和 `plugin_repo_dir` 指定服务端创建临时 Git 仓库的父目录。工作目录的变更在重启后生效，托管仓库地址来自[官方市场来源](../expertise-capabilities/repositories/README.md#官方市场来源)。[公开市场版本](../expertise-capabilities/sync/README.md#本地版本与历史恢复)使用按数据库确定的独立存储路径。启动时校验临时 Git 目录和项目根目录与该路径互不重叠。[目录校验证据](sources.md)
+**服务从数据库读取目录。** 本机 PGlite 或 SQLite 空库的[初始化 SQL](../../../apps/agent-server/schema/init-local-work-directories.sql)写入三条配置。启动时按启用的目录类型从 `server_work_directories` 取最新记录，任一项缺失则启动失败。后台修改路径后重启生效。[目录校验证据](sources.md)
+
+| 目录类型 | 服务端用途 |
+| --- | --- |
+| `project-root-dir` | 保存用户的项目工作区。新库初值由初始化 SQL 指定，运行时只读取数据库配置 |
+| `skill_repo_dir` | 长期保留官方技能仓库 `installed/shared` 分支的完整本地克隆 |
+| `plugin_repo_dir` | 长期保留官方插件仓库 `installed/plugins` 分支的完整本地克隆 |
+
+[官方安装分支快照](../expertise-capabilities/repositories/README.md#官方安装分支快照)包含工作树和 `.git`，操作结束及服务重启时保留。目录可能包含多位用户的文件，平台未将完整克隆挂载到聊天。宿主机同一系统账号下的进程仍可能读取它，跨用户隔离需另行验证。启动时校验三项路径与按数据库隔离的[公开市场裸仓](../expertise-capabilities/sync/README.md#本地版本与历史恢复)互不重叠。
 
 导出以版本 1 文档读取完整字典。导入预览比较当前状态与拟导入文档，返回差异与确认版本。确认时重新核验版本和工作目录引用，再同步字典类型、值和父子关系。 [导入和导出能力](capability-catalog.md#字典与工作目录)

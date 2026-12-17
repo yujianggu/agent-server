@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { schemaVersion } from '../schema/index.mjs'
@@ -7,7 +7,13 @@ import { openDatabase } from '../src/adapters/persistence/database.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { WorkDirectoryRepository } from '../src/adapters/persistence/work-directories.js'
 import { runtimeStorage } from '../src/auth-config.js'
-import { projectRootCode } from '../src/work-directory-runtime.js'
+import { projectRootCode, projectRootPath } from '../src/work-directory-runtime.js'
+
+const seededDirectories = {
+  [projectRootCode]: '/Users/yuwujian/svr',
+  skill_repo_dir: join(homedir(), 'skills_cache'),
+  plugin_repo_dir: join(homedir(), 'plugins_cache'),
+}
 
 const localManaged = {
   AGENT_AUTH_MODE: 'managed',
@@ -19,16 +25,16 @@ test.each([
   [{}, 'data'],
   [{ AGENT_PROVIDER: 'mock' }, 'mock-data'],
   [localManaged, 'managed-data'],
-] as const)('uses a versioned local database and project root for %j', (env, profile) => {
+] as const)('selects the local initialization script without deriving a project root for %j', (env, profile) => {
   const root = join(tmpdir(), 'agent-server')
   const dataDir = join(root, '.agent-server', `${profile}-v${schemaVersion}`)
-  expect(runtimeStorage(root, env)).toEqual({ dataDir, databaseUrl: undefined, initialProjectRoot: `${dataDir}.projects` })
+  expect(runtimeStorage(root, env)).toEqual({ dataDir, databaseUrl: undefined, localDirectorySeed: {} })
 })
 
 test('honors an explicit directory or database URL and preserves hosted defaults', () => {
   const root = join(tmpdir(), 'agent-server')
   expect(runtimeStorage(root, { ...localManaged, AGENT_DATA_DIR: 'custom' }))
-    .toEqual({ dataDir: join(root, 'custom'), databaseUrl: undefined, initialProjectRoot: join(root, 'custom.projects') })
+    .toEqual({ dataDir: join(root, 'custom'), databaseUrl: undefined, localDirectorySeed: {} })
   const databaseUrl = 'postgres://localhost/shared'
   expect(runtimeStorage(root, { ...localManaged, DATABASE_URL: databaseUrl }))
     .toEqual({ dataDir: join(root, '.agent-server/managed-data'), databaseUrl })
@@ -61,10 +67,10 @@ test('initializes the latest local database once and preserves the old database 
       await expect(current.transaction(tx => tx.rows('SELECT user_id FROM users'))).resolves.toEqual([])
       await expect(current.transaction(tx => tx.rows("SELECT to_regclass('workspaces') AS workspace_table")))
         .resolves.toEqual([{ workspace_table: null }])
-      initial = await new WorkDirectoryRepository(current).list()
-      expect(initial.items).toEqual([expect.objectContaining({
-        dirTypeCode: projectRootCode, directoryPath: settings.initialProjectRoot,
-      })])
+      const repository = new WorkDirectoryRepository(current)
+      initial = await repository.list()
+      expect(initial.items).toHaveLength(3)
+      expect(await repository.configured()).toEqual(seededDirectories)
     } finally { await current.close() }
 
     const reopened = await openDatabase(settings)
@@ -98,9 +104,11 @@ test.each(['pglite', 'sqlite'] as const)('initializes %s on startup and keeps a 
         VALUES ('deployment-skills', 'skill', 'official', '自定义技能', 'gitlab', 'https://git.example.org/platform/skills')`))
       const repository = new WorkDirectoryRepository(db)
       const { items } = await repository.list()
-      expect(items).toHaveLength(1)
-      expect(items[0]).toMatchObject({ dirTypeCode: projectRootCode, directoryPath: settings.initialProjectRoot })
-      await repository.update(items[0]!.id, projectRootCode, custom)
+      expect(await repository.configured()).toEqual(seededDirectories)
+      const findId = (code: string) => items.find(item => item.dirTypeCode === code)!.id
+      await repository.update(findId(projectRootCode), projectRootCode, custom)
+      await repository.update(findId('skill_repo_dir'), 'skill_repo_dir', join(root, 'custom-skills'))
+      await repository.remove(findId('plugin_repo_dir'))
     } finally { await db.close() }
     const reopened = await openDatabase(settings)
     try {
@@ -109,14 +117,18 @@ test.each(['pglite', 'sqlite'] as const)('initializes %s on startup and keeps a 
       ))).toEqual([{ source_code: 'deployment-skills', kind: 'skill', name: '自定义技能', repo_url: 'https://git.example.org/platform/skills' }])
       const repository = new WorkDirectoryRepository(reopened)
       const { items } = await repository.list()
-      expect(items).toEqual([expect.objectContaining({ dirTypeCode: projectRootCode, directoryPath: custom })])
-      await repository.remove(items[0]!.id)
+      expect(await repository.configured()).toEqual({ [projectRootCode]: custom, skill_repo_dir: join(root, 'custom-skills') })
+      for (const item of items) await repository.remove(item.id)
     } finally { await reopened.close() }
 
     // Reopening an installed schema must not replay the first-install directory seed.
     const installed = await openDatabase(settings)
     try {
-      expect(await new WorkDirectoryRepository(installed).configured()).toEqual({})
+      const configured = await new WorkDirectoryRepository(installed).configured()
+      expect(configured).toEqual({})
+      expect(() => projectRootPath(configured[projectRootCode])).toThrow(expect.objectContaining({
+        code: 'WORK_DIRECTORY_INVALID', details: { workDirectory: { code: projectRootCode, reason: 'missing' } },
+      }))
     } finally { await installed.close() }
   } finally { await rm(root, { recursive: true, force: true }) }
 })
@@ -125,6 +137,6 @@ test('initializes an in-memory development SQLite database on the service connec
   const settings = runtimeStorage(tmpdir(), { AGENT_DATA_DIR: 'agent-memory', DATABASE_URL: 'sqlite::memory:' })
   const db = await openDatabase(settings)
   try {
-    expect(await new WorkDirectoryRepository(db).configured()).toEqual({ [projectRootCode]: settings.dataDir + '.projects' })
+    expect(await new WorkDirectoryRepository(db).configured()).toEqual(seededDirectories)
   } finally { await db.close() }
 })

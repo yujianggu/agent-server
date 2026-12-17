@@ -30,7 +30,9 @@ export interface RepositorySkillInstallations {
 
 export type OfficialSourceBinding = Pick<RepositoryMarketSource, 'sourceCode' | 'kind' | 'gitProvider' | 'repoUrl'>
 export type ReviewedMarketSkill = Pick<MarketItem, 'sourceCode' | 'title' | 'status' | 'repoPath' | 'repoPathType' | 'repoRefType' | 'repoRef'>
-  & ({ skillCode: string } | { pluginCode: string | null })
+  & ({ skillCode: string; expectedVersion?: number | null } | { pluginCode: string | null })
+
+export type MarketItemPatch = UpdateMarketItemInput & { expected?: Extract<ReviewedMarketSkill, { skillCode: string }> }
 
 export type SyncFilter = { page: number; limit: number; status?: string; operator?: string; from?: Date; to?: Date }
 
@@ -62,6 +64,6 @@ export interface MarketplaceRepository {
   updateSource(actor: Actor, sourceCode: string, input: AdminUpdateMarketSourceInput, scope?: MarketKind | 'allSources'): Promise<MarketSource>
   deleteSource(actor: Actor, sourceCode: string): Promise<string>
   createItem(actor: Actor, input: CreateMarketItemInput, requireActiveSession?: () => Promise<void>): Promise<MarketItem>
-  updateItem(actor: Actor, id: string, input: UpdateMarketItemInput, requiredKind?: MarketKind, requireActiveSession?: () => Promise<void>): Promise<MarketItem>
+  updateItem(actor: Actor, id: string, input: MarketItemPatch, requiredKind?: MarketKind, requireActiveSession?: () => Promise<void>): Promise<MarketItem>
   deleteItem(actor: Actor, id: string, expected: ReviewedMarketSkill): Promise<string>
 }

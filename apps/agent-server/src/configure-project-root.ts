@@ -27,7 +27,9 @@ export async function configureProjectRoot(path: string | undefined, env: NodeJS
   const directory = projectRootPath(path)
   const storage = runtimeStorage(repoRoot, env)
   const { dataDir } = storage
-  const databaseOptions = storage.initialProjectRoot ? { ...storage, initialProjectRoot: directory } : storage
+  const databaseOptions = storage.localDirectorySeed
+    ? { ...storage, localDirectorySeed: { projectRootOverride: directory } }
+    : storage
   const target = databaseTarget(databaseOptions)
   const paths = [dataDir]
   if (target.engine === 'sqlite' && target.path !== ':memory:') paths.push(target.path)

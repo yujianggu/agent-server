@@ -1,18 +1,23 @@
 import type { ManagedSkillApprovalInput, ManagedSkillInstallInput, ManagedSkillSaveSourcesInput, ManagedSkillSourcesView, SystemSkillInstallation } from '@agent-server/protocol'
 import type { Actor } from '../conversations/ports/conversation-repository.js'
 import { ServiceError } from '../../service-error.js'
+import type { SkillChanges } from './skill-change-resolver.js'
 import { marketBranch } from './draft-branch.js'
-import { GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, type GitSkillFiles, type ManagedSkillGit } from './git-repository.js'
-import { managedSkillMarketPath, type ManagedSkillRepository, type OwnedSkill, type PackagePublishInput } from './repository.js'
+import { GitSkillConflict, GitSkillCredentialRejected, GitSkillInvalid, GitSkillUnavailable, verifyPublishedTree,
+  type GitSkillFiles, type ManagedSkillGit } from './git-repository.js'
+import { managedSkillMarketPath, type ManagedSkillRepository, type MirrorVersion, type ReportPublicationFailure, type OwnedSkill, type PackagePublishInput } from './repository.js'
 import { prepareManagedSkillImport, validateManagedSkillSource } from './validate-source.js'
 
 export type ListSystemSkillInstallations = (actor: Actor) => Promise<SystemSkillInstallation[]>
 
-type SourceGit = Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive' | 'removeDraft'>
+type SourceGit = Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive' | 'removeDraft'> & { readonly remote?: string }
 
 export type ManagedSkills = {
+  skillChanges?: SkillChanges
+  wakePublications?(): void
   repository: Pick<ManagedSkillRepository, 'owned' | 'create' | 'update' | 'remove' | 'mine' | 'market' | 'catalog' | 'versions' | 'version'
     | 'archive' | 'restore' | 'usage' | 'withDraftWrite' | 'needsDraftCleanup'
+    | 'enqueuePublication' | 'publicationOperation' | 'cancelPublication' | 'recoverPublications'
     | 'marketCategories' | 'installedSource' | 'projectInstallations' | 'systemInstallations' | 'effectiveInstallations' | 'createVersion' | 'publication' | 'publish' | 'unlist' | 'installations' | 'installation' | 'ownedInstallation' | 'install' | 'uninstall'>
   git: SourceGit | (() => Promise<SourceGit>)
 }
@@ -28,9 +33,10 @@ const skillPolicy: SourcePolicy = {
   validate(id, source, ready) { validateManagedSkillSource(id, source, ready) },
 }
 
-export function createManagedSkillService({ repository, git }: ManagedSkills, policy = skillPolicy) {
-  // Bind one remote before entering repository transactions, including publish and install callbacks.
+export function createManagedSkillService({ repository, git, wakePublications }: ManagedSkills, policy = skillPolicy) {
   const bind = async () => packageOperations(repository, typeof git === 'function' ? await git() : git, policy)
+  // Resolve credentials only after the worker claims an operation, outside its transaction.
+  const mirror: MirrorVersion = async (...args) => (await bind()).mirror(...args)
   type Operations = ReturnType<typeof packageOperations>
   return {
     async remove(actor: Actor, id: string, workId: string) {
@@ -42,7 +48,14 @@ export function createManagedSkillService({ repository, git }: ManagedSkills, po
     saveSources: async (...args: Parameters<Operations['saveSources']>) => (await bind()).saveSources(...args),
     approve: async (...args: Parameters<Operations['approve']>) => (await bind()).approve(...args),
     install: async (...args: Parameters<Operations['install']>) => (await bind()).install(...args),
-    publish: async (...args: Parameters<Operations['publish']>) => (await bind()).publish(...args),
+    publish: (actor: Actor, id: string, input: PackagePublishInput, workId?: string) =>
+      repository.publish(actor, id, input, mirror, workId),
+    async enqueuePublication(actor: Actor, id: string, input: PackagePublishInput, workId: string) {
+      const operation = await repository.enqueuePublication(actor, id, input, workId)
+      wakePublications?.()
+      return operation
+    },
+    recoverPublications: (report?: ReportPublicationFailure) => repository.recoverPublications(mirror, undefined, report),
     trialPackage: async (...args: Parameters<Operations['trialPackage']>) => (await bind()).trialPackage(...args),
   }
 }
@@ -52,10 +65,11 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
   const conflict = () => new ServiceError(`${errorPrefix}_SOURCE_CONFLICT`, 409)
   const unavailable = () => new ServiceError(`${errorPrefix}_GIT_UNAVAILABLE`, 503)
 
-  async function gitResult<T>(operation: () => Promise<T>) {
+  async function gitResult<T>(operation: () => Promise<T>, publication = false) {
     try { return await operation() } catch (error) {
       if (error instanceof GitSkillInvalid) throw new ServiceError(`${errorPrefix}_SOURCE_INVALID`, 422)
       if (error instanceof GitSkillConflict) throw conflict()
+      if (publication && error instanceof GitSkillCredentialRejected) throw new ServiceError('MARKET_GIT_CREDENTIAL_INVALID', 409)
       if (error instanceof GitSkillUnavailable) throw unavailable()
       throw error
     }
@@ -131,18 +145,24 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
     return repository.install(actor, id, input, validateDraft, projectId, workId)
   }
 
-  async function publish(actor: Actor, id: string, input: PackagePublishInput, workId?: string) {
-    return repository.publish(actor, id, input, async (owned, version) => {
-      const market = await read(marketBranch, owned.marketPath)
-      const mirrored = await gitResult(() => git.publish(owned.draftBranch, owned.draftPath, version.commit,
-        owned.marketPath, market.commit, `Publish ${id} v${version.version} (${input.requestId})`))
-      if (!mirrored.commit) throw unavailable()
-      if (policy.kind === 'plugin') {
-        const metadata = policy.validate(id, mirrored, true)
-        if (!metadata || metadata.packageDigest !== version.packageDigest || metadata.packageVersion !== version.packageVersion) throw unavailable()
+  const mirror: MirrorVersion = async (owned, version, beforePush, requestId, marketCommit, remote) => {
+    if (remote !== undefined && git.remote?.startsWith('https://') && git.remote !== remote) {
+      throw new ServiceError('MARKET_ITEM_CHANGED', 409)
+    }
+    const mirrored = await gitResult(async () => {
+      if (marketCommit !== undefined) {
+        return verifyPublishedTree(git, owned.draftBranch, owned.draftPath, version.commit, owned.marketPath, marketCommit)
       }
-      return mirrored.commit
-    }, workId)
+      const market = await git.read(marketBranch, owned.marketPath)
+      return git.publish(owned.draftBranch, owned.draftPath, version.commit, owned.marketPath, market.commit,
+        `Publish ${owned.id} v${version.version} (${requestId})`, beforePush)
+    }, true)
+    if (!mirrored.commit) throw unavailable()
+    if (policy.kind === 'plugin') {
+      const metadata = policy.validate(owned.id, mirrored, true)
+      if (!metadata || metadata.packageDigest !== version.packageDigest || metadata.packageVersion !== version.packageVersion) throw conflict()
+    }
+    return mirrored.commit
   }
 
   async function trialPackage(actor: Actor, id: string, commit: string) {
@@ -152,5 +172,5 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
     return gitResult(() => git.archive(owned.draftBranch, owned.draftPath, commit))
   }
 
-  return { removeDraft, sources, saveSources, approve, install, publish, trialPackage }
+  return { removeDraft, sources, saveSources, approve, install, mirror, trialPackage }
 }

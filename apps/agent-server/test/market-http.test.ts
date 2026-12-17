@@ -2,7 +2,7 @@ import { insertOfficialMarketSources } from './official-market-fixture.js'
 import { publishInternalVersion } from './synced-skill-fixture.js'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { createMarketItemSchema, createProjectSchema, skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
+import { createMarketItemSchema, createProjectSchema, marketItemPageSchema, skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
 import { SkillInstallSync, type InstalledProjectionGit } from '../src/modules/managed-skills/install-sync.js'
 import { test, type TestContext } from 'vitest'
 import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
@@ -102,6 +102,14 @@ test('only an admin can remove a withdrawn external skill after all installation
   await database.transaction(tx => tx.run('INSERT INTO market_item_legacy_ids (legacy_id, item_id) VALUES ($1, CAST($2 AS BIGINT))', [legacy, card.id]))
   await error(await request('/admin/items/' + card.id, 'owner', 'DELETE', reviewed(card)), 404, 'NOT_FOUND')
   await assert.rejects(market.deleteItem(owner, card.id, reviewed(card)), { code: 'FORBIDDEN' })
+  const page = () => market.skillItemsPage(owner, { page: 1, limit: 20, sourceCode: code })
+  await assert.rejects(page(), { code: 'FORBIDDEN' })
+  async function checkRestrictions(blocker: MarketItem['deletionBlocker'], count = 0) {
+    const [current] = marketItemPageSchema.parse(await page()).items
+    assert.equal(current?.id, card.id)
+    assert.equal(current.deletionBlocker, blocker)
+    assert.equal(current.installationCount, count)
+  }
   await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
   await assert.rejects(market.deleteItem(owner, card.id, reviewed(card)), { code: 'MARKET_ITEM_PUBLISHED' })
   const installs = market.skillInstallations
@@ -110,6 +118,11 @@ test('only an admin can remove a withdrawn external skill after all installation
   const installPath = '/items/' + card.id + '/installation'
   await data(await request(installPath, 'member', 'PUT'))
   await data(await request(installPath + '?projectId=' + project.id, 'member', 'PUT'))
+  await checkRestrictions('published', 2)
+  for (const path of ['/items?kind=skill', '/admin/items?kind=skill']) {
+    const [listed] = (await data<MarketPage>(await request(path + '&sourceCode=' + code))).items
+    assert.ok(listed && !('deletionBlocker' in listed) && !('installationCount' in listed))
+  }
   const installed = await database.transaction(tx => tx.rows(`SELECT scope_type, version_number, source_commit, installation_metadata
     FROM managed_skill_installations WHERE repository_item_id=CAST($1 AS BIGINT) ORDER BY scope_type`, [card.id]))
   assert.deepEqual(installed.map(row => row.scope_type), ['project', 'user'])
@@ -120,8 +133,10 @@ test('only an admin can remove a withdrawn external skill after all installation
   }
   const withdrawn = await market.updateItem(owner, card.id, { status: 'unlisted' })
   const remove = () => market.deleteItem(owner, card.id, reviewed(withdrawn))
+  await checkRestrictions('installed', 2)
   await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
   await installs.uninstall(member, card.id)
+  await checkRestrictions('installed', 1)
   await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
   await installs.uninstall(member, card.id, project.id)
   const { insertGitOperation, finishGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
@@ -131,19 +146,26 @@ test('only an admin can remove a withdrawn external skill after all installation
     { skillKey: 'repo_' + card.id, oldPath: 'pending-path' },
     { skillKey: '7', oldPath: path(legacy) },
     { skillKey: '7', oldPath: null, targetPath: path(card.id) },
+    { skillKey: '7', oldPath: null, targetPath: 'pending-path', payload: { oldSkillKey: 'repo_' + legacy } },
   ]) {
     const targetPath = operation.targetPath ?? null
     const id = await database.transaction(tx => insertGitOperation(tx, {
       ownerUserId: member.userId, scopeType: 'user', scopeId: member.userId,
       skillKey: operation.skillKey, skillCode: 'report', kind: targetPath ? 'install' : 'cleanup',
       source: operation.skillKey === '7' ? 'mine' : 'repository', sourceCommit: targetPath ? 'a'.repeat(40) : null,
-      versionNumber: null, releaseRequestId: null, targetPath, payload: {}, oldPath: operation.oldPath,
+      versionNumber: null, releaseRequestId: null, targetPath, payload: operation.payload ?? {}, oldPath: operation.oldPath,
     }))
+    await checkRestrictions('pending')
     await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
     await database.transaction(tx => finishGitOperation(tx, id))
   }
   assert.deepEqual(await excludedSkills(database, code), [])
-  assert.equal(await remove(), card.id)
+  await checkRestrictions(null)
+  for (const expectedVersion of [null, 2]) {
+    await assert.rejects(market.deleteItem(owner, card.id, { ...reviewed(withdrawn), expectedVersion }), { code: 'MARKET_ITEM_CHANGED' })
+  }
+  assert.deepEqual(await excludedSkills(database, code), [])
+  assert.equal(await market.deleteItem(owner, card.id, { ...reviewed(withdrawn), expectedVersion: 1 }), card.id)
   assert.deepEqual(await excludedSkills(database, code), [{ skill_code: 'report' }])
   assert.deepEqual(await database.transaction(tx => tx.rows('SELECT 1 FROM market_item_legacy_ids WHERE legacy_id = $1', [legacy])), [])
   const replacement = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'report')), 201)
@@ -164,6 +186,7 @@ test.for(['report', '报表_100%'])('pending path references protect only the ex
     await tx.run('INSERT INTO market_item_legacy_ids (legacy_id, item_id) VALUES ($1, CAST($2 AS BIGINT))', [legacy, card.id])
   })
   const remove = () => market.deleteItem(owner, card.id, reviewed(card))
+  const blocker = async () => (await market.skillItemsPage(owner, { page: 1, limit: 1, sourceCode: code })).items[0]?.deletionBlocker
   const { insertGitOperation, finishGitOperation } = await import('../src/adapters/persistence/skill-install-git-operations.js')
   const queue = (oldPath: string | null, targetPath: string | null = null) => database.transaction(tx => insertGitOperation(tx, {
     ownerUserId: member.userId, scopeType: 'user', scopeId: member.userId, skillKey: '7',
@@ -179,6 +202,7 @@ test.for(['report', '报表_100%'])('pending path references protect only the ex
     { oldPath: null, targetPath: `a.b/repo-${code}/skill--${legacy}/sha-${'b'.repeat(64)}` },
   ]) {
     const id = await queue(oldPath, targetPath)
+    assert.equal(await blocker(), 'pending')
     await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
     await database.transaction(tx => finishGitOperation(tx, id))
   }
@@ -190,6 +214,7 @@ test.for(['report', '报表_100%'])('pending path references protect only the ex
     await queue(`a.b/repo-${code}/report--${card.id}0/sha-${sha}`),
     await queue(`a.b/repo-${code}/report--9${card.id}/sha-${sha}`),
   ]
+  assert.equal(await blocker(), null)
   assert.equal(await remove(), card.id)
   assert.deepEqual(await excludedSkills(database, code), [])
   for (const id of unrelated) await database.transaction(tx => finishGitOperation(tx, id))

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { modelIdSchema } from '@agent-server/protocol'
 import { schemaVersion } from '../schema/index.mjs'
@@ -64,13 +63,8 @@ export function runtimeStorage(repoRoot: string, env: NodeJS.ProcessEnv): Databa
   if (!local) return storage
 
   const target = databaseTarget(storage)
-  if (target.engine === 'pglite' || (target.engine === 'sqlite' && target.path === ':memory:')) {
-    return { ...storage, initialProjectRoot: `${dataDir}.projects` }
-  }
-  if (target.engine === 'sqlite') {
-    // Each SQLite file gets a stable workspace outside the protected service data directory.
-    const fileKey = createHash('sha256').update(resolve(target.path)).digest('hex')
-    return { ...storage, initialProjectRoot: resolve(`${dataDir}.sqlite-projects`, fileKey) }
+  if (target.engine === 'pglite' || target.engine === 'sqlite') {
+    return { ...storage, localDirectorySeed: {} }
   }
   return storage
 }

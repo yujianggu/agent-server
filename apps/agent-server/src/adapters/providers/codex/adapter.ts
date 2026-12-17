@@ -6,6 +6,11 @@ import { ProviderFailure, type ExecutionScope, type ProviderInput, type Provider
 import { CodexConnection, object, RpcFailure, type NotificationInbox, type RpcObject, type SpawnCodex } from './connection.js'
 import { CodexMessages, itemsIn } from './messages.js'
 import { matchesWorkingDirectory, prepareNamedWorkingDirectory } from './working-directory.js'
+import { ServiceError } from '../../../service-error.js'
+import { prepareProjectSkills } from './project-skills.js'
+import { explicitSkillInputs, invalidateSkillLoad, verifyExplicitSkills, type LoadedSkills } from './skill-loader.js'
+import { bindSkillReader, skillReaderTool } from './skill-reader.js'
+import { codexSkillLocation } from './skill-location.js'
 import { readModelCatalog } from './models.js'
 
 const args = [
@@ -70,11 +75,14 @@ interface Dispatch {
   connection: CodexConnection
   cwd: string
   threadId: string
+  loaded?: LoadedSkills
+  selected?: RpcObject[]
   providerTurnId?: string
   messages: CodexMessages
 }
 
 interface ThreadDirectory {
+  canonical?: string
   cwd: string
   matches(savedCwd: string): boolean | Promise<boolean>
 }
@@ -91,6 +99,8 @@ export class CodexProvider implements TurnProvider {
   constructor(private readonly options: CodexProviderOptions) {
     if (!isAbsolute(options.cwd) || (options.isolatedWorkspace && !isAbsolute(options.isolatedWorkspace.cwd))) throw new Error('Codex workspace path must be absolute')
   }
+
+  get supportsProjectSkills() { return !this.options.isolatedWorkspace }
 
   async listModels(): Promise<ModelCatalog> {
     if (this.closing) throw unavailable()
@@ -147,6 +157,7 @@ export class CodexProvider implements TurnProvider {
     const connection = new CodexConnection(child, requestTimeoutMs, Boolean(this.options.isolatedWorkspace))
     this.connecting = connection
     await connection.request('initialize', {
+      ...(!this.options.isolatedWorkspace && { capabilities: { experimentalApi: true } }),
       clientInfo: { name: 'agent_server', title: 'Agent Server', version: '0.1.0' },
     })
     connection.notify({ method: 'initialized' })
@@ -170,6 +181,7 @@ export class CodexProvider implements TurnProvider {
     if (!isolated) {
       const directory = await prepareNamedWorkingDirectory(this.options.cwd, scope, this.options.namedWorkspaceRoot)
       return {
+        canonical: directory.canonical,
         cwd: directory.cwd,
         matches: savedCwd => matchesWorkingDirectory(this.options.cwd, scope, savedCwd, directory, this.options.namedWorkspaceRoot),
       }
@@ -205,7 +217,8 @@ export class CodexProvider implements TurnProvider {
     }
     const result = existing
       ? await connection.request('thread/resume', { ...policy, threadId: existing, excludeTurns: true })
-      : await connection.request('thread/start', { ...policy, ephemeral: false })
+      : await connection.request('thread/start', { ...policy, ephemeral: false,
+        ...(input.projectSkills && directory.canonical && { dynamicTools: [skillReaderTool] }) })
     const thread = await this.checkedThread(result, directory, existing ?? undefined)
     if (thread.active) throw new ProviderFailure('PROVIDER_THREAD_BUSY')
     connection.loadedThreads.add(thread.id)
@@ -214,27 +227,54 @@ export class CodexProvider implements TurnProvider {
 
   async run(input: ProviderInput) {
     checkStopped(input.signal)
-    let connection: CodexConnection
-    let threadId: string
-    let cwd: string
+    let skills: Awaited<ReturnType<typeof prepareProjectSkills>> | undefined
     try {
-      connection = await this.connect()
-      checkStopped(input.signal)
-      const directory = await this.workingDirectory(input.scope)
-      cwd = directory.cwd
-      threadId = await this.thread(connection, input, directory)
-    } catch (error) {
-      checkStopped(input.signal)
-      if (error instanceof ProviderFailure) throw error
-      throw unavailable()
+      let connection: CodexConnection
+      let threadId: string
+      let cwd: string
+      try {
+        connection = await this.connect()
+        checkStopped(input.signal)
+        const directory = await this.workingDirectory(input.scope)
+        cwd = directory.cwd
+        const location = directory.canonical ? codexSkillLocation(directory.canonical) : null
+        if (location && input.projectSkills) {
+          skills = await prepareProjectSkills(connection, cwd, location, input.projectSkills, input.signal,
+            { userText: input.userText ?? input.text, skillNotice: input.skillNotice })
+        } else {
+          await input.inspectSkills?.(location)
+        }
+        checkStopped(input.signal)
+        threadId = await this.thread(connection, input, directory)
+      } catch (error) {
+        checkStopped(input.signal)
+        if (error instanceof ProviderFailure || error instanceof ServiceError) throw error
+        throw unavailable()
+      }
+      await this.dispatch({ input, connection, threadId, cwd, messages: new CodexMessages(input),
+        loaded: skills?.loaded }, skills?.token)
+    } finally {
+      skills?.release()
     }
+  }
 
+  private async dispatch(dispatch: Dispatch, token?: string | null) {
+    const { input, connection, threadId } = dispatch
     await input.bindThread(threadId)
     checkStopped(input.signal)
     const { inbox, unsubscribe } = connection.listen(threadId)
-    const dispatch = { input, connection, threadId, cwd, messages: new CodexMessages(input) }
     try {
-      await input.beforeDispatch()
+      if (dispatch.loaded) {
+        try {
+          const selected = explicitSkillInputs(input.userText ?? input.text, dispatch.loaded)
+          await verifyExplicitSkills(selected, dispatch.loaded)
+          dispatch.selected = selected
+        } catch {
+          invalidateSkillLoad(connection)
+          throw new ProviderFailure('SKILL_PREPARATION_FAILED')
+        }
+      }
+      await input.beforeDispatch(token)
       checkStopped(input.signal)
       await this.execute(dispatch, inbox)
     } finally {
@@ -242,7 +282,7 @@ export class CodexProvider implements TurnProvider {
     }
   }
 
-  private async startTurn({ connection, input, threadId, cwd }: Dispatch) {
+  private async startTurn({ connection, input, threadId, cwd, selected }: Dispatch) {
     let result: RpcObject
     try {
       const guidance = input.instruction
@@ -255,7 +295,8 @@ export class CodexProvider implements TurnProvider {
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },
         clientUserMessageId: input.clientUserMessageId,
-        input: guidance ? [textInput(guidance), textInput(input.text)] : [textInput(input.text)],
+        input: [...(guidance ? [textInput(guidance)] : []), textInput(input.text),
+          ...(selected ?? [])],
       })
     } catch (error) {
       if (error instanceof RpcFailure && error.reason === 'rejected') {
@@ -272,6 +313,7 @@ export class CodexProvider implements TurnProvider {
     const { connection, input, messages, threadId } = dispatch
     const { interruptTimeoutMs = 4_000, turnTimeoutMs = 5 * 60_000 } = this.options
     let interruptTimer: ReturnType<typeof setTimeout> | undefined
+    let unbind: (() => void) | undefined
     let finished = false
     let interrupted = false
     const interrupt = () => {
@@ -286,16 +328,28 @@ export class CodexProvider implements TurnProvider {
     try {
       const turn = await this.startTurn(dispatch)
       dispatch.providerTurnId = turn.id
+      finished = turn.status !== 'inProgress'
+      if (dispatch.loaded) unbind = bindSkillReader(connection, threadId, turn.id, dispatch.loaded, input.signal)
       await input.bindTurn(turn.id)
       if (input.signal.aborted) interrupt()
       if (turn.status === 'inProgress') {
-        await this.receiveTurn(inbox, turn.id, messages)
+        await this.receiveTurn(inbox, turn.id, messages, () => { finished = true })
       } else {
         for (const item of itemsIn(turn)) await messages.complete(item)
         terminal(turn)
       }
     } catch (error) {
-      if (!(error instanceof RpcFailure)) throw error
+      if (!(error instanceof RpcFailure)) {
+        // A persistence callback may fail before the upstream turn is finished.
+        // Keep its files pinned until Codex confirms termination or the child is closed.
+        if (dispatch.providerTurnId && !finished) {
+          unbind?.()
+          unbind = undefined
+          interrupt()
+          await this.drainInterrupted(connection, inbox, dispatch.providerTurnId)
+        }
+        throw error
+      }
       finished = true
       await connection.close()
       await this.reconcile({
@@ -309,13 +363,26 @@ export class CodexProvider implements TurnProvider {
       })
     } finally {
       finished = true
+      unbind?.()
       clearTimeout(deadline)
       clearTimeout(interruptTimer)
       input.signal.removeEventListener('abort', interrupt)
     }
   }
 
-  private async receiveTurn(inbox: NotificationInbox, turnId: string, messages: CodexMessages) {
+  private async drainInterrupted(connection: CodexConnection, inbox: NotificationInbox, turnId: string) {
+    try {
+      for (;;) {
+        const { method, params } = await inbox.next()
+        const turn = object(params.turn)
+        if (method === 'turn/completed' && turn.id === turnId) return
+      }
+    } catch {
+      await connection.close()
+    }
+  }
+
+  private async receiveTurn(inbox: NotificationInbox, turnId: string, messages: CodexMessages, completed: () => void) {
     for (;;) {
       const { method, params } = await inbox.next()
       const turn = object(params.turn)
@@ -323,10 +390,23 @@ export class CodexProvider implements TurnProvider {
       if (method === 'item/agentMessage/delta') await messages.delta(params.itemId, params.delta)
       if (method === 'item/completed') await messages.complete(object(params.item))
       if (method === 'turn/completed') {
+        completed()
         for (const item of itemsIn(turn)) await messages.complete(item)
         terminal(turn)
         return
       }
+    }
+  }
+
+  private async recoveryPage(connection: CodexConnection, threadId: string, cursor?: string) {
+    const params = { threadId, limit: 1, cursor }
+    try {
+      return await connection.request('thread/turns/list', { ...params, itemsView: 'full' })
+    } catch (error) {
+      if (!(error instanceof RpcFailure) || error.reason !== 'oversized') throw error
+      // Codex summary retains the client id and final answer, omitting tool
+      // payloads and potentially intermediate assistant commentary.
+      return connection.request('thread/turns/list', { ...params, itemsView: 'summary' })
     }
   }
 
@@ -337,11 +417,20 @@ export class CodexProvider implements TurnProvider {
     try {
       const connection = await this.connect()
       await this.readThread(connection, threadId, await this.workingDirectory(input.scope))
-      const { data } = await connection.request('thread/turns/list', { threadId, limit: 10, itemsView: 'full' })
-      const turns = Array.isArray(data) ? data.map(object) : []
-      matched = turns.find((turn) => providerTurnId
-        ? turn.id === providerTurnId
-        : itemsIn(turn).some((item) => item.type === 'userMessage' && item.clientId === clientUserMessageId))
+      // Keep the same ten-turn recovery window without combining large tool
+      // histories into a single response. Codex sends newest turns first.
+      const visited = new Set<string>()
+      let cursor: string | undefined
+      for (let page = 0; page < 10; page++) {
+        const { data, nextCursor } = await this.recoveryPage(connection, threadId, cursor)
+        if (!Array.isArray(data)) throw unknownOutcome()
+        matched = data.map(object).find((turn) => providerTurnId
+          ? turn.id === providerTurnId
+          : itemsIn(turn).some((item) => item.type === 'userMessage' && item.clientId === clientUserMessageId))
+        if (matched || typeof nextCursor !== 'string' || !nextCursor || visited.has(nextCursor)) break
+        cursor = nextCursor
+        visited.add(cursor)
+      }
     } catch {
       throw unknownOutcome()
     }

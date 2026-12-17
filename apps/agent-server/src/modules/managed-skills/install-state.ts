@@ -7,14 +7,16 @@ import type { GitOperation, GitOperationInput } from '../../adapters/persistence
 import { installedSkillKey } from './git-repository.js'
 import { operationMetadata, type InstallationMetadata } from './install-source.js'
 import { storedPath } from './install-paths.js'
+import { markSkillChange } from './resource-changes.js'
 
 export type InstallLocation = { ownerUserId: string; projectId?: string; skillKey: string }
+type StoredMetadata = InstallationMetadata | { contentHash: string; sourceCode?: never }
 export type InstallPin = { source: GitOperation['source']; commit: string; version: number | null;
-  requestId?: string | null; metadata?: InstallationMetadata | null }
+  requestId?: string | null; metadata?: StoredMetadata | null }
 export type EffectiveRow = {
   id: number | string; skill_code: string; user_id: string | null; project_id: number | string | null; skill_id: number | string | null;
   repository_item_id: number | string | null; version_number: number | null; source: InstallPin['source']; source_commit: string;
-  release_request_id: string | null; installation_metadata: InstallationMetadata | null
+  release_request_id: string | null; installation_metadata: StoredMetadata | null
 }
 
 export function scopeFields(location: InstallLocation): Pick<GitOperationInput, 'ownerUserId' | 'scopeType' | 'scopeId' | 'skillKey'> {
@@ -70,7 +72,7 @@ export async function pathReference(tx: Transaction, op: GitOperation, path: str
   return pending ? 'pending' : undefined
 }
 
-type Activation = Pick<GitOperation, 'skillKey' | 'skillCode' | 'scopeId' | 'scopeType' | 'source' |
+type Activation = Pick<GitOperation, 'ownerUserId' | 'skillKey' | 'skillCode' | 'scopeId' | 'scopeType' | 'source' |
   'versionNumber' | 'sourceCommit' | 'releaseRequestId'> & { payload?: GitOperation['payload'] }
 
 export async function samePin(tx: Transaction, current: EffectiveRow | undefined, op: Activation) {
@@ -79,14 +81,15 @@ export async function samePin(tx: Transaction, current: EffectiveRow | undefined
     && await effectiveKey(tx, current) === op.skillKey
 }
 
-export async function activate(tx: Transaction, op: Activation, current: EffectiveRow | undefined) {
+export async function activate(tx: Transaction, op: Activation, current: EffectiveRow | undefined, managedHash?: string) {
   if (await samePin(tx, current, op)) return
   const repository = op.source === 'repository'
   const now = tx.engine === 'postgres' ? "(now() AT TIME ZONE 'UTC')" : 'now()'
   const itemId = repository ? await resolveMarketItemId(tx, op.skillKey.slice(5)) : null
   if (repository && !itemId) throw new ServiceError('MARKET_ITEM_CHANGED', 409)
   const skillId = repository ? null : op.skillKey
-  const metadata = repository ? JSON.stringify(operationMetadata({ payload: op.payload ?? {} })) : null
+  const metadata = repository ? JSON.stringify(operationMetadata({ payload: op.payload ?? {} }))
+    : managedHash && storage(tx).kind === 'skill' ? JSON.stringify({ contentHash: managedHash }) : null
   if (current) {
     // Refreshing an external source keeps the original installation date.
     const stamp = repository && String(current.repository_item_id) === itemId ? '' : ', installed_at = ' + now
@@ -105,4 +108,5 @@ export async function activate(tx: Transaction, op: Activation, current: Effecti
     await tx.run(`UPDATE ${storage(tx).installableVersions} SET first_installed_at=now()
       WHERE ${storage(tx).id}=CAST($1 AS BIGINT) AND version_number=$2 AND first_installed_at IS NULL`, [op.skillKey, op.versionNumber])
   }
+  if (storage(tx).kind === 'skill') await markSkillChange(tx, op.ownerUserId)
 }

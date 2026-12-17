@@ -3,13 +3,16 @@ import {
   managedPluginCreateSchema, projectIdSchema,
   managedSkillApprovalSchema, managedSkillCommitSchema, managedSkillCreateSchema, managedSkillIdSchema, managedSkillInstallSchema, managedSkillJsonBytes,
   managedSkillWorkIdSchema, managedSkillPublishSchema, managedSkillSaveSourcesSchema, managedSkillSourcesViewSchema, managedSkillUninstallSchema, managedSkillUpdateSchema,
-  marketCategorySchema, type ManagedSkill,
+  marketCategorySchema, publicationOperationSchema, type ManagedSkill,
 } from '@agent-server/protocol'
 import { z } from 'zod'
 import type { Actor } from '../../modules/conversations/ports/conversation-repository.js'
 import { createManagedPluginService } from '../../modules/managed-plugins/service.js'
 import { createManagedSkillService, type ListSystemSkillInstallations, type ManagedSkills } from '../../modules/managed-skills/service.js'
 import { boundedInteger, HttpError, parse, readJson, success } from './boundary.js'
+
+const cancelPublicationSchema = managedSkillPublishSchema.pick({ requestId: true })
+const optionalOperation = publicationOperationSchema.nullable()
 
 function publicSkill({ id, name, summary, icon, authorName, workId, deleting }: ManagedSkill): ManagedSkill {
   return { id, name, summary, icon, authorName, workId, deleting }
@@ -90,11 +93,32 @@ export function createManagedSkillApi(options: ManagedSkills | undefined, collec
       return success(response, publicSkill(await repository.create(actor, input)), 201)
     }
 
-    const resource = /^\/([^/]+)(?:\/(detail|sources|versions|publication|installation|trial-package|archive|restore))?$/.exec(path.slice(root.length))
+    const resource = /^\/([^/]+)(?:\/(detail|sources|versions|publication|publication-operation|installation|trial-package|archive|restore))?$/.exec(path.slice(root.length))
     if (!resource) throw new HttpError('NOT_FOUND', 404)
     const id = parse(managedSkillIdSchema, resource[1])
     const action = resource[2]
     const workId = () => parse(managedSkillWorkIdSchema, request.headers[collection === 'skills' ? 'x-skill-id' : 'x-plugin-id'])
+    if (action === 'publication-operation') {
+      if (query.size) throw new HttpError('INVALID_INPUT', 400)
+      const expectedId = workId()
+      if (method === 'GET') {
+        const operation = await repository.publicationOperation(actor, id, expectedId)
+        await requireActiveSession()
+        return success(response, optionalOperation.parse(operation))
+      }
+      if (method === 'PUT') {
+        const input = parse(managedSkillPublishSchema, await readJson(request))
+        await requireActiveSession()
+        const operation = await services.enqueuePublication(actor, id, input, expectedId)
+        return success(response, publicationOperationSchema.parse(operation), 202)
+      }
+      if (method === 'DELETE') {
+        const { requestId } = parse(cancelPublicationSchema, await readJson(request))
+        await requireActiveSession()
+        const operation = await repository.cancelPublication(actor, id, requestId, expectedId)
+        return success(response, optionalOperation.parse(operation))
+      }
+    }
     if (method === 'POST' && (action === 'archive' || action === 'restore')) {
       const expectedId = workId()
       await requireActiveSession()

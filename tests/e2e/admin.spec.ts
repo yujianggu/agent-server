@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
-import { createServer } from 'node:net'
-import { resolve } from 'node:path'
-import { insertOfficialMarketSources } from '../../apps/agent-server/test/official-market-fixture'
 import { expect, test, type Page } from './fixture'
+import { openAdminGroup, withManagedAdmin } from './admin-fixture'
 
 async function expectRightDrawer(page: Page, dialog: ReturnType<Page['getByRole']>) {
   await expect(dialog).toBeVisible()
@@ -11,72 +8,6 @@ async function expectRightDrawer(page: Page, dialog: ReturnType<Page['getByRole'
     const rect = node.getBoundingClientRect()
     return [Math.round(rect.right), Math.round(rect.top), Math.round(rect.height)]
   })).toEqual([page.viewportSize()!.width, 0, page.viewportSize()!.height])
-}
-
-async function withManagedAdmin(page: Page, run: (fixture: {
-  origin: string; member: string; login: (email: string, target?: Page) => Promise<void>
-}) => Promise<void>) {
-  // The shared preview server uses development identity. Use an isolated managed session for this flow.
-  const { openDatabase } = await import('../../apps/agent-server/dist/adapters/persistence/database.js')
-  const { createDatabaseAccounts } = await import('../../apps/agent-server/dist/adapters/persistence/auth-accounts.js')
-  const { createDatabaseSessionAuth } = await import('../../apps/agent-server/dist/adapters/persistence/auth-sessions.js')
-  const { Store } = await import('../../apps/agent-server/dist/adapters/persistence/index.js')
-  const { MockProvider } = await import('../../apps/agent-server/dist/adapters/providers/index.js')
-  const { createManagedAuth } = await import('../../apps/agent-server/dist/transport/http/auth.js')
-  const { createDictionaryApi } = await import('../../apps/agent-server/dist/transport/http/dictionaries.js')
-  const { createWorkDirectoryApi } = await import('../../apps/agent-server/dist/transport/http/work-directories.js')
-  const { createAgentServer } = await import('../../apps/agent-server/dist/server.js')
-  const reservation = createServer()
-  reservation.listen(0, '127.0.0.1')
-  await once(reservation, 'listening')
-  const address = reservation.address()
-  if (!address || typeof address === 'string') throw new Error('Could not allocate a managed test port')
-  await new Promise<void>(done => reservation.close(() => done()))
-  const origin = 'http://127.0.0.1:' + address.port
-  const database = await openDatabase({})
-  const accounts = createDatabaseAccounts(database)
-  // Model repositories whose SKILL.md name is the directory name, without accessing upstream Git.
-  const store = new Store(database, undefined, async (_source, input) => input.repoPath.split('/').at(-1)!)
-  const app = createAgentServer({
-    store, provider: new MockProvider(),
-    webRoot: process.env.AGENT_E2E_DIR ? resolve(process.env.AGENT_E2E_DIR, 'web') : resolve('apps/web/dist'),
-    dictionaries: createDictionaryApi(database),
-    workDirectories: createWorkDirectoryApi(database),
-    managedAuth: createManagedAuth({ accounts, sessions: createDatabaseSessionAuth(database), publicOrigin: origin, allowLoopbackHttp: true }),
-  })
-  try {
-    await insertOfficialMarketSources(database)
-    const administrator = 'platform-admin@example.test'
-    const member = 'dictionary-e2e@example.test'
-    const password = randomUUID()
-    for (const email of [administrator, member]) {
-      const invite = await accounts.createInvite({ email })
-      const account = await accounts.acceptInvite(invite!.token, password)
-      expect(account).toBeTruthy()
-      if (email === administrator) expect(await accounts.setPlatformRole(account!.userId, 'admin')).toBe(true)
-    }
-    await app.start(address.port)
-
-    async function login(email: string, target = page) {
-      const login = await target.request.post(origin + '/api/v1/auth/login', {
-        headers: { Origin: origin }, data: { email, password },
-      })
-      expect(login.status()).toBe(200)
-    }
-    await login(administrator)
-    await run({ origin, member, login })
-  } finally {
-    await app.close()
-  }
-}
-
-async function openAdminGroup(page: Page, name: string) {
-  const nav = page.getByRole('navigation', { name: '后台管理导航' })
-  if (!await nav.isVisible()) await page.getByRole('button', { name: '展开二级菜单', exact: true }).click()
-  const group = nav.getByRole('region', { name, exact: true })
-  const toggle = group.getByRole('button', { name, exact: true })
-  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
-  return group
 }
 
 test('管理员可从首页和头像菜单进入后台，普通成员看不到入口', async ({ page }) =>
@@ -88,7 +19,7 @@ test('管理员可从首页和头像菜单进入后台，普通成员看不到�
     const accountMenu = page.getByRole('menu', { name: '账户菜单' })
     const adminEntry = '后台管理'
     const homeAdmin = homeNav.getByRole('link', { name: adminEntry })
-    const adminHeading = page.getByRole('main').getByRole('heading', { name: '市场卡片', exact: true })
+    const adminHeading = page.getByRole('main').getByRole('heading', { name: '市场技能列表', exact: true })
     await expect(homeNav.getByRole('link')).toHaveText(['流程知识', '质量应用', '资料空间', '业务看板', adminEntry])
     await expect(rail.getByRole('button', { name: adminEntry, exact: true })).toHaveCount(0)
     await page.setViewportSize({ width: 375, height: 800 })
@@ -144,7 +75,7 @@ test('桌面后台侧栏默认展开，三级菜单默认折叠并沿用插件�
     await projectToggle.press('Space')
     await skillsToggle.press('Enter')
     await expect(projectToggle).toHaveAttribute('aria-expanded', 'true')
-    const marketCards = nav.getByRole('link', { name: '市场卡片', exact: true })
+    const marketCards = nav.getByRole('link', { name: '市场技能列表', exact: true })
     await expect(marketCards).toHaveAttribute('aria-current', 'page')
     expect(await rowStyle(marketCards)).toEqual(selectedStyle)
     expect((await projectList.boundingBox())!.x - (await projectToggle.boundingBox())!.x).toBe(childIndent)
@@ -482,8 +413,204 @@ test('管理员按所属市场筛选来源并维护官方与仓库来源', async
     await expect(fresh.getByRole('rowheader', { name: '插件仓库', exact: true })).toHaveCount(0)
   }))
 
+test('用户安装技能翻页时末页记录已卸载，自动返回最后一个有效页', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin, seedInstallations }) => {
+    await seedInstallations()
+    // Simulate a larger first page. Subsequent requests see only the two remaining installations.
+    await page.route('**/api/v1/admin/skills/installations?*', async route => {
+      const response = await route.fetch()
+      const { data } = await response.json()
+      const items = Array.from({ length: 10 }, (_, i) => ({
+        ...data.items[1], id: String(i + 1), owner: { username: 'user' + i, displayName: '操作员' + i },
+      }))
+      await route.fulfill({ json: { success: true, data: { items, total: 11 } } })
+    }, { times: 1 })
+    await page.goto(origin + '/admin/skills/installations')
+    const pagination = page.getByRole('navigation', { name: '用户安装技能分页' })
+    await expect(pagination).toContainText('共 11 条')
+    const user = page.getByRole('rowheader').first()
+    await expect(user).toContainText('操作员0')
+    await expect(user).toContainText('user0')
+    await pagination.getByRole('button', { name: '下一页' }).click()
+    await expect(pagination).toContainText('共 2 条')
+    await expect(pagination.getByRole('button', { name: '第 1 页' })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('table', { name: '用户安装技能' })).toContainText('设备巡检')
+  }))
+
+test('用户安装技能按位置区分同代号，支持筛选、只读详情和重置', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin, seedInstallations }) => {
+    await page.goto(origin + '/admin')
+    const group = await openAdminGroup(page, '技能管理')
+    await group.getByRole('link', { name: '用户安装技能' }).click()
+    await expect(page).toHaveURL(origin + '/admin/skills/installations')
+    const table = page.getByRole('table', { name: '用户安装技能' })
+    await expect(table).toContainText('暂无符合条件的安装记录')
+    await seedInstallations()
+    await page.reload()
+    const pagination = page.getByRole('navigation', { name: '用户安装技能分页' })
+    await expect(pagination).toContainText('共 2 条')
+    await pagination.getByLabel('每页条数').selectOption('20')
+    await expect(table.getByRole('button', { name: 'report-tools' })).toHaveCount(2)
+    await expect(table).toContainText('报表工具')
+    await expect(table).toContainText('设备巡检')
+    await expect(table.getByRole('checkbox')).toHaveCount(0)
+    const search = page.getByRole('search', { name: '用户安装技能查询' })
+    await search.getByRole('searchbox').fill('  巡检  ')
+    await search.getByLabel('安装位置').selectOption('project')
+    await search.getByLabel('安装来源').selectOption('repository')
+    await search.getByRole('button', { name: '查询' }).click()
+    const code = table.getByRole('button', { name: 'report-tools' })
+    await expect(code).toHaveCount(1)
+    await expect(table).toContainText('数据仓库')
+    await expect(table).toContainText('v3')
+    await code.press('Enter')
+    const drawer = page.getByRole('dialog', { name: '安装详情' })
+    await expectRightDrawer(page, drawer)
+    await expect(drawer).toContainText('外部报表工具')
+    await expect(drawer).toContainText('设备巡检')
+    await expect(drawer.getByRole('textbox')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(code).toBeFocused()
+    await page.route('**/api/v1/admin/skills/installations?*', route => route.abort(), { times: 1 })
+    await search.getByRole('button', { name: '重置' }).click()
+    await table.getByRole('button', { name: '重试' }).click()
+    await expect(code).toHaveCount(2)
+    await page.getByRole('button', { name: '收起二级菜单', exact: true }).click()
+    await page.setViewportSize({ width: 390, height: 800 })
+    await table.getByRole('row').filter({ hasText: 'v2' }).getByRole('button').click()
+    await expectRightDrawer(page, drawer)
+    await expect(drawer).toHaveCSS('width', '390px')
+    await expect(drawer).toContainText('个人')
+  }))
+
+test('市场技能列表按代号查看只读详情，混合删除复核状态并保留未删除项', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    const { data: { context } } = await (await page.request.get(origin + '/api/v1/auth/session')).json()
+    const headers = { Origin: origin, 'X-Agent-Session-Context': context }
+    const path = origin + '/api/v1/admin/skills'
+    await expect(await page.request.post(path + '/sources', { headers, data: {
+      sourceCode: 'team', kind: 'skill', name: '团队仓库', gitProvider: 'github',
+      repoUrl: 'https://github.com/example/team', defaultBranch: 'main',
+    } })).toBeOK()
+    const ids: string[] = []
+    for (const code of ['weekly', 'monthly', 'daily']) {
+      const response = await page.request.post(path + '/items', { headers, data: {
+        sourceCode: 'team', kind: 'skill', repoPath: 'skills/' + code, title: code + ' 报告', summary: '报告内容',
+        status: code === 'daily' ? 'published' : 'draft',
+      } })
+      await expect(response).toBeOK()
+      ids.push((await response.json()).data.id)
+    }
+    await page.goto(origin + '/admin/skills')
+    const table = page.getByRole('table', { name: '市场技能列表' })
+    await expect(table.getByRole('columnheader')).toHaveText(['', '技能代号', '技能名称', '来源', '分类', '上架状态', '系统安装状态', '上架时间', '操作'])
+    const selectAll = table.getByRole('checkbox', { name: '全选当前页' })
+    await selectAll.check()
+    const code = table.getByRole('button', { name: 'weekly', exact: true })
+    const details = page.getByRole('dialog', { name: '卡片详情' })
+    for (const width of [1280, 390]) {
+      if (width === 390) await page.getByRole('button', { name: '收起二级菜单' }).click()
+      await page.setViewportSize({ width, height: 820 })
+      await code.press('Enter')
+      await expectRightDrawer(page, details)
+      await expect(details).toContainText('skills/weekly')
+      await expect(details).toContainText('报告内容')
+      await expect(details.locator('input, select, textarea')).toHaveCount(0)
+      if (width === 390) await expect(details).toHaveCSS('width', '390px')
+      await page.keyboard.press('Escape')
+      await expect(code).toBeFocused()
+      await expect(selectAll).toBeChecked()
+    }
+    const requested: string[] = []
+    page.on('request', req => {
+      if (req.method() === 'DELETE') requested.push(req.url())
+    })
+    await page.getByRole('button', { name: '删除', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '删除技能卡片' })
+    await expect(dialog).toContainText('已选 3 张技能卡片，待删除 2 张，保留 1 张')
+    await expect(dialog.getByRole('listitem').filter({ hasText: 'daily' })).toContainText('请先下架')
+    await expect(await page.request.patch(path + '/items/' + ids[1], { headers, data: { title: '新的月报' } })).toBeOK()
+    await dialog.getByRole('button', { name: '确认删除 2 张技能卡片' }).click()
+    await expect(dialog).toContainText('已删除 1 张技能卡片，保留 1 张，未完成 1 张')
+    await expect(dialog.getByRole('alert')).toContainText('已变更')
+    expect(requested.sort()).toEqual(ids.slice(0, 2).map(id => path + '/items/' + id).sort())
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(table.getByRole('checkbox', { name: '选择 新的月报' })).toBeChecked()
+    await expect(table.getByRole('checkbox', { name: '选择 daily 报告' })).toBeChecked()
+    await expect(code).toHaveCount(0)
+  }))
+
+test('市场技能列表在工具栏批量下架，取消保留勾选，混选时只提交已上架技能', async ({ page }) =>
+  withManagedAdmin(page, async ({ origin }) => {
+    const { data: { context } } = await (await page.request.get(origin + '/api/v1/auth/session')).json()
+    const headers = { Origin: origin, 'X-Agent-Session-Context': context }
+    const path = origin + '/api/v1/admin/skills'
+    await expect(await page.request.post(path + '/sources', { headers, data: {
+      sourceCode: 'reports', kind: 'skill', name: '报告仓库', gitProvider: 'github',
+      repoUrl: 'https://github.com/example/reports', defaultBranch: 'main',
+    } })).toBeOK()
+    const published: string[] = []
+    for (const code of ['weekly', 'monthly', 'draft', 'archived']) {
+      const response = await page.request.post(path + '/items', { headers, data: {
+        sourceCode: 'reports', kind: 'skill', repoPath: 'skills/' + code, title: code + ' 报告', summary: '报告内容',
+        status: code === 'draft' ? 'draft' : 'published',
+      } })
+      await expect(response).toBeOK()
+      const url = path + '/items/' + (await response.json()).data.id
+      if (code === 'archived') await expect(await page.request.patch(url, { headers, data: { status: 'unlisted' } })).toBeOK()
+      else if (code !== 'draft') published.push(url)
+    }
+    await page.goto(origin + '/admin/skills')
+    const table = page.getByRole('table', { name: '市场技能列表' })
+    const unlist = page.getByRole('button', { name: '下架', exact: true })
+    const all = table.getByRole('checkbox', { name: '全选当前页' })
+    await expect(table.getByRole('row')).toHaveCount(5)
+    await expect(table.getByRole('button', { name: /预览|下架/ })).toHaveCount(0)
+    await expect(unlist).toBeDisabled()
+    await table.getByRole('checkbox', { name: '选择 draft 报告' }).check()
+    await table.getByRole('checkbox', { name: '选择 archived 报告' }).check()
+    await expect(unlist).toBeDisabled()
+    await all.check()
+    const requests: string[] = []
+    page.on('request', req => {
+      if (req.method() === 'PATCH' && req.url().startsWith(path + '/items/')) requests.push(req.url())
+    })
+    await unlist.click()
+    const dialog = page.getByRole('dialog', { name: '下架技能卡片' })
+    await expect(dialog).toContainText('weekly 报告')
+    await expect(dialog).toContainText('monthly 报告')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(all).toBeChecked()
+    expect(requests).toEqual([])
+    await unlist.click()
+    await dialog.getByRole('button', { name: '确认下架 2 张技能卡片' }).click()
+    await expect(page.getByText('已下架 2 张技能卡片。已跳过 2 张未上架的卡片。')).toBeVisible()
+    expect(requests.sort()).toEqual(published.sort())
+    await expect(table.getByText('已下架', { exact: true })).toHaveCount(3)
+    await expect(table.getByText('草稿', { exact: true })).toHaveCount(1)
+    await expect(all).toBeChecked()
+    await expect(unlist).toBeDisabled()
+
+    for (const code of ['weekly', 'monthly']) {
+      await table.getByRole('button', { name: '上架 ' + code + ' 报告' }).click()
+      await expect(table.getByRole('row').filter({ hasText: code + ' 报告' })).toContainText('已上架')
+    }
+    await unlist.click()
+    await expect(await page.request.patch(published[0]!, { headers, data: { repoPath: 'skills/replaced' } })).toBeOK()
+    await dialog.getByRole('button', { name: '确认下架 2 张技能卡片' }).click()
+    await expect(dialog).toContainText('已下架 1 张技能卡片，跳过 2 张，未完成 1 张')
+    await expect(dialog.getByRole('alert')).toContainText('已变更')
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(table.getByRole('row').filter({ hasText: 'replaced' })).toContainText('已上架')
+  }))
+
 test('市场卡片的代号由来源确定，同一来源的草稿占用代号，切换来源后可保存', async ({ page }) =>
   withManagedAdmin(page, async ({ origin }) => {
+    const icon = 'https://images.example.test/report.svg'
+    const avatar = 'https://images.example.test/missing.png'
+    await page.route('https://images.example.test/**', route => route.request().url() === icon
+      ? route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12"/></svg>' })
+      : route.fulfill({ status: 404, body: '' }))
     const session = await page.request.get(origin + '/api/v1/auth/session')
     const { data: { context } } = await session.json()
     const headers = { Origin: origin, 'X-Agent-Session-Context': context }
@@ -498,16 +625,40 @@ test('市场卡片的代号由来源确定，同一来源的草稿占用代号�
       sourceCode: 'team-one', kind: 'skill', repoPath: 'skills/report', title: '报告草稿', summary: '尚未上架',
     } })).toBeOK()
     await page.goto(origin + '/admin')
-    const table = page.getByRole('table', { name: '市场卡片' })
+    const table = page.getByRole('table', { name: '市场技能列表' })
     await expect(table.getByRole('row').filter({ hasText: '报告草稿' })).toContainText('report')
     await page.getByRole('button', { name: '新建卡片' }).click()
     const editor = page.getByRole('dialog', { name: '新建卡片' })
+    await expectRightDrawer(page, editor)
     await expect(editor).toContainText('SKILL.md')
+    await expect(editor.getByRole('button', { name: /预览/ })).toHaveCount(0)
     await editor.getByLabel('来源', { exact: true }).selectOption('team-one')
-    await editor.getByLabel('标题').fill('另一张卡片')
-    await editor.getByLabel('简介').fill('来自其他目录')
-    await editor.getByLabel('仓库内路径').fill('another/report')
     const save = editor.getByRole('button', { name: '保存卡片' })
+    await editor.getByLabel('简介').fill('来自其他目录')
+    await editor.getByLabel('技能名称').fill('   ')
+    await save.click()
+    await expect(editor.getByRole('alert')).toContainText('技能名称')
+    await editor.getByLabel('技能名称').fill('另一张卡片')
+    await editor.getByLabel('作者：', { exact: true }).fill('报告小组')
+    await expect(editor.getByRole('button', { name: '图片地址', exact: true })).toHaveCount(0)
+    const changeIcon = editor.getByRole('button', { name: '更换技能图标', exact: true })
+    const iconInput = editor.getByLabel('图标地址')
+    await changeIcon.click()
+    await expect(iconInput).toBeFocused()
+    await expect(editor.getByLabel('作者头像地址')).toBeHidden()
+    await iconInput.fill('http://images.example.test/unsafe.png')
+    await changeIcon.click()
+    await expect(iconInput).toBeFocused()
+    const creates: string[] = []
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === path + '/items') creates.push(request.postDataJSON().sourceCode)
+    })
+    await iconInput.fill(icon)
+    await iconInput.press('Enter')
+    await expect(iconInput).toBeHidden()
+    await expect(editor.locator('.skill-card-icon img')).toHaveJSProperty('naturalWidth', 24)
+    expect(creates).toEqual([])
+    await editor.getByLabel('仓库内路径').fill('another/report')
     const attempt = page.waitForResponse(response => response.url() === path + '/items' && response.request().method() === 'POST')
     await save.click()
     const conflict = await attempt
@@ -517,40 +668,115 @@ test('市场卡片的代号由来源确定，同一来源的草稿占用代号�
     await editor.getByLabel('来源', { exact: true }).selectOption('team-two')
     await save.click()
     await expect(editor).toBeHidden()
+    expect(creates).toEqual(['team-one', 'team-two'])
     const second = table.getByRole('row').filter({ hasText: '另一张卡片' })
     await expect(second).toContainText('team-two')
     await expect(second).toContainText('report')
-    await second.getByRole('button', { name: '预览 另一张卡片' }).click()
-    const preview = page.getByRole('dialog', { name: '预览卡片' })
-    await expect(preview).toContainText('team-two')
-    await expect(preview).toContainText('report')
-    await preview.getByRole('button', { name: '返回列表' }).click()
-    await second.getByRole('button', { name: '编辑 另一张卡片' }).click()
-    const edit = page.getByRole('dialog', { name: '编辑卡片' })
+    await expect(second.getByRole('button', { name: /预览/ })).toHaveCount(0)
+    await second.getByRole('button', { name: '修改 另一张卡片' }).click()
+    const edit = page.getByRole('dialog', { name: '修改卡片' })
+    await expectRightDrawer(page, edit)
     await expect(edit).toContainText('report')
+    await expect(edit.getByLabel('技能名称')).toHaveValue('另一张卡片')
+    await expect(edit.getByLabel('作者：', { exact: true })).toHaveValue('报告小组')
+    await expect(edit.locator('.skill-card-icon img')).toHaveAttribute('src', icon)
+    await edit.getByLabel('作者：', { exact: true }).fill('月报小组')
+    await expect(edit.getByRole('button', { name: '图片地址', exact: true })).toHaveCount(0)
+    const editIcon = edit.getByRole('button', { name: '更换技能图标', exact: true })
+    const editAvatar = edit.getByRole('button', { name: '更换作者头像', exact: true })
+    const savedIcon = edit.getByLabel('图标地址')
+    const avatarInput = edit.getByLabel('作者头像地址')
+    await editIcon.click()
+    await expect(savedIcon).toBeFocused()
+    await expect(savedIcon).toHaveValue(icon)
+    await editAvatar.click()
+    await expect(savedIcon).toBeHidden()
+    await expect(avatarInput).toBeFocused()
+    const missingImage = page.waitForResponse(avatar)
+    await avatarInput.fill(avatar)
+    await avatarInput.blur()
+    expect((await missingImage).status()).toBe(404)
+    await expect(edit.locator('.skill-card-avatar svg')).toBeVisible()
+    await edit.getByRole('button', { name: '清空', exact: true }).click()
+    await expect(editAvatar).toBeFocused()
+    await editAvatar.click()
+    await expect(avatarInput).toHaveValue('')
+    const retry = page.waitForResponse(avatar)
+    await avatarInput.fill(avatar)
+    await avatarInput.blur()
+    expect((await retry).status()).toBe(404)
+    await editIcon.click()
+    await expect(avatarInput).toBeHidden()
+    await expect(savedIcon).toHaveValue(icon)
+    await editAvatar.click()
+    await expect(avatarInput).toHaveValue(avatar)
+    await editAvatar.click()
+    await expect(avatarInput).toBeHidden()
     await edit.getByLabel('仓库内路径').fill('another/monthly')
-    await edit.getByRole('button', { name: '预览卡片' }).click()
-    const pending = edit.getByRole('article', { name: '卡片预览' })
-    await expect(pending).toContainText('保存时')
-    await expect(pending).not.toContainText('report')
+    await expect(edit.getByRole('button', { name: /预览/ })).toHaveCount(0)
     const patch = page.waitForRequest(request => request.url().startsWith(path + '/items/') && request.method() === 'PATCH')
     await edit.getByRole('button', { name: '保存卡片' }).click()
-    expect((await patch).postDataJSON()).not.toHaveProperty('skillCode')
+    const submitted = (await patch).postDataJSON()
+    expect(submitted).not.toHaveProperty('skillCode')
+    expect(submitted).toMatchObject({ iconUrl: icon, authorAvatarUrl: avatar, authorName: '月报小组' })
     await expect(second).toContainText('monthly')
+    await second.getByRole('button', { name: 'monthly', exact: true }).click()
+    const details = page.getByRole('dialog', { name: '卡片详情' })
+    await expect(details.locator('h3').filter({ hasText: '另一张卡片' })).toBeVisible()
+    await expect(details).toContainText('monthly')
+    await expect(details).toContainText('月报小组')
+    await expect(details.locator('.skill-card-icon img')).toHaveJSProperty('naturalWidth', 24)
+    await expect(details.locator('.skill-card-avatar svg')).toBeVisible()
+    await expect(details.getByRole('button', { name: /图片地址|更换技能图标|更换作者头像/ })).toHaveCount(0)
+    await expect(details).not.toContainText(icon)
+    await expect(details).not.toContainText(avatar)
+    await expect(details.locator('input, select, textarea')).toHaveCount(0)
+    await details.getByRole('button', { name: '关闭', exact: true }).click()
+    await second.getByRole('button', { name: '修改 另一张卡片' }).click()
+    const desktop = page.viewportSize()!
+    await page.setViewportSize({ width: 390, height: 820 })
+    await expectRightDrawer(page, edit)
+    await editAvatar.click()
+    await edit.getByRole('button', { name: '清空', exact: true }).click()
+    await editIcon.click()
+    await expect(savedIcon).toHaveValue(icon)
+    await expect(edit.getByRole('button', { name: '完成', exact: true })).toBeInViewport()
+    await edit.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(editIcon).toBeFocused()
+    await editIcon.click()
+    const clearAvatar = page.waitForRequest(request => request.url().startsWith(path + '/items/') && request.method() === 'PATCH')
+    await edit.getByRole('button', { name: '保存卡片' }).click()
+    expect((await clearAvatar).postDataJSON()).toMatchObject({ iconUrl: icon, authorAvatarUrl: null })
+    await expect(edit).toBeHidden()
+    await page.setViewportSize(desktop)
     await second.getByRole('button', { name: '上架 另一张卡片' }).click()
-    const remove = second.getByRole('button', { name: '删除 另一张卡片' })
-    await expect(second.getByRole('button', { name: '下架 另一张卡片' })).toBeVisible()
-    await expect(remove).toHaveCount(0)
-    await second.getByRole('button', { name: '下架 另一张卡片' }).click()
+    const remove = page.getByRole('button', { name: '删除', exact: true })
+    await expect(second).toContainText('已上架')
+    await expect(second.getByRole('button', { name: /下架|删除/ })).toHaveCount(0)
+    await expect(remove).toBeDisabled()
+    const selected = second.getByRole('checkbox')
+    await selected.check()
+    await expect(table.getByRole('checkbox', { name: '全选当前页' })).toBeChecked({ indeterminate: true })
     await remove.click()
-    const confirmation = page.getByRole('dialog', { name: '删除市场卡片' })
+    const confirmation = page.getByRole('dialog', { name: '删除技能卡片' })
+    await expect(confirmation).toContainText('请先下架')
+    await expect(confirmation.getByRole('button', { name: /确认删除/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '下架', exact: true }).click()
+    const unlist = page.getByRole('dialog', { name: '下架技能卡片' })
+    await unlist.getByRole('button', { name: '确认下架 1 张技能卡片' }).click()
+    await expect(page.getByText('已下架 1 张技能卡片。')).toBeVisible()
+    await expect(second).toContainText('已下架')
+    await expect(selected).toBeChecked()
+    await remove.click()
+    await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused()
     await expect(confirmation).toContainText('team-two')
     await expect(confirmation).toContainText('monthly')
     await expect(confirmation).toContainText('不会删除上游仓库中的文件')
     await confirmation.getByRole('button', { name: '取消' }).click()
     await remove.click()
     await confirmation.getByRole('button', { name: '确认删除' }).click()
-    await expect(page.getByText('已删除市场卡片。')).toBeVisible()
+    await expect(page.getByText('已删除 1 张技能卡片。')).toBeVisible()
     await expect(second).toHaveCount(0)
     await expect(table.getByRole('row').filter({ hasText: '报告草稿' })).toContainText('report')
   }))
@@ -657,7 +883,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
     await page.goto(origin + '/admin/dictionaries')
     const skills = await openAdminGroup(page, '技能管理')
     const settings = await openAdminGroup(page, '系统配置')
-    await expect(skills.getByRole('link')).toHaveText(['市场卡片'])
+    await expect(skills.getByRole('link')).toHaveText(['市场技能列表', '系统安装技能', '用户安装技能'])
     await expect(settings.getByRole('link', { name: '市场来源配置' })).toBeVisible()
     await expect(settings.getByRole('link', { name: '数据字典' })).toHaveAttribute('aria-current', 'page')
     const main = page.getByRole('main')
@@ -978,7 +1204,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await expect(jump).toHaveValue('1')
     })
 
-    await test.step('按条件查询、分页和预览市场卡片', async () => {
+    await test.step('按条件查询、分页和查看市场技能详情', async () => {
       const marketPath = origin + '/api/v1/admin/skills'
       const headers = { Origin: origin, 'X-Agent-Session-Context': context }
       for (let index = 1; index <= 11; index++) {
@@ -989,38 +1215,48 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
         } })).toBeOK()
       }
       await openAdminGroup(page, '技能管理')
-      await skills.getByRole('link', { name: '市场卡片' }).click()
+      await skills.getByRole('link', { name: '市场技能列表' }).click()
       const breadcrumb = main.getByRole('navigation', { name: '面包屑' })
-      const currentCrumb = breadcrumb.getByRole('heading', { name: '市场卡片', exact: true })
+      const currentCrumb = breadcrumb.getByRole('heading', { name: '市场技能列表', exact: true })
       await expect(currentCrumb).toHaveAttribute('aria-current', 'page')
-      await expect(breadcrumb.getByRole('link', { name: '市场卡片', exact: true })).toHaveCount(0)
+      await expect(breadcrumb.getByRole('link', { name: '市场技能列表', exact: true })).toHaveCount(0)
       const parentCrumb = breadcrumb.getByRole('link', { name: '技能管理', exact: true })
       for (const property of ['font-size', 'font-weight', 'color']) {
         const value = await parentCrumb.evaluate((link, property) => getComputedStyle(link).getPropertyValue(property), property)
         await expect(currentCrumb).toHaveCSS(property, value)
       }
-      const filters = main.getByRole('search', { name: '市场卡片查询' })
-      const table = main.getByRole('table', { name: '市场卡片' })
-      const paginator = main.getByRole('navigation', { name: '市场卡片分页' })
+      const filters = main.getByRole('search', { name: '市场技能列表查询' })
+      const table = main.getByRole('table', { name: '市场技能列表' })
+      const paginator = main.getByRole('navigation', { name: '市场技能列表分页' })
       await expect(table.getByRole('row')).toHaveCount(12)
+      const checkAll = table.getByRole('checkbox', { name: '全选当前页' })
+      await checkAll.check()
+      await expect(main.getByText('已选 11 项')).toBeVisible()
       await paginator.getByRole('combobox', { name: '每页条数' }).selectOption('10')
       await expect(table.getByRole('row')).toHaveCount(11)
+      await expect(checkAll).not.toBeChecked()
+      await checkAll.check()
+      await expect(main.getByText('已选 10 项')).toBeVisible()
       await paginator.getByRole('button', { name: '下一页' }).click()
       await expect(table.getByRole('row')).toHaveCount(2)
-      await expect(table.getByRole('cell', { name: '11', exact: true })).toBeVisible()
+      await expect(checkAll).not.toBeChecked()
+      await checkAll.check()
+      await expect(main.getByText('已选 1 项')).toBeVisible()
       await paginator.getByRole('spinbutton', { name: '跳转页码' }).fill('1')
       await paginator.getByRole('button', { name: '前往' }).click()
       await expect(table.getByRole('row')).toHaveCount(11)
 
+      await checkAll.check()
       await filters.getByRole('searchbox', { name: '关键词' }).fill('card-11')
       await filters.getByRole('combobox', { name: '来源' }).selectOption('test-catalog')
       await filters.getByRole('combobox', { name: '上架状态' }).selectOption('published')
       await filters.getByRole('button', { name: '查询', exact: true }).click()
       await expect(paginator.getByText('共 1 条')).toBeVisible()
-      await table.getByRole('button', { name: '预览 精选技能' }).click()
-      const preview = page.getByRole('dialog', { name: '预览卡片' })
-      await expect(preview.getByRole('heading', { name: '精选技能' })).toBeVisible()
-      await preview.getByRole('button', { name: '返回列表' }).click()
+      await expect(checkAll).not.toBeChecked()
+      await table.getByRole('button', { name: 'card-11', exact: true }).click()
+      const details = page.getByRole('dialog', { name: '卡片详情' })
+      await expect(details).toContainText('精选技能')
+      await details.getByRole('button', { name: '关闭', exact: true }).click()
       await filters.getByRole('button', { name: '重置', exact: true }).click()
       await expect(paginator.getByText('共 11 条')).toBeVisible()
 
@@ -1036,7 +1272,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await expect(paginator.getByRole('button', { name: '第 1 页', exact: true })).toHaveAttribute('aria-current', 'page')
       await main.getByRole('button', { name: '新建卡片' }).click()
       const newCard = page.getByRole('dialog', { name: '新建卡片' })
-      await newCard.getByLabel('标题').fill('新增草稿')
+      await newCard.getByLabel('技能名称').fill('新增草稿')
       await newCard.getByLabel('简介').fill('列表增长后保留当前页。')
       await newCard.getByLabel('仓库内路径').fill('skills/added-draft')
       await newCard.getByRole('button', { name: '保存卡片' }).click()
@@ -1047,7 +1283,7 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await expect(page).toHaveURL(origin + '/admin/skills/overview')
       await expect(breadcrumb.getByRole('heading', { name: '技能管理', exact: true })).toBeFocused()
       const entries = main.getByRole('navigation', { name: '管理入口' })
-      await expect(entries.getByRole('link')).toHaveText(['市场卡片'])
+      await expect(entries.getByRole('link')).toHaveText(['市场技能列表', '系统安装技能', '用户安装技能'])
       await page.reload()
       await expect(breadcrumb.getByRole('heading', { name: '技能管理', exact: true })).toBeVisible()
       await breadcrumb.getByRole('link', { name: '后台管理', exact: true }).click()
@@ -1055,9 +1291,9 @@ test('管理员维护数据字典、工作目录和市场卡片，普通成员�
       await expect(breadcrumb.getByRole('heading', { name: '后台管理', exact: true })).toBeFocused()
       await expect(entries.getByRole('link', { name: '数据字典', exact: true })).toBeVisible()
       await entries.getByRole('link', { name: '技能管理', exact: true }).click()
-      await entries.getByRole('link', { name: '市场卡片', exact: true }).click()
+      await entries.getByRole('link', { name: '市场技能列表', exact: true }).click()
       await expect(page).toHaveURL(origin + '/admin')
-      await expect(breadcrumb.getByRole('heading', { name: '市场卡片', exact: true })).toBeFocused()
+      await expect(breadcrumb.getByRole('heading', { name: '市场技能列表', exact: true })).toBeFocused()
     })
 
     await login(member)

@@ -63,12 +63,14 @@
 | `managed_skill_market_publications` | `SkillPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `managed_skills` | `ManagedSkill` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `market_items` | `MarketItem` | [定义](expertise-capabilities/market/ontology.yaml) · [证据](expertise-capabilities/market/README.md#实现证据) |
+| `market_publication_operations` | `MarketPublicationOperation` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `market_sources` | `MarketSource` | [定义](expertise-capabilities/repositories/ontology.yaml) · [证据](expertise-capabilities/repositories/README.md#实现证据) |
 | `market_source_skill_exclusions` | `MarketSourceSkillExclusion` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
 | `market_source_sync_details` | `MarketSourceSyncDetail` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
 | `market_source_sync_tasks` | `MarketSourceSyncTask` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
 | `skill_install_git_operations` | `SkillInstallGitOperation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
 | `skill_market_categories` | `SkillMarketCategory` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `user_resource_changes` | `UserResourceChange` | [定义](expertise-capabilities/installations/ontology.yaml) · [技能变更与本地确认](expertise-capabilities/installations/README.md#技能变更与本地确认) · [证据](expertise-capabilities/installations/README.md#实现证据) |
 
 ## 资料空间
 

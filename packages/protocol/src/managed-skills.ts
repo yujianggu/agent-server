@@ -58,6 +58,15 @@ export const skillMarketCategoriesSchema = z.object({
 export const managedSkillPublishSchema = z.strictObject({
   version: managedSkillVersionNumberSchema, categoryId: skillMarketCategoryIdSchema, requestId: idSchema,
 })
+export const publicationOperationSchema = z.object({
+  ...managedSkillPublishSchema.shape,
+  status: z.enum(['pending', 'running', 'git_completed', 'completed', 'failed', 'superseded', 'cancelled']),
+  attemptCount: z.int().nonnegative(),
+  nextAttemptAt: timestamp.nullable(),
+  lastError: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/).nullable(),
+})
+export type PublicationOperation = z.infer<typeof publicationOperationSchema>
+
 export const managedSkillPublicationSchema = z.object({
   ...packageMetadata,
   version: managedSkillVersionNumberSchema,
@@ -85,6 +94,21 @@ export const skillReplacementSchema = z.strictObject({
 export type SkillReplacement = z.infer<typeof skillReplacementSchema>
 const replacementOptions = z.strictObject({ replacementToken: skillReplacementTokenSchema.optional() })
 export const repositorySkillInstallSchema = replacementOptions.extend({ expectedVersion: managedSkillVersionNumberSchema.optional() })
+export const adminSkillInstallationScopeSchema = z.enum(['user', 'project'])
+export const adminSkillInstallationSourceSchema = skillReplacementSchema.shape.currentSource
+const adminInstallation = z.strictObject({
+  id: bigintIdSchema, skillCode: marketSkillCodeSchema, name: z.string().min(1),
+  owner: z.strictObject({ username: z.string(), displayName: z.string() }),
+  source: adminSkillInstallationSourceSchema, sourceName: z.string().nullable(),
+  version: managedSkillVersionNumberSchema, installedAt: timestamp,
+})
+export const adminSkillInstallationSchema = z.discriminatedUnion('scope', [
+  adminInstallation.extend({ scope: z.literal('user'), project: z.null() }),
+  adminInstallation.extend({ scope: z.literal('project'), project: z.strictObject({ id: projectIdSchema, name: z.string() }) }),
+])
+export const adminSkillInstallationsSchema = z.strictObject({ items: z.array(adminSkillInstallationSchema), total: z.int().nonnegative() })
+export type AdminSkillInstallation = z.infer<typeof adminSkillInstallationSchema>
+
 const effectiveScope = z.discriminatedUnion('scope', [
   z.object({ scope: z.literal('user') }),
   z.object({ scope: z.literal('project'), projectId: projectIdSchema }),
@@ -97,7 +121,7 @@ const effectivePin = z.discriminatedUnion('source', [
 ])
 export const effectiveSkillInstallationsSchema = z.object({
   items: z.array(z.union([
-    z.strictObject({ scope: z.literal('system'), source: z.literal('system'), skillCode: managedSkillIdSchema }),
+    z.strictObject({ scope: z.literal('system'), source: z.literal('system'), skillCode: marketSkillCodeSchema }),
     z.intersection(effectiveScope, effectivePin),
   ])),
 })
@@ -115,7 +139,7 @@ export const projectSkillInstallationSchema = managedSkillInstallationSchema.ext
 export const projectSkillInstallationsSchema = z.object({ items: z.array(projectSkillInstallationSchema) })
 export const systemSkillInstallationSchema = z.strictObject({
   scope: z.literal('system'), source: z.literal('system'),
-  skill: managedSkillSchema.pick({ id: true, name: true, summary: true }), installedAt: timestamp,
+  skill: managedSkillSchema.pick({ name: true, summary: true }).extend({ id: marketSkillCodeSchema }), installedAt: timestamp,
 })
 export const systemSkillInstallationsSchema = z.object({ items: z.array(systemSkillInstallationSchema) })
 export const managedSkillMarketItemSchema = z.object({

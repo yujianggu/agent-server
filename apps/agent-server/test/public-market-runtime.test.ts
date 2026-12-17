@@ -4,11 +4,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketSourceSchema } from '@agent-server/protocol'
-import { openDatabase } from '../src/adapters/persistence/database.js'
+import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
 import { createMarketRuntime, marketStoragePath } from '../src/market-runtime.js'
 import { publicGit, validatePublicMarketRoot } from '../src/modules/marketplace/public-git.js'
 import { publicError } from '../src/transport/http/boundary.js'
 import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
+import { fixtureGitPath, insertOfficialMarketSources } from './official-market-fixture.js'
+
+async function configureOfficialSkillGit(t: TestContext, db: Database, base: string) {
+  t.onTestFinished(() => { vi.unstubAllEnvs() })
+  vi.stubEnv('AGENT_MARKET_REPOSITORY_HOSTS', 'git.example.org')
+  vi.stubEnv('PATH', fixtureGitPath(base))
+  execFileSync('git', ['init', '--quiet', '--bare', join(base, 'skills.git')])
+  await insertOfficialMarketSources(db)
+}
 
 const actor = { userId: 'test-owner' }
 async function fixture(t: TestContext) {
@@ -33,7 +42,7 @@ function discovery(kind: 'skill' | 'plugin', revision: string): RepositoryDiscov
   }] }
 }
 
-for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' works without any official source, even after restarting offline', async t => {
+for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' keeps local snapshots across restarts and routes installations by kind', async t => {
   const { base, root, paths } = await fixture(t)
   const dataDir = join(base, 'data')
   const code = 'public-' + kind
@@ -69,12 +78,25 @@ for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' works
   const snapshot = await sourceSync.files(actor, id, 1)
   expect(snapshot.files).toEqual(discovery(kind, 'a').entries[0]!.files.files)
   expect((await sourceSync.archive(actor, id, 1)).length).toBeGreaterThan(0)
+  const remote = join(base, 'skills.git')
+  const official = (...args: string[]) => execFileSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8' }).trim()
+  const installed = 'installed/shared:owner/public-skill/sample'
+  if (kind === 'skill') {
+    await expect(installs.install(actor, id)).rejects.toMatchObject({ code: 'MARKET_OFFICIAL_SOURCE_UNCONFIGURED' })
+    expect(await installs.list(actor, 'user')).toEqual([])
+    await configureOfficialSkillGit(t, runtime.database, base)
+  }
   expect(await installs.install(actor, id)).toMatchObject({ version: 1, commit: snapshot.commit })
+  if (kind === 'skill') expect(official('show', installed + '/v1/SKILL.md')).toContain('summary a')
   expect(discover).toHaveBeenCalledTimes(1)
   discover.mockResolvedValue(discovery(kind, 'b'))
   expect(await run()).toBe(id)
   expect((await installs.sources(actor, id)).commit).toBe(snapshot.commit)
   expect((await installs.refresh(actor, id)).version).toBe(2)
+  if (kind === 'skill') {
+    expect(official('ls-tree', '--name-only', installed)).toBe('v2')
+    expect(official('show', installed + '/v2/SKILL.md')).toContain('summary b')
+  }
   await runtime.store.market.updateSource(actor, code, { enabled: false }, 'allSources')
   expect((await installs.sources(actor, id)).files).toEqual(discovery(kind, 'b').entries[0]!.files.files)
   await installs.uninstall(actor, id)
@@ -86,7 +108,10 @@ for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' works
   git('update-ref', '-d', 'refs/heads/external/' + code)
   await expect(local.verifyExternalBase(code, snapshot.commit!)).rejects.toMatchObject({ code: 'MARKET_HISTORY_UNAVAILABLE' })
   expect(git('remote')).toBe('')
-  expect(git('ls-tree', kind === 'skill' ? 'installed/shared' : 'installed/plugins')).toBe('')
+  if (kind === 'skill') {
+    expect(git('branch', '--list', 'installed/shared')).toBe('')
+    expect(official('ls-tree', 'installed/shared')).toBe('')
+  } else expect(git('ls-tree', 'installed/plugins')).toBe('')
   expect(git('show', snapshot.commit + ':' + kind + 's/sample/' + snapshot.files[0]!.path)).toBe(
     Buffer.from(snapshot.files[0]!.content, 'base64').toString())
 }, 60000)

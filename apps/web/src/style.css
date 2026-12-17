@@ -548,6 +548,11 @@ button.sidebar-row-link { padding: 0; text-align: start; }
 .reading-width { max-width: var(--read-width); margin-inline: auto; }
 .thread-footer .composer textarea { min-height: 54px; }
 .turn-status, .turn-error { color: var(--muted); margin: 12px 0; font-size: 13px; }
+.skill-notices { margin: 12px 0; font-size: 13px; overflow-wrap: anywhere; }
+.skill-notices summary { cursor: pointer; color: var(--muted); }
+.skill-notice { margin: 4px 0; padding-left: 9px; border-left: 2px solid currentColor; }
+.skill-notice.unavailable { color: #83570e; }
+.skill-notice.recovered { color: var(--accent-dark); }
 .turn-error { color: #7c322d; }
 .turn-error button { margin-left: 8px; }
 .status-dot { display: inline-block; background: var(--accent); width: 7px; height: 7px; border-radius: 100%; margin-right: 7px; }

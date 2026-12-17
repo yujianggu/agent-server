@@ -4,6 +4,9 @@ import { openDatabase } from '../../apps/agent-server/dist/adapters/persistence/
 import { fixtureGitPath, insertOfficialMarketSources } from '../../apps/agent-server/test/official-market-fixture.ts'
 import { configureProjectRoot } from '../../apps/agent-server/dist/configure-project-root.js'
 
+// Keep the work directories seeded from the service account's home inside this test run.
+process.env.HOME = process.env.USERPROFILE = process.env.AGENT_E2E_DIR
+
 // Exercise the official HTTPS bindings without contacting a real Git host or using personal credentials.
 const remotes = join(process.env.AGENT_E2E_DIR, 'fixture-remotes')
 for (const kind of ['skills', 'plugins']) {

@@ -6,6 +6,9 @@ import { SidebarGroup } from '../../app/SidebarGroup'
 import { SidebarRestore } from '../../app/SidebarRestore'
 import { MarketAdminWorkspace } from '../plugins/MarketAdmin'
 import { AdminProjectsWorkspace, adminProjectsPath } from './AdminProjectsWorkspace'
+import { AdminSkillInstallations, skillInstallationsPath } from './AdminSkillInstallations'
+import { AdminSystemSkills } from './AdminSystemSkills'
+import { systemSkillsPath, systemInstallPath } from './system-skills'
 import { DictionaryWorkspace } from './DictionaryWorkspace'
 import { WorkDirectoriesWorkspace } from './WorkDirectoriesWorkspace'
 import './admin-workspace.css'
@@ -20,7 +23,9 @@ const settingsOverview = { url: '/admin/settings/overview', title: '系统配置
 const projectsEntry = { url: adminProjectsPath, title: '项目管理', icon: FolderKanban }
 const projectsPage = { id: 'projects', url: adminProjectsPath, title: '项目列表', icon: LayoutList } as const
 const skillPages = [
-  { id: 'items', url: adminUrl(), title: '市场卡片', icon: LayoutList },
+  { id: 'items', url: adminUrl(), title: '市场技能列表', icon: LayoutList },
+  { id: 'system', url: systemSkillsPath, title: '系统安装技能', icon: LayoutList },
+  { id: 'installations', url: skillInstallationsPath, title: '用户安装技能', icon: LayoutList },
 ] as const
 const dictionaryPage = { id: 'dictionaries', url: '/admin/dictionaries', title: '数据字典', icon: BookText } as const
 const workDirectoriesPage = { id: 'work-directories', url: '/admin/work-directories', title: '工作目录', icon: FolderCog } as const
@@ -69,7 +74,8 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
   const path = (route.split(/[?#]/)[0] ?? '').replace(/\/+$/, '')
   const project = /^\/admin\/projects\/([^/]+)$/.exec(path)?.[1]
   const projectId = projectIdSchema.safeParse(project).data
-  const pagePath = path === '/admin/skills/sources' ? marketSourcesPage.url : path === '/admin/skills' ? adminUrl() : path
+  const installing = path === systemInstallPath
+  const pagePath = installing ? systemSkillsPath : path === '/admin/skills/sources' ? marketSourcesPage.url : path === '/admin/skills' ? adminUrl() : path
   const page = projectId ? projectsPage : adminPages.find(entry => entry.url === pagePath)
   const overview = [adminOverview, skillsOverview, pluginsOverview, settingsOverview].find(entry => entry.url === path)
   const entries = overview === settingsOverview ? settingsPages
@@ -148,6 +154,13 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
         : page?.id === 'work-directories' ? <WorkDirectoriesWorkspace header={
           <AdminPageHeading title={page.title} parents={[adminOverview, settingsOverview]} navigate={followAdminLink} />
         } />
+        : page?.id === 'system' ? <AdminSystemSkills key={path} installing={installing} navigate={followAdminLink} header={
+          <AdminPageHeading title={installing ? '安装系统技能' : page.title} navigate={followAdminLink}
+            parents={installing ? [adminOverview, skillsOverview, page] : [adminOverview, skillsOverview]} />
+        } />
+        : page?.id === 'installations' ? <AdminSkillInstallations header={
+          <AdminPageHeading title={page.title} parents={[adminOverview, skillsOverview]} navigate={followAdminLink} />
+        } />
         : page ? <MarketAdminWorkspace key={page.id} section={page.id === 'sources' ? 'sources' : 'items'} kind={page.id === 'plugin-items' ? 'plugin' : 'skill'} header={
           <AdminPageHeading title={page.title} parents={[adminOverview, marketParent]} navigate={followAdminLink} />
         } />
@@ -162,7 +175,7 @@ export function AdminWorkspace({ route, navigate, allowed, sidebarOpen, setSideb
         </section>
         : <section className="admin-market-workspace">
           <header className="admin-workspace-heading"><h1>页面不存在</h1></header>
-          <InternalLink className="text-button" href={adminUrl()} navigate={selectPage}>返回市场卡片</InternalLink>
+          <InternalLink className="text-button" href={adminUrl()} navigate={selectPage}>返回市场技能列表</InternalLink>
         </section>}
     </main>
   </>

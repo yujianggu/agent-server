@@ -410,7 +410,7 @@ test('platform administrators can change source type but only delete unused repo
   }
 })
 
-test('only platform admins can delete the exact external skill card they reviewed', async t => {
+test('only platform admins can delete or unlist the exact external skill card they reviewed', async t => {
   const { email, token, actor, accounts, request, post, sessionHeaders } = await fixture(t, undefined, undefined, undefined, true)
   await post('/auth/invitations/accept', { token, password })
   const cookie = credential(await post('/auth/login', { email, password }))
@@ -436,7 +436,7 @@ test('only platform admins can delete the exact external skill card they reviewe
   expect((await remove(randomUUID())).status).toBe(400)
   expect((await remove(id, {})).status).toBe(400)
   for (const stale of [{ sourceCode: 'other' }, { skillCode: 'other' }, { title: '过期' }, { repoPath: 'old' },
-    { repoRefType: 'tag', repoRef: 'v1' }, { status: 'unlisted' }]) {
+    { repoRefType: 'tag', repoRef: 'v1' }, { status: 'unlisted' }, { expectedVersion: 1 }]) {
     expect(await (await remove(id, { ...expected, ...stale })).json()).toMatchObject({ error: { code: 'MARKET_ITEM_CHANGED' } })
   }
   expect(await (await remove(id)).json()).toEqual({ success: true, data: { id } })
@@ -444,6 +444,16 @@ test('only platform admins can delete the exact external skill card they reviewe
   expect(replacement).not.toBe(id)
   expect((await remove(id)).status).toBe(404)
   expect((await request(path + '/' + replacement, { headers })).status).toBe(200)
+
+  const patch = (body: object) => request(path + '/' + replacement, { method: 'PATCH', headers, body: JSON.stringify(body) })
+  expect((await patch({ status: 'published' })).status).toBe(200)
+  const snapshot = { ...expected, status: 'published', expectedVersion: null }
+  const unlist = (review: object) => patch({ status: 'unlisted', expected: review })
+  expect((await unlist({ ...snapshot, status: 'draft' })).status).toBe(400)
+  expect((await patch({ repoPath: 'changed' })).status).toBe(200)
+  expect(await (await unlist(snapshot)).json()).toMatchObject({ error: { code: 'MARKET_ITEM_CHANGED' } })
+  expect(await (await request(path + '/' + replacement, { headers })).json()).toMatchObject({ data: { status: 'published' } })
+  expect((await unlist({ ...snapshot, repoPath: 'changed' })).status).toBe(200)
 })
 
 test('paginates and filters the platform’s skill market cards in the administration area', async t => {
@@ -488,11 +498,17 @@ test('paginates and filters the platform’s skill market cards in the administr
   expect(pageTwo.status).toBe(200)
   const one = await pageOne.json() as { data: { total: number; page: number; items: { id: string }[] } }
   const two = await pageTwo.json() as typeof one
-  expect(one.data).toMatchObject({ total: 2, page: 1, items: [expect.any(Object)] })
+  expect(one.data).toMatchObject({ total: 2, page: 1, items: [{ deletionBlocker: null, installationCount: 0 }] })
   expect(two.data).toMatchObject({ total: 2, page: 2, items: [expect.any(Object)] })
   expect(new Set([...one.data.items, ...two.data.items].map(item => item.id))).toEqual(new Set([first.id, second.id]))
   const all = await request('/admin/skills/items?page=1&limit=20&q=' + encodeURIComponent('复盘'), { headers })
-  expect(await all.json()).toMatchObject({ data: { total: 5, page: 1 } })
+  expect(await all.json()).toMatchObject({ data: { total: 5, page: 1, items: expect.arrayContaining([
+    expect.objectContaining({ status: 'published', deletionBlocker: 'published', installationCount: 0 }),
+  ]) } })
+  await store.market.sourceSync.enqueue({ userId: session.data.user.id }, 'source-one')
+  expect(await (await request(path + '&page=1', { headers })).json()).toMatchObject({
+    data: { items: [{ deletionBlocker: 'sync', installationCount: 0 }] },
+  })
   const empty = await request('/admin/skills/items?page=5&q=no-matching-cards', { headers })
   expect(await empty.json()).toMatchObject({ data: { total: 0, page: 1, items: [] } })
   expect((await request(path + '&page=0', { headers })).status).toBe(400)

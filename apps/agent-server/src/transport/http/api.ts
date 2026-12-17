@@ -1,3 +1,5 @@
+import { systemSkillsApi } from './system-skills.js'
+import type { SystemSkillService } from '../../adapters/persistence/system-skills.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   completeHomeWorkItemSchema, conversationIdSchema, createHomeWorkItemSchema, continueSchema, homeWorkItemReferenceSchema, idSchema, libraryReferenceSchema, newConversationSchema, renameConversationSchema,
@@ -22,6 +24,7 @@ import { availableModels, validateSelectedModel } from '../../modules/turns/appl
 import type { TurnProvider } from '../../modules/turns/ports/turn-provider.js'
 import { boundedInteger, HttpError, idempotencyKey, parse, readJson, success } from './boundary.js'
 import { createAdminProjectApi, type AdminProjects } from './admin-projects.js'
+import { listAdminSkillInstallations, type AdminSkillInstallations } from './admin-skill-installations.js'
 import { changeUserAccess, type UserAccess } from './admin-users.js'
 import { createEventStream } from './events.js'
 import { createBusinessDashboardApi } from './business-dashboards.js'
@@ -38,6 +41,8 @@ import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 type RouteContext = {
   store: ConversationRepository & TurnRepository & {
     adminProjects: AdminProjects
+    systemSkills: SystemSkillService
+    adminSkillInstallations: AdminSkillInstallations
     listSystemSkillInstallations: ListSystemSkillInstallations
     projectManagement: ProjectRepository
     schedules: TaskRepository
@@ -135,6 +140,12 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
       }
       if (path === '/admin/plugins' || path.startsWith('/admin/plugins/')) {
         return pluginMarketAdmin(actor, path, params, request, response, requireAdmin)
+      }
+      if (path === '/admin/skills/system' || path === '/admin/skills/system/files') {
+        return systemSkillsApi(store.systemSkills, actor, path, params, request, response, requireAdmin)
+      }
+      if (route === 'GET /admin/skills/installations') {
+        return listAdminSkillInstallations(store.adminSkillInstallations, params, response, requireAdmin)
       }
       if (path === '/admin/skills' || path.startsWith('/admin/skills/')) {
         return skillMarketAdmin(actor, path, params, request, response, requireAdmin)

@@ -191,6 +191,8 @@ export const api = {
     request(conversationPath(id) + '/view-state', conversationSchema, write(state, 'PATCH')),
 }
 
+export const explicitSkillUnavailableMessage = '你点名的技能暂时不可用，本轮未执行。请稍后重试，或移除技能点名后重新发送。'
+
 export function errorText(error: unknown, fallback = '操作失败，请重试'): string {
   if (error instanceof ApiError) {
     const labels: Record<string, string> = {
@@ -200,6 +202,9 @@ export function errorText(error: unknown, fallback = '操作失败，请重试')
       NOT_FOUND: '没有找到这项内容',
       PROJECT_CHAT_READ_ONLY: projectChatReadOnlyMessage,
       PROVIDER_UNAVAILABLE: 'Codex 暂时无法执行任务',
+      SKILL_EXPLICIT_UNAVAILABLE: explicitSkillUnavailableMessage,
+      SKILL_PREPARATION_FAILED: '项目技能安装或加载失败，请检查技能来源和同名目录后重试。',
+      SKILL_SELECTION_CHANGED: '技能配置已变化，请重试本轮。',
       ATTACHMENT_NOT_READY: '附件还未就绪',
       TURN_ACTIVE: '此会话还有一轮任务正在执行',
       IDEMPOTENCY_CONFLICT: '提交记录已发生变化，请重新发送',

@@ -150,3 +150,5 @@
   .market-source-delete .modal-body { max-height: none; }
   .market-source-delete-list { max-height: none; }
 }
+.market-skill-table .admin-market-title { max-width: 220px; }
+.market-skill-table th[scope="row"] { min-width: 106px; }

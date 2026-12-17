@@ -13,10 +13,11 @@ beforeEach(async () => { base = await mkdtemp(join(tmpdir(), 'agent-work-dir-'))
 afterEach(async () => { await rm(base, { recursive: true, force: true }) })
 
 function settings() {
-  return { dataDir: join(base, 'db'), protectedPaths: [join(base, 'db'), join(base, 'projects')] }
+  return { protectedPaths: [join(base, 'db'), join(base, 'projects')] }
 }
 const skill = 'skill_repo_dir'
 const plugin = 'plugin_repo_dir'
+const repoPaths = () => ({ [skill]: join(base, 'skills'), [plugin]: join(base, 'plugins') })
 const details = (code: string, reason: string) => ({ code: 'WORK_DIRECTORY_INVALID', details: { workDirectory: { code, reason } } })
 
 test('requires an explicit absolute project root in the saved configuration', () => {
@@ -59,9 +60,12 @@ test('bootstraps a private database and restores a deleted project root director
   const database = await openDatabase({ dataDir })
   try {
     const repository = new WorkDirectoryRepository(database)
-    const list = await repository.list()
-    expect(list.items).toEqual([expect.objectContaining({ dirTypeCode: projectRootCode, directoryPath: first })])
-    await repository.remove(list.items[0]!.id)
+    const { items } = await repository.list()
+    expect(items).toHaveLength(3)
+    expect(await repository.configured()).toEqual({
+      [projectRootCode]: first, [skill]: expect.any(String), [plugin]: expect.any(String),
+    })
+    for (const item of items) await repository.remove(item.id)
     await new DataDictionaryRepository(database).deleteType('sys_server_dir_type')
   } finally { await database.close() }
 
@@ -73,15 +77,29 @@ test('bootstraps a private database and restores a deleted project root director
   } finally { await reopened.close() }
 })
 
-test('saved paths take effect only in the next runtime, with defaults for other repositories', async () => {
-  const options = settings()
-  const runtime = await createWorkDirectoryRuntime(options, {})
-  const path = join(base, 'new', 'skill-root')
-  expect(runtime.effectivePaths[skill]).toBe(options.dataDir + '.skills')
-  await expect(access(path)).rejects.toThrow()
-  const restarted = await createWorkDirectoryRuntime(options, { [skill]: path + '/./', custom_dir: 'records/../other' })
-  expect(restarted.effectivePaths).toEqual({ [skill]: path, [plugin]: options.dataDir + '.plugins' })
-  await expect(access(path)).rejects.toThrow()
+test.each([[skill, plugin], [plugin, skill]] as const)('requires a saved, nonempty %s path', async (code, other) => {
+  const configured = { [other]: repoPaths()[other] }
+  await expect(createWorkDirectoryRuntime(settings(), configured)).rejects.toMatchObject(details(code, 'missing'))
+  await expect(createWorkDirectoryRuntime(settings(), { ...configured, [code]: '' })).rejects.toMatchObject(details(code, 'missing'))
+})
+
+test('loads both repository paths from the database and applies edits on restart', async () => {
+  const database = await openDatabase({ dataDir: join(base, 'db') })
+  try {
+    const repository = new WorkDirectoryRepository(database)
+    const paths = repoPaths()
+    const record = await repository.create(skill, paths[skill])
+    await repository.create(plugin, paths[plugin])
+    const start = async () => createWorkDirectoryRuntime(settings(), await repository.configured())
+    const runtime = await start()
+    const path = join(base, 'new', 'skill-root')
+    await repository.update(record.id, skill, path + '/./')
+    expect(runtime.effectivePaths).toEqual(paths)
+    expect((await start()).effectivePaths).toEqual({ ...paths, [skill]: path })
+    await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await repository.remove(record.id)
+    await expect(start()).rejects.toMatchObject(details(skill, 'missing'))
+  } finally { await database.close() }
 })
 
 test('rejects invalid, unwritable, overlapping and symlinked repository paths at startup', async () => {
@@ -96,10 +114,10 @@ test('rejects invalid, unwritable, overlapping and symlinked repository paths at
   await chmod(readOnly, 0o500)
   try {
     for (const [candidate, reason] of [
-      ['relative', 'absolute'], [base + '/a/../b', 'absolute'], [base + '/bad\0path', 'absolute'], [join(link, 'repos'), 'overlap'], [options.dataDir + '.plugins', 'overlap'],
+      ['relative', 'absolute'], [base + '/a/../b', 'absolute'], [base + '/bad\0path', 'absolute'], [join(link, 'repos'), 'overlap'], [repoPaths()[plugin], 'overlap'],
       [file, 'unavailable'], [join(readOnly, 'child'), 'unavailable'],
     ]) {
-      const configured = { [skill]: candidate! }
+      const configured = { ...repoPaths(), [skill]: candidate! }
       await expect(createWorkDirectoryRuntime(options, configured)).rejects.toMatchObject(details(skill, reason!))
     }
     await expect(createWorkDirectoryRuntime(options, { [skill]: join(base, 'shared'), [plugin]: join(base, 'shared', 'sub') }))
@@ -109,35 +127,36 @@ test('rejects invalid, unwritable, overlapping and symlinked repository paths at
 
 test('switches temporary roots without reading or changing legacy Git storage', async () => {
   const options = settings()
-  const marker = options.dataDir + '.work-directories.json'
-  const legacy = join(options.dataDir + '.skills', 'remote.git')
+  const marker = join(base, 'db.work-directories.json')
+  const legacy = join(base, 'db.skills', 'remote.git')
   const target = join(base, 'temporary')
   await mkdir(legacy, { recursive: true })
   await writeFile(join(legacy, 'HEAD'), 'untouched')
   await writeFile(marker, 'not json')
 
-  const runtime = await createWorkDirectoryRuntime(options, { [skill]: target })
+  const runtime = await createWorkDirectoryRuntime(options, { ...repoPaths(), [skill]: target })
   expect(runtime.effectivePaths[skill]).toBe(target)
   expect(await readFile(marker, 'utf8')).toBe('not json')
   expect(await readFile(join(legacy, 'HEAD'), 'utf8')).toBe('untouched')
   await expect(access(target)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-test('checks default temporary paths against protected service storage', async () => {
-  const options = settings()
-  const nested = join(options.dataDir + '.plugins', 'uploads')
-  await expect(createWorkDirectoryRuntime({ ...options, protectedPaths: [nested] }, {}))
+test('checks configured temporary paths against protected service storage', async () => {
+  const nested = join(repoPaths()[plugin], 'uploads')
+  await expect(createWorkDirectoryRuntime({ protectedPaths: [nested] }, repoPaths()))
     .rejects.toMatchObject(details(plugin, 'overlap'))
 })
 
 test('rejects symlinks and directories writable by others for temporary Git operations', async () => {
   const options = settings()
   const outside = join(base, 'outside')
-  const path = options.dataDir + '.skills'
+  const path = repoPaths()[skill]
   await mkdir(outside, { mode: 0o700 })
   await symlink(outside, path)
-  await expect(createWorkDirectoryRuntime(options, {})).rejects.toMatchObject(details(skill, 'unavailable'))
+  await expect(createWorkDirectoryRuntime(options, repoPaths())).rejects.toMatchObject(details(skill, 'unavailable'))
   await rm(path)
+  await chmod(outside, 0o755)
+  await expect(createWorkDirectoryRuntime(options, { ...repoPaths(), [plugin]: outside })).rejects.toMatchObject(details(plugin, 'unavailable'))
   await chmod(outside, 0o777)
-  await expect(createWorkDirectoryRuntime(options, { [plugin]: outside })).rejects.toMatchObject(details(plugin, 'unavailable'))
+  await expect(createWorkDirectoryRuntime(options, { ...repoPaths(), [plugin]: outside })).rejects.toMatchObject(details(plugin, 'unavailable'))
 })

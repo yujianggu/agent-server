@@ -8,11 +8,14 @@
 
 ## 市场卡片与技能代号
 
+[官方发布任务](../packages/README.md#官方发布任务)在最终确认事务中切换卡片。任务已受理或市场 Git 分支有新提交时，原卡片的发布引用仍然有效。普通市场读取已确认的发布记录。
+
 | 对象 | 代号的唯一范围 |
 | --- | --- |
 | 「我的技能」托管作品 | 同一作者名下 `managed_skills.skill_code` 唯一，归档仍占用代号。不同作者可用同一代号。 |
 | 市场技能卡片 | 每个来源内 `market_items.skill_code` 唯一。草稿、上架和下架都占用代号，跨来源可重复。来源、类型和仓库路径仍须唯一。 |
-| 个人或项目安装 | 每个账号、每个项目分别按 `managed_skill_installations.skill_code` 唯一，系统预装独立。 |
+| 个人或项目安装 | 每个账号、每个项目分别按 `managed_skill_installations.skill_code` 唯一。 |
+| [系统安装](../installations/README.md#系统安装技能) | 全平台同代号只有一个系统版本，允许个人和项目另选版本。 |
 
 托管技能 API 仍以代号作为 `id`，版本和发布中的 `skill_id` 引用主键 `managed_skills.id`。官方卡片和托管安装通过 `(skill_id, skill_code)` 同时核对作品主键和代号。官方卡片下架后仍占用代号，其他作者的同代号技能不能发布到同一来源。
 
@@ -30,7 +33,7 @@ HTTP 接口遇到同来源路径冲突返回 `MARKET_ITEM_CONFLICT`，不同路�
 
 ## 删除外部技能卡片
 
-平台管理员删除外部技能草稿或已下架卡片前，须核对所见字段，确认该卡片没有个人、项目安装或待处理 Git 任务。删除同步管理的卡片时，默认把该来源下的技能代号加入排除名单，避免下次同步重新导入。同步卡片删除后，下一次成功同步才从本地来源分支清理对应目录。上游文件和本地 Git 历史保留。官方卡片由作者管理发布，禁止通过后台删除。[后台删除证据](#实现证据)
+平台管理员删除外部技能草稿或已下架卡片前，须核对所见字段，确认来源没有排队或运行中的同步任务，卡片没有个人、项目、系统安装或待处理 Git 任务。系统安装按安装元数据的 `itemId` 计入安装数量，同代号其他来源的安装不阻止当前卡片删除。删除同步管理的卡片时，默认把该来源下的技能代号加入排除名单，避免下次同步重新导入。同步卡片删除后，下一次成功同步才从本地来源分支清理对应目录。上游文件和本地 Git 历史保留。官方卡片由作者管理发布，禁止通过后台删除。[后台删除证据](#实现证据)
 
 ## 能力目录
 
@@ -42,7 +45,9 @@ HTTP 路径以 `/api/v1` 为前缀。
 | 市场来源和卡片后台 | `/admin/skills`、`/admin/plugins` 或 `/market/admin` 下的 `/sources` 与 `/items` 读写入口。技能和插件后台使用平台管理员权限并限制对应类型，通用入口使用市场管理员名单。这些入口均将官方来源作为只读记录。来源名称按保存值在平台内判重，区分大小写。 | `ReadMarketDirectory`、`ManageMarketSource`、`ManageMarketItem` | [EMarketApi、EMarketQuery、EMarketModel](#实现证据) |
 | 删除外部插件卡片 | `DELETE /admin/plugins/items/{id}` 核对 `pluginCode` 及所见来源、标题、状态、路径和 Git 引用。同步管理的卡片删除时默认排除该代号。 | `DeleteRepositorySkillCard`、`RemoveRepositorySkillCard` | [EMarketPlugin](#实现证据) |
 | 外部插件安装 | `GET /market/plugin-installations` 查询个人或项目。与外部技能共用 `/market/items/{id}/installation`、`/refresh`、`/sources` 和 `/download`，根据卡片种类选择安装表和本地裸仓。安装和更新提供 `expectedVersion` 时复核页面所见版本，卸载提供 `expectedCommit` 时复核所见提交。 | [安装与更新](../installations/README.md) | [EMarketPlugin](#实现证据) |
-| 删除外部技能卡片 | 平台管理员通过 `DELETE /admin/skills/items/{id}` 以正整数主键删除。请求体提交所见 `sourceCode`、`skillCode`、`title`、`status`、`repoPath`、`repoPathType`、`repoRef`、`repoRefType`。仅限无安装和待处理任务的草稿或已下架卡片。同步管理的卡片删除时默认加入来源排除名单，下一次成功同步清理内部目录并保留历史。 | `DeleteRepositorySkillCard`、`RemoveRepositorySkillCard` | [EMarketSkillDelete](#实现证据) |
+| 市场技能列表 | 平台管理员通过 `GET /admin/skills/items?page=…` 分页查询仓库技能。每条附带含系统安装在内的安装数量 `installationCount` 和删除限制 `deletionBlocker`，按已上架、来源同步中、仍有安装、待处理 Git 任务依次判断。普通市场不返回这些信息。 | `ReadMarketDirectory` | [EMarketSkillDelete、EMarketQuery](#实现证据) |
+| 下架外部技能卡片 | 市场技能列表对勾选的已上架项逐条调用 `PATCH /admin/skills/items/{id}`，将 `status` 设为 `unlisted`，并通过 `expected` 核对所见来源、代号、标题、状态、路径、Git 引用和内部版本。所见字段变化时返回 `MARKET_ITEM_CHANGED`。手动下架保留首次发布时间和已有安装，后续来源同步保留手动下架状态。 | `ManageMarketItem`、`WriteMarketItem` | [EMarketApi、EMarketQuery](#实现证据) |
+| 删除外部技能卡片 | 平台管理员通过 `DELETE /admin/skills/items/{id}` 以正整数主键删除。请求体提交所见 `sourceCode`、`skillCode`、`title`、`status`、`repoPath`、`repoPathType`、`repoRef`、`repoRefType`。市场技能列表另传 `expectedVersion`，同步卡片为所见内部版本，手工卡片为 `null`。旧请求省略此字段时沿用原有校验。仅限无安装和待处理任务的草稿或已下架卡片。同步管理的卡片删除时默认加入来源排除名单，下一次成功同步清理内部目录并保留历史。 | `DeleteRepositorySkillCard`、`RemoveRepositorySkillCard` | [EMarketSkillDelete](#实现证据) |
 | 市场技能代号校验 | 官方卡片取作品 `skill_code`，外部来源同步以 `SKILL.md` 的规范化 `name` 确定代号。同一来源内按技能代号与目录分别判重，手动下架仍占用代号。 | `ResolveMarketSkillCode`、`OneSkillCodePerMarketSource` | [EMarketSkillCode、EMarketModel](#实现证据) · [EMarketDiscovery](../sync/README.md#实现证据) |
 | 批量导入 OpenAI Skills | `npm run market:seed-openai`。从仓库内的目录快照校验技能代号、查找或创建仓库来源，补齐缺失的市场卡片，`skipped` 列出跳过的重复目录。 | `ImportOpenAiSkillCards`、`OneSkillCodePerMarketSource` | [EMarketSkillSeed](#实现证据) |
 
@@ -53,8 +58,8 @@ HTTP 路径以 `/api/v1` 为前缀。
 | EMarketPlugin | 官方和外部插件统一查询、来源代号校验、后台删除、外部插件安装及固定版本读取 | [市场查询和写入](../../../../apps/agent-server/src/adapters/persistence/market.ts) · [外部安装](../../../../apps/agent-server/src/adapters/persistence/repository-skill-installations.ts) · [安装与分页验证](../../../../apps/agent-server/test/market-http.test.ts) · [类型与权限校验](../../../../apps/agent-server/test/auth-http.test.ts) · [插件模型](../../../../apps/agent-server/schema/model/managed-plugins.json) |
 | EMarketModel | 市场来源、卡片、内部版本和安装记录 | [市场共享模型](../../../../apps/agent-server/schema/model/market.json) · [安装模型](../../../../apps/agent-server/schema/model/managed-skills.json) |
 | EMarketApi | 市场查询与后台管理入口，外部技能安装、刷新和卸载路径 | [市场 HTTP 路由](../../../../apps/agent-server/src/transport/http/market.ts) · [API 管理边界](../../../../apps/agent-server/src/transport/http/api.ts) · [市场协议](../../../../packages/protocol/src/market.ts) |
-| EMarketQuery | 来源与能力类型过滤、普通和后台可见性、两类来源的卡片数量与删除限制，官方来源固定禁止删除，仓库来源在删除时重新核对同步任务、卡片和本地历史 | [市场仓储](../../../../apps/agent-server/src/adapters/persistence/market.ts) · [官方来源删除接口测试](../../../../apps/agent-server/test/auth-http.test.ts) · [来源选择和绑定保护测试](../../../../apps/agent-server/test/managed-market-source.test.ts) · [来源状态与历史保护](../../../../apps/agent-server/test/market-sync.test.ts) · [后台卡片计数与删除限制](../../../../apps/agent-server/test/market-sync-http.test.ts) |
-| EMarketSkillDelete | 平台管理员按当前卡片主键与确认字段删除外部技能卡片，校验安装、旧标识和 Git 任务，保留同步历史并处理来源排除名单 | [后台入口](../../../../apps/agent-server/src/transport/http/market.ts) · [仓储接口](../../../../apps/agent-server/src/modules/marketplace/marketplace-repository.ts) · [删除事务](../../../../apps/agent-server/src/adapters/persistence/market.ts) · [后台接口测试](../../../../apps/agent-server/test/market-http.test.ts) · [删除确认用例](../../../../tests/e2e/admin.spec.ts) |
+| EMarketQuery | 来源与能力类型过滤、普通和后台可见性、两类来源的卡片数量与删除限制，官方来源固定禁止删除，仓库来源在删除时重新核对同步任务、卡片和本地历史 | [市场仓储](../../../../apps/agent-server/src/adapters/persistence/market.ts) · [批量下架](../../../../apps/web/src/features/plugins/market-skill-batch.ts) · [后台操作测试](../../../../tests/e2e/admin.spec.ts) · [官方来源删除接口测试](../../../../apps/agent-server/test/auth-http.test.ts) · [来源选择和绑定保护测试](../../../../apps/agent-server/test/managed-market-source.test.ts) · [来源状态与历史保护](../../../../apps/agent-server/test/market-sync.test.ts) · [后台卡片计数与删除限制](../../../../apps/agent-server/test/market-sync-http.test.ts) |
+| EMarketSkillDelete | 平台管理员按当前卡片主键与确认字段删除外部技能卡片，校验个人、项目、系统安装、旧标识和 Git 任务，保留同步历史并处理来源排除名单 | [后台入口](../../../../apps/agent-server/src/transport/http/market.ts) · [仓储接口](../../../../apps/agent-server/src/modules/marketplace/marketplace-repository.ts) · [分页查询与删除事务](../../../../apps/agent-server/src/adapters/persistence/market.ts) · [安装和任务核对](../../../../apps/agent-server/src/adapters/persistence/market-card-references.ts) · [批量查询测试](../../../../apps/agent-server/test/market-card-references.test.ts) · [分页权限及确认字段](../../../../apps/agent-server/test/auth-http.test.ts) · [后台接口测试](../../../../apps/agent-server/test/market-http.test.ts) · [删除确认用例](../../../../tests/e2e/admin.spec.ts) |
 | EMarketSkillCode | 市场代号在来源内唯一，官方发布与外部卡片分别确定代号，同步时核对目录和代号，安装使用已发布的内部版本 | [市场模型](../../../../apps/agent-server/schema/model/market.json) · [官方发布](../../../../apps/agent-server/src/modules/managed-skills/repository.ts) · [外部卡片](../../../../apps/agent-server/src/adapters/persistence/market.ts) · [读取代号](../../../../apps/agent-server/src/modules/marketplace/repository-skill-files.ts) · [文件校验](../../../../apps/agent-server/src/modules/managed-skills/validate-source.ts) · [外部读取测试](../../../../apps/agent-server/test/repository-skill-code.test.ts) · [安装与刷新](../../../../apps/agent-server/src/adapters/persistence/repository-skill-installations.ts) · [市场接口测试](../../../../apps/agent-server/test/market-http.test.ts) |
 | EMarketSkillSeed | 从项目随附的目录快照批量校验并导入 OpenAI Skills 市场卡片 | [命令入口](../../../../scripts/seed-openai-skills.mjs) · [快照和卡片写入](../../../../apps/agent-server/src/adapters/persistence/seed-openai-skills.ts) · [重复导入和回滚测试](../../../../apps/agent-server/test/seed-openai-skills.test.ts) · [内置目录快照](../../../../apps/agent-server/schema/model/openai-skills-catalog.json) |
 

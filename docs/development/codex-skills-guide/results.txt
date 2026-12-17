@@ -1,0 +1,9 @@
+codex-cli 0.172.0
+case	workspace	my-project	frontend	src	duplicates	sibling
+inner	no	yes	yes	yes	2	False
+outer	yes	yes	yes	yes	2	False
+none	no	no	no	yes	1	False
+nested	no	yes	yes	yes	2	False
+custom	no	no	yes	yes	2	False
+nearer	no	no	yes	yes	2	False
+empty	no	no	no	yes	1	False

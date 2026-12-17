@@ -114,6 +114,26 @@ const server = String.raw`
       return;
     }
     if (method === 'thread/turns/list') {
+      if (scenario === 'paged-recovery') {
+        if (params.limit !== 1) process.exit(33);
+        if (params.cursor === undefined && params.itemsView === 'full') {
+          send({ data: [{ id: 'newer-turn', status: 'completed', items: [] }], nextCursor: 'older' });
+        } else if (params.cursor === 'older' && params.itemsView === 'full') {
+          send({ data: [{ id: 'recovered-turn', status: 'completed',
+            items: [{ type: 'dynamicToolCall', output: 'x'.repeat(9 * 1024 * 1024) }] }] });
+        } else if (params.cursor === 'older' && params.itemsView === 'summary') {
+          send({ data: [{ id: 'recovered-turn', status: 'completed', items: [
+            { type: 'userMessage', clientId: 'attempt-recovery' },
+            { type: 'agentMessage', text: 'Recovered response' },
+          ] }] });
+        } else process.exit(34);
+        return;
+      }
+      if (scenario === 'repeated-turn-cursor') {
+        if (params.cursor && ++nextTurn > 1) process.exit(35);
+        send({ data: [], nextCursor: 'same' });
+        return;
+      }
       send({ data: ['recovered', 'read-only-recovery', 'wrong-cwd'].includes(scenario) ? [{
         id: 'recovered-turn', status: 'completed', items: [
           { id: 'user', type: 'userMessage', clientId: 'attempt-recovery' },
@@ -547,6 +567,27 @@ describe('Codex App Server provider over stdio', () => {
     }
   })
 
+  it('recovers an older turn using a summary only when its full tool history exceeds the limit', async () => {
+    const { provider, spawner } = setup('paged-recovery')
+    const input = attempt({ clientUserMessageId: 'attempt-recovery' })
+    try {
+      await provider.reconcile({ ...input, threadId: 'persisted-thread', providerTurnId: null })
+      expect(input.bindTurn).toHaveBeenCalledExactlyOnceWith('recovered-turn')
+      expect(input.replace).toHaveBeenCalledExactlyOnceWith('Recovered response')
+      expect(spawner).toHaveBeenCalledTimes(1)
+    } finally { await provider.close() }
+  })
+
+  it('stops recovery on a repeated cursor and keeps the shared connection usable', async () => {
+    const { provider, spawner } = setup('repeated-turn-cursor')
+    try {
+      await expect(provider.reconcile({ ...attempt(), threadId: 'persisted-thread', providerTurnId: 'missing' }))
+        .rejects.toMatchObject({ code: 'PROVIDER_OUTCOME_UNKNOWN', outcome: 'unknown' })
+      await provider.run(attempt())
+      expect(spawner).toHaveBeenCalledTimes(1)
+    } finally { await provider.close() }
+  })
+
   it('reconciles a persisted upstream turn after process restart with a read-only request', async () => {
     const { provider } = setup('read-only-recovery')
     const input = {
@@ -655,4 +696,31 @@ describe('local mock provider', () => {
     await expect(provider.run(input)).rejects.toMatchObject({ code: 'PROVIDER_OUTCOME_UNKNOWN' })
     expect(input.delta).not.toHaveBeenCalled()
   })
+})
+
+it('checks the physical project skills location for Codex and never reuses it for a fresh container', async () => {
+  const { provider, root } = setup('named-scopes')
+  const isolated = setup('complete', 'complete', undefined, { scope, cwd: '/workspace' })
+  const inspectSkills = vi.fn(async () => {})
+  try {
+    await provider.run({ ...attempt({ scope: { ...scope, userDisplayName: '李明' } }), inspectSkills })
+    expect(inspectSkills).toHaveBeenCalledWith(expect.objectContaining({
+      directory: join(root, 'users', scope.username, scope.projectId, '.agents', 'skills'),
+    }))
+    await isolated.provider.run({ ...attempt(), inspectSkills })
+    expect(inspectSkills).toHaveBeenLastCalledWith(null)
+  } finally {
+    await provider.close()
+    await isolated.provider.close()
+  }
+})
+
+it('terminates an unresponsive turn before releasing the project when turn persistence fails', async () => {
+  const { provider, spawner } = setup('interrupt-timeout', 'complete')
+  try {
+    const input = attempt({ bindTurn: async () => { throw new Error('persistence failed') } })
+    await expect(provider.run(input)).rejects.toThrow('persistence failed')
+    await provider.run(attempt())
+    expect(spawner).toHaveBeenCalledTimes(2)
+  } finally { await provider.close() }
 })

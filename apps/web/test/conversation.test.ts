@@ -62,3 +62,34 @@ describe('conversation snapshots', () => {
     expect(next.activeTurn).toBe(turn)
   })
 })
+
+it('keeps skill notices through stream replay, turn completion and recovery without changing the answer', async () => {
+  const event = { type: 'turn.skill_notice' as const, conversationId: 'chat', turnId: 'turn', seq: 2, occurredAt: createdAt,
+    data: { notices: [{ state: 'unavailable', reason: 'discovery', version: 1, skillCode: 'report' } as const] } }
+  const warned = applyConversationEvent(applyConversationEvent(details, event), event)
+  expect(warned.activeTurn?.skillNotices).toEqual(event.data.notices)
+  const restored = applyConversationEvent(warned, { ...event, seq: 3, data: { notices: [{ ...event.data.notices[0]!, state: 'recovered' }] } })
+  const done = applyConversationEvent(restored, { ...event, type: 'turn.finished', seq: 4,
+    data: { turn: { ...turn, status: 'completed' } } })
+  expect(done.turns[0]?.skillNotices).toHaveLength(2)
+  expect(done.messages).toEqual(details.messages)
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { ConversationFeed } = await import('../src/features/chat/ConversationView')
+  const render = (view: ConversationDetail) => renderToStaticMarkup(createElement(ConversationFeed, {
+    view, connecting: false, loadingEarlier: false, loadEarlier: async () => {}, retry() {}, canRetry: true,
+    modelSelectionEnabled: true, positions: new Map(), notify() {}, setFeedback: async () => {},
+  }))
+  expect(render(warned)).toMatch(/report.*暂时不可用/)
+  expect(render(warned)).toContain('Codex 未发现该技能')
+  expect(render(warned)).not.toContain('重试本轮')
+  expect(render(done)).toMatch(/report.*已恢复/)
+  const many = applyConversationEvent(details, { ...event, data: {
+    notices: Array.from({ length: 5 }, (_, i) => ({ ...event.data.notices[0]!, skillCode: 'report-' + i })),
+  } })
+  expect(render(many)).toContain('<summary>5 个技能暂时不可用</summary>')
+  const blocked = render({ ...warned, activeTurn: null, turns: [{ ...warned.turns[0]!, status: 'failed',
+    errorCode: 'SKILL_EXPLICIT_UNAVAILABLE' }] })
+  expect(blocked).toContain('点名')
+  expect(blocked).toContain('重试本轮')
+})

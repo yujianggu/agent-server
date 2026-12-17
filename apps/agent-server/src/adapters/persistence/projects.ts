@@ -12,6 +12,7 @@ import { insertWithIdentity, type IdentityRow } from './generated-identity.js'
 import { resolveLibraryReference } from './library-identity.js'
 import { lockInstallCatalog } from './skill-install-git-operations.js'
 import { planProjectSkillRemoval, type SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
+import { markSkillChange } from '../../modules/managed-skills/resource-changes.js'
 
 type ProjectRow = IdentityRow & {
   name: string
@@ -115,7 +116,8 @@ export class ProjectQueries implements ProjectRepository {
       const removePlugins = plugins?.removeProject ?? planProjectSkillRemoval
       const pluginQueue = await removePlugins(packageTransaction(tx, 'plugin'), id)
       await tx.run('DELETE FROM managed_plugin_installations WHERE project_id = CAST($1 AS BIGINT)', scope)
-      await tx.run('DELETE FROM managed_skill_installations WHERE project_id = CAST($1 AS BIGINT)', scope)
+      const removedSkills = await tx.run('DELETE FROM managed_skill_installations WHERE project_id = CAST($1 AS BIGINT)', scope)
+      if (removedSkills) await markSkillChange(tx, actor.userId)
       const removedAt = tx.engine === 'postgres' ? "(clock_timestamp() AT TIME ZONE 'UTC')" : 'clock_timestamp()'
       await tx.rows(`
         UPDATE projects SET removed_at = ${removedAt}, directory_name_key = NULL WHERE id = CAST($1 AS BIGINT)

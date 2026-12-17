@@ -93,7 +93,13 @@ test('受管插件可初始化、编辑、下载、安装和上架同一个版�
   await main.getByRole('button', { name: '上架到市场' }).click()
   const publish = page.getByRole('dialog', { name: '上架到市场' })
   await publish.getByLabel('分类').selectOption({ index: 1 })
+  const queued = page.waitForResponse(response => response.request().method() === 'PUT'
+    && new URL(response.url()).pathname.endsWith('/publication-operation'))
   await publish.getByRole('button', { name: '发布到市场' }).click()
+  const operation = await queued
+  expect(operation.ok()).toBe(true)
+  expect(operation.request().headers()['x-plugin-id']).toBeTruthy()
+  await expect(main.getByRole('region', { name: '发布进度' })).toContainText('v1 已发布', { timeout: 20_000 })
   await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()
   await page.reload()
   await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()

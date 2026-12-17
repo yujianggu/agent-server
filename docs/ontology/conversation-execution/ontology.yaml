@@ -5,7 +5,7 @@ status: source_verified
 
 imports:
   - topic: expertise-capabilities
-    objects: [Expert, ExpertRevision]
+    objects: [Expert, ExpertRevision, SkillInstallation, UserResourceChange]
   - topic: identity-projects
     objects: [Project, User]
   - topic: library
@@ -94,10 +94,11 @@ objectTypes:
       - { name: execution_outcome, type: enum, description: 终态记录 known 或 unknown，执行中可为空。 }
       - { name: expert_name, type: text, description: 可空，所用专家名称快照。 }
       - { name: expert_version, type: integer, description: 可空，记录本轮专家版本。 }
-      - { name: expert_resources, type: json, description: 可空，记录本轮专家能力的资源清单。 }
+      - { name: expert_resources, type: json, description: 可空，记录派发时核验的专家能力引用，供重试复核。该快照不能证明模型实际调用了技能。 }
+      - { name: skillNotices, type: json, derivedFrom: conversation_events, description: 历史查询按事件顺序投影本轮暂不可用或已恢复的技能代号、版本、状态和可选原因分类。无提示时省略。 }
       - { name: expert_access_source, type: text, description: 可空，记录本轮访问专家的授权来源。 }
       - { name: feedback, type: enum, description: 可空，取 helpful 或 unhelpful。 }
-    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-05, E-EXEC-06]
+    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-05, E-EXEC-06, E-EXEC-21]
   - id: ConversationEvent
     description: 会话历史里可按序重放的回合及消息变动事件。
     primaryKey: id
@@ -105,10 +106,10 @@ objectTypes:
     properties:
       - { name: id, type: bigint, description: 数据库生成的行主键。 }
       - { name: seq, type: integer, description: 会话内单调递增序号，对应 SSE 事件 ID。 }
-      - { name: type, type: text, description: 如 turn.queued、turn.finished 或 message.updated。 }
+      - { name: type, type: text, description: 如 turn.queued、turn.skill_notice、turn.finished 或 message.updated。 }
       - { name: payload, type: json, description: 由事件类型决定结构。 }
       - { name: occurred_at, type: instant, description: 事件写入时刻。 }
-    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-04, E-EXEC-07]
+    evidence: [E-EXEC-01, E-EXEC-02, E-EXEC-04, E-EXEC-07, E-EXEC-21]
   - id: ExecutionJob
     description: 执行器领取回合和提交结果所用的队列记录。
     primaryKey: id
@@ -522,8 +523,8 @@ actionTypes:
     description: 由后台执行器提交已获得授权的回合给 Codex。
     entryPoint: createRunner
     targets: [Conversation, Turn, ExecutionJob, ProviderThread, ProviderTurnReference, TurnLibraryInput, Message, ConversationEvent]
-    logic: [AuthorizeExecutionLease, BuildExecutionContext, PersistDispatch, RunTurnProvider]
-    policies: [ProtectConversationScope, RecheckLibraryAccess, RequireLiveExecutionLease, IsolateExecutionDirectories]
+    logic: [AuthorizeExecutionLease, CheckUserSkillChange, LoadCodexProjectSkills, RecordSkillNotice, BuildExecutionContext, PersistDispatch, RunTurnProvider, ReadCodexProjectSkill]
+    policies: [ProtectConversationScope, RecheckLibraryAccess, RequireLiveExecutionLease, IsolateExecutionDirectories, ScopeCodexSkills]
     parameters:
       - { name: job, source: context, type: Execution, required: true }
     changes:
@@ -535,10 +536,14 @@ actionTypes:
       - { object: ProviderTurnReference, operation: create, when: 观测到尚未绑定的上游回合。 }
       - { object: Message, operation: upsert, properties: [body], when: 当前租约仍有效并收到需要写入的助手回复。 }
       - { object: Conversation, operation: update, properties: [last_message_seq], when: 第一次写入该回合的助手回复。 }
-      - { object: Conversation, operation: update, properties: [last_event_seq], when: 保存回复事件。 }
+      - { object: Conversation, operation: update, properties: [last_event_seq], when: 保存技能状态提示或回复事件。 }
+      - { object: ConversationEvent, operation: create, properties: [type, payload], when: 派发前尚持有有效租约且需提示本回合受管技能暂不可用或已恢复。 }
       - { object: ConversationEvent, operation: create, when: 助手回复追加或替换。 }
     sideEffects:
+      - 新回合授权后核对当前环境。本机 Codex 按差异维护项目受管软链接和故障记录，核验隔离结果并处理显式点名。
+      - 为本机 Codex 当前回合绑定只读技能工具，结束后释放。
       - 本机或容器适配器准备执行目录并向绑定的 Codex 线程发起回合。
+      - 有专家指引时，将合并了绑定技能正文的指引与用户消息分成两段文本提交。
     linkEffects:
       - ConversationBindsProviderThread
       - ProviderThreadContainsTurnReferences
@@ -548,9 +553,9 @@ actionTypes:
       - ConversationHasMessages
       - TurnProducesAssistantMessage
       - TurnEmitsEvents
-    preconditions: [执行器具有当前租约, 项目及资料和专家权限仍有效, 实际向上游派发前已完成线程绑定]
+    preconditions: [执行器具有当前租约, 项目及资料和专家权限仍有效, 本机技能选择已通过适用的派发前复核, 实际向上游派发前已完成线程绑定]
     effects: [记录资料摘要等派发输入并标记作业为 dispatched, 发送上游请求并按回调记录回合映射和已确认回复]
-    evidence: [E-EXEC-06, E-EXEC-08]
+    evidence: [E-EXEC-06, E-EXEC-08, E-EXEC-14, E-EXEC-17, E-EXEC-18, E-EXEC-19, E-EXEC-21]
   - id: RecoverDispatchedTurn
     description: 接管已派发的回合，从上游核对已发生的执行并补齐可确认的本地结果。
     entryPoint: createRunner 内的 perform 恢复分支
@@ -571,7 +576,7 @@ actionTypes:
     linkEffects: [ProviderThreadContainsTurnReferences, TurnBindsProviderTurnReference, ConversationHasMessages, TurnProducesAssistantMessage, TurnEmitsEvents]
     preconditions: [领取结果标记为恢复已派发的作业, 保持有效租约并复核会话及资料访问]
     effects: [补齐核对到的回合映射或回复, 把核对结果交给终态写入, 无法确认时给出未知结果]
-    evidence: [E-EXEC-06, E-EXEC-10]
+    evidence: [E-EXEC-06, E-EXEC-10, E-EXEC-22]
   - id: FinalizeTurn
     description: 在当前租约下把执行或恢复的结果写为回合终态。
     entryPoint: ExecutionJobs.finish
@@ -654,10 +659,30 @@ functions:
     objects: [ExecutionJob, Turn, Conversation, Project, Expert]
     evidence: [E-EXEC-06]
   - id: LeaseAvailableExecution
-    description: 锁定候选会话并在状态和版本仍匹配时更新租约，首次领取排队回合时追加启动事件。
-    implementation: ExecutionJobs.claim 与 claimAvailable
-    objects: [ExecutionJob, Turn, Conversation, ConversationEvent]
-    evidence: [E-EXEC-06]
+    description: 领取作业时将所有者的技能变更标记与按代号排序的系统安装修订合并，无系统安装时沿用用户标记。锁定候选会话并在状态和版本仍匹配时更新租约，首次领取排队回合时追加启动事件。
+    implementation: ExecutionJobs.claim / claimAvailable / nextCandidate
+    objects: [ExecutionJob, Turn, Conversation, ConversationEvent, UserResourceChange, SkillInstallation]
+    evidence: [E-EXEC-06, E-EXEC-17]
+  - id: CheckUserSkillChange
+    description: 新回合授权后核对当前隔离安装目录的标记。按需核对标记并按项目、个人、系统安装的顺序选择同代号技能，与本地受管清单直接比较。本机 Codex 根据差异准备当前项目的受管技能，不直接将标记和清单拼入用户消息。恢复已派发作业时跳过比对。
+    implementation: createRunner / SkillChangeResolver.forTurn / CodexProvider.run / codexSkillLocation / SkillChangeResolver.inspect
+    objects: [User, Project, ExecutionJob, Turn, SkillInstallation, UserResourceChange]
+    evidence: [E-EXEC-17]
+  - id: LoadCodexProjectSkills
+    description: 本机 Codex 在项目安装后按实际工作目录核对原生发现。单项修复失败时移除该受管链接并复核其余技能，无法安全隔离则中止。用户以 $name 点名获授权的声明名称时追加原生技能输入，点名仍不可用的受管技能则本回合失败。
+    implementation: CodexProvider.run / prepareProjectSkills / discoverAvailableSkills / explicitSkillInputs
+    objects: [User, Project, ExecutionJob, Turn, SkillInstallation]
+    evidence: [E-EXEC-18, E-EXEC-20, E-EXEC-21]
+  - id: RecordSkillNotice
+    description: 本机技能准备期间记录诊断，原生诊断和无需通知的重复故障仅记日志。需提示用户时，按技能、版本、状态和原因去重，在 claimed 租约下以独立事务批量追加 turn.skill_notice。notices 每项含 skillCode、version、state 及可选 reason。历史按回合从事件投影 skillNotices。通知写入失败记日志，派发仍需独立复核权限和租约。
+    implementation: skillReporter / ExecutionJobs.skillNotices / turnsWithNotices
+    objects: [ExecutionJob, Conversation, Turn, ConversationEvent, SkillInstallation]
+    evidence: [E-EXEC-21]
+  - id: ReadCodexProjectSkill
+    description: 本机创建线程时注册的只读工具 read_project_skill 限当前线程和回合，按获授权的名称定位并读取 SKILL.md。拒绝指定任意路径、越权请求和已取消回合，不执行脚本。
+    implementation: CodexConnection / bindSkillReader
+    objects: [Turn, ProviderThread, ProviderTurnReference, SkillInstallation]
+    evidence: [E-EXEC-19, E-EXEC-20]
   - id: ResetExpiredUnsentJobs
     description: 按到期及回合顺序扫描未派发的过期作业，带状态与到期条件清除旧租约。
     implementation: ExecutionJobs.recover
@@ -669,10 +694,10 @@ functions:
     objects: [ExecutionJob, Turn, Conversation, ConversationEvent]
     evidence: [E-EXEC-06]
   - id: ReconcileDispatchedTurn
-    description: 读取已绑定上游线程的近期回合，按上游回合 ID 或精确的客户端关联键确认上游终态，补齐可确认的回复和映射。
-    implementation: CodexProvider.reconcile
+    description: 从已绑定上游线程逐页读取最近至多十轮。完整页超限时尝试该页摘要，按上游回合 ID 或精确的客户端关联键确认终态，补齐可确认的回复和映射。
+    implementation: CodexProvider.reconcile / CodexProvider.recoveryPage / CodexConnection.readLines
     objects: [Turn, ProviderThread, ProviderTurnReference, Message]
-    evidence: [E-EXEC-06, E-EXEC-10]
+    evidence: [E-EXEC-06, E-EXEC-10, E-EXEC-22]
   - id: CreateOwnedConversation
     description: 以当前操作身份和已选项目建立会话，按输入保存默认专家及资料空间。
     implementation: createConversation
@@ -719,15 +744,15 @@ functions:
     objects: [Conversation, ConversationViewState, Message, MessageFileReference, Turn, ConversationEvent, ExecutionJob, ProviderThread, ProviderTurnReference, TurnLibraryInput]
     evidence: [E-EXEC-04]
   - id: PersistDispatch
-    description: 派发前再次检查当前作业租约和执行资格，保存资料输入及专家快照并将作业记为已派发。
-    implementation: ExecutionJobs.beginDispatch
-    objects: [Turn, ExecutionJob, TurnLibraryInput, ExpertRevision]
-    evidence: [E-EXEC-06, E-EXEC-08]
+    description: 派发前再次检查当前作业租约和执行资格。本机 Codex 已核验的用户技能标记在同一事务中复核，含原先无标记的情况。发生变化时保持未派发，复用已绑定线程重新准备一次。通过后保存资料输入及专家快照并将作业记为已派发。
+    implementation: ExecutionJobs.beginDispatch / skillTokenCurrent / createRunner
+    objects: [Turn, ExecutionJob, TurnLibraryInput, ExpertRevision, UserResourceChange]
+    evidence: [E-EXEC-06, E-EXEC-08, E-EXEC-18]
   - id: RunTurnProvider
-    description: 执行器持续续租，调用适配器提交回合，通过回调记录上游标识和助手回复，再将执行结果交给终态逻辑。
+    description: 执行器持续续租，解析专家绑定的技能及插件并合并本轮指引，派发前复核能力引用。通过适配器回调记录上游标识和助手回复，再将执行结果交给终态逻辑。
     implementation: createRunner 内的 perform
     objects: [Conversation, Turn, ExecutionJob, ProviderThread, ProviderTurnReference, Message, ConversationEvent]
-    evidence: [E-EXEC-06, E-EXEC-10]
+    evidence: [E-EXEC-06, E-EXEC-10, E-EXEC-14]
   - id: PersistActorAttachment
     description: 验证文件名、扩展名、编码和大小后，把文本原子写入当前用户目录并返回上传标识。
     implementation: text-files.ts 的 upload
@@ -744,9 +769,12 @@ governance:
   - id: GuardSubmissionAndRecovery
     description: 相同作用域下按幂等键处理重复请求。同一会话仅允许一个活动回合。过期的未派发作业只重排作业，过期的已派发作业沿用既有回合核对结果，无法确认时记录 failed 和 unknown。
     evidence: [E-EXEC-01, E-EXEC-05, E-EXEC-06, E-EXEC-10, E-EXEC-11]
+  - id: ScopeCodexSkills
+    description: 同一运行环境的系统及宿主账号原生技能由平台用户共享，保留 Codex 原生发现。平台受管安装按项目、个人、系统顺序选用固定版本，平台追加的显式技能输入和只读工具仅使用本轮获准的受管项。数据库系统预装独立于宿主原生技能。
+    evidence: [E-EXEC-09, E-EXEC-17, E-EXEC-18, E-EXEC-19]
   - id: IsolateExecutionDirectories
-    description: 用已验证身份解析所属项目目录。本机托管真实执行使用宿主的 Codex 进程及登录，按需解析项目路径。托管容器只读挂载项目目录，会话 Codex 状态独立保存。
-    evidence: [E-EXEC-06, E-EXEC-09]
+    description: 用已验证身份解析所属项目目录。本机托管真实执行使用宿主的 Codex 进程及登录，按需解析项目路径。受管软链接和长期克隆由单一服务进程独占维护。固定快照发布后释放仓库读锁，项目读锁保护活动回合。托管容器只读挂载项目目录，会话 Codex 状态独立保存。
+    evidence: [E-EXEC-06, E-EXEC-09, E-EXEC-18]
   - id: RespectDispatchBoundaryOnStop
     description: 未派发的活动回合可直接停止，已派发的活动回合先请求停止，终态由当前租约执行器根据上游结果提交。
     evidence: [E-EXEC-06, E-EXEC-10, E-EXEC-11]
@@ -767,6 +795,21 @@ governance:
     evidence: [E-EXEC-03, E-EXEC-08]
 
 knownGaps:
+  - id: CodexInstalledSkillDiscovery
+    description: 本机已接入独立技能项目软链接、原生发现、显式点名和动态只读工具。旧线程未注册动态工具时只保证显式点名输入。普通自然语言下模型是否实际读取和遵循正文需真实模型验证。托管容器尚未接入项目技能安装和加载。
+    evidence: [E-EXEC-14, E-EXEC-15, E-EXEC-16, E-EXEC-17, E-EXEC-18, E-EXEC-19, E-EXEC-20]
+  - id: CodexTextSkillTriggers
+    description: 平台仅解析原始 userText 生成原生技能项。附件摘录和专家指引作为文本传入，仍可能被 CLI 原生解析为技能引用。当前未实现对这些文本触发的隔离。
+    evidence: [E-EXEC-14, E-EXEC-18]
+  - id: ClaudeSkillIntegration
+    description: Claude Agent SDK 回合适配器未实现。拟复用平台授权及选版结果，技能加载、刷新、隔离与工具执行待接入验证。
+    evidence: [E-EXEC-15, E-EXEC-16]
+  - id: DeepSeekSkillIntegration
+    description: DeepSeek API 回合适配器未实现。由平台提供技能目录、按需加载正文和执行工具并回传结果为建议方案，协议待设计。
+    evidence: [E-EXEC-15, E-EXEC-16]
+  - id: ChatSkillSelectionAndUsage
+    description: 当前可指定专家并保存其能力引用。本机 Codex 支持在正文中显式点名独立技能。页面独立技能选择器、跨后端逐项调用记录及结果展示尚未实现。
+    evidence: [E-EXEC-14, E-EXEC-15, E-EXEC-18, E-EXEC-20]
   - id: CrossHostProviderRouting
     description: 现有线程绑定在本部署使用固定运行域 platform。跨主机实例路由和集群接管能力需另行核验。
     evidence: [E-EXEC-06, E-EXEC-09]

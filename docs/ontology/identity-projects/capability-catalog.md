@@ -19,7 +19,7 @@
 | 外部身份运维与注册表同步 | `sso-allow`、`sso-bind`、托管服务启动 | `ProvisionExternalAccount`、`AdministrativelyBindExternalIdentity`、`SyncIdentityProviderRegistry` | 取当前配置的身份来源。所配置来源按环境核验，E4、E10、E14 |
 | 账号会话撤销 | `sessions-revoke` | `RevokeUserSessions` | 作用于目标用户的所有未撤销托管会话，E3、E10 |
 | 成员端项目读取 | `GET /api/v1/projects`、`GET /api/v1/projects/:id` | `ReadOwnedProjects` | 当前用户持有且尚未移除的普通项目，E5 |
-| 普通项目写入 | `POST /api/v1/projects`、`PATCH /api/v1/projects/:id/pin`、`DELETE /api/v1/projects/:id` | `CreateProject`、`SetProjectPin`、`RemoveProject` | 启用账号与项目所有权，移除保留会话历史，E5、E8、E12 |
+| 普通项目写入 | `POST /api/v1/projects`、`PATCH /api/v1/projects/:id/pin`、`DELETE /api/v1/projects/:id` | `CreateProject`、`SetProjectPin`、`RemoveProject` | 启用账号与项目所有权，移除保留会话历史，删除生效技能时更新所有者的变更标记，E5、E8、E12 |
 | 后台项目查询 | 后台「项目管理 → 项目列表」、`GET /api/v1/admin/projects`、`GET /api/v1/admin/projects/:id` | `ReadAdministrativeProjects` | 平台管理员的普通项目只读视图，清单支持搜索、状态与分页，E6。 [页面入口](../product-interaction/admin-pages.md#页面事实) |
 | 项目文件关系与访问 | `GET` 和 `POST /api/v1/projects/:id/files`、`GET …/files/:fileId` | [资料空间能力目录](../library/README.md)中的 `LinkLibraryItemToProject` 和访问逻辑 | 项目归属与资料源权限分别求值，目录关联和兼容接入沿资料主题详查，E5 |
 

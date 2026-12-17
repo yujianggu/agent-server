@@ -595,7 +595,7 @@ actionTypes:
     preconditions: [满足后台管理授权，目录记录存在。]
     changes: [{ object: ServerWorkDirectory, operation: delete }]
     effects: [删除指定记录及其字典值引用，并返回最新目录列表。]
-    sideEffects: [后续服务启动时从其余配置重新选取运行路径。缺少项目根目录配置时启动失败。]
+    sideEffects: [后续服务启动时从其余配置重新选取运行路径。项目根目录、技能目录、插件目录中任一项缺少有效配置时启动失败。]
     evidence: [E-DIRECTORY]
   - id: ConfigureProjectRootOffline
     description: 以离线命令为目标数据库登记项目根目录。
@@ -614,7 +614,7 @@ actionTypes:
     sideEffects: [按需在宿主创建服务数据目录，下一次服务启动读取保存的根目录。]
     evidence: [E-DIRECTORY-OFFLINE, E-DIRECTORY]
   - id: InitializeLocalProjectRoot
-    description: 本地 PGlite 或 SQLite 首次创建库表时登记项目根目录。
+    description: 本地 PGlite 或 SQLite 首次创建库表时，通过初始化 SQL 登记项目根目录、技能目录及插件目录。
     entryPoint: [npm run dev, npm start]
     targets: [ServerWorkDirectory]
     parameters: []
@@ -623,7 +623,7 @@ actionTypes:
     linkEffects: [ServerWorkDirectoryUsesDictionaryValue]
     preconditions: [使用开发身份或启用回环 HTTP 的本机托管模式，目标为本地 PGlite 或 SQLite，目标库为空。]
     changes: [{ object: ServerWorkDirectory, operation: create, properties: [dir_type_code, directory_path] }]
-    effects: [初始化事务保存项目根目录，已有根目录配置在重启时继续生效。]
+    effects: [初始化事务将三项路径写入 server_work_directories，重启已有库只读配置，保留自定义路径和删除结果。]
     evidence: [E-LOCAL-STORAGE, E-DIRECTORY]
 
 functions:
@@ -808,7 +808,7 @@ functions:
     objects: [ServerWorkDirectory, DataDictionaryType, DataDictionaryValue]
     evidence: [E-DIRECTORY-OFFLINE]
   - id: PrepareVersionedLocalStorage
-    description: 解析数据目录和数据库地址，为本地 PGlite 或 SQLite 确定默认项目根目录并在空库初始化事务中登记记录。
+    description: 本机空库通过初始化 SQL 写入三项工作目录。项目根目录初值由 SQL 指定，离线命令可显式传入路径。服务启动时只读数据库，缺少有效配置则报错。
     implementation: runtimeStorage → openDatabase → initialize
     objects: [ServerWorkDirectory]
     evidence: [E-LOCAL-STORAGE]
@@ -842,7 +842,7 @@ governance:
     description: 类型删除可用详情 ETag 检测保存后的变化。导入确认必须匹配由当前字典和拟导入文档计算的预览版本。
     evidence: [E-DICTIONARY]
   - id: WorkDirectoryEffectiveAtStartup
-    description: 配置写入保存路径文本，启动时再读取、选择并校验实际目录。技能和插件目录仅用作临时 Git 操作的父目录。默认路径和自定义路径均校验可写性、目录权限及与受保护路径的重叠。受保护路径包含按当前数据库确定的公开市场裸仓根目录。
+    description: 配置写入保存路径文本，启动时再读取、选择并校验实际目录。项目、技能和插件目录均须在数据库中有启用类型及路径，缺项时拒绝启动。技能和插件目录分别长期保存官方 installed/shared 和 installed/plugins 分支的完整克隆。启动时校验绝对路径、可写性、目录权限及与受保护路径的重叠。受保护路径包含按当前数据库确定的公开市场裸仓根目录。
     evidence: [E-DIRECTORY]
   - id: OfflineProjectRootScope
     description: 离线配置使用命令进程的文件权限与数据库配置。写入前校验绝对路径、可访问性及与服务数据或 SQLite 文件的边界，保留既有目录类型的启用约束。

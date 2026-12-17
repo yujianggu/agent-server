@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react'
 import { Download, Package } from 'lucide-react'
-import type { ManagedSkillDetail, ManagedSkillVersion } from '@agent-server/protocol'
+import type { ManagedSkillDetail, ManagedSkillVersion, PublicationOperation } from '@agent-server/protocol'
 import { ApiError, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { Select } from '../../app/Select'
@@ -14,9 +14,10 @@ import { useSkillReplacement } from './SkillReplacement'
 export type SkillAction = 'install' | 'publish' | 'unlist' | 'delete' | 'archive'
 
 export function SkillVersionActionDialog({ action, id, name, commit, versions, selectedVersion, category, categoryId, publicationLabel,
-  close, onDone, remove, personalInstalledVersion, workId, usage, removeBlocked, kind = 'skill' }: {
+  close, onDone, onPublication, checkPublication, publishingActive, remove, personalInstalledVersion, workId, usage, removeBlocked, kind = 'skill' }: {
   action: SkillAction; id: string; name: string; commit: string | null
   versions: ManagedSkillVersion[]; selectedVersion?: number; category?: string; categoryId?: string; publicationLabel: string
+  onPublication: (operation: PublicationOperation) => void; checkPublication: () => void; publishingActive: boolean
   personalInstalledVersion?: number
   workId?: string; usage?: ManagedSkillDetail['usage']; removeBlocked: string
   close: () => void; onDone: (notice?: string) => void; remove: (action: 'delete' | 'archive') => Promise<void>
@@ -31,7 +32,7 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
   const [chosenCategoryId, setChosenCategoryId] = useState(categoryId)
   const availableCategories = categories.data?.items ?? []
   const selectedCategory = availableCategories.find(item => item.id === chosenCategoryId)
-  const categoryRequired = publishing && (categories.loading || !selectedCategory)
+  const categoryRequired = publishing && (categories.loading || !selectedCategory || publishingActive)
   const replacement = useSkillReplacement(kind)
   const [project, setProject] = useState<{ id: string; name: string }>()
   const projectId = project?.id
@@ -118,8 +119,9 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
           const version = selected.version
           if (!selectedCategory) throw new Error('请选择分类。')
           const categoryId = selectedCategory.id
-          await api.publish(id, { version, categoryId, requestId: requestIdFor(version, categoryId) }, workId)
-          break
+          const result = await api.startPublication(id, { version, categoryId, requestId: requestIdFor(version, categoryId) }, workId)
+          onPublication(result)
+          return
         }
         case 'unlist': await api.unlist(id, workId); break
         case 'archive':
@@ -127,6 +129,18 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
       }
       onDone(installing && project ? `已将「${name}」安装到项目「${project.name}」。` : undefined)
     } catch (failure) {
+      if (publishing) {
+        checkPublication()
+        if (failure instanceof ApiError && failure.code === 'PUBLICATION_IN_PROGRESS') {
+          setError('此代号已有发布任务正在进行，请稍后重试。')
+          return
+        }
+        if (failure instanceof ApiError && failure.code === 'IDEMPOTENCY_CONFLICT') {
+          publication.current = undefined
+          setError('该发布请求已用于其他版本或分类，请核对后重新提交。')
+          return
+        }
+      }
       if (publishing && failure instanceof ApiError && ['SKILL_MARKET_CATEGORY_UNAVAILABLE', 'PLUGIN_MARKET_CATEGORY_UNAVAILABLE'].includes(failure.code)) {
         setChosenCategoryId(undefined)
         categories.reload()
@@ -178,9 +192,10 @@ export function SkillVersionActionDialog({ action, id, name, commit, versions, s
         {categories.error && <ProjectStatus error={categories.error} reload={categories.reload} loading={false} label="" />}
         {categories.data && !categories.loading && category && !selectedCategory && !availableCategories.some(item => item.id === categoryId) &&
           <p>原分类「{category}」已停用，请选择新的分类。</p>}
-        <p>上架后，此{noun}将归入{noun}市场的官方来源。</p>
+        <p>发布将在后台进行。上架后，此{noun}将归入{noun}市场的官方来源。</p>
+        {publishingActive && !error && <p role="status">已有发布任务正在进行，请关闭弹窗查看进度。</p>}
       </>}
-      {action === 'unlist' && <p>下架「{name}」后，已有安装仍可使用原版本。</p>}
+      {action === 'unlist' && <p>下架「{name}」会同时取消进行中的发布。已有安装仍可使用原版本。</p>}
       {action === 'delete' && <p>确认删除「{name}」？</p>}
       {action === 'delete' && <p>将永久删除草稿目录和全部版本记录，释放你名下的代号「{id}」。Git 历史会保留，平台无法恢复此{noun}。</p>}
       {action === 'archive' && usage && <>

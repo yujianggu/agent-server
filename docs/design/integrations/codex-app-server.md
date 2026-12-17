@@ -10,7 +10,7 @@
 | 进程与连接 | 托管容器模式每次执行启动独立的 Docker 容器，经 stdio 连接其中的 Codex App Server。本机执行复用本机子进程。 | 多个 Agent Server 共享业务记录。任务执行器按会话绑定的 Codex 实例选择连接。同机可用 stdio，跨机使用经过认证的内网 WSS。 |
 | 线程归属 | 保存业务会话 ID、Codex 线程 ID 及回合之间的对应关系。 | 新增 Codex 实例标识，与线程 ID 一起唯一定位线程。实例接管时，接管方须先取得原 Codex 状态目录（`CODEX_HOME`）的独占写权限。 |
 | 文件与工具 | 每个回合使用服务端确定的用户和项目工作目录。多人容器将该目录只读挂载到 `/workspace`，会话状态独立保存。适配器关闭 shell、原生插件及 MCP 工具。 | 项目工作目录按用户和项目准备。工具根据已授权的回合进入对应项目容器，或由 Agent Server 调用外部连接器。 |
-| 工具与审批请求 | 当前连接对服务端发起的请求回复“不支持”。 | 增加允许的工具及审批处理。记录原连接、请求 ID、业务会话、回合和有效期，复核授权后答复。 |
+| 工具与审批请求 | 本机 Codex 仅为当前回合处理获授权的 `read_project_skill` 只读请求。未支持的工具与审批请求仍拒绝。 | 增加允许的工具及审批处理。记录原连接、请求 ID、业务会话、回合和有效期，复核授权后答复。 |
 
 每条新连接先发送 `initialize`，成功后发送 `initialized`。当前 `connection.ts` 管理子进程、编解码、请求超时和事件分流，`adapter.ts` 实现 `TurnProvider` 接口。跨机时，Codex 主机管理进程生命周期，Agent Server 管理客户端连接。本文依据本机 Codex CLI `0.172.0` 生成的 JSON Schema。升级时需重新核对协议，并运行连接、续聊、取消和审批用例。 [连接实现](../../../apps/agent-server/src/adapters/providers/codex/connection.ts) · [适配器实现](../../../apps/agent-server/src/adapters/providers/codex/adapter.ts) · [官方初始化说明](https://learn.chatgpt.com/docs/app-server#initialization)
 
@@ -27,7 +27,9 @@
 
 ### 回合输入
 
-Agent Server 校验项目所有权、专家版本和文件读取权限，将消息和获准的文件摘录转换为 `turn/start.input`。当前适配器把有效专家和受管技能的指引作为本轮输入传入。模型选择通过 `model/list` 校验，并可按回合设置。
+Agent Server 校验项目所有权、专家版本和文件读取权限，将消息和获准的文件摘录转换为 `turn/start.input`。专家及其绑定技能的指引以本轮文本输入传入。个人或项目单独安装的技能走[项目目录与原生发现流程](../../ontology/conversation-execution/README.md#聊天中的技能使用)，不会把这些技能的正文拼入用户消息。模型选择通过 `model/list` 校验，并可按回合设置。
+
+本机 Codex 在派发前通过 `skills/list` 核对项目技能。显式点名 `$name` 且匹配已核验技能时，适配器为 `turn/start.input` 追加原生 `skill` 项，名称和路径取自服务端。普通自然语言消息保留原文。只读工具仅供模型按需读取本轮项目技能，不能执行脚本。新线程通过 `thread/start` 的 `dynamicTools` 注册该工具。既有线程使用 `thread/resume` 时无法补注册。未注册的旧线程只保证显式点名输入。容器和模拟执行尚未接入这条本机加载路径。[安装与加载边界](../web/用户技能同步与聊天项目安装方案.md)
 
 当前适配器将业务回合 ID 填入 `clientUserMessageId`，用于断线后关联同一次执行。用户重试会产生新的业务回合 ID。业务请求是否重复提交，由 Agent Server 的请求记录与数据库约束判断。 [任务执行代码](../../../apps/agent-server/src/modules/turns/application/runner.ts)
 

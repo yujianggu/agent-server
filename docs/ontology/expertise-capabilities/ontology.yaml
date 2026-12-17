@@ -17,4 +17,4 @@ parts:
   - market  # 市场卡片与技能代号
   - repositories  # 市场来源与 Git 凭据
   - sync  # 外部技能同步与版本
-  - installations  # 个人与项目安装
+  - installations  # 个人、项目与系统安装

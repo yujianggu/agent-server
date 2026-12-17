@@ -19,13 +19,18 @@ const marketQuery = z.strictObject({
   cursor: z.string().min(1).max(512).optional(),
 })
 
-const reviewedMarketSkill = z.strictObject({
+const reviewedMarketCard = z.strictObject({
   sourceCode: marketSourceCodeSchema, skillCode: marketSkillCodeSchema, title: marketItemSchema.shape.title,
   status: marketItemStatusSchema, repoPath: marketItemSchema.shape.repoPath, repoPathType: marketItemSchema.shape.repoPathType,
   repoRef: marketItemSchema.shape.repoRef, repoRefType: marketItemSchema.shape.repoRefType,
 })
 
-const reviewedMarketPlugin = reviewedMarketSkill.omit({ skillCode: true }).extend({ pluginCode: marketSkillCodeSchema.nullable() })
+const reviewedMarketSkill = reviewedMarketCard.extend({ expectedVersion: z.int().positive().nullable().optional() })
+const adminSkillPatch = z.union([updateMarketItemSchema, z.strictObject({
+  status: z.literal('unlisted'),
+  expected: reviewedMarketSkill.extend({ status: z.literal('published'), expectedVersion: z.int().positive().nullable() }),
+})])
+const reviewedMarketPlugin = reviewedMarketCard.omit({ skillCode: true }).extend({ pluginCode: marketSkillCodeSchema.nullable() })
 
 const pluginMarketAdminRoot = '/admin/plugins'
 const marketAdminRoot = '/market/admin'
@@ -182,7 +187,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     }
     if (admin && method === 'PATCH' && item) {
       const id = parse(marketItemReferenceSchema, item[1])
-      const input = parse(updateMarketItemSchema, await readJson(request))
+      const input = parse(requiredKind === 'skill' ? adminSkillPatch : updateMarketItemSchema, await readJson(request))
       await requireActiveSession()
       return success(response, await market.updateItem(actor, id, input, requiredKind, requireActiveSession))
     }

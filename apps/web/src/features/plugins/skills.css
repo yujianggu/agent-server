@@ -201,3 +201,16 @@
 }
 .installed-skill-dialog.modal { width: min(1060px, calc(100vw - 28px)); container-type: inline-size; }
 .installed-skill-dialog .skill-source-layout { justify-self: stretch; }
+
+.publication-operation {
+  margin: -6px 0 20px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--wash);
+  color: var(--muted);
+  font-size: 13px;
+}
+.publication-operation > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.publication-operation strong { color: var(--accent-dark); }
+.publication-operation .text-button { margin-inline-start: auto; }
+.publication-operation [role="alert"] { color: #8a3f29; }

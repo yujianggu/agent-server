@@ -7,13 +7,15 @@ import {
 import { currentSessionRevision, errorText, request, write } from '../../api/client'
 import { Modal } from '../../app/Modal'
 import { useProjectPages, useProjectRequest } from '../projects/queries'
-import { MarketAdminCards, marketStatusLabels } from './MarketAdminCards'
+import { MarketAdminCards } from './MarketAdminCards'
+import { marketStatusLabels } from './MarketAdminDirectory'
+import { MarketSkillCardDrawer } from './MarketSkillCardDrawer'
 import { MarketAdminPreview, MarketItemForm, MarketSourceForm } from './MarketAdminForms'
 import { MarketAdminSources } from './MarketAdminSources'
 import './market-admin.css'
 
 type Panel = { type: 'source'; source?: RepositoryMarketSource } | { type: 'item'; item?: MarketItem }
-  | { type: 'preview' | 'delete'; item: MarketItem }
+  | { type: 'preview' | 'delete' | 'detail'; item: MarketItem }
 type MarketSection = 'items' | 'sources'
 type Presentation = { mode: 'dialog'; close: () => void } | { mode: 'workspace'; header: ReactNode }
 
@@ -45,6 +47,7 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
   const saving = useRef(false)
   const cancelDelete = useRef<HTMLButtonElement>(null)
   const root = presentation.mode === 'workspace' ? '/admin/' + kind + 's' : '/market/admin'
+  const skillList = presentation.mode === 'workspace' && kind === 'skill'
   const sourcesPath = root + '/sources'
   const itemsPath = root + '/items'
   const section = presentation.mode === 'workspace' ? 'items' : dialogTab
@@ -133,16 +136,19 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
     </div>
   }
 
-  function itemActions(item: MarketItem, loading: boolean) {
+  function itemActions(item: MarketItem, loading: boolean, systemAction?: ReactNode) {
+    const editLabel = skillList ? '修改' : '编辑'
     const publicationAction = item.status === 'published' ? '下架' : '上架'
     return <div className="market-admin-actions">
-      <button type="button" className="market-admin-button" aria-label={`编辑 ${item.title}`} disabled={busy || loading || sources.loading}
-        onClick={() => openPanel({ type: 'item', item })}>编辑</button>
-      <button type="button" className="market-admin-button" aria-label={`预览 ${item.title}`} disabled={busy || loading}
-        onClick={() => openPanel({ type: 'preview', item })}>预览</button>
-      <button type="button" className="market-admin-button" disabled={busy || loading} onClick={() => toggleItem(item)}
-        aria-label={`${publicationAction} ${item.title}`}>{publicationAction}</button>
-      {presentation.mode === 'workspace' && item.status !== 'published' &&
+      <button type="button" className="market-admin-button" aria-label={editLabel + ' ' + item.title} disabled={busy || loading || sources.loading}
+        onClick={() => openPanel({ type: 'item', item })}>{editLabel}</button>
+      {systemAction}
+      {!skillList && <button type="button" className="market-admin-button" aria-label={`预览 ${item.title}`} disabled={busy || loading}
+        onClick={() => openPanel({ type: 'preview', item })}>预览</button>}
+      {(!skillList || item.status !== 'published') && <button type="button" className="market-admin-button"
+        disabled={busy || loading} onClick={() => toggleItem(item)}
+        aria-label={`${publicationAction} ${item.title}`}>{publicationAction}</button>}
+      {presentation.mode === 'workspace' && kind === 'plugin' && item.status !== 'published' &&
         <button type="button" className="market-admin-button market-admin-delete" disabled={busy || loading}
           aria-label={`删除 ${item.title}`} onClick={() => openPanel({ type: 'delete', item })}>删除</button>}
     </div>
@@ -187,7 +193,8 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
     </section>}
     {section === 'items' && presentation.mode === 'workspace' && <MarketAdminCards kind={kind} revision={revision} sources={repositorySources}
       sourceStatus={itemSourceStatus} busy={busy} canCreate={canCreateItem} create={() => openPanel({ type: 'item' })}
-      preview={item => openPanel({ type: 'preview', item })} renderActions={itemActions} />}
+      inspect={item => openPanel({ type: skillList ? 'detail' : 'preview', item })} renderActions={itemActions}
+      onBatchNotice={message => { setError(''); setNotice(message) }} />}
     {section === 'items' && presentation.mode === 'dialog' && <section className="market-admin-section" aria-label="卡片列表">
       <div className="market-admin-toolbar">
         <label className="market-admin-filter">上架状态<select aria-label="上架状态" value={status} disabled={busy}
@@ -253,7 +260,10 @@ function MarketAdminContent({ kind, presentation, onChanged }: {
     {!panel && actionError}
     {actionNotice}
     {directory}
-    {panel && <Modal title={heading} close={() => openPanel()} dismissible={!busy} className="market-admin-modal"
+    {skillList && (panel?.type === 'item' || panel?.type === 'detail')
+      ? <MarketSkillCardDrawer item={panel.item} sources={repositorySources} busy={busy} readOnly={panel.type === 'detail'}
+          error={error} close={() => openPanel()} save={input => saveItem(input, panel.item)} />
+      : panel && <Modal title={heading} close={() => openPanel()} dismissible={!busy} className="market-admin-modal"
       initialFocus={panel.type === 'delete' ? cancelDelete : undefined}>
       {actionError}
       {editor}

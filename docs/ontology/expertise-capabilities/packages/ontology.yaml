@@ -37,6 +37,32 @@ objectTypes:
       - { name: confirmed_at, type: instant, description: 首次确认该版本的时间。 }
       - { name: first_installed_at, type: instant, description: 首次成功安装时间，用于校验上架资格，可为空。 }
     evidence: [ESkillModel, EPackageFlow, EInstallProjection]
+  - id: MarketPublicationOperation
+    description: 作者提交的一次官方技能或插件发布任务。由作品类型、作品主键与请求标识共同去重。一次任务可多次尝试，成功后才有对应的市场发布结果。
+    primaryKey: id
+    tables: [market_publication_operations]
+    properties:
+      - { name: id, type: bigint, description: 数据库生成的行主键。 }
+      - { name: resource_type, type: text, description: skill 或 plugin，用于区分作品表和官方仓库。 }
+      - { name: resource_id, type: bigint, description: 对应类型作品的主键。 }
+      - { name: resource_code, type: text, description: 提交任务时的作品代号。 }
+      - { name: owner_user_id, type: text, description: 发布作者的用户标识。 }
+      - { name: request_id, type: text, description: 作者客户端提交的发布请求标识。 }
+      - { name: source_code, type: text, description: 所属官方市场来源代号。 }
+      - { name: version_number, type: integer, description: 提交时选定的已确认平台版本号，必须为正数。 }
+      - { name: category_id, type: text, description: 选定的市场分类标识。 }
+      - { name: draft_commit, type: text, description: 固定版本的草稿提交。 }
+      - { name: market_commit, type: text, description: 可空，已取得的市场分支提交。仅凭这一字段不能判断是否上架。 }
+      - { name: target_path, type: text, description: market/shared 分支中作品的目标目录。 }
+      - { name: status, type: text, description: 初始为 pending，可取 running、git_completed、completed、failed、superseded、cancelled。 }
+      - { name: lease_token, type: text, description: 可空，当前执行者的租约令牌。 }
+      - { name: lease_until, type: instant, description: 可空，当前租约到期时间。 }
+      - { name: attempt_count, type: integer, description: 执行尝试次数，初始为零。 }
+      - { name: next_attempt_at, type: instant, description: 允许再次尝试的时间。 }
+      - { name: last_error, type: text, description: 最近一次失败的错误码，允许为空。 }
+      - { name: payload, type: json, description: 保存远端绑定、草稿路径、原卡片状态及合并的请求标识。 }
+      - { name: active_key, type: text, description: 作品类型、官方来源与目标路径对应的 SHA-256 键，非空时唯一。 }
+    evidence: [EPublicationModel, EPublicationRecovery]
   - id: SkillPublication
     description: 托管技能一次成功的市场发布请求，固定版本、市场提交和分类。
     primaryKey: id
@@ -133,6 +159,10 @@ objectTypes:
     evidence: [EPluginModel, EPackageFlow, EExpertCapability, ERepositoryInstall]
 
 linkTypes:
+  - { id: UserSubmitsPublication, from: User, to: MarketPublicationOperation, cardinality: "1:N", description: 按 owner_user_id 记录作者，后台代表该作者执行。, evidence: [EPublicationModel, EPublicationRecovery] }
+  - { id: PublicationTargetsSkill, from: MarketPublicationOperation, to: ManagedSkill, cardinality: "N:0..1", description: skill 任务按 resource_id 标识作品，用 resource_code 复核同名代号。, evidence: [EPublicationModel, EPublicationRecovery] }
+  - { id: PublicationTargetsPlugin, from: MarketPublicationOperation, to: ManagedPlugin, cardinality: "N:0..1", description: plugin 任务用同一字段标识托管插件，不与同主键的技能混用。, evidence: [EPublicationModel, EPublicationRecovery] }
+  - { id: PublicationTargetsSource, from: MarketPublicationOperation, to: MarketSource, cardinality: "N:1", description: 按作品类型和来源代号确定官方来源，发布不使用公开来源同步任务。, evidence: [EPublicationModel, EPublicationRecovery] }
   - { id: UserCreatesManagedSkills, from: User, to: ManagedSkill, cardinality: "1:N", description: 技能通过 created_by_user_id 归属创建人。, evidence: [ESkillModel, EPackageFlow] }
   - { id: UserOwnsManagedPlugins, from: User, to: ManagedPlugin, cardinality: "1:N", description: 插件通过 created_by_user_id 归属平台用户。, evidence: [EPluginModel, EPackageFlow] }
   - { id: ManagedSkillHasVersions, from: ManagedSkill, to: SkillVersion, cardinality: "1:N", description: 版本按作品主键和版本号关联，同一技能可确认多个源码版本。, evidence: [ESkillModel] }
@@ -219,44 +249,86 @@ actionTypes:
     preconditions: [操作者为作品所有者, 草稿提交和源码通过校验]
     effects: [保存确认人和确认时间, 同一作品的相同提交复用已有版本]
     evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, ESkillModel, EPluginModel]
-  - id: PublishManagedPackage
-    description: 将确认版本的源码发布到托管市场。
-    entryPoint: ["PUT /api/v1/skills/{id}/publication", "PUT /api/v1/plugins/{id}/publication"]
-    targets: [ManagedSkill, ManagedPlugin, SkillPublication, PluginPublication, MarketItem]
+  - id: SubmitManagedPublication
+    description: 作者提交官方市场发布任务，返回已登记或复用的任务。此时不切换市场卡片。
+    entryPoint: ["PUT /api/v1/skills/{id}/publication-operation", "PUT /api/v1/plugins/{id}/publication-operation"]
+    targets: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, MarketSource, MarketPublicationOperation, SkillPublication, PluginPublication]
     parameters:
       - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
       - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
       - { name: body, source: body, type: managedSkillPublishSchema, required: true, when: 发布技能 }
       - { name: body, source: body, type: managedSkillPublishSchema, required: true, when: 发布插件 }
-    logic: [ResolveManagedRepository, WriteManagedPackagePublication, CheckAnonymousRepositoryAccess]
-    policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, SeparateInstallationFromListing, RequirePrivateRepositoryForWrites]
-    linkEffects: [SkillPublicationUsesVersion, SkillPublicationUsesCategory, MarketSourceHasItems, OfficialSkillCardIdentifiesWork, OfficialSkillCardPointsToPublication, PluginPublicationUsesVersion, OfficialPluginCardIdentifiesWork, OfficialPluginCardPointsToPublication]
+    logic: [EnqueueManagedPublication]
+    policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, GuardPublicationOperation]
+    linkEffects: [UserSubmitsPublication, PublicationTargetsSkill, PublicationTargetsPlugin, PublicationTargetsSource, SkillPublicationUsesVersion, SkillPublicationUsesCategory, PluginPublicationUsesVersion]
     changes:
-      - { object: SkillPublication, operation: create, properties: [skill_id, request_id, version_number, market_commit, category_id], when: 新的技能发布请求 }
-      - { object: PluginPublication, operation: create, properties: [plugin_id, request_id, version_number, market_commit, category_id], when: 新的插件发布请求 }
-      - { object: MarketItem, operation: upsert, properties: [source_code, skill_id, skill_code, status, request_id], when: 推进官方技能当前分发记录 }
-      - { object: MarketItem, operation: upsert, properties: [source_code, plugin_id, plugin_code, status, request_id], when: 推进托管插件当前分发记录 }
-    preconditions: [操作者为作品所有者, 上架写入前须已启用对应市场的官方仓库, 作品上架须选择启用分类并使用已成功安装的最新确认版本]
-    effects: [固化市场提交并按请求去重, 官方卡片固定作品主键与代号，其他作者的同代号技能上架返回 MARKET_SKILL_CODE_CONFLICT, 推进当前上架记录, 保留现有安装]
-    sideEffects: [向官方仓库 market/shared 分支镜像对应版本源码, 插件镜像后核对包摘要与清单版本]
-    evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EMarketModel, EPrivateRepository, EMarketSkillCode]
-  - id: UnlistManagedPackage
-    description: 停止分发作品当前上架的版本。
-    entryPoint: ["DELETE /api/v1/skills/{id}/publication", "DELETE /api/v1/plugins/{id}/publication"]
-    targets: [ManagedSkill, ManagedPlugin, MarketItem]
+      - { object: MarketPublicationOperation, operation: create, properties: [resource_type, resource_id, resource_code, owner_user_id, request_id, source_code, version_number, category_id, draft_commit, target_path, status, attempt_count, next_attempt_at, payload, active_key], when: 通过资格检查且没有应复用的发布请求。 }
+      - { object: MarketPublicationOperation, operation: update, properties: [payload], when: 合并同一作品、版本及分类的并发请求标识。 }
+      - { object: SkillPublication, operation: create, properties: [skill_id, request_id, version_number, market_commit, category_id], when: 新请求直接复用当前已上架的技能版本及分类。 }
+      - { object: PluginPublication, operation: create, properties: [plugin_id, request_id, version_number, market_commit, category_id], when: 新请求直接复用当前已上架的插件版本及分类。 }
+    preconditions: [作者及作品主键匹配, 官方来源与分类已启用, 请求版本是曾成功安装过的最新确认版本]
+    effects: [同一作品按请求标识去重, 同版本同分类的并发请求复用活动任务, 当前已上架版本及分类相同时可直接复用市场提交并保存发布记录, 返回 HTTP 202 及发布任务]
+    sideEffects: [唤醒对应作品类型的后台执行器]
+    evidence: [EPublicationApi, EPublicationModel, EPublicationRecovery]
+  - id: CancelManagedPublication
+    description: 作者按请求标识取消当前作品的发布任务，已上架的卡片和安装不变。
+    entryPoint: ["DELETE /api/v1/skills/{id}/publication-operation", "DELETE /api/v1/plugins/{id}/publication-operation"]
+    targets: [ManagedSkill, ManagedPlugin, MarketPublicationOperation]
     parameters:
       - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
       - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
       - { name: id, source: path, type: managedSkillIdSchema, required: true }
-    logic: [UnlistOwnedPackage]
-    policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, SeparateInstallationFromListing]
+      - { name: body, source: body, type: cancelPublicationSchema, required: true, when: 仅传入待取消的 requestId }
+    logic: [CancelPendingPublication]
+    policies: [MatchSkillWorkId, OwnedPackageWrites, GuardPublicationOperation]
     changes:
+      - { object: MarketPublicationOperation, operation: update, properties: [status, active_key, lease_token, lease_until], when: 所见请求仍允许取消。 }
+    preconditions: [操作者为作品所有者, 通过主请求或已合并的请求标识定位本次操作]
+    effects: [阻止被取消请求继续推进市场卡片, 保留已写入的 Git 历史和当前分发版本]
+    evidence: [EPublicationApi, EPublicationRecovery]
+  - id: PublishManagedPackage
+    description: 执行或恢复发布任务，兼容原作者同步发布请求。
+    entryPoint: ["PUT /api/v1/skills/{id}/publication", "PUT /api/v1/plugins/{id}/publication", "ManagedPackageRepository.recoverPublications"]
+    targets: [ManagedSkill, ManagedPlugin, MarketPublicationOperation, SkillPublication, PluginPublication, MarketItem]
+    parameters:
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 同步接口写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 同步接口写入已有插件时传作者所见主键 }
+      - { name: id, source: path, type: managedSkillIdSchema, required: true, when: 兼容同步接口 }
+      - { name: body, source: body, type: managedSkillPublishSchema, required: true, when: 同步接口发布技能 }
+      - { name: body, source: body, type: managedSkillPublishSchema, required: true, when: 同步接口发布插件 }
+      - { name: limit, source: context, type: integer, required: false, when: 后台按作品类型恢复任务，每批默认四项 }
+    logic: [EnqueueManagedPublication, ResolveManagedRepository, WriteManagedPackagePublication, CheckAnonymousRepositoryAccess]
+    policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, SeparateInstallationFromListing, GuardPublicationOperation, RequirePrivateRepositoryForWrites]
+    linkEffects: [UserSubmitsPublication, PublicationTargetsSkill, PublicationTargetsPlugin, PublicationTargetsSource, SkillPublicationUsesVersion, SkillPublicationUsesCategory, MarketSourceHasItems, OfficialSkillCardIdentifiesWork, OfficialSkillCardPointsToPublication, PluginPublicationUsesVersion, OfficialPluginCardIdentifiesWork, OfficialPluginCardPointsToPublication]
+    changes:
+      - { object: MarketPublicationOperation, operation: create, properties: [resource_type, resource_id, resource_code, owner_user_id, request_id, source_code, version_number, category_id, draft_commit, target_path, status, attempt_count, next_attempt_at, payload, active_key], when: 兼容同步请求通过资格检查且没有应复用的发布请求。 }
+      - { object: MarketPublicationOperation, operation: update, properties: [status, lease_token, lease_until, attempt_count, next_attempt_at, market_commit, last_error, payload, active_key], when: 领取任务、传输期间续租、记录市场提交、确认上架、安排重试或终止执行。 }
+      - { object: SkillPublication, operation: create, properties: [skill_id, request_id, version_number, market_commit, category_id], when: 新的技能发布请求最终确认成功 }
+      - { object: PluginPublication, operation: create, properties: [plugin_id, request_id, version_number, market_commit, category_id], when: 新的插件发布请求最终确认成功 }
+      - { object: MarketItem, operation: upsert, properties: [source_code, skill_id, skill_code, status, request_id], when: 推进官方技能当前分发记录 }
+      - { object: MarketItem, operation: upsert, properties: [source_code, plugin_id, plugin_code, status, request_id], when: 推进托管插件当前分发记录 }
+    preconditions: [操作者为作品所有者, 上架写入前须已启用对应市场的官方仓库, 作品上架须选择启用分类并使用已成功安装的最新确认版本]
+    effects: [固化市场提交并按请求去重, 官方卡片固定作品主键与代号，其他作者的同代号技能上架返回 MARKET_SKILL_CODE_CONFLICT, 推进当前上架记录, 保留现有安装]
+    sideEffects: [在事务外镜像至官方仓库 market/shared, 已保存市场提交时仅核验固定提交, 插件另核对包摘要与清单版本]
+    evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EMarketModel, EPrivateRepository, EMarketSkillCode, EPublicationApi, EPublicationRecovery, EPublicationGit]
+  - id: UnlistManagedPackage
+    description: 停止分发作品当前上架的版本。
+    entryPoint: ["DELETE /api/v1/skills/{id}/publication", "DELETE /api/v1/plugins/{id}/publication"]
+    targets: [ManagedSkill, ManagedPlugin, MarketItem, MarketPublicationOperation]
+    parameters:
+      - { name: X-Skill-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有技能时传作者所见主键 }
+      - { name: X-Plugin-Id, source: header, type: managedSkillWorkIdSchema, required: true, when: 写入已有插件时传作者所见主键 }
+      - { name: id, source: path, type: managedSkillIdSchema, required: true }
+    logic: [UnlistOwnedPackage, CancelPendingPublication]
+    policies: [MatchSkillWorkId, OwnedPackageWrites, OneSkillCodePerMarketSource, SeparateInstallationFromListing, GuardPublicationOperation]
+    changes:
+      - { object: MarketPublicationOperation, operation: update, properties: [status, active_key, lease_token, lease_until], when: 下架时存在尚未完成的发布任务。 }
       - { object: MarketItem, operation: update, properties: [status], when: 官方技能已上架 }
       - { object: MarketItem, operation: update, properties: [status], when: 托管插件已上架 }
     preconditions: [操作者为作品所有者]
-    effects: [将官方卡片标为下架, 保留历史发布和固定安装, 官方卡片保留代号]
-    evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EMarketModel, EPluginModel]
+    effects: [取消未完成发布, 将官方卡片标为下架, 保留历史发布和固定安装, 官方卡片保留代号]
+    evidence: [ESkillLifecycle, EPackageApi, EPackageFlow, EMarketModel, EPluginModel, EPublicationRecovery]
 
 functions:
   - id: CreateOrUpdatePackageRecord
@@ -284,11 +356,26 @@ functions:
     implementation: createManagedSkillService 中的 approve / ManagedPackageRepository.createVersion
     objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion]
     evidence: [EPackageFlow, ESkillModel, EPluginModel]
+  - id: ReadManagedPublication
+    description: 作者通过 GET /api/v1/skills/{id}/publication-operation 或对应插件路径查询最新任务，须核对作品主键。未提交过任务时返回 null。只返回请求标识、版本、分类、状态、尝试次数、下次尝试时间及错误码。
+    implementation: ManagedPackageRepository.publicationOperation / latestJob / operationView / publicationOperationSchema
+    objects: [ManagedSkill, ManagedPlugin, MarketPublicationOperation]
+    evidence: [EPublicationApi, EPublicationModel]
+  - id: EnqueueManagedPublication
+    description: 复核作者、作品、来源、最新确认版本及上架资格，固定源码和目标路径。重复请求包含已合并的请求标识，取消或失效后重放不创建新任务。旧版同步接口可提前领取未被占用的可重试任务，或重试同一作品最新且未被取代的 PUBLICATION_FAILED。
+    implementation: createManagedSkillService / ManagedPackageRepository.enqueuePublication / ManagedPackageRepository.submitPublication / existingJob / insertJob
+    objects: [User, ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, MarketSource, MarketPublicationOperation]
+    evidence: [EPublicationApi, EPublicationRecovery]
+  - id: CancelPendingPublication
+    description: 核对作品和请求标识，阻止已取消或失效的任务推进当前分发版本，保留市场历史。
+    implementation: ManagedPackageRepository.cancelPublication / cancelJob / ManagedPackageRepository.unlist / ManagedPackageRepository.archive / ManagedPackageRepository.remove
+    objects: [ManagedSkill, ManagedPlugin, MarketPublicationOperation]
+    evidence: [EPublicationApi, EPublicationRecovery]
   - id: WriteManagedPackagePublication
     description: 核对所选版本和发布资格，将确认的源码提交镜像到市场并写入发布记录及当前上架引用，官方卡片关联作品主键并保存该作品的代号。
-    implementation: createManagedSkillService 中的 publish / ManagedPackageRepository.publish / ManagedPackageRepository.publicationTarget / publishOfficialCard
-    objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillMarketCategory, SkillPublication, PluginPublication, MarketSource, MarketItem]
-    evidence: [EPackageFlow, EMarketModel, EMarketSkillCode]
+    implementation: publicationRuntime / createPublicationWorker / ManagedPackageRepository.publish / ManagedPackageRepository.recoverPublications / ManagedPackageRepository.processPublication / claimJob / ManagedPackageRepository.checkedPlan / ManagedSkillGit.publish / verifyPublishedTree / recordMirror / ManagedPackageRepository.makeVisible / publishOfficialCard / completeJob / failJob
+    objects: [ManagedSkill, ManagedPlugin, SkillVersion, PluginVersion, SkillMarketCategory, MarketPublicationOperation, SkillPublication, PluginPublication, MarketSource, MarketItem]
+    evidence: [EPackageFlow, EMarketModel, EMarketSkillCode, EPublicationGit, EPublicationRecovery]
   - id: UnlistOwnedPackage
     description: 校验作品归属并停止当前分发，保留发布记录和已固定安装。
     implementation: ManagedPackageRepository.unlist
@@ -296,6 +383,9 @@ functions:
     evidence: [EPackageFlow, EMarketModel]
 
 governance:
+  - id: GuardPublicationOperation
+    description: 同一类型、官方来源及目标目录只允许一个活动发布。登记与确认使用短事务。Git 在事务外执行，实际推送前和确认时复核作者、作品版本、分类、官方来源、当前市场引用和租约。已记录的市场提交仅做恢复核验。失去资格、租约过期或任务已取消的执行者不能切换市场卡片。
+    evidence: [EPublicationModel, EPublicationRecovery, EPublicationGit]
   - id: OwnedPackageWrites
     description: 当前成员可创建归自己的托管作品。同一作者名下技能、插件分别按代号唯一，归档仍占用。按 created_by_user_id 校验归属。编辑元数据、删除、归档、恢复、保存草稿、确认版本及管理发布均要求当前操作者为作品所有者。
     evidence: [EPackageFlow]

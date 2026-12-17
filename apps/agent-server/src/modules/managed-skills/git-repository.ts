@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { zipSync, type Zippable } from 'fflate'
 import {
@@ -10,6 +11,8 @@ import {
 import { ServiceError } from '../../service-error.js'
 import { normalizeUsername } from '../auth/username.js'
 import { gitEnvironment, receivePackAvailable, type GitAuthentication } from './git-auth.js'
+import { refreshInstalledCheckout } from './installed-checkout.js'
+import { sourceHash } from './skill-source-digest.js'
 import { writeExternalTrees, type Folder } from './git-external-trees.js'
 import { pathPart } from './git-path-part.js'
 import { installedBranch, installedPluginBranch, marketBranch, sharedDraftBranch } from './draft-branch.js'
@@ -25,6 +28,10 @@ export class GitSkillConflict extends Error {
 export class GitSkillUnavailable extends Error {
   constructor() { super('当前无法访问技能源文件仓库，请重试。') }
 }
+
+// Preserve the unavailable contract for existing readers. Publication can
+// distinguish explicit authentication failures without retaining Git output.
+export class GitSkillCredentialRejected extends GitSkillUnavailable {}
 
 export class GitSkillInvalid extends Error {
   constructor(message = '源文件、目录或提交无效。') { super(message) }
@@ -43,6 +50,7 @@ const oidPattern = /^[a-f0-9]{40}$/
 const componentPattern = /^(?:[A-Za-z0-9_-]{1,128}|~[A-Za-z0-9_-]{1,239})$/
 const skillIdPattern = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
 const stalePush = /\[(?:rejected|remote rejected)\].*\((?:fetch first|stale info|non-fast-forward|failed to update ref)\)/
+const rejectedCredential = /authentication failed|requested URL returned error: (?:401|403)\b|could not read (?:username|password).*terminal prompts disabled/i
 const sourceCollections = new Set(['skills', 'plugins'])
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
@@ -135,6 +143,26 @@ function scope(branch: string, target: string) {
     throw new GitSkillInvalid()
   }
   return [...parts, id]
+}
+
+function publicationPaths(draftBranch: string, draftPath: string, marketPath: string) {
+  const draft = scope(draftBranch, draftPath)
+  const market = scope(marketBranch, marketPath)
+  if (draftBranch !== sharedDraftBranch || draft[0] !== market[0] || draft[2] !== market[1]) throw new GitSkillInvalid()
+  return { draft, market }
+}
+
+// Explicit commits must still be reachable on their respective branches. A
+// missing subtree yields an empty snapshot with no commit and cannot match.
+export async function verifyPublishedTree(git: Pick<ManagedSkillGit, 'read'>, draftBranch: string,
+  draftPath: string, draftCommit: string, marketPath: string, marketCommit: string): Promise<GitSkillSnapshot> {
+  publicationPaths(draftBranch, draftPath, marketPath)
+  if (!oidPattern.test(draftCommit) || !oidPattern.test(marketCommit)) throw new GitSkillInvalid()
+  const draft = await git.read(draftBranch, draftPath, draftCommit)
+  if (draft.commit !== draftCommit) throw new GitSkillConflict()
+  const published = await git.read(marketBranch, marketPath, marketCommit)
+  if (published.commit !== marketCommit || sourceHash(draft) !== sourceHash(published)) throw new GitSkillConflict()
+  return published
 }
 
 function validVersion(version: string) {
@@ -233,6 +261,8 @@ export function installedSkillKey(path: string): string | null {
   }
   const [owner, source, directory, version] = parts
   if (parts.length !== 4 || !owner || !source || !directory || !version) throw new GitSkillInvalid()
+  if (owner === '_system' && marketItemIdSchema.safeParse(source).success && validSkillSegment(directory)
+    && validVersion(version)) return null
   if (validSkillSegment(directory) && normalizeUsername(owner) === owner && marketSourceCodeSchema.safeParse(source).success
     && validVersion(version)) return null
   const [code, id] = directory.split('--')
@@ -315,12 +345,12 @@ function emptySnapshot(): GitSkillSnapshot { return { commit: null, directories:
 const pendingWrites = new Map<string, Promise<void>>()
 
 export class ManagedSkillGit {
-  private readonly remote: string
+  readonly remote: string
   private readonly workspaceRoot: string
 
   readonly #auth: GitAuthentication | undefined
 
-  constructor({ remote, workspaceRoot, credential }: GitOptions) {
+  constructor({ remote, workspaceRoot, credential }: GitOptions, private readonly prepare?: () => Promise<void>) {
     this.#auth = authenticate(remote, credential)
     if (!isAbsolute(remote) && !this.#auth) throw new GitSkillUnavailable()
     this.remote = remote
@@ -330,8 +360,9 @@ export class ManagedSkillGit {
   private async run<T>(operation: (git: GitOperation) => Promise<T>): Promise<T> {
     let temporary: string | undefined
     try {
+      await this.prepare?.()
       await mkdir(this.workspaceRoot, { recursive: true, mode: 0o700 })
-      temporary = await mkdtemp(join(this.workspaceRoot, 'operation-'))
+      temporary = await mkdtemp(join(tmpdir(), 'agent-git-'))
       const init = await command(['init', '--template=', '--object-format=sha1', '--quiet', temporary])
       if (init.status !== 0) throw new GitSkillUnavailable()
       // Reuse local objects without copying all historical versions on every preview or installation.
@@ -340,32 +371,25 @@ export class ManagedSkillGit {
       }
       return await operation(new GitOperation(this.remote, temporary, this.#auth))
     } catch (error) {
-      if (error instanceof GitSkillInvalid || error instanceof GitSkillConflict || error instanceof ServiceError) throw error
+      if (error instanceof GitSkillInvalid || error instanceof GitSkillConflict || error instanceof ServiceError ||
+          error instanceof GitSkillCredentialRejected) throw error
       throw new GitSkillUnavailable()
     } finally {
       if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => { throw new GitSkillUnavailable() })
     }
   }
 
-  read(...args: Parameters<GitOperation['read']>) {
-    return this.run(git => git.read(...args))
+  async refreshInstalledCheckout(kind: 'skill' | 'plugin', signal?: AbortSignal) {
+    if (!this.#auth) throw new GitSkillUnavailable()
+    try { await refreshInstalledCheckout(this.workspaceRoot, kind, this.#auth, signal) }
+    catch { throw new GitSkillUnavailable() }
   }
 
-  archive(...args: Parameters<GitOperation['archive']>) {
-    return this.run(git => git.archive(...args))
-  }
-
-  write(...args: Parameters<GitOperation['write']>) {
-    return this.run(git => git.write(...args))
-  }
-
-  removeDraft(...args: Parameters<GitOperation['removeDraft']>) {
-    return this.run(git => git.removeDraft(...args))
-  }
-
-  publish(...args: Parameters<GitOperation['publish']>) {
-    return this.run(git => git.publish(...args))
-  }
+  read(...args: Parameters<GitOperation['read']>) { return this.run(git => git.read(...args)) }
+  archive(...args: Parameters<GitOperation['archive']>) { return this.run(git => git.archive(...args)) }
+  write(...args: Parameters<GitOperation['write']>) { return this.run(git => git.write(...args)) }
+  removeDraft(...args: Parameters<GitOperation['removeDraft']>) { return this.run(git => git.removeDraft(...args)) }
+  publish(...args: Parameters<GitOperation['publish']>) { return this.run(git => git.publish(...args)) }
 
   syncExternal(...args: Parameters<GitOperation['syncExternal']>) {
     return this.run(git => git.syncExternal(...args))
@@ -391,9 +415,13 @@ export class ManagedSkillGit {
 class GitOperation {
   constructor(private readonly remote: string, private readonly repository: string, private readonly auth?: GitAuthentication) {}
 
-  private git(args: string[], input?: Buffer | string) {
+  private async git(args: string[], input?: Buffer | string) {
     const network = args[0] === 'fetch' || args[0] === 'push'
-    return command(['-C', this.repository, ...args], input, network ? this.auth : undefined)
+    const result = await command(['-C', this.repository, ...args], input, network ? this.auth : undefined)
+    if (network && this.auth && result.status !== 0 && rejectedCredential.test(result.stderr)) {
+      throw new GitSkillCredentialRejected()
+    }
+    return result
   }
 
   private async checked(args: string[], input?: Buffer | string) {
@@ -654,7 +682,8 @@ class GitOperation {
     return result.commit
   }
 
-  async ensureInstalled(path: string, files: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
+  async ensureInstalled(path: string, files: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill',
+    beforePush?: () => Promise<void>): Promise<void> {
     const key = installedSkillKey(path)
     const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'), kind)
     const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
@@ -663,11 +692,12 @@ class GitOperation {
       if (current === proposed) return true
       if (current) throw new GitSkillConflict()
       const root = await this.putTree(head, path.split('/'), proposed)
-      return await this.pushCommit(branch, head, root, `Install ${path}`) ? true : null
+      return await this.pushCommit(branch, head, root, `Install ${path}`, beforePush) ? true : null
     })
   }
 
-  async removeInstalled(path: string, expected?: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill'): Promise<void> {
+  async removeInstalled(path: string, expected?: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill',
+    beforePush?: () => Promise<void>): Promise<void> {
     const key = installedSkillKey(path)
     const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'), kind)
     const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
@@ -675,7 +705,7 @@ class GitOperation {
       const current = await this.treeAt(head, path)
       if (!current || (expectedTree !== undefined && current !== expectedTree)) return true
       const root = await this.putTree(head, path.split('/'), null)
-      return await this.pushCommit(branch, head, root, `Remove ${path}`) ? true : null
+      return await this.pushCommit(branch, head, root, `Remove ${path}`, beforePush) ? true : null
     })
   }
 
@@ -705,17 +735,15 @@ class GitOperation {
   }
 
   async publish(draftBranch: string, draftPath: string, draftCommit: string, marketPath: string, baseCommit: string | null,
-    message: string): Promise<GitSkillSnapshot> {
-    const draft = scope(draftBranch, draftPath)
-    const market = scope(marketBranch, marketPath)
-    if (draftBranch === marketBranch || draft[0] !== market[0] || draft[2] !== market[1]
-      || (baseCommit && !oidPattern.test(baseCommit))) throw new GitSkillInvalid()
+    message: string, beforePush?: () => Promise<void>): Promise<GitSkillSnapshot> {
+    const { draft, market } = publicationPaths(draftBranch, draftPath, marketPath)
+    if (baseCommit !== null && !oidPattern.test(baseCommit)) throw new GitSkillInvalid()
     return this.fetchHead(draftBranch, async head => {
       if (!await this.includes(head, draftCommit)) throw new GitSkillInvalid('找不到该分支的技能源文件版本。')
       const tree = await this.treeAt(draftCommit, draft.join('/'))
       if (!tree) throw new GitSkillInvalid('技能版本没有源文件。')
       await this.readFiles(tree, draftCommit)
-      return this.writeTree(marketBranch, market, baseCommit, message, async () => tree)
+      return this.writeTree(marketBranch, market, baseCommit, message, async () => tree, beforePush)
     })
   }
 
@@ -736,11 +764,13 @@ class GitOperation {
     }
   }
 
-  private async pushCommit(branch: string, head: string | null, root: string, message: string) {
+  private async pushCommit(branch: string, head: string | null, root: string, message: string,
+    beforePush?: () => Promise<void>) {
     const parents = head ? ['-p', head] : []
     const commit = (await this.checked(['commit-tree', root, ...parents, '-F', '-'], message)).toString('utf8').trim()
     const ref = `refs/heads/${branch}`
     if (this.auth) await requirePrivateRemote(this.remote)
+    await beforePush?.()
     const result = await this.git(['push', '--porcelain', '--recurse-submodules=no',
       `--force-with-lease=${ref}:${head ?? ''}`, this.remote, `${commit}:${ref}`])
     if (result.status === 0) return commit
@@ -749,7 +779,7 @@ class GitOperation {
   }
 
   private async writeTree(branch: string, parts: string[], baseCommit: string | null, message: string,
-    prepare: (base: string | null) => Promise<string>) {
+    prepare: (base: string | null) => Promise<string>, beforePush?: () => Promise<void>) {
     let prepared: string | undefined
     const target = parts.join('/')
     return this.changeBranch(branch, async head => {
@@ -761,7 +791,7 @@ class GitOperation {
       if (current !== base) throw new GitSkillConflict()
 
       const root = await this.putTree(head, parts, proposed)
-      const commit = await this.pushCommit(branch, head, root, message)
+      const commit = await this.pushCommit(branch, head, root, message, beforePush)
       return commit ? this.readFiles(proposed, commit) : null
     })
   }

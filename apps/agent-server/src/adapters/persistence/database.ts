@@ -22,7 +22,7 @@ export interface Database {
 export interface DatabaseOptions {
   databaseUrl?: string
   dataDir?: string
-  initialProjectRoot?: string
+  localDirectorySeed?: { projectRootOverride?: string }
 }
 
 type Target = { engine: 'pglite', path?: string } | { engine: Engine, path: string }
@@ -61,7 +61,7 @@ export async function openDatabase(options: DatabaseOptions): Promise<Database> 
   const database = await connect(target)
   try {
     await initialize(database, target.engine === 'pglite' ? 'postgres' : target.engine,
-      target.engine === 'pglite' || target.engine === 'sqlite' ? options.initialProjectRoot : undefined)
+      target.engine === 'pglite' || target.engine === 'sqlite' ? options.localDirectorySeed : undefined)
     return auditDatabase(database)
   } catch (error) {
     await database.close()

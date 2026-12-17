@@ -1,9 +1,9 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Archive, ArchiveRestore, ArrowDown, Check, Copy, Info, MoreHorizontal, Pencil, Pin, PinOff, Save, Share, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
 import type { Conversation, ConversationDetail, Message, Project, Turn, TurnFeedback } from '@agent-server/protocol'
 import { projectGlyph, projectLabel } from '../projects/model'
 import { Modal } from '../../app/Modal'
-import { errorText, projectChatReadOnlyMessage } from '../../api/client'
+import { errorText, explicitSkillUnavailableMessage, projectChatReadOnlyMessage } from '../../api/client'
 import type { ConversationAction } from '../conversations/ConversationActionDialog'
 
 const Markdown = lazy(() => import('react-markdown'))
@@ -127,9 +127,19 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   const active = view.activeTurn
   const latest = view.turns.at(-1)
   const turnsById = new Map(view.turns.map((turn) => [turn.id, turn]))
+  const replies = new Set(view.messages.map(message => message.turnId))
+  const withoutReply = new Map<string, Turn[]>()
+  for (const turn of view.turns) {
+    if (!turn.skillNotices?.length || replies.has(turn.id)) continue
+    const list = withoutReply.get(turn.userMessageId) ?? []
+    withoutReply.set(turn.userMessageId, [...list, turn])
+  }
   const modelUnavailable = latest?.errorCode === 'MODEL_UNAVAILABLE'
   const failureLabels: Record<string, string> = {
     PROVIDER_UNAVAILABLE: 'Codex 暂时无法执行任务',
+    SKILL_EXPLICIT_UNAVAILABLE: explicitSkillUnavailableMessage,
+    SKILL_PREPARATION_FAILED: '项目技能安装或加载失败，请检查技能来源和同名目录后重试。',
+    SKILL_SELECTION_CHANGED: '技能配置已变化，请重试本轮。',
     PROVIDER_THREAD_SCOPE_MISMATCH: '此会话的工作目录与原线程不一致。请新建聊天继续。',
     PROJECT_CHAT_READ_ONLY: projectChatReadOnlyMessage,
     MODEL_UNAVAILABLE: modelSelectionEnabled ? '本轮模型已不可用，请更换模型后重新发送消息。' : '本轮模型已不可用。',
@@ -158,7 +168,7 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
       return
     }
     if (atBottom) element.scrollTop = element.scrollHeight
-  }, [atBottom, lastMessage?.text, view.messages.length, active?.status, latest?.status, loadingEarlier])
+  }, [atBottom, lastMessage?.text, view.messages.length, active?.status, latest?.status, latest?.skillNotices, loadingEarlier])
 
   function detectBottom() {
     const element = feed.current
@@ -192,9 +202,15 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
         {view.messages[0] && <time className="thread-date" dateTime={view.messages[0].createdAt}>
           {new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(view.messages[0].createdAt))}
         </time>}
-        {view.messages.map((message) => <MessageItem key={message.id} message={message} notify={notify} setFeedback={setFeedback}
-          turn={message.turnId ? turnsById.get(message.turnId) : undefined}
-          saveReply={active?.id === message.turnId ? undefined : saveReply} />)}
+        {view.messages.map(message => {
+          const turn = message.turnId ? turnsById.get(message.turnId) : undefined
+          return <Fragment key={message.id}>
+            {turn && <SkillNotices turn={turn} />}
+            <MessageItem message={message} notify={notify} setFeedback={setFeedback} turn={turn}
+              saveReply={active?.id === message.turnId ? undefined : saveReply} />
+            {withoutReply.get(message.id)?.map(attempt => <SkillNotices key={attempt.id} turn={attempt} />)}
+          </Fragment>
+        })}
         {active && <p className="turn-status" role="status">
           <span className="status-dot" />
           {active.status === 'queued' ? '等待执行' : active.status === 'stopping' ? '正在停止…' : 'Codex 正在处理'}
@@ -212,6 +228,36 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
       aria-label="回到最新消息" title="回到最新消息"><ArrowDown size={19} /></button>}
   </section>
 }
+
+const skillReasons = {
+  source: '无法读取技能来源。',
+  install: '技能安装失败。',
+  discovery: 'Codex 未发现该技能。',
+  format: '技能文件未通过校验。',
+  conflict: '存在同名技能或目录。',
+}
+
+const SkillNotices = memo(function SkillNotices({ turn }: { turn: Turn }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!turn.skillNotices?.length) return null
+  const latest = [...new Map(turn.skillNotices.map(item => [item.skillCode, item])).values()]
+  const unavailable = latest.filter(item => item.state === 'unavailable').length
+  const recovered = latest.length - unavailable
+  const summary = [unavailable && `${unavailable} 个技能暂时不可用`, recovered && `${recovered} 个技能已恢复`]
+    .filter(Boolean).join('，')
+  const explicit = turn.errorCode === 'SKILL_EXPLICIT_UNAVAILABLE'
+  const list = () => latest.map(({ skillCode, version, state, reason }) =>
+      <p key={skillCode} className={'skill-notice ' + state}>
+        技能 <bdi>${skillCode}</bdi>（v{version}）{state === 'recovered' ? '已恢复。' : explicit ? '暂时不可用。' : '暂时不可用，本轮已跳过。'}
+        {state === 'unavailable' && reason && skillReasons[reason]}
+      </p>)
+  return <div className="skill-notices" role="status">
+    {latest.length <= 3 ? list() : <details onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>{summary}</summary>
+      {expanded && list()}
+    </details>}
+  </div>
+})
 
 function MessageItem({ message, turn, notify, saveReply, setFeedback }: {
   message: Message

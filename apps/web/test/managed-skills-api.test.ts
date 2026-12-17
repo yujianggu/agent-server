@@ -120,3 +120,29 @@ test('distribution and installed directories keep their independent scopes and f
   ])
   for (const [, options] of fetch.mock.calls) expect(options?.signal).toBe(signal)
 })
+
+test.each([['skills', managedSkillsApi, 'X-Skill-Id'], ['plugins', managedPluginsApi, 'X-Plugin-Id']] as const)(
+  '%s publication operations keep author identity, cancellation and unlisting separate', async (root, api, header) => {
+    const input = { requestId: crypto.randomUUID(), categoryId: 'office', version: 1 }
+    const pending = { ...input, attemptCount: 0, nextAttemptAt: null, lastError: null, status: 'pending' }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ success: true, data: null }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: pending }, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { ...pending, status: 'cancelled' } }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { id } }))
+    vi.stubGlobal('fetch', fetch)
+    const signal = new AbortController().signal
+    expect(() => api.publicationOperation(id, undefined)).toThrow()
+    expect(await api.publicationOperation(id, workId, signal)).toBeNull()
+    expect(await api.startPublication(id, input, workId)).toEqual(pending)
+    expect(await api.cancelPublication(id, input.requestId, workId)).toMatchObject({ status: 'cancelled' })
+    await api.unlist(id, workId)
+    const path = `/api/v1/${root}/${id}/publication-operation`
+    expect(fetch.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET', init?.body])).toEqual([
+      [path, 'GET', undefined], [path, 'PUT', JSON.stringify(input)],
+      [path, 'DELETE', JSON.stringify({ requestId: input.requestId })],
+      [`/api/v1/${root}/${id}/publication`, 'DELETE', undefined],
+    ])
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(signal)
+    for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get(header)).toBe(workId)
+  })

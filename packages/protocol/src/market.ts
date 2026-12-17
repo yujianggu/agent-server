@@ -190,6 +190,8 @@ export const marketItemSchema = z.object({
   skillCode: marketSkillCodeSchema.nullable(),
   pluginCode: marketSkillCodeSchema.nullable().optional(),
   version: z.int().positive().optional(), syncManaged: z.boolean().optional(),
+  installationCount: z.int().nonnegative().optional(),
+  deletionBlocker: z.enum(['published', 'sync', 'installed', 'pending']).nullable().optional(),
   sourceName: sourceFields.name,
   publishedAt: timestamp.nullable(),
   browseUrl: httpsUrl(8192),

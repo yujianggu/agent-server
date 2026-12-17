@@ -1,0 +1,24 @@
+[
+  {
+    "name": "user_resource_changes",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"user_id","type":"text","nullable":false,"limit":128},
+      {"name":"resource_type","type":"text","nullable":false,"limit":32},
+      {"name":"change_token","type":"text","nullable":false,"limit":64},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"user_resource_changes_pkey","kind":"primary","columns":["id"]},
+      {"name":"user_resource_changes_user_type_key","kind":"unique","columns":["user_id","resource_type"]},
+      {"name":"user_resource_changes_user_fkey","kind":"foreign","columns":["user_id"],"references":{"table":"users","columns":["user_id"]},"onDelete":"cascade"},
+      {"name":"user_resource_changes_type_check","kind":"check","expression":"resource_type IN ('skill', 'plugin', 'expert')"},
+      {"name":"user_resource_changes_token_check","kind":"check","expression":"char_length(trim(change_token)) > 0"}
+    ],
+    "indexes": []
+  }
+]

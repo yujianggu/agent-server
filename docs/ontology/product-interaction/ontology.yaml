@@ -18,6 +18,15 @@ systemFacts:
     feature: 生成、停止与重试
     description: 详情页地址使用会话主键的十进制字符串。输入区在回合活动时提供停止按钮。最近回合失败且当前会话允许重试时，会话页面提供重试本轮入口。
     evidence: [E-CHAT]
+  - id: ChatExpertSkillAccess
+    feature: 聊天选择专家与技能使用范围
+    description: 新聊天提交时使用 codex，可选择默认专家。续聊可切换专家或本轮不使用专家。本机 Codex 支持在普通消息文本中用 $name 点名已核验的项目技能。输入区没有独立技能选择器，历史回合提供专家信息，未展示逐项技能调用结果。SKILL_PREPARATION_FAILED 提示检查技能来源和同名目录后重试。SKILL_SELECTION_CHANGED 提示技能配置已变化，请重试本轮。
+    evidence: [E-CHAT-SKILLS]
+  - id: ChatSkillNotices
+    page: '/c/:conversationId'
+    feature: 本机 Codex 受管技能的回合提示
+    description: 同一回合按技能代号显示最近状态及版本。不可用时按 reason 显示来源读取、安装、发现、文件校验或同名冲突的原因分类。普通消息跳过异常技能时提示「暂时不可用，本轮已跳过」，恢复时提示「已恢复」。显式点名后仍不可用时显示「暂时不可用」，SKILL_EXPLICIT_UNAVAILABLE 告知本轮未执行，可稍后重试或移除点名后重新发送。没有助手回复时也可在原消息处查看状态提示。提示不代表模型实际调用了技能。
+    evidence: [E-CHAT-SKILL-NOTICE]
   - id: ProjectWorkspaceDetail
     page: '/projects/:id'
     feature: 成员端项目详情
@@ -56,7 +65,7 @@ systemFacts:
   - id: PluginInstallationViews
     page: /plugins
     feature: 查看个人、项目和系统安装及内置技能
-    description: 已安装插件按个人、项目、系统筛选，项目按名称分组。浏览器保留的插件及其内置技能标注为本地记录，仅在全部和个人归属中展示。安装详情按已安装的版本与提交读取源码。切换来源时须确认覆盖，移除时提交所见的安装信息。已安装技能按所属插件和位置展示内置技能，可只读查看、打开所属插件列表，升级和移除随整包进行。
+    description: 已安装插件按个人、项目、系统筛选，项目按名称分组。浏览器保留的插件及其内置技能标注为本地记录，仅在全部和个人归属中展示。安装详情按已安装的版本与提交读取源码。切换来源时须确认覆盖，移除时提交所见的安装信息。「已安装技能」的系统归属默认显示「暂无已安装技能」，仅展示带安装元数据的系统技能。已安装技能按所属插件和位置展示内置技能，可只读查看、打开所属插件列表，升级和移除随整包进行。
     evidence: [E-PLUGIN-INSTALLED]
   - id: ProjectEffectivePlugins
     page: '/projects/{id}?tab=plugins'
@@ -83,6 +92,10 @@ systemFacts:
     feature: 我的技能与我的插件详情页安装状态及按位置卸载
     description: 头部只汇总作者从「我的技能」或「我的插件」安装的当前作品。个人安装显示「用户维度 · v版本号」，本人拥有的有效项目中有安装时显示「项目维度 · N 个项目」，两者可同时显示。已安装、已上架标签和项目明细中的版本沿用保存成功提示的浅青绿底和深青绿字。草稿、未安装、未上架和已下架使用中性灰。悬停或点击项目标签查看项目名及各自版本。仅在两个维度均无安装时显示「未安装」，读取项目安装失败时提供重试。多位置卸载时必须先选择位置，单位置直接展示位置和版本。确认卸载时按所见来源和提交号校验，只影响所选位置。安装或卸载成功后刷新详情和项目安装列表。
     evidence: [E-AUTHOR-INSTALLATIONS]
+  - id: ManagedPublicationProgress
+    feature: 我的技能和我的插件详情页的市场发布进度
+    description: 作者提交最新已安装过的确认版本和启用分类后，可离开详情页。再次打开时按作品主键查询任务。活动任务显示发布中或更新发布中，保留当前上架版本。等待重试显示原因、已尝试次数和预计时间。任务可取消，取消时保留原市场版本，下架则同时取消活动发布。页面限制重复发布及删除或归档。发布失败时显示原因，目标仍是可发布的最新版本时可重新确认分类，以新请求标识重试。取消或请求失效单独展示。只有完成任务的版本与当前上架版本相同才显示已发布。
+    evidence: [E-MANAGED-PUBLICATION]
   - id: ManagedDraftSave
     page: /plugins
     feature: 技能和插件草稿保存、安装和试跑包下载
@@ -110,11 +123,11 @@ systemFacts:
     evidence: [E-BUSINESS-DASHBOARD]
   - id: AdminEntryAccess
     feature: 后台入口与页面权限
-    description: 具备 canAccessAdmin 的会话从首页栏目或头像菜单进入 /admin，默认打开市场卡片。普通成员直接访问后台路由会看到权限提示。
+    description: 具备 canAccessAdmin 的会话从首页栏目或头像菜单进入 /admin，默认打开「市场技能列表」。普通成员直接访问后台路由会看到权限提示。
     evidence: [E-ADMIN-ACCESS, E-ADMIN-NAVIGATION]
   - id: AdminNavigation
     feature: 后台管理导航
-    description: 项目管理、技能管理、插件管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」和「插件管理」分别提供市场卡片，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
+    description: 项目管理、技能管理、插件管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」提供市场技能列表、系统安装技能和用户安装技能，「插件管理」提供市场卡片，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
     evidence: [E-ADMIN-NAVIGATION]
   - id: AdminProjectList
     page: /admin/projects
@@ -155,15 +168,40 @@ systemFacts:
     feature: 外部市场技能源码和版本更新
     description: 来源启用且卡片已上架时对外展示。技能市场保留上游仓库链接。已同步的外部技能支持预览源码、下载所见版本 ZIP 和选择安装位置，未同步时提示等待管理员同步。个人或项目安装显示当前版本，有更新时提示可用版本。在已安装详情可下载该位置的固定版本或主动更新。外部技能安装、覆盖确认和更新均提交所见市场版本，版本变更后须刷新并重新确认。
     evidence: [E-EXTERNAL-SKILL-VERSION]
+  - id: AdminSystemSkills
+    page: /admin/skills/system
+    feature: 系统安装技能
+    description: 平台管理员搜索、筛选和分页查看系统技能，点击代号查看固定版本源码及详情，确认升级或卸载。安装系统技能按钮进入安装子页，返回时重新查询。用户安装技能列表继续只读展示个人和项目安装。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-SYSTEM-SKILLS]
+  - id: AdminSystemSkillPicker
+    page: /admin/skills/system/install
+    feature: 安装系统技能
+    description: 子页不设菜单，侧栏保持选中系统安装技能。列出启用来源中已上架且有固定版本的官方和同步技能，默认筛选未安装卡片。点击代号查看目标源码。确认框展示当前与目标来源、版本、影响范围，同代号跨来源须确认替换。成功后留在本页，遇版本冲突需刷新后重新确认。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-SYSTEM-SKILLS]
+  - id: AdminSkillInstallations
+    page: /admin/skills/installations
+    feature: 用户安装技能
+    description: 平台管理员按用户、技能或项目搜索，按位置、来源筛选和分页查看个人与项目的当前安装。点击技能代号或按 Enter 打开右侧只读安装详情，窄屏全宽。关闭后保留筛选和分页并将焦点交还原入口。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-SKILL-INSTALLATIONS]
+  - id: AdminMarketSkillDirectory
+    page: /admin
+    feature: 技能管理的市场技能列表
+    description: 也可从 /admin/skills 进入。列表按关键词、来源和上架状态查询仓库技能。技能代号在名称之前，点击代号或按 Enter 打开只读详情，关闭后焦点回到代号并保留列表状态。新建、详情与修改共用右侧抽屉布局，窄屏全宽。图标与技能名称并排，代号在名称下方，已有卡片显示上架状态。「作者：」后依次显示头像和作者名称。详情不展示图片地址，新建和修改时点击技能图标或作者头像可更换或清空对应的 HTTPS 地址。简介、分类和标签排在仓库信息之前。详情补充来源编码、管理方式、内部版本、上架时间和安装数量。列表展示系统安装状态，行操作提供修改，未上架时另提供上架。可安装的卡片与安装子页共用安装、升级和替换确认。列表、新建和修改均不提供卡片预览。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-MARKET-SKILL-CODE, E-ADMIN-SYSTEM-SKILLS]
+  - id: AdminMarketSkillUnlisting
+    page: /admin
+    feature: 市场技能列表的单条与批量下架
+    description: 「下架」位于表格右上角，与删除共用当页勾选。未勾选已上架技能时禁用。确认时列出待下架和跳过的卡片，只对已上架项逐条提交，服务端复核所见技能和版本。取消保留勾选。已有安装继续可用。完成后刷新列表，保留当页仍可见的勾选，报告已下架及跳过数量，有失败时逐项说明。权限变化停止后续请求。
+    evidence: [E-ADMIN-MARKET-SKILL-BATCH]
   - id: AdminMarketSkillDeletion
     page: /admin
-    feature: 删除外部技能市场卡片
-    description: 平台管理员在市场卡片列表对草稿或已下架的外部技能卡片点击「删除」。确认框展示标题、来源、技能代号和仓库路径，同步管理的卡片提示删除后加入来源排除名单，重新同步前需解除排除。有安装或待处理任务时不删除。
-    evidence: [E-ADMIN-MARKET-SKILL-DELETE]
+    feature: 市场技能列表的当页多选与删除
+    description: 表头全选当前页，翻页、调整每页条数、查询或重置清空勾选。单条和批量共用右上角删除入口。确认框逐项列出所选技能、安装数量及保留原因。已上架、来源同步中、仍有安装、有待处理任务或资格不明的卡片不提交。取消保留勾选，全部受限时只能关闭。同步卡片删除后加入来源排除名单。服务端逐项复核，权限变化停止后续请求。全部成功提示删除数量，否则在原对话框列出保留和未完成项，刷新后只保留当页未删除项的勾选。
+    evidence: [E-ADMIN-MARKET-SKILL-BATCH]
   - id: AdminMarketSkillCode
     page: /admin
     feature: 技能市场卡片代号校验
-    description: 市场卡片列表显示已保存的技能代号并支持按代号搜索。手工卡片可填写来源、路径和 Git 引用，保存时从 SKILL.md 读取代号。同步管理的卡片显示代号和版本，来源、路径和 Git 引用只读。同一来源中其他卡片已占用该代号时无法保存，草稿和已下架卡片也参与校验。
+    description: 市场技能列表显示已保存的技能代号并支持按代号搜索。手工卡片可填写来源、路径和 Git 引用，保存时从 SKILL.md 读取代号。同步管理的卡片显示代号和版本，来源、路径和 Git 引用只读。同一来源中其他卡片已占用该代号时无法保存，草稿和已下架卡片也参与校验。
     evidence: [E-ADMIN-MARKET-SKILL-CODE]
   - id: AdminMarketSourceDirectory
     page: /admin/market/sources

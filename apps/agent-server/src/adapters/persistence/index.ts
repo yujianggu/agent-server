@@ -1,8 +1,10 @@
+import { SystemSkills } from './system-skills.js'
 import type { MarketSyncOptions } from './market-sync.js'
 import type { SkillInstallSync } from '../../modules/managed-skills/install-sync.js'
 import type { ContinueInput, NewConversationInput, Submission, SystemSkillInstallation } from '@agent-server/protocol'
-import { systemSkills } from '../../../schema/index.mjs'
+import { ManagedSkillRepository } from '../../modules/managed-skills/repository.js'
 import type { TurnRepository } from '../../modules/turns/ports/turn-repository.js'
+import { AdminSkillInstallationQueries } from './admin-skill-installations.js'
 import { AdminProjectQueries } from './admin-projects.js'
 import { BusinessDashboardQueries } from './business-dashboards.js'
 import { BusinessSystemQueries } from './business-systems.js'
@@ -13,7 +15,7 @@ import { ExecutionJobs } from './executions.js'
 import { ExpertQueries } from './experts.js'
 import { HomeWorkItemQueries } from './home-work-items.js'
 import { MarketQueries, type LoadMarketSkillCode } from './market.js'
-import { checkAccess, type Actor } from './model.js'
+import type { Actor } from './model.js'
 import { ProjectQueries } from './projects.js'
 import { submit } from './submissions.js'
 import { TaskQueries } from './tasks.js'
@@ -23,6 +25,8 @@ export type { Actor, Execution } from './model.js'
 
 export class Store extends ConversationQueries implements TurnRepository {
   private readonly jobs: ExecutionJobs
+  readonly systemSkills: SystemSkills
+  readonly adminSkillInstallations: AdminSkillInstallationQueries
   readonly adminProjects: AdminProjectQueries
   readonly projectManagement: ProjectQueries
   readonly expertManagement: ExpertQueries
@@ -35,6 +39,8 @@ export class Store extends ConversationQueries implements TurnRepository {
   constructor(private readonly adapter: Database, installedSync?: SkillInstallSync, loadSkillCode?: LoadMarketSkillCode, syncOptions?: MarketSyncOptions, installedPlugins?: SkillInstallSync) {
     super(adapter)
     this.jobs = new ExecutionJobs(adapter)
+    this.systemSkills = new SystemSkills(adapter, installedSync)
+    this.adminSkillInstallations = new AdminSkillInstallationQueries(adapter)
     this.adminProjects = new AdminProjectQueries(adapter)
     this.projectManagement = new ProjectQueries(adapter, installedSync, installedPlugins)
     this.expertManagement = new ExpertQueries(adapter)
@@ -46,16 +52,7 @@ export class Store extends ConversationQueries implements TurnRepository {
   }
 
   listSystemSkillInstallations(actor: Actor): Promise<SystemSkillInstallation[]> {
-    return this.adapter.transaction(async tx => {
-      await checkAccess(tx, actor, null)
-      const rows = await tx.rows<{ skill_code: string; installed_at: Date }>(`SELECT skill_code, installed_at
-        FROM managed_skill_installations WHERE scope_type = 'system' ORDER BY skill_code`)
-      return rows.map(row => {
-        const skill = systemSkills.find(item => item.id === row.skill_code)
-        if (!skill) throw new Error('System skill installation has no catalog definition')
-        return { scope: 'system', source: 'system', skill, installedAt: row.installed_at.toISOString() }
-      })
-    })
+    return new ManagedSkillRepository(this.adapter).systemInstallations(actor)
   }
 
   submit(
@@ -72,6 +69,7 @@ export class Store extends ConversationQueries implements TurnRepository {
   get authorizeExecution() { return this.jobs.authorizeExecution.bind(this.jobs) }
   get renew() { return this.jobs.renew.bind(this.jobs) }
   get recover() { return this.jobs.recover.bind(this.jobs) }
+  get skillNotices() { return this.jobs.skillNotices.bind(this.jobs) }
   get bindThread() { return this.jobs.bindThread.bind(this.jobs) }
   get beginDispatch() { return this.jobs.beginDispatch.bind(this.jobs) }
   get bindTurn() { return this.jobs.bindTurn.bind(this.jobs) }

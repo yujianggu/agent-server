@@ -58,12 +58,15 @@ async function open(root: string, remote: string) {
 /** Paths are fixed by the server. No user-controlled source URL or Git credential enters this repository. */
 export function publicGit(root: string, kind: MarketKind, workspaceRoot: string) {
   const remote = join(root, kind === 'plugin' ? 'plugins.git' : 'skills.git')
-  return async () => {
-    try {
-      await open(root, remote)
-      return new ManagedSkillGit({ remote, workspaceRoot })
-    } catch {
-      throw new ServiceError('MARKET_STORAGE_UNAVAILABLE', 503)
-    }
+  const prepare = async () => {
+    try { await open(root, remote) }
+    catch { throw new ServiceError('MARKET_STORAGE_UNAVAILABLE', 503) }
   }
+  const ready = async () => {
+    await prepare()
+    return new ManagedSkillGit({ remote, workspaceRoot })
+  }
+  // Installation work is planned under a DB lock. Even local Git init and
+  // rev-parse must wait until the actual read/write runs outside SQL.
+  return Object.assign(ready, { forInstall: async () => new ManagedSkillGit({ remote, workspaceRoot }, prepare) })
 }

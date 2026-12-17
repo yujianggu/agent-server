@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { unzipSync } from 'fflate'
 import { test, vi, type TestContext } from 'vitest'
-import { openDatabase } from '../src/adapters/persistence/database.js'
+import { openDatabase, type Database, type DatabaseOptions } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { GitSkillUnavailable, ManagedSkillGit } from '../src/modules/managed-skills/git-repository.js'
@@ -16,11 +16,12 @@ import { createManagedSkills } from '../src/modules/managed-skills/runtime.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
 import { createAgentServer } from '../src/server.js'
 
-async function start(t: TestContext, mode: 'fixture' | 'disabled' | 'runtime' = 'fixture') {
+async function start(t: TestContext, mode: 'fixture' | 'disabled' | 'runtime' = 'fixture',
+  options: DatabaseOptions = { databaseUrl: process.env.TEST_DATABASE_URL }) {
   const directory = mkdtempSync(join(tmpdir(), 'managed-skills-http-'))
   const remote = join(directory, 'skills.git')
   execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
-  const database = await openDatabase({ databaseUrl: process.env.TEST_DATABASE_URL })
+  const database = await openDatabase(options)
   const store = new Store(database)
   const identities = { owner: { userId: randomUUID() }, member: { userId: randomUUID() },
     other: { userId: randomUUID() } }
@@ -280,13 +281,22 @@ test('a missing pinned draft leaves the previous installation effective and the 
   assert.equal(await repository.installation(identities.owner, id), null)
 })
 
+async function registerSystemSkill(database: Database, code: string) {
+  await database.transaction(tx => tx.run(`INSERT INTO managed_skill_installations
+    (skill_code, scope_type, source, installed_at, installation_metadata)
+    VALUES ($1, 'system', 'system', now(), $2::jsonb)`, [code, JSON.stringify({ title: '审核助手', summary: '检查记录' })]))
+}
+
 test('system installations are read-only and shared across platform users without managed Git', async t => {
-  const { request, identities, database } = await start(t, 'disabled')
+  const { request, identities, database } = await start(t, 'disabled', {})
   const list = '/installations?scope=system'
   assert.equal((await request('/installations?scope=project')).status, 503)
+  assert.deepEqual(await data(await request(list)), { items: [] })
+  const code = 'review-' + randomUUID()
+  await registerSystemSkill(database, code)
   type Entry = { scope: string; source: string; skill: { id: string; name: string; summary: string }; installedAt: string }
   const { items } = await data<{ items: Entry[] }>(await request(list))
-  assert.deepEqual(items.map(item => item.skill.id), ['skill-creator', 'skill-installer'])
+  assert.deepEqual(items.map(item => item.skill), [{ id: code, name: '审核助手', summary: '检查记录' }])
   for (const item of items) {
     assert.equal(item.scope, 'system')
     assert.equal(item.source, 'system')
@@ -299,7 +309,7 @@ test('system installations are read-only and shared across platform users withou
     assert.equal((await request(path)).status, 400)
   }
   for (const method of ['PUT', 'DELETE']) {
-    assert.equal((await request('/skill-creator/installation?scope=system', 'owner', method)).status, 400)
+    assert.equal((await request('/' + code + '/installation?scope=system', 'owner', method)).status, 400)
   }
   await database.transaction(tx => tx.run('UPDATE users SET active = false WHERE user_id = $1',
     [identities.other.userId]))
@@ -307,8 +317,10 @@ test('system installations are read-only and shared across platform users withou
 })
 
 test('deleting a managed skill with a built-in ID preserves its system installation', async t => {
-  const { request, repository, identities } = await start(t)
-  const id = 'skill-creator'
+  const { request, repository, identities, database } = await start(t, 'fixture', {})
+  const id = 'shared-' + randomUUID()
+  assert.deepEqual(await data(await request('/installations?scope=effective')), { items: [] })
+  await registerSystemSkill(database, id)
   const effective = async () => (await data<{items: {skillCode: string; scope: string}[]}>(
     await request('/installations?scope=effective'))).items.filter(item => item.skillCode === id).map(item => item.scope)
   await data(await request('', 'owner', 'POST', { id, name: '自定义技能', summary: '个人创作' }), 201)

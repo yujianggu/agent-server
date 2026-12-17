@@ -50,27 +50,33 @@ export async function sourceStillPublished(tx: Transaction, op: GitOperation) {
   return rows.length > 0
 }
 
-export async function readInstallFiles(tx: Transaction, op: GitOperation, git: InstalledProjectionGit): Promise<GitSkillFiles> {
-  if (!op.sourceCommit) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
+// Capture only the immutable inputs to the Git read. No transaction object escapes to the I/O stage.
+export async function planInstallRead(tx: Transaction, op: GitOperation, git: InstalledProjectionGit): Promise<() => Promise<GitSkillFiles>> {
+  const { sourceCommit: commit, skillCode: code } = op
+  if (!commit || !code) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
+  const { kind, items, code: column } = storage(tx)
   if (op.source === 'repository') {
-    if (!op.skillCode) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
-    return readExternalFiles(git, operationMetadata(op).sourceCode, op.skillCode, op.sourceCommit, storage(tx).kind, true)
+    const { sourceCode } = operationMetadata(op)
+    return () => readExternalFiles(git, sourceCode, code, commit, kind, true)
   }
   const market = op.source === 'market'
-  const [skill] = await tx.rows<{ username: string; skill_code: string }>(`SELECT u.username, s.${storage(tx).code} AS skill_code FROM ${storage(tx).items} s
+  const [skill] = await tx.rows<{ username: string; skill_code: string }>(`SELECT u.username, s.${column} AS skill_code FROM ${items} s
     JOIN users u ON u.user_id = s.created_by_user_id WHERE s.id=CAST($1 AS BIGINT)`, [op.skillKey])
-  if (!skill || skill.skill_code !== op.skillCode) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
-  const { kind } = storage(tx)
-  const path = market ? (kind === 'plugin' ? managedPluginMarketPath : managedSkillMarketPath)(skill.skill_code)
-    : packageDraftPath(kind, skill.username, skill.skill_code)
-  const files = await git.read(market ? marketBranch : sharedDraftBranch, path, op.sourceCommit)
-  if (files.commit !== op.sourceCommit) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
-  if (kind === 'plugin') {
-    const { packageDigest, packageVersion } = validateManagedPlugin(skill.skill_code, files, true)
-    const [version] = await tx.rows(`SELECT 1 FROM managed_plugin_versions
-      WHERE plugin_id=CAST($1 AS BIGINT) AND version_number=$2 AND package_digest=$3 AND package_version=$4`,
-    [op.skillKey, op.versionNumber, packageDigest, packageVersion])
-    if (!version) throw new ServiceError('PLUGIN_SOURCE_INVALID', 422)
+  if (!skill || skill.skill_code !== code) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
+  const path = market ? (kind === 'plugin' ? managedPluginMarketPath : managedSkillMarketPath)(code)
+    : packageDraftPath(kind, skill.username, code)
+  const [version] = kind === 'plugin' ? await tx.rows<{package_digest: string; package_version: string}>(
+    `SELECT package_digest, package_version FROM managed_plugin_versions
+      WHERE plugin_id=CAST($1 AS BIGINT) AND version_number=$2`, [op.skillKey, op.versionNumber]) : []
+  return async () => {
+    const files = await git.read(market ? marketBranch : sharedDraftBranch, path, commit)
+    if (files.commit !== commit) throw new ServiceError('SKILL_SOURCE_INVALID', 422)
+    if (kind === 'plugin') {
+      const { packageDigest, packageVersion } = validateManagedPlugin(code, files, true)
+      if (!version || version.package_digest !== packageDigest || version.package_version !== packageVersion) {
+        throw new ServiceError('PLUGIN_SOURCE_INVALID', 422)
+      }
+    }
+    return files
   }
-  return files
 }

@@ -6,7 +6,7 @@ import { ManagedPackageSources } from './ManagedMarketSkill'
 import { decodeManagedSkillSources } from './managed-skill-sources'
 import { syncStatus, syncTime } from './market-sync-format'
 import { syncApi } from './market-sync-api'
-import { marketStatusLabels } from './MarketAdminCards'
+import { marketStatusLabels } from './MarketAdminDirectory'
 
 const phases = { preparing: '准备中', scanning: '扫描目录', validating: '校验', comparing: '比对版本',
   writing_git: '保存本地版本', publishing: '更新市场卡片', finished: '已结束' }

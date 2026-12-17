@@ -1,8 +1,10 @@
+import { turnSkillNoticeSchema, type TurnSkillNotice } from '@agent-server/protocol'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { SkillChanges } from '../../managed-skills/skill-change-resolver.js'
 import type { AttachmentService } from '../../attachments/ports/attachment-service.js'
 import type { LibraryService } from '../../library/service.js'
-import { ProviderFailure, type TurnProvider } from '../ports/turn-provider.js'
+import { ProviderFailure, type TurnProvider, type ProviderInput, type SkillNotice } from '../ports/turn-provider.js'
 import { ServiceError } from '../../../service-error.js'
 import type { ConversationRepository } from '../../conversations/ports/conversation-repository.js'
 import type { Execution, TurnRepository } from '../ports/turn-repository.js'
@@ -14,13 +16,63 @@ const leaseMs = 20_000
 const maxConcurrent = 2
 const drainMs = 1_500
 
-export type ReportEvent = (event: string, fields?: { turnId?: string; code?: string; requestId?: string }) => void
+export type ReportEvent = (event: string, fields?: {
+  turnId?: string; code?: string; requestId?: string
+  userId?: string; projectId?: string; conversationId?: string
+  skillCode?: string; version?: number; state?: SkillNotice['state']; retryCount?: number; reason?: TurnSkillNotice['reason']
+}) => void
+
+const reasons = new Map<string, TurnSkillNotice['reason']>([
+  ['SKILL_SOURCE_UNAVAILABLE', 'source'], ['SKILL_INSTALL_FAILED', 'install'], ['SKILL_NOT_FOUND', 'discovery'],
+  ['SKILL_SOURCE_INVALID', 'format'], ['SKILL_INVALID', 'format'], ['SKILL_NAME_CONFLICT', 'conflict'],
+])
+
+function skillReporter(job: Execution, store: TurnRepository, report: ReportEvent) {
+  const { turnId, conversationId, projectId, userId } = job
+  const scope = { turnId, conversationId, projectId, userId }
+  const sent = new Map<string, string>()
+  let pending: TurnSkillNotice[] = []
+  let scheduled: NodeJS.Immediate | undefined
+  let writing = Promise.resolve()
+
+  // Collect a single skills scan into one short, lease-checked transaction.
+  // Do not wait for upstream thread creation, which may fail or block.
+  function flush() {
+    if (scheduled) clearImmediate(scheduled)
+    scheduled = undefined
+    if (pending.length) {
+      const batch = pending
+      pending = []
+      writing = writing.then(() => store.skillNotices(job, batch))
+        .catch(() => report('turn.skill_notice_failed', scope))
+    }
+    return writing
+  }
+
+  const record: NonNullable<ProviderInput['skillNotice']> = async ({ skillCode, version, state, errorCode, retryCount, notify }) => {
+    // Only known codes can reach the diagnostic log, never raw paths or exceptions.
+    const code = reasons.has(errorCode) ? errorCode : 'SKILL_NOTICE'
+    const reason = state === 'unavailable' ? reasons.get(code) : undefined
+    const visible = turnSkillNoticeSchema.safeParse({ skillCode, version, state, ...(reason && { reason }) })
+    const safeName = visible.success && !/[\\/]/.test(skillCode)
+    report('turn.skill_notice', { ...scope, code, version, retryCount, state, reason,
+      skillCode: state === 'native' ? 'native' : safeName ? skillCode : '[redacted]' })
+    if (!notify || !visible.success || !safeName) return
+    const fingerprint = JSON.stringify([version, state, reason])
+    if (sent.get(skillCode) === fingerprint) return
+    pending.push(visible.data)
+    sent.set(skillCode, fingerprint)
+    scheduled ??= setImmediate(flush)
+  }
+  return { record, flush }
+}
 
 export function createRunner(
   store: TurnRepository & Pick<ConversationRepository, 'libraryContext'>,
   provider: TurnProvider, pollMs: number, report: ReportEvent,
   attachments?: AttachmentService, library?: LibraryService, allowLibraryExecution = false,
   expertCapabilities: ExpertCapabilityCatalog = createExpertCapabilityCatalog(),
+  skillChanges?: SkillChanges,
 ) {
   const workerId = randomUUID()
   const lifetime = new AbortController()
@@ -29,6 +81,7 @@ export function createRunner(
   let closing: Promise<void> | undefined
 
   async function perform(job: Execution, controller: AbortController) {
+    const notices = skillReporter(job, store, report)
     let dispatched = Boolean(job.recovery)
     let fenceLost = false
     let status: 'completed' | 'stopped' | 'failed' = 'completed'
@@ -80,6 +133,16 @@ export function createRunner(
         if (!job.threadId || !provider.reconcile) throw new ProviderFailure('PROVIDER_OUTCOME_UNKNOWN', 'unknown')
         await provider.reconcile({ ...mapping, threadId: job.threadId, providerTurnId: job.recovery.providerTurnId })
       } else {
+        const token = job.skillChangeToken
+        const inspectSkills: ProviderInput['inspectSkills'] = skillChanges && token !== undefined
+          ? async location => {
+            try {
+              const plan = await skillChanges.inspect(job, location, token)
+              if (plan) report('turn.skill_changes_pending', { turnId: job.turnId })
+            } catch {
+              report('turn.skill_change_check_failed', { turnId: job.turnId })
+            }
+          } : undefined
         const models = job.modelId ? await availableModels(provider) : undefined
         if (models) validateSelectedModel(job.modelId, models)
         const hasCapabilities = expert && (expert.skillIds.length || expert.pluginIds.length)
@@ -87,24 +150,43 @@ export function createRunner(
         const capabilities = hasCapabilities ? await expertCapabilities.resolve(job, expert, job.expertResources, projectId) : undefined
         const instruction = [expert?.instruction, capabilities?.instruction].filter(Boolean).join('\n\n') || null
         const { libraryInputs, ...context } = await executionContext(job, attachments, library, instruction)
-        await provider.run({
+        let boundThread = job.threadId
+        const request: ProviderInput = {
           ...mapping,
           ...context,
+          userText: job.text,
+          inspectSkills,
+          skillNotice: notices.record,
+          projectSkills: !provider.supportsProjectSkills || token === undefined ? undefined : skillChanges?.forTurn?.(job, token),
           threadId: job.threadId,
           modelId: job.modelId,
           clearExpertInstruction: !expert && job.hasExpertHistory,
           signal: controller.signal,
-          bindThread: threadId => store.bindThread(job, threadId),
-          beforeDispatch: async () => {
+          bindThread: async threadId => {
+            await store.bindThread(job, threadId)
+            boundThread = threadId
+          },
+          beforeDispatch: async verifiedToken => {
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
             await authorizeLibrary()
             if (hasCapabilities) await expertCapabilities.resolve(job, expert, capabilities?.refs, projectId)
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
-            await store.beginDispatch(job, libraryInputs, capabilities?.refs)
+            await notices.flush()
+            await store.beginDispatch(job, libraryInputs, capabilities?.refs, verifiedToken)
             dispatched = true
           },
           delta: text => store.delta(job, text),
-        })
+        }
+        try {
+          await provider.run(request)
+        } catch (error) {
+          // The dispatch transaction did not commit. Reuse a thread already bound by the first attempt.
+          if (dispatched || !request.projectSkills || !(error instanceof ServiceError)
+            || error.code !== 'SKILL_SELECTION_CHANGED') throw error
+          const latest = await request.projectSkills.current()
+          await provider.run({ ...request, threadId: boundThread,
+            projectSkills: { ...request.projectSkills, claimedToken: latest } })
+        }
       }
     } catch (error) {
       if (error instanceof ProviderFailure) {
@@ -125,6 +207,7 @@ export function createRunner(
         report('turn.execution_failed', { turnId: job.turnId, code })
       }
     } finally {
+      await notices.flush()
       heartbeat.abort()
       await keepLease
     }

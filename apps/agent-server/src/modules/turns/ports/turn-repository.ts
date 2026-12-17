@@ -1,4 +1,4 @@
-import type { ContinueInput, FileRef, NewConversationInput, Submission, Turn } from '@agent-server/protocol'
+import type { ContinueInput, FileRef, NewConversationInput, Submission, Turn, TurnSkillNotice } from '@agent-server/protocol'
 import type { Actor } from '../../conversations/ports/conversation-repository.js'
 import type { ExpertCapabilityRef } from '../../experts/application/capabilities.js'
 import type { ExpertRevision } from '../../experts/ports/expert-repository.js'
@@ -6,6 +6,7 @@ import type { ExpertRevision } from '../../experts/ports/expert-repository.js'
 export type LibraryInput = { versionId: string; characters: number; digest: string }
 
 export interface Execution extends Actor {
+  skillChangeToken?: string | null
   username: string
   projectId: string
   projectName: string
@@ -36,7 +37,8 @@ export interface TurnRepository {
   renew(job: Execution, leaseMs: number): Promise<'running' | 'stopping' | null>
   recover(): Promise<void>
   bindThread(job: Execution, threadId: string): Promise<void>
-  beginDispatch(job: Execution, libraryInputs?: readonly LibraryInput[], expertResources?: readonly ExpertCapabilityRef[]): Promise<void>
+  skillNotices(job: Execution, notices: readonly TurnSkillNotice[]): Promise<void>
+  beginDispatch(job: Execution, libraryInputs?: readonly LibraryInput[], expertResources?: readonly ExpertCapabilityRef[], verifiedSkillToken?: string | null): Promise<void>
   bindTurn(job: Execution, providerTurnId: string): Promise<void>
   delta(job: Execution, text: string): Promise<void>
   replace(job: Execution, text: string): Promise<void>

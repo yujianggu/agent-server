@@ -15,6 +15,7 @@ import { ReadonlySkillSources } from './SkillSourceBrowser'
 import { SkillSourceWorkspace, type SkillSourceOperation } from './SkillSourceWorkspace'
 import { SkillInstallationSummary, UninstallDialog, useAuthorInstallations } from './SkillInstallationSummary'
 import { SkillVersionActionDialog, type SkillAction } from './SkillVersionActions'
+import { PublicationStatus, usePublicationOperation } from './PublicationOperation'
 import { skillRemoval } from './skill-lifecycle'
 import type { SkillSources } from './skill-sources'
 import skillIcon from './skill-icon.png'
@@ -133,6 +134,7 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const api = plugin ? managedPluginsApi : managedSkillsApi
   const notifyChange = () => notifyManagedSkillsChanged(workspaceKey, undefined, kind)
   const { skill, published } = detail
+  const publication = usePublicationOperation(workspaceKey, kind, detail)
   const installations = useAuthorInstallations(workspaceKey, kind, detail)
   const [uninstallTargets, setUninstallTargets] = useState<typeof installations.targets>()
   const [version, setVersion] = useState<number>()
@@ -153,6 +155,7 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const usage = detail.usage
   const removal = skillRemoval(published?.status ?? null, skill.workId ? usage : undefined)
   const archive = removal.action === 'archive'
+  const removeBlocked = publication.active ? '请先取消发布或等待发布完成' : removal.blocked
   const publicationLabel = isPublished ? '发布新版本' : published ? '重新上架' : '上架到市场'
   const icon = directoryIcons.find(value => value === skill.icon)
   const Icon = icon ? directoryIconOptions[icon].icon : plugin ? Puzzle : undefined
@@ -167,9 +170,11 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const publishableVersion = latest?.firstInstalledAt && (!isPublished || latest.version > published.version) ? latest : undefined
   const publicationVersions = publishableVersion ? [publishableVersion] : []
   const hasInstallationTarget = !!newDraftCommit || versions.length > 0
-  const hasPublicationTarget = publicationVersions.length > 0
+  const hasPublicationTarget = publicationVersions.length > 0 && !publication.active
+  const failedCategory = publication.operation?.status === 'failed' && publication.operation.version === latest?.version
+    ? publication.operation.categoryId : undefined
   const missingSources = incompatible ? '此插件的草稿暂不支持安装' : `请先初始化或导入${noun}源文件`
-  const publicationHint = !latest?.firstInstalledAt ? `请先安装${noun}的最新版本` : '当前没有可发布的新版本'
+  const publicationHint = publication.active ? '已有发布任务正在进行' : !latest?.firstInstalledAt ? `请先安装${noun}的最新版本` : '当前没有可发布的新版本'
 
   useEffect(() => {
     const details = menu.current
@@ -231,12 +236,12 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
             {isPublished && <button type="button" onClick={() => openAction('unlist')}>
               <ArrowDownFromLine size={16} aria-hidden="true" />下架{noun}
             </button>}
-            <button type="button" className={archive ? undefined : 'skill-delete-action'} disabled={!!removal.blocked}
+            <button type="button" className={archive ? undefined : 'skill-delete-action'} disabled={!!removeBlocked}
               onClick={() => openAction(removal.action)}>
               {archive ? <Archive size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
               {(archive ? '归档' : '删除') + noun}
             </button>
-            {removal.blocked && <small>{removal.blocked}</small>}
+            {removeBlocked && <small>{removeBlocked}</small>}
           </div>
         </details>
       </div>
@@ -251,6 +256,9 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
         </div>
       </dl>
     </header>
+    <PublicationStatus operation={publication.operation} publishedVersion={isPublished ? published.version : undefined}
+      cancelling={publication.cancelling} cancel={publication.cancel} error={publication.error} reload={publication.reload}
+      retry={hasPublicationTarget && failedCategory ? () => openAction('publish') : undefined} />
     {notice && <p role="status">{notice}</p>}
     <section className="skill-source-section skill-detail-source-section" aria-labelledby={sourceHeadingId}>
       <header className="skill-source-heading">
@@ -289,9 +297,11 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
       close={() => setUninstallTargets(undefined)} refresh={notifyChange} />}
     {action && <SkillVersionActionDialog key={action} action={action} id={skill.id} name={skill.name} commit={candidateCommit}
       versions={action === 'publish' ? publicationVersions : versions} personalInstalledVersion={installations.personal?.version}
-      selectedVersion={version ?? draftVersion?.version} category={published?.category} categoryId={published?.categoryId}
+      selectedVersion={version ?? draftVersion?.version} category={failedCategory ? undefined : published?.category} categoryId={failedCategory ?? published?.categoryId}
+      publishingActive={publication.active} checkPublication={publication.reload}
+      onPublication={operation => { setAction(undefined); publication.accepted(operation) }}
       publicationLabel={publicationLabel} workId={skill.workId} usage={usage}
-      removeBlocked={removal.action === action ? removal.blocked : `${noun}状态已变更，请重新确认操作。`}
+      removeBlocked={removal.action === action ? removeBlocked : `${noun}状态已变更，请重新确认操作。`}
       kind={kind} close={() => setAction(undefined)} remove={remove} onDone={message => { setAction(undefined); setNotice(message ?? ''); notifyChange() }} />}
   </div>
 }

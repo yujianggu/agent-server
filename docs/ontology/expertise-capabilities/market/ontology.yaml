@@ -60,7 +60,8 @@ actionTypes:
     parameters:
       - { name: id, source: path, type: marketItemReferenceSchema, required: true, when: 修改卡片 }
       - { name: body, source: body, type: createMarketItemSchema, required: true, when: 创建卡片 }
-      - { name: body, source: body, type: updateMarketItemSchema, required: true, when: 修改卡片 }
+      - { name: body, source: body, type: updateMarketItemSchema, required: true, when: 修改卡片展示信息或直接调整状态 }
+      - { name: body, source: body, type: adminSkillPatch, required: true, when: 市场技能列表下架逐条提交已上架项。status 设为 unlisted，expected 提交所见来源、代号、标题、状态、路径、Git 引用及内部版本 }
     logic: [WriteMarketItem, ResolveMarketSkillCode]
     policies: [ManageSourceAccessByApi, ProtectMarketRepositoryOrigin, OneSkillCodePerMarketSource]
     linkEffects: [MarketSourceHasItems]
@@ -68,7 +69,7 @@ actionTypes:
       - { object: MarketItem, operation: create, properties: [source_code, skill_code, plugin_code, title, summary, status, repo_path, repo_path_type, repo_ref, repo_ref_type, published_at], when: 新建草稿或已发布卡片 }
       - { object: MarketItem, operation: update, properties: [source_code, skill_code, plugin_code, title, summary, status, repo_path, repo_path_type, repo_ref, repo_ref_type, published_at, metadata_overrides, unlisted_reason], when: 修改展示内容或手动调整发布状态 }
     preconditions: [通过入口对应的后台授权, 仓库来源与卡片类型一致, 同一来源的作品代号和仓库路径分别校验唯一性, 已同步的作品由来源同步维护目录和代号]
-    effects: [路径重复时返回 MARKET_ITEM_CONFLICT，不同路径同代号时返回 MARKET_SKILL_CODE_CONFLICT 或 MARKET_PLUGIN_CODE_CONFLICT, 写入卡片元数据或状态, 首次发布时记录时间, 同步卡片保留管理员展示覆盖与手动下架状态]
+    effects: [路径重复时返回 MARKET_ITEM_CONFLICT，不同路径同代号时返回 MARKET_SKILL_CODE_CONFLICT 或 MARKET_PLUGIN_CODE_CONFLICT, 写入卡片元数据或状态, 首次发布时记录时间, 手动下架将 unlisted_reason 设为 manual 并保留已有安装, 同步卡片保留管理员展示覆盖与手动下架状态]
     sideEffects: [尚未接管的外部作品录入、修改来源、路径或 Git 引用及提交上架时匿名读取上游 SKILL.md 或插件清单]
     evidence: [EMarketApi, EMarketModel, EMarketQuery, EMarketSkillCode]
   - id: DeleteRepositorySkillCard
@@ -78,14 +79,14 @@ actionTypes:
     parameters:
       - { name: id, source: path, type: marketItemIdSchema, required: true, when: 使用卡片正整数主键，不能提交旧 UUID }
       - { name: body, source: body, type: reviewedMarketPlugin, required: true, when: 插件提交所见 sourceCode、pluginCode、title、status、repoPath、repoPathType、repoRef 和 repoRefType }
-      - { name: body, source: body, type: reviewedMarketSkill, required: true, when: 技能提交所见 sourceCode、skillCode、title、status、repoPath、repoPathType、repoRef 和 repoRefType }
+      - { name: body, source: body, type: reviewedMarketSkill, required: true, when: 技能提交所见 sourceCode、skillCode、title、status、repoPath、repoPathType、repoRef 和 repoRefType。市场技能列表另传 expectedVersion 核对内部版本，手工卡片传 null，兼容省略该字段的旧请求 }
     logic: [RemoveRepositorySkillCard]
     policies: [ManageSourceAccessByApi, ProtectRepositorySkillDeletion]
     linkEffects: [MarketSourceHasItems, MarketSourceExcludesSkills]
     changes:
       - { object: MarketSourceSkillExclusion, operation: upsert, properties: [source_id, skill_code, reason], when: 删除同步管理的卡片时默认排除该作品代号 }
       - { object: MarketItem, operation: delete, when: 卡片信息与所见字段一致且通过使用检查 }
-    preconditions: [平台管理员, 外部仓库来源的技能或插件卡片, 草稿或已下架, 无有效安装和待处理 Git 任务]
+    preconditions: [平台管理员, 外部仓库来源的技能或插件卡片, 草稿或已下架, 来源无排队或运行中的同步任务, 无有效安装和待处理 Git 任务]
     effects: [删除卡片并清除旧 ID 映射, 同步管理的卡片默认排除该代号，下一次成功同步清理其内部目录, 保留来源、任务历史与 Git 提交]
     evidence: [EMarketPlugin, EMarketSkillDelete, EMarketApi, EMarketModel, EMarketSync]
   - id: ImportOpenAiSkillCards
@@ -111,8 +112,8 @@ functions:
     objects: [MarketSource, MarketItem]
     evidence: [EMarketSkillCode, ERepositoryInstall]
   - id: RemoveRepositorySkillCard
-    description: 加锁校验管理员身份和卡片种类、状态、来源、路径及引用，复核安装和待处理任务后删除卡片，同步管理的卡片默认加入来源排除名单。
-    implementation: marketApi / MarketQueries.deleteItem / addExclusion
+    description: 加锁校验管理员身份和卡片种类、状态、来源、路径及引用，核对请求提供的内部版本，复核来源同步、安装和待处理任务后删除卡片，同步管理的卡片默认加入来源排除名单。
+    implementation: marketApi / MarketQueries.deleteItem / assertNoSync / cardReferences / addExclusion
     objects: [MarketItem, MarketSourceSkillExclusion, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EMarketPlugin, EMarketSkillDelete, EMarketModel, EMarketSyncModel]
   - id: SeedOpenAiSkillCards
@@ -121,15 +122,15 @@ functions:
     objects: [MarketSource, MarketItem]
     evidence: [EMarketSkillSeed, EMarketModel]
   - id: WriteMarketItem
-    description: 新建或更新平台仓库卡片，分别校验来源内作品代号和路径的唯一性，远端读取后重新核验会话和来源绑定，核对安装对来源、目录及代号变更的限制。
-    implementation: MarketQueries.createItem / MarketQueries.updateItem / changedLocation / assertNoSync
+    description: 新建或更新平台仓库卡片，分别校验来源内作品代号和路径的唯一性，远端读取后重新核验会话和来源绑定，核对安装对来源、目录及代号变更的限制。列表下架时另核对所见字段，变化时拒绝本项变更。
+    implementation: MarketQueries.createItem / MarketQueries.updateItem / assertReviewedCard / changedLocation / assertNoSync
     objects: [MarketSource, MarketItem, SkillInstallation, PluginInstallation, SkillInstallGitOperation, PluginInstallGitOperation]
     evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketSkillCode]
   - id: ReadMarketDirectory
-    description: 按来源和作品类型返回统一市场来源及卡片。技能与插件卡片可按代号搜索。普通市场要求来源启用且卡片已上架。统一来源配置列表支持跨市场查询，为官方来源和仓库来源返回卡片总数 skillCount、已上架数 publishedCount 和删除限制 deletionBlocker。官方来源固定返回 official，仓库来源按同步任务、卡片和本地历史依次判断，均未命中时返回 null。普通市场不返回删除限制。技能及插件后台支持页码且可查看平时隐藏的条目。
-    implementation: MarketQueries.sources / deletionBlocker / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage
-    objects: [MarketSource, MarketItem, MarketSourceSyncTask]
-    evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketSyncModel]
+    description: 按来源和作品类型返回统一市场来源及卡片。技能与插件卡片可按代号搜索。普通市场要求来源启用且卡片已上架。统一来源配置列表支持跨市场查询，为官方来源和仓库来源返回卡片总数 skillCount、已上架数 publishedCount 和删除限制 deletionBlocker。官方来源固定返回 official，仓库来源按同步任务、卡片和本地历史依次判断，均未命中时返回 null。普通市场不返回删除限制。技能及插件后台支持页码且可查看平时隐藏的条目。平台管理员查询技能分页时另返回每张卡片的安装数量 installationCount 和删除限制 deletionBlocker，依次判断 published、sync、installed、pending，允许删除时返回 null。
+    implementation: MarketQueries.sources / deletionBlocker / MarketQueries.items / MarketQueries.item / MarketQueries.skillItemsPage / cardReferences
+    objects: [MarketSource, MarketItem, MarketSourceSyncTask, SkillInstallation, SkillInstallGitOperation]
+    evidence: [EMarketApi, EMarketQuery, EMarketModel, EMarketSyncModel, EMarketSkillDelete]
   - id: ListSkillMarketCatalog
     description: 查询可浏览的官方及仓库来源的技能或插件卡片，按来源、分类和关键字过滤。
     implementation: MarketQueries.skillCatalog
@@ -138,7 +139,7 @@ functions:
 
 governance:
   - id: ProtectRepositorySkillDeletion
-    description: 仅平台管理员可删除外部技能或插件的草稿或已下架卡片。仍上架返回 MARKET_ITEM_PUBLISHED，所见字段变化返回 MARKET_ITEM_CHANGED，有安装或待处理任务返回 MARKET_ITEM_IN_USE。旧 UUID 对应的待处理任务同样阻止删除。
+    description: 仅平台管理员可删除外部技能或插件的草稿或已下架卡片。仍上架返回 MARKET_ITEM_PUBLISHED，来源同步中返回 MARKET_SYNC_BUSY，所见字段变化返回 MARKET_ITEM_CHANGED，个人或项目仍有安装、技能系统安装的元数据仍引用该卡片或有待处理任务时返回 MARKET_ITEM_IN_USE。旧 UUID 对应的待处理任务同样阻止删除。
     evidence: [EMarketPlugin, EMarketSkillDelete, EMarketApi]
   - id: OneSkillCodePerMarketSource
     description: 每个市场来源中 skill_code 唯一，草稿、已上架和已下架共同参与判重，跨来源可重复。官方技能取所引用作品的 skill_code，外部技能取 SKILL.md 中 name 去掉两端空白后的 Unicode NFC 小写形式。插件卡片按 plugin_code 判重，官方取作品代号，外部取清单的 name。仓库路径仍单独判重。安装及刷新时实际作品代号须与卡片一致。

@@ -1,0 +1,14 @@
+.system-skills .admin-market-search-fields .form-select { flex: 1; }
+.system-skills .form-select > select { min-height: var(--select-height); padding: 0 40px 0 12px; border-radius: 8px; }
+.system-skills .admin-market-search-fields .search-field { min-height: 40px; }
+.system-skills .admin-market-toolbar .solid-button { margin-inline-start: auto; }
+.system-skills .admin-market-table :is(th, td):first-child:not([colspan]) { width: 18%; min-width: 136px; text-align: start; }
+.system-skills .admin-market-table th[scope="row"] { min-width: 112px; }
+.system-skills .admin-market-title { max-width: 100%; text-decoration: underline; text-underline-offset: 3px; }
+.system-skills .admin-market-title code { overflow-wrap: anywhere; }
+.system-skill-detail.modal.admin-drawer { width: min(100%, 860px); }
+.system-skill-detail .skill-source-section { padding: 0 var(--drawer-inset) 24px; }
+.system-skill-detail .skill-source-section h3 { margin-bottom: 10px; font-size: 16px; }
+@media (max-width: 530px) {
+  .system-skills .admin-market-search-fields .form-select { min-width: min(160px, 100%); }
+}

@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { unzipSync } from 'fflate'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ServiceError } from '../src/service-error.js'
 import {
   GitSkillConflict, GitSkillInvalid, GitSkillUnavailable, ManagedSkillGit,
   installedSkillKey, installedSkillPath, legacyInstalledSkillPath, previousInstalledSkillPath, probeManagedRemote,
-  safeSkillSegment, usernameInstalledSkillPath,
+  safeSkillSegment, usernameInstalledSkillPath, verifyPublishedTree,
 } from '../src/modules/managed-skills/git-repository.js'
 import { sharedDraftBranch as draft } from '../src/modules/managed-skills/draft-branch.js'
 
@@ -24,6 +25,23 @@ function sources(text: string) {
     ],
   }
 }
+
+it('rejects missing published directories, substituted revisions and mismatched publication paths', async () => {
+  const draftCommit = 'a'.repeat(40)
+  const marketCommit = 'b'.repeat(40)
+  const read = vi.fn(async () => ({ ...sources('approved'), commit: draftCommit as string | null }))
+  const verify = (path = marketPath) => verifyPublishedTree({ read }, draft, authorPath, draftCommit, path, marketCommit)
+  await expect(verify('plugins/meeting-notes')).rejects.toBeInstanceOf(GitSkillInvalid)
+  await expect(verify('skills/other')).rejects.toBeInstanceOf(GitSkillInvalid)
+  expect(read).not.toHaveBeenCalled()
+  read.mockResolvedValueOnce({ ...sources('approved'), commit: marketCommit })
+  await expect(verify()).rejects.toBeInstanceOf(GitSkillConflict)
+  expect(read).toHaveBeenCalledTimes(1)
+  read.mockResolvedValueOnce({ ...sources('approved'), commit: draftCommit })
+    .mockResolvedValueOnce({ commit: null, files: [], directories: [] })
+  await expect(verify()).rejects.toBeInstanceOf(GitSkillConflict)
+  expect(read).toHaveBeenLastCalledWith('market/shared', marketPath, marketCommit)
+})
 
 describe('managed skill Git storage', () => {
   let directory: string
@@ -421,6 +439,77 @@ describe('managed skill Git storage', () => {
     const newer = await repository.write(draft, authorPath, draftVersion.commit, sources('next draft'), 'Edit draft')
     expect(newer.commit).not.toBe(draftVersion.commit)
     expect(await repository.read('market/shared', marketPath)).toEqual(publication)
+  })
+
+  async function independentWriter() {
+    // A second path to the same bare repository bypasses the in-process branch
+    // queue so the tests exercise the actual Git compare-and-swap.
+    const alias = join(directory, 'other.git')
+    await symlink(remote, alias, 'dir')
+    return new ManagedSkillGit({ remote: alias, workspaceRoot: join(directory, 'other') })
+  }
+
+  it('allows a publication to be cancelled immediately before push without creating the branch', async () => {
+    const saved = await repository.write(draft, authorPath, null, sources('first'), 'Draft')
+    const cancelled = new ServiceError('FORBIDDEN', 403)
+    const check = vi.fn(async () => { throw cancelled })
+    await expect(repository.publish(draft, authorPath, saved.commit!, marketPath, null, 'Cancelled', check))
+      .rejects.toBe(cancelled)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(git('for-each-ref', 'refs/heads/market/shared')).toBe('')
+  })
+
+  it('checks each real push on a branch race and reuses the same tree without another push', async () => {
+    const other = await independentWriter()
+    const first = await repository.write(draft, authorPath, null, sources('first'), 'Draft')
+    const second = await other.write(draft, secondPath, null, sources('second'), 'Other draft')
+    const check = vi.fn(async () => {})
+    check.mockImplementationOnce(async () => {
+      await other.publish(draft, secondPath, second.commit!, 'skills/review', null, 'Other publish')
+    })
+    const result = await repository.publish(draft, authorPath, first.commit!, marketPath, null, 'Publish', check)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(git('rev-list', '--count', 'market/shared')).toBe('2')
+    const otherPublication = await repository.read('market/shared', 'skills/review')
+    expect(otherPublication.files).toEqual(sources('second').files)
+    const newer = await other.write(draft, secondPath, second.commit!, sources('newer'), 'Revise')
+    await other.publish(draft, secondPath, newer.commit!, 'skills/review', otherPublication.commit, 'Revise publication')
+    await expect(repository.publish(draft, authorPath, first.commit!, marketPath, null, 'Retry', check)).resolves.toEqual(result)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(git('rev-list', '--count', 'market/shared')).toBe('3')
+    expect(result.commit).not.toBe(git('rev-parse', 'market/shared'))
+  })
+
+  it('does not replace a different tree published into the same directory during a push', async () => {
+    const other = await independentWriter()
+    const first = await repository.write(draft, authorPath, null, sources('first'), 'Draft')
+    const second = await other.write(draft, authorPath, first.commit, sources('second'), 'Change')
+    const check = vi.fn(async () => {
+      await other.publish(draft, authorPath, second.commit!, marketPath, null, 'Winner')
+    })
+    await expect(repository.publish(draft, authorPath, first.commit!, marketPath, null, 'Stale', check))
+      .rejects.toBeInstanceOf(GitSkillConflict)
+    expect(check).toHaveBeenCalledTimes(1)
+    expect((await repository.read('market/shared', marketPath)).files).toEqual(sources('second').files)
+    expect(git('rev-list', '--count', 'market/shared')).toBe('1')
+  })
+
+  it.each(['skills', 'plugins'])('verifies the recorded %s tree at both pinned commits even after newer writes', async kind => {
+    const path = kind + '/author/report'
+    const destination = kind + '/report'
+    const files = kind === 'skills' ? sources('approved').files : [
+      { path: '.codex-plugin/plugin.json', content: Buffer.from('{"name":"report"}').toString('base64') },
+    ]
+    const tree = { files, directories: ['references'] }
+    const first = await repository.write(draft, path, null, tree, 'Approved')
+    const published = await repository.publish(draft, path, first.commit!, destination, null, 'First')
+    const next = await repository.write(draft, path, first.commit,
+      { ...tree, files: files.map(file => ({ ...file, executable: true })) }, 'Permission change')
+    const changed = await repository.publish(draft, path, next.commit!, destination, published.commit, 'Second')
+    const verify = (commit: string) => verifyPublishedTree(repository, draft, path, first.commit!, destination, commit)
+    await expect(verify(published.commit!)).resolves.toEqual(published)
+    await expect(verify(changed.commit!)).rejects.toBeInstanceOf(GitSkillConflict)
+    await expect(verify(first.commit!)).rejects.toBeInstanceOf(GitSkillInvalid)
   })
 
   it('leaves historical refs intact and never imports their private drafts', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Plus, Search, Trash2 } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import {
   dataDictionaryDetailSchema, marketKindSchema, marketSourceSchema, marketSourcesSchema,
   type AdminCreateMarketSourceInput, type MarketSource, type RepositoryMarketSource,
@@ -12,7 +12,7 @@ import { MarketSourceDelete } from './MarketSourceDelete'
 import { MarketSourceSync } from './MarketSourceSync'
 import { sourceSyncStatus, syncTime } from './market-sync-format'
 import { activeSync } from './MarketSyncRecord'
-import { MarketAdminPagination, MarketAdminSearch } from './MarketAdminDirectory'
+import { MarketAdminPagination, MarketAdminSearch, MarketSelectPage, MarketSelectionActions } from './MarketAdminDirectory'
 
 const sourcesPath = '/admin/market/sources'
 const emptyFilters = { keyword: '', kind: '', status: '' }
@@ -70,7 +70,6 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
   const selectable = rows.filter(source => source.sourceType === 'repository')
   const isSelected = (source: MarketSource) => source.sourceType === 'repository' && checked.includes(source.sourceCode)
   const selected = selectable.filter(isSelected)
-  const allChecked = selectable.length > 0 && selected.length === selectable.length
   const locked = busy || sources.loading
 
   useEffect(() => {
@@ -188,21 +187,13 @@ export function MarketAdminSources({ header }: { header: ReactNode }) {
         <button type="button" className="solid-button" disabled={busy} onClick={() => open({ mode: 'create' })}>
           <Plus size={16} aria-hidden="true" />新增来源
         </button>
-        <div className="market-source-selection">
-          <span aria-live="polite">{selected.length > 0 && `已选 ${selected.length} 项`}</span>
-          <button type="button" className="market-admin-button market-admin-delete" disabled={locked || !selected.length}
-            onClick={() => { setNotice(''); setDeleteTargets(selected) }}>
-            <Trash2 size={15} aria-hidden="true" />删除
-          </button>
-        </div>
+        <MarketSelectionActions count={selected.length} locked={locked} remove={() => { setNotice(''); setDeleteTargets(selected) }} />
       </div>
       <div ref={table} className="admin-market-table-scroll" role="region" aria-label="来源列表" tabIndex={0} aria-busy={sources.loading}>
         <table className="admin-market-table market-source-table" aria-label="市场来源配置">
           <thead><tr>
-            <th scope="col"><input className="market-source-check" type="checkbox" aria-label="全选当前页"
-              checked={allChecked} disabled={locked || !selectable.length}
-              ref={input => { if (input) input.indeterminate = selected.length > 0 && !allChecked }}
-              onChange={event => setChecked(event.target.checked ? selectable.map(source => source.sourceCode) : [])} /></th>
+            <th scope="col"><MarketSelectPage count={selected.length} total={selectable.length} locked={locked}
+              select={all => setChecked(all ? selectable.map(source => source.sourceCode) : [])} /></th>
             <th scope="col">来源编码</th><th scope="col">来源名称</th><th scope="col">所属市场</th><th scope="col">官方类型</th>
             <th scope="col">仓库地址</th><th scope="col">分支</th><th scope="col">最近同步</th><th scope="col">市场状态</th><th scope="col">操作</th>
           </tr></thead>

@@ -9,7 +9,7 @@ const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_
 const tables = schemaTables.map(({ name }) => name).sort()
 
 test('the single-platform model has no workspace storage and preserves direct ownership', () => {
-  equal(schemaVersion, 77)
+  equal(schemaVersion, 79)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     doesNotMatch(renderDatabaseSchema(engine), /\b(?:workspace_id|workspace_memberships|workspaces)\b/, engine)
   }
@@ -306,8 +306,8 @@ INSERT INTO users (user_id, display_name) VALUES ('member', '市场成员');
 INSERT INTO business_system_categories (category_id, name) VALUES ('delivery', '交付');
 `
 
-test('PostgreSQL schema creates 77 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 77)
+test('PostgreSQL schema creates 79 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 79)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -336,7 +336,7 @@ test('PostgreSQL schema creates 77 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 77 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 79 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,
@@ -607,5 +607,14 @@ test('formerly standalone identifiers remain unique business keys', () => {
     const table = schemaTables.find(t => t.name === name)
     equal(table.columns.find(c => c.name === key).nullable, false, name)
     equal(table.constraints.some(c => c.kind === 'unique' && c.columns.length === 1 && c.columns[0] === key), true, name)
+  }
+})
+
+test('user resource change tokens have one portable key per user and resource type', () => {
+  const table = schemaTables.find(t => t.name === 'user_resource_changes')
+  deepStrictEqual(table?.constraints.find(c => c.kind === 'unique')?.columns, ['user_id', 'resource_type'])
+  deepStrictEqual(table.constraints.find(c => c.kind === 'foreign').references, { table: 'users', columns: ['user_id'] })
+  for (const engine of ['postgres', 'mysql', 'sqlite']) {
+    match(renderDatabaseSchema(engine), /user_resource_changes_user_type_key/)
   }
 })

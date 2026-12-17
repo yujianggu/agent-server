@@ -1,6 +1,29 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
 import './market-admin-directory.css'
+
+export const marketStatusLabels = { draft: '草稿', published: '已上架', unlisted: '已下架' } as const
+
+export function MarketSelectionActions({ count, locked, remove, children }: {
+  count: number; locked: boolean; remove: () => void; children?: ReactNode
+}) {
+  return <div className="market-source-selection">
+    <span aria-live="polite">{count > 0 && `已选 ${count} 项`}</span>
+    {children}
+    <button type="button" className="market-admin-button market-admin-delete" disabled={locked || !count} onClick={remove}>
+      <Trash2 size={15} aria-hidden="true" />删除
+    </button>
+  </div>
+}
+
+export function MarketSelectPage({ count, total, locked, select }: {
+  count: number; total: number; locked: boolean; select: (all: boolean) => void
+}) {
+  return <input className="market-source-check" type="checkbox" aria-label="全选当前页"
+    checked={total > 0 && count === total} disabled={locked || !total}
+    ref={input => { if (input) input.indeterminate = count > 0 && count < total }}
+    onChange={event => select(event.target.checked)} />
+}
 
 const pageSizes = [10, 20, 50]
 

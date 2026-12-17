@@ -1,6 +1,8 @@
-import { mysqlStagedColumns, schemaStatements, schemaTables, schemaVersion, systemSkillSeedStatements } from '../../../schema/index.mjs'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { mysqlStagedColumns, schemaStatements, schemaTables, schemaVersion } from '../../../schema/index.mjs'
 import { prepareAudit } from './audit-transaction.js'
-import type { Database, Engine, Transaction } from './database.js'
+import type { Database, DatabaseOptions, Engine, Transaction } from './database.js'
 
 type Field = {
   table_name: string
@@ -71,7 +73,7 @@ function verifyInstalled(fields: Field[], engine: Engine): void {
   }
 }
 
-async function prepare(tx: Transaction, engine: Engine, initialProjectRoot?: string): Promise<void> {
+async function prepare(tx: Transaction, engine: Engine, localDirectorySeed?: DatabaseOptions['localDirectorySeed']): Promise<void> {
   const fields = await tx.rows<Field>(inventoryQuery(engine))
   if (fields.length) {
     if (!fields.some(field => field.table_name === 'schema_migrations' && field.column_name === 'version')) {
@@ -83,7 +85,6 @@ async function prepare(tx: Transaction, engine: Engine, initialProjectRoot?: str
       incompatible(`found schema v${versions[0]?.version}; expected v${schemaVersion}`)
     }
     verifyInstalled(fields, engine)
-    for (const statement of systemSkillSeedStatements(engine)) await tx.exec(statement)
     return
   }
 
@@ -94,19 +95,19 @@ async function prepare(tx: Transaction, engine: Engine, initialProjectRoot?: str
   } else {
     await tx.exec(statements.join('\n'))
   }
-  if (initialProjectRoot) {
-    const { sql, values } = prepareAudit(engine, 'system',
-      'INSERT INTO server_work_directories (dir_type_code, directory_path) VALUES ($1, $2)', ['project-root-dir', initialProjectRoot])
+  if (localDirectorySeed) {
+    const seed = await readFile(new URL('../../../schema/init-local-work-directories.sql', import.meta.url), 'utf8')
+    const { sql, values } = prepareAudit(engine, 'system', seed, [localDirectorySeed.projectRootOverride ?? null, homedir()])
     await tx.run(sql, values)
   }
 }
 
-export async function initialize(database: Database, engine: Engine, initialProjectRoot?: string): Promise<void> {
+export async function initialize(database: Database, engine: Engine, localDirectorySeed?: DatabaseOptions['localDirectorySeed']): Promise<void> {
   await database.transaction(async tx => {
     if (engine === 'postgres') await tx.exec('SELECT pg_advisory_xact_lock(632819477)')
     // SQLite's BEGIN IMMEDIATE already serializes concurrent initializations.
     if (engine !== 'mysql') {
-      await prepare(tx, engine, initialProjectRoot)
+      await prepare(tx, engine, localDirectorySeed)
       if (engine === 'sqlite' && (await tx.rows('PRAGMA foreign_key_check')).length) incompatible('SQLite foreign key check failed')
       return
     }
@@ -117,7 +118,7 @@ export async function initialize(database: Database, engine: Engine, initialProj
     if (Number(lock?.acquired) !== 1) throw new Error('Unable to lock database schema for initialization')
     try {
       await prepare(tx, engine)
-      // Publish the marker and any missing system seeds before another initializer takes the lock.
+      // Publish the schema marker before another initializer takes the lock.
       await tx.exec('COMMIT')
     } catch (failure) {
       await tx.exec('ROLLBACK')

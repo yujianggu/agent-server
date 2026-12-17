@@ -1,0 +1,6 @@
+.admin-installations-table th { text-align: start; }
+.admin-installations-table th:first-child { width: 18%; text-align: start; }
+.admin-installations-table td:nth-child(2) { width: 19%; }
+.admin-installations-table td:nth-child(3) { width: 20%; }
+.admin-installations-table .admin-market-title { max-width: 100%; overflow-wrap: anywhere; }
+.admin-installations-table .admin-market-title code { font-size: 13px; }

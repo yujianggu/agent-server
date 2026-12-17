@@ -7,7 +7,7 @@ imports:
   - topic: conversation-execution
     objects: [Conversation, Message]
   - topic: expertise-capabilities
-    objects: [SkillInstallGitOperation, SkillInstallation]
+    objects: [SkillInstallGitOperation, SkillInstallation, UserResourceChange]
 
 valueTypes:
   - id: PlatformRole
@@ -498,7 +498,7 @@ actionTypes:
   - id: RemoveProject
     description: 移除普通项目并保留所有者会话历史。
     entryPoint: DELETE /api/v1/projects/:id
-    targets: [Project, Conversation, SkillInstallation, SkillInstallGitOperation]
+    targets: [Project, Conversation, SkillInstallation, SkillInstallGitOperation, UserResourceChange]
     parameters:
       - { name: id, source: path, type: projectIdSchema, required: true }
     logic: [EnsurePersonalProject, RemoveOwnedProject]
@@ -510,6 +510,7 @@ actionTypes:
       - { object: Conversation, operation: update, properties: [project_id, removed_project_id], when: 存在目标项目拥有者的原项目会话。 }
       - { object: SkillInstallGitOperation, operation: create, when: 项目安装需要持久化 Git 路径清理。 }
       - { object: SkillInstallation, operation: delete, when: 存在目标项目范围的安装记录。 }
+      - { object: UserResourceChange, operation: upsert, properties: [user_id, resource_type, change_token], when: 该项目有生效技能随移除被删除，更新项目所有者的 skill 标记。 }
     preconditions: [调用者拥有普通项目]
     effects: [设置 removedAt 并释放目录命名键, 迁移所有者会话到个人项目并保留原项目引用, 清理项目安装并登记必要的 Git 清理操作]
     sideEffects: [持久化清理操作后可尝试同步，失败留待恢复。]
@@ -647,9 +648,9 @@ functions:
     objects: [Project, User]
     evidence: [E1, E5]
   - id: RemoveOwnedProject
-    description: 移除普通项目时在同一事务重归组会话、登记必要的 Git 安装清理、删除项目安装记录并设置项目移除时间。
+    description: 移除普通项目时在同一事务重归组会话、登记必要的 Git 安装清理、删除项目安装记录并设置项目移除时间。删除生效技能时更新项目所有者的技能变更标记。
     implementation: ProjectQueries.remove
-    objects: [Project, Conversation, SkillInstallation, SkillInstallGitOperation]
+    objects: [Project, Conversation, SkillInstallation, SkillInstallGitOperation, UserResourceChange]
     evidence: [E5]
   - id: ReadOwnedProjects
     description: 查询本人仍有效的普通项目，详情包含最近未归档讨论的标题和最近用户问题。

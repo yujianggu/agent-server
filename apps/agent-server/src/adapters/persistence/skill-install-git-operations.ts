@@ -38,7 +38,7 @@ function locationValues(location: Location) {
   return [location.scopeType, location.scopeId, location.skillKey]
 }
 
-// Serialize database intents and their Git side effects across instances.
+// Serialize only short intent, path claim and activation transactions across instances.
 export async function lockInstallCatalog(tx: Transaction): Promise<void> {
   // Initialization guarantees exactly one schema marker in every configured database.
   const [marker] = await tx.rows('SELECT id FROM schema_migrations FOR UPDATE')
@@ -68,9 +68,11 @@ export function isExternalProjection(op: ProjectionOperation) {
 }
 
 async function insert(tx: Transaction, intent: GitOperationInput): Promise<string> {
+  // A compensating action never inherits the original writer's ownership.
+  const { pathLease: _lease, ...payload } = intent.payload
   const previous = cleanupOwner(intent)
   const input = previous ? { ...intent, ...previous, versionNumber: null, sourceCommit: null, releaseRequestId: null,
-    payload: { verify: intent.payload.verify === true } } : intent
+    payload: { verify: intent.payload.verify === true } } : { ...intent, payload }
   const id = await insertWithIdentity(tx, `INSERT INTO ${storage(tx).operations}
     (owner_user_id, scope_type, scope_id, skill_key, kind, source, source_commit,
      version_number, release_request_id, old_path, target_path, payload, next_attempt_at, skill_code, status)
@@ -131,9 +133,14 @@ export async function cancelGitOperation(tx: Transaction, operationId: string,
   if (!options.invalidEntry) await queueCleanups(tx, operation, [operation.oldPath, operation.targetPath])
 }
 
-export async function finishGitOperation(tx: Transaction, operationId: string): Promise<void> {
-  await tx.run(`UPDATE ${storage(tx).operations} SET status = 'complete', last_error = NULL
-    WHERE id = CAST($1 AS BIGINT) AND status = 'pending'`, [operationId])
+export async function finishGitOperation(tx: Transaction, operation: string | GitOperation): Promise<void> {
+  // A legacy completed external skill only proves a write to the local market repository.
+  const id = typeof operation === 'string' ? operation : operation.id
+  const payload = typeof operation !== 'string' && operation.kind === 'install'
+    && operation.source === 'repository' && storage(tx).kind === 'skill'
+    ? JSON.stringify({ ...operation.payload, installedRepository: 'official' }) : undefined
+  await tx.run(`UPDATE ${storage(tx).operations} SET status = 'complete', last_error = NULL${payload ? ', payload=$2::jsonb' : ''}
+    WHERE id = CAST($1 AS BIGINT) AND status = 'pending'`, payload ? [id, payload] : [id])
 }
 
 export async function failGitOperation(tx: Transaction, operationId: string, error: string): Promise<void> {
@@ -148,6 +155,42 @@ export async function failGitOperation(tx: Transaction, operationId: string, err
 
 export async function pendingGitOperations(tx: Transaction, limit: number): Promise<string[]> {
   const rows = await tx.rows<IdentityRow>(`SELECT id FROM ${storage(tx).operations}
-    WHERE status = 'pending' AND (attempt_count = 0 OR next_attempt_at <= $2) ORDER BY next_attempt_at, id LIMIT $1`, [limit, new Date()])
+    WHERE status = 'pending' AND next_attempt_at <= $2 ORDER BY next_attempt_at, id LIMIT $1`, [limit, new Date()])
   return rows.map(row => String(row.id))
+}
+
+// A process may die between a push and SQL confirmation. The durable intent remains
+// recoverable at expiry. Superseding an intent must not free a path still being written.
+const pathLeaseMs = 120_000
+
+export function ownsPathLease(op: GitOperation, token: string) {
+  return (op.payload.pathLease as { token?: string } | undefined)?.token === token
+}
+
+export function validPathLease(op: GitOperation, token?: string) {
+  const lease = op.payload.pathLease as { token?: string; until?: number } | undefined
+  return !!lease && (token === undefined || ownsPathLease(op, token)) && Number(lease.until) > Date.now()
+}
+
+export async function reservePath(tx: Transaction, op: GitOperation, path: string, token: string) {
+  const writers = await tx.rows<{ payload: GitOperation['payload'] }>(`SELECT payload FROM ${storage(tx).operations}
+    WHERE status IN ('pending','superseded') AND (target_path=$1 OR (target_path IS NULL AND old_path=$1))
+      AND next_attempt_at > $2 FOR UPDATE`, [path, new Date()])
+  if (writers.some(row => row.payload.pathLease)) return false
+  await renewPath(tx, op, token)
+  return true
+}
+
+export async function renewPath(tx: Transaction, op: GitOperation, token: string) {
+  const until = Date.now() + pathLeaseMs
+  const payload = { ...op.payload, pathLease: { token, until } }
+  await tx.run(`UPDATE ${storage(tx).operations} SET payload=$2::jsonb, next_attempt_at=$3
+    WHERE id=CAST($1 AS BIGINT) AND status='pending'`, [op.id, JSON.stringify(payload), new Date(until)])
+}
+
+export async function releasePath(tx: Transaction, op: GitOperation) {
+  const { pathLease: _lease, ...payload } = op.payload
+  await tx.run(`UPDATE ${storage(tx).operations} SET payload=$2::jsonb, next_attempt_at=$3
+    WHERE id=CAST($1 AS BIGINT)`, [op.id, JSON.stringify(payload), new Date()])
+  return { ...op, payload }
 }

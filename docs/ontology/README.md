@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | [身份与项目](identity-projects/README.md) | 平台用户、登录会话、私有项目 | [账号管理、身份与项目](identity-projects/capability-catalog.md) |
 | [会话与执行](conversation-execution/README.md) | 会话、消息、回合、执行任务、Provider 线程 | [对话、附件、执行与恢复](conversation-execution/capability-catalog.md) |
-| [专家、技能与插件](expertise-capabilities/README.md) | 专家、技能、插件、版本、发布、安装、市场条目与来源同步 | [专家目录、能力开发、市场与安装](expertise-capabilities/capability-catalog.md) |
+| [专家、技能与插件](expertise-capabilities/README.md) | 专家、技能、插件、版本、发布任务、发布记录、安装、市场条目与来源同步 | [专家目录、能力开发、市场与安装](expertise-capabilities/capability-catalog.md) |
 | [资料空间](library/README.md) | 资料来源、空间、条目、版本、空间成员 | [空间与条目、查询、项目和飞书](library/capability-catalog.md) |
 | [工作台与后台配置](workplace-operations/README.md) | 工作项、定时任务、业务系统、看板、数据字典、服务端工作目录 | [工作台、计划执行与后台配置](workplace-operations/capability-catalog.md) |
 

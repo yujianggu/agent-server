@@ -1,7 +1,7 @@
 import {
   effectiveSkillInstallationsSchema, managedSkillCatalogSchema, managedSkillDetailSchema, managedSkillIdResponseSchema, managedSkillInstallationSchema, managedSkillWorkIdSchema,
   managedSkillInstallationsSchema, managedSkillListSchema, managedSkillPublicationSchema, managedSkillSchema,
-  managedSkillSourcesSchema, managedSkillVersionSchema, projectSkillInstallationsSchema, skillMarketCategoriesSchema, systemSkillInstallationsSchema,
+  managedSkillSourcesSchema, managedSkillVersionSchema, projectSkillInstallationsSchema, publicationOperationSchema, skillMarketCategoriesSchema, systemSkillInstallationsSchema,
   type ManagedSkillApprovalInput, type ManagedSkillCreateInput, type ManagedSkillInstallInput, type ManagedSkillInstallation,
   type ManagedSkillUninstallInput,
   type ManagedSkillPublishInput, type ManagedSkillSaveSourcesInput, type ManagedSkillSourcesView, type ManagedSkillUpdateInput,
@@ -82,6 +82,13 @@ export function managedPackageApi(root: '/skills' | '/plugins') {
         write({ expectedSource: source, expectedCommit: commit } satisfies ManagedSkillUninstallInput, 'DELETE')),
     marketCategories: (signal: AbortSignal) =>
       request(root + '/market/categories', skillMarketCategoriesSchema, { signal }),
+    publicationOperation: (id: string, workId?: string, signal?: AbortSignal) =>
+      request(packagePath(id) + '/publication-operation', publicationOperationSchema.nullable(), authorWrite(workId, { signal })),
+    startPublication: (id: string, input: ManagedSkillPublishInput, workId?: string) =>
+      request(packagePath(id) + '/publication-operation', publicationOperationSchema, authorWrite(workId, write(input, 'PUT'))),
+    cancelPublication: (id: string, requestId: string, workId?: string) =>
+      request(packagePath(id) + '/publication-operation', publicationOperationSchema.nullable(),
+        authorWrite(workId, write({ requestId }, 'DELETE'))),
     publish: (id: string, input: ManagedSkillPublishInput, workId?: string) =>
       request(packagePath(id) + '/publication', managedSkillPublicationSchema, authorWrite(workId, write(input, 'PUT'))),
     effectiveInstallations: (projectId: string, signal: AbortSignal) =>

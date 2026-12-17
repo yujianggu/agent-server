@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Box, Check, Copy, ExternalLink, Puzzle, UserRound } from 'lucide-react'
 import { officialMarketSourceNames, type ManagedSkillInstallation, type ManagedSkillMarketItem, type MarketItem, type MarketKind } from '@agent-server/protocol'
 import { ApiError, currentSessionRevision, errorText } from '../../api/client'
 import { useProjectPages, useProjectRequest } from '../projects/queries'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { ManagedMarketCard, ManagedMarketDetails } from './ManagedMarketSkill'
+import { CatalogImage } from './CatalogImage'
 import { MarketAdmin } from './MarketAdmin'
 import { MarketHeader } from './MarketHeader'
 import { RepositoryInstallDialog, useRepositorySkillInstallations } from './RepositorySkillInstallation'
@@ -25,13 +26,6 @@ type InstallationChange = { installation: ManagedSkillInstallation | null; revis
 
 function cardKey(card: MarketListingCard) {
   return card.sourceType === 'official' ? 'official-' + card.item.skill.id : 'repository-' + card.item.id
-}
-
-function CatalogImage({ url, className, fallback }: { url: string | null; className: string; fallback: ReactNode }) {
-  const [failed, setFailed] = useState<string>()
-  return <span className={className} aria-hidden="true">
-    {url && failed !== url ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(url)} /> : fallback}
-  </span>
 }
 
 function repositorySourceLabel(name: string, officialName?: string) {

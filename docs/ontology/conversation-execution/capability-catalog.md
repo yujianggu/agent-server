@@ -14,7 +14,11 @@
 | 停止活动回合或评价历史回复 | `POST /api/v1/conversations/{conversationId}/turns/{turnId}/stop`、`PATCH /api/v1/conversations/{conversationId}/turns/{turnId}/feedback` | `StopTurn`、`SetTurnFeedback` | E-EXEC-02、03、04、06 |
 | 上传会话文本附件 | `POST /api/v1/attachments` | `UploadTextAttachment`、`PersistActorAttachment` | E-EXEC-03、08 |
 | 领取回合和回收过期的未派发作业 | 执行器主循环，`ExecutionJobs.claim` 与 `ExecutionJobs.recover` | `ClaimExecutionJob`、`RequeueExpiredClaim` | E-EXEC-06、11 |
-| 启动上游回合、接管已派发作业、提交终态 | `createRunner` 的执行分支和恢复分支，`ExecutionJobs.finish` | `DispatchTurn`、`RecoverDispatchedTurn`、`FinalizeTurn` | E-EXEC-06、08、10、13 |
+| [检测独立技能变更](../expertise-capabilities/installations/README.md#技能变更与本地确认) | 领取作业时合并用户标记与系统安装修订，新回合授权后核对安装环境，按需比对受管清单。恢复路径跳过比对 | `ClaimExecutionJob`、`LeaseAvailableExecution`、`DispatchTurn`、`CheckUserSkillChange` | E-EXEC-17 |
+| [本机 Codex 原生技能加载](README.md#本机-codex-如何加载) | 以项目实际工作目录核验原生发现结果，为已授权的 `$name` 追加原生技能输入，绑定当前回合的只读工具 | `DispatchTurn`、`LoadCodexProjectSkills`、`ReadCodexProjectSkill` | E-EXEC-18、19、20 |
+| [技能异常与恢复提示](README.md#技能异常与重试) | 核验隔离结果，点名仍不可用的受管项时停止本轮派发。通过会话事件和历史回合提供状态提示 | `DispatchTurn`、`LoadCodexProjectSkills`、`RecordSkillNotice` | E-EXEC-18、21 |
+| [派发专家绑定的技能指引](README.md#聊天中的技能使用) | `createRunner` 解析和复核专家能力，保存引用后由 Codex 发送本轮指引 | `DispatchTurn`、`PersistDispatch`、`RunTurnProvider` | E-EXEC-14、15 |
+| 启动上游回合、接管已派发作业、提交终态 | `createRunner` 的执行分支和恢复分支，`ExecutionJobs.finish`。Codex 按页核对近期回合，限制单条响应大小 | `DispatchTurn`、`RecoverDispatchedTurn`、`FinalizeTurn` | E-EXEC-06、08、10、13、22 |
 
 资料目录、资料空间权限、预览和版本的能力记录在 [资料空间](../library/README.md)。本地目录扫描兼容入口 `GET /api/v1/library/files` 在具备本地附件适配能力且未传目录筛选参数时读取旧式本地资料。上传附件、旧式本地资料和版本化资料的引用范围由协议与适配器区分。 [证据索引](sources.md)
 

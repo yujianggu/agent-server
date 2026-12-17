@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { Turn } from '@agent-server/protocol'
+import { turnSkillNoticesSchema, type Turn, type TurnSkillNotice } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
 import { authorizedVersion } from './library-catalog.js'
 import { resolveExpert } from './experts.js'
 import type { ExpertCapabilityRef } from '../../modules/experts/application/capabilities.js'
+import { withSystemSkillChanges } from '../../modules/managed-skills/resource-changes.js'
+import { skillTokenCurrent } from '../../modules/managed-skills/skill-change-marker.js'
 import { isMockProviderId } from '../../modules/turns/mock-provider-id.js'
 import {
   activeTurnPredicate, appendEvent, checkAccess, messageFiles, message, nextMessageSequence, rowColumns, writeByBusinessId,
@@ -82,6 +84,7 @@ type ClaimRow = {
   status: Turn['status']
   state: JobState
   owner_id: string
+  skill_change_token: string | null
   project_id: string | number
   username: string
   user_name: string
@@ -118,7 +121,7 @@ async function previousInputs(tx: Transaction, retryOf: string | null): Promise<
 
 async function nextCandidate(tx: Transaction) {
   const [candidate] = await tx.rows<ClaimRow>(`
-    SELECT j.conversation_id, j.turn_id, j.state, c.owner_id,
+    SELECT j.conversation_id, j.turn_id, j.state, c.owner_id, changes.change_token AS skill_change_token,
       COALESCE(c.removed_project_id, c.project_id) AS project_id, c.library_space_id,
       u.username, u.display_name AS user_name, project.name AS project_name,
       CASE WHEN project.personal_owner_id IS NULL THEN 'project' ELSE 'personal' END AS project_kind,
@@ -133,6 +136,7 @@ async function nextCandidate(tx: Transaction) {
     FROM execution_jobs j
     JOIN conversations c ON c.id = j.conversation_id
     JOIN users u ON u.user_id = c.owner_id
+    LEFT JOIN user_resource_changes changes ON changes.user_id = c.owner_id AND changes.resource_type = 'skill'
     JOIN projects project ON project.id = COALESCE(c.removed_project_id, c.project_id)
     JOIN turns t ON t.turn_id = j.turn_id
     JOIN messages m ON m.message_id = t.user_message_id
@@ -157,6 +161,7 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
   `, [candidate.turn_id, workerId, leaseMs, candidate.state, candidate.lease_version])
   if (!lease) return null
   const job = {
+    skillChangeToken: await withSystemSkillChanges(tx, candidate.skill_change_token),
     userId: candidate.owner_id, username: candidate.username, projectId: String(candidate.project_id),
     userDisplayName: candidate.user_name, projectName: candidate.project_name, projectKind: candidate.project_kind,
     librarySpaceId: candidate.library_space_id === null ? null : String(candidate.library_space_id),
@@ -222,9 +227,20 @@ export class ExecutionJobs {
     })
   }
 
-  beginDispatch(job: Execution, libraryInputs: readonly LibraryInput[] = [], expertResources: readonly ExpertCapabilityRef[] = []): Promise<void> {
+  skillNotices(job: Execution, notices: readonly TurnSkillNotice[]): Promise<void> {
+    return this.database.transaction(async tx => {
+      await authorizeJob(tx, job, 'claimed')
+      await appendEvent(tx, job, 'turn.skill_notice', turnSkillNoticesSchema.parse({ notices }))
+    })
+  }
+
+  beginDispatch(job: Execution, libraryInputs: readonly LibraryInput[] = [], expertResources: readonly ExpertCapabilityRef[] = [],
+    verifiedSkillToken?: string | null): Promise<void> {
     return this.database.transaction(async (tx) => {
       const row = await authorizeJob(tx, job, 'claimed')
+      if (verifiedSkillToken !== undefined && !await skillTokenCurrent(tx, job.userId, verifiedSkillToken)) {
+        throw new StoreError('SKILL_SELECTION_CHANGED', 409)
+      }
       const threads = await tx.rows(
         'SELECT 1 FROM provider_threads WHERE conversation_id = CAST($1 AS BIGINT)',
         [job.conversationId],

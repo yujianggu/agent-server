@@ -1,14 +1,23 @@
+import { managedSkillVersionNumberSchema, marketItemIdSchema, marketSkillCodeSchema } from '@agent-server/protocol'
 import { storage } from './records.js'
 import type { Transaction } from '../../adapters/persistence/database.js'
 import { insertGitOperation, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
 import { ServiceError } from '../../service-error.js'
 import { normalizeUsername } from '../auth/username.js'
-import { installedSkillPath, legacyInstalledSkillPath, previousInstalledSkillPath, usernameInstalledSkillPath } from './git-repository.js'
+import { safeSkillSegment, installedSkillPath, legacyInstalledSkillPath, previousInstalledSkillPath, usernameInstalledSkillPath } from './git-repository.js'
 import { operationMetadata } from './install-source.js'
 import { pathPart } from './git-path-part.js'
 import type { EffectiveRow, InstallLocation, InstallPin } from './install-state.js'
 
 const invalid = () => new ServiceError('SKILL_SOURCE_INVALID', 422)
+
+// The reserved first segment is never a valid account username. A recreated
+// market card gets a new identity even if its code and version are reused.
+export function systemSkillPath(itemId: string, skillCode: string, version: number) {
+  if (!marketItemIdSchema.safeParse(itemId).success || !marketSkillCodeSchema.safeParse(skillCode).success
+    || !managedSkillVersionNumberSchema.safeParse(version).success) throw invalid()
+  return `_system/${itemId}/${safeSkillSegment(skillCode)}/v${version}`
+}
 
 async function installationUsername(tx: Transaction, ownerUserId: string) {
   const [user] = await tx.rows<{ username: string }>('SELECT username FROM users WHERE user_id=$1', [ownerUserId])

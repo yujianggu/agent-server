@@ -148,8 +148,7 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
       const commit = current ? current.source_commit : published.commit
       const version = current ? current.version_number : published.version
       requireReviewedVersion(version, expectedVersion)
-      const metadata = current ? current.installation_metadata
-        : await this.installedMetadata(tx, published.skillCode, published.commit, published.metadata)
+      const metadata = current ? current.installation_metadata : published.metadata
       const operationId = await sync.planInstall(tx, location, { source: 'repository', commit, version },
         { skillCode: published.skillCode, replacementToken, metadata })
       return { id, operationId, commit, version }
@@ -163,16 +162,6 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
       }
       return installation(row)
     })
-  }
-
-  private async installedMetadata(tx: Transaction, code: string, commit: string, metadata: InstallationMetadata) {
-    if (this.kind !== 'plugin') return metadata
-    const { files } = await this.coordinator().readExternal(tx, metadata.sourceCode, code, commit, true)
-    const pluginSkills = files.flatMap(({ path }) => {
-      const match = /^skills\/([^/]+)\/SKILL\.md$/.exec(path)
-      return match ? [{ id: match[1]!, path }] : []
-    })
-    return { ...metadata, pluginSkills }
   }
 
   sources(actor: Actor, reference: string, projectId?: string) {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketItemSchema, createMarketSourceSchema, createProjectSchema } from '@agent-server/protocol'
-import { openDatabase } from '../src/adapters/persistence/database.js'
+import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { isExternalProjection, lockInstallCatalog } from '../src/adapters/persistence/skill-install-git-operations.js'
 import { withAuditUser } from '../src/audit-actor.js'
@@ -43,7 +43,8 @@ async function fixture(t: TestContext, kind: 'skill' | 'plugin' = 'skill') {
   const external = projection(kind)
   const unavailable = async () => { throw new ServiceError('MARKET_GIT_CREDENTIAL_REQUIRED', 409) }
   const official = vi.fn(async () => managed)
-  const sync = new SkillInstallSync(db, official, kind, external)
+  const local = vi.fn(async () => external)
+  const sync = new SkillInstallSync(db, official, kind, local)
   const platform = new Store(db, kind === 'skill' ? sync : undefined, async () => 'report',
     undefined, kind === 'plugin' ? sync : undefined)
   await platform.ensureLocalActor(actor)
@@ -60,12 +61,13 @@ async function fixture(t: TestContext, kind: 'skill' | 'plugin' = 'skill') {
     return sync.recover()
   }
   const store = kind === 'skill' ? market.skillInstallations : market.pluginInstallations
-  return { db, platform, sync, external, official, managed, unavailable, store, id, retry }
+  return { db, platform, sync, external, local, official, managed, unavailable, store, id, retry }
 }
 
-test.for(['skill', 'plugin'] as const)('public %s install, repair, reads and project removal need no official Git access', async (kind, t) => {
-  const { platform, sync, external, official, unavailable, store, id } = await fixture(t, kind)
-  official.mockImplementation(unavailable)
+test.for(['skill', 'plugin'] as const)('public %s reads pinned local sources and projects into the correct installation repository', async (kind, t) => {
+  const { platform, sync, external, official, managed, unavailable, store, id } = await fixture(t, kind)
+  if (kind === 'plugin') official.mockImplementation(unavailable)
+  const destination = kind === 'skill' ? managed : external
   const project = await platform.projectManagement.create(actor, randomUUID(),
     createProjectSchema.parse({ name: 'Demo', description: 'Example', icon: 'folder' }))
   const installed = await store.install(actor, id)
@@ -75,24 +77,95 @@ test.for(['skill', 'plugin'] as const)('public %s install, repair, reads and pro
   expect(external.read).toHaveBeenCalledWith('external/open-source', kind + 's/report', first)
   expect(await sync.backfill({ repair: true })).toMatchObject({ enqueued: 2 })
   expect(await sync.recover()).toEqual({ processed: 2, failed: 0 })
-  expect(external.ensureInstalled).toHaveBeenCalledTimes(4)
+  expect(destination.ensureInstalled).toHaveBeenCalledTimes(4)
+  expect(managed.read).not.toHaveBeenCalled()
   await store.uninstall(actor, id)
-  expect(external.removeInstalled).not.toHaveBeenCalled()
+  expect(destination.removeInstalled).not.toHaveBeenCalled()
   await platform.projectManagement.remove(actor, project.id)
-  expect(external.removeInstalled).toHaveBeenCalledTimes(1)
-  expect(official).not.toHaveBeenCalled()
+  expect(destination.removeInstalled).toHaveBeenCalledTimes(1)
+  if (kind === 'plugin') expect(official).not.toHaveBeenCalled()
+  else {
+    expect(managed.ensureInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1', expect.objectContaining({ commit: first }))
+    expect(managed.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1')
+    expect(external.ensureInstalled).not.toHaveBeenCalled()
+    expect(external.removeInstalled).not.toHaveBeenCalled()
+  }
+})
+
+test('active external skills and their pending removals protect the official destination until cleanup', async t => {
+  const { db, platform, managed, official, unavailable, store, id, retry } = await fixture(t)
+  await db.transaction(async tx => {
+    await tx.run("UPDATE users SET platform_role='admin' WHERE user_id=$1", [actor.userId])
+    await tx.run(`INSERT INTO market_sources (source_code,kind,source_type,name,git_provider,repo_url)
+      VALUES ('official','skill','official','Official','github','https://github.com/example/skills')`)
+  })
+  const rebind = () => platform.market.updateSource(actor, 'official',
+    { repoUrl: 'https://github.com/example/another' }, 'allSources')
+  await store.install(actor, id)
+  await expect(rebind()).rejects.toMatchObject({ code: 'MARKET_SOURCE_REPOSITORY_LOCKED' })
+  official.mockImplementation(unavailable)
+  await expect(store.uninstall(actor, id)).rejects.toMatchObject({ code: 'MARKET_GIT_CREDENTIAL_REQUIRED' })
+  expect(await store.list(actor, 'user')).toEqual([])
+  await expect(rebind()).rejects.toMatchObject({ code: 'MARKET_SOURCE_REPOSITORY_LOCKED' })
+  official.mockResolvedValue(managed)
+  expect(await retry()).toEqual({ processed: 1, failed: 0 })
+  expect(managed.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1')
+})
+
+function simulateLegacyCompletion(db: Database) {
+  // Old completed installs recorded their local source, but no official destination.
+  return db.transaction(tx => tx.run(`UPDATE skill_install_git_operations SET payload = payload - 'installedRepository'
+    WHERE source='repository' AND kind='install' AND status='complete'`))
+}
+
+test('external skill removal needs no local source and repeating it needs no remote', async t => {
+  const { local, official, unavailable, managed, store, id } = await fixture(t)
+  await store.install(actor, id)
+  local.mockImplementation(unavailable)
+  await store.uninstall(actor, id)
+  expect(managed.removeInstalled).toHaveBeenCalledTimes(1)
+  official.mockImplementation(unavailable)
+  await store.uninstall(actor, id)
+  expect(managed.removeInstalled).toHaveBeenCalledTimes(1)
+})
+
+test('uninstalling before backfill never deletes a matching path on the official remote', async t => {
+  const { db, managed, external, official, unavailable, store, id } = await fixture(t)
+  await store.install(actor, id)
+  await simulateLegacyCompletion(db)
+  official.mockImplementation(unavailable)
+  await store.uninstall(actor, id)
+  expect(await store.list(actor, 'user')).toEqual([])
+  expect(managed.removeInstalled).not.toHaveBeenCalled()
+  expect(external.removeInstalled).not.toHaveBeenCalled()
+})
+
+test('backfill copies a locally completed external installation to official Git exactly once at its pinned version', async t => {
+  const { db, sync, managed, external, store, id } = await fixture(t)
+  const installed = await store.install(actor, id)
+  await simulateLegacyCompletion(db)
+  await db.transaction(tx => publishInternalVersion(tx, id, 'c'.repeat(40), 2))
+  managed.ensureInstalled.mockClear()
+  external.read.mockClear()
+  expect(await sync.backfill()).toMatchObject({ enqueued: 1 })
+  expect(await sync.backfill()).toMatchObject({ enqueued: 0 })
+  expect(await sync.recover()).toEqual({ processed: 1, failed: 0 })
+  expect(external.read).toHaveBeenCalledWith('external/open-source', 'skills/report', first)
+  expect(managed.ensureInstalled).toHaveBeenCalledExactlyOnceWith('report.owner/open-source/report/v1',
+    expect.objectContaining({ commit: first }))
+  expect(await sync.backfill()).toMatchObject({ enqueued: 0 })
+  expect(await store.list(actor, 'user')).toMatchObject([{ installedAt: installed.installedAt, commit: first, version: 1 }])
 })
 
 test('a disabled source stops a pending upgrade but keeps the active public pin usable', async t => {
-  const { db, sync, external, official, unavailable, store, id, retry } = await fixture(t)
-  official.mockImplementation(unavailable)
+  const { db, sync, external, managed, store, id, retry } = await fixture(t)
   await store.install(actor, id)
   await db.transaction(tx => publishInternalVersion(tx, id, 'c'.repeat(40), 2))
-  external.ensureInstalled.mockRejectedValueOnce(new Error('offline'))
+  managed.ensureInstalled.mockRejectedValueOnce(new Error('offline'))
   await expect(store.refresh(actor, id)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await db.transaction(tx => tx.run("UPDATE market_sources SET enabled=FALSE WHERE source_code='open-source'"))
   expect(await retry()).toEqual({ processed: 1, failed: 1 })
-  expect(external.ensureInstalled).toHaveBeenCalledTimes(2)
+  expect(managed.ensureInstalled).toHaveBeenCalledTimes(2)
   expect(await store.sources(actor, id)).toMatchObject({ commit: first })
   await expect(store.refresh(actor, id)).rejects.toThrow()
   await sync.recover()
@@ -100,7 +173,7 @@ test('a disabled source stops a pending upgrade but keeps the active public pin 
   expect(await sync.recover()).toEqual({ processed: 1, failed: 0 })
   expect(await store.sources(actor, id)).toMatchObject({ commit: first })
   await store.uninstall(actor, id)
-  expect(official).not.toHaveBeenCalled()
+  expect(external.ensureInstalled).not.toHaveBeenCalled()
 })
 
 async function managedFixture(t: TestContext) {
@@ -125,10 +198,11 @@ async function confirm(action: Promise<unknown>) {
   return error!.details!.skillReplacement!.replacementToken
 }
 
-test('replacement commits independently, then retries old directory cleanup only on the old Git', async t => {
-  const { db, external, official, managed, unavailable, store, id, retry, mine } = await managedFixture(t)
+test('cross-source replacement commits independently and retries both cleanups on official Git', async t => {
+  const { db, external, managed, official, unavailable, store, id, retry, mine } = await managedFixture(t)
   await mine()
-  official.mockImplementation(unavailable)
+  // The replacement reached Git, then credential resolution failed before old path cleanup.
+  managed.ensureInstalled.mockImplementationOnce(async () => { official.mockImplementation(unavailable) })
   await store.install(actor, id, undefined, await confirm(store.install(actor, id)))
   expect(await store.sources(actor, id)).toMatchObject({ commit: first })
   expect(external.removeInstalled).not.toHaveBeenCalled()
@@ -138,11 +212,11 @@ test('replacement commits independently, then retries old directory cleanup only
   expect(await retry()).toEqual({ processed: 1, failed: 0 })
   expect(managed.removeInstalled).toHaveBeenCalledWith('report.owner/mine/report/v1')
   await mine(await confirm(mine()))
-  expect(external.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1')
-  expect(managed.removeInstalled).toHaveBeenCalledTimes(1)
+  expect(managed.removeInstalled).toHaveBeenLastCalledWith('report.owner/open-source/report/v1')
+  expect(external.removeInstalled).not.toHaveBeenCalled()
 })
 
-test('repair continues with a public project when the first, managed installation cannot be reached', async t => {
+test('official Git outage delays both managed and external repair but leaves pinned external files readable', async t => {
   const { platform, external, official, managed, unavailable, store, id, sync, mine, retry } = await managedFixture(t)
   await mine()
   const project = await platform.projectManagement.create(actor, randomUUID(),
@@ -150,24 +224,39 @@ test('repair continues with a public project when the first, managed installatio
   await store.install(actor, id, project.id)
   official.mockImplementation(unavailable)
   expect(await sync.backfill({ repair: true })).toMatchObject({ enqueued: 2 })
-  expect(await sync.recover()).toEqual({ processed: 2, failed: 1 })
-  expect(external.ensureInstalled).toHaveBeenCalledTimes(2)
+  expect(await sync.recover()).toEqual({ processed: 2, failed: 2 })
+  expect((await store.sources(actor, id, project.id)).commit).toBe(first)
+  expect(external.ensureInstalled).not.toHaveBeenCalled()
   official.mockResolvedValue(managed)
-  expect(await retry()).toEqual({ processed: 1, failed: 0 })
-  expect(managed.ensureInstalled).toHaveBeenCalledTimes(2)
+  expect(await retry()).toEqual({ processed: 2, failed: 0 })
+  expect(managed.ensureInstalled).toHaveBeenCalledTimes(4)
 })
 
 test('cancelled cross-source writes verify only the attempted public target and restore the managed tree', async t => {
   const { db, external, managed, store, id, mine, retry, sync } = await managedFixture(t)
   await mine()
-  external.ensureInstalled.mockRejectedValueOnce(new Error('offline'))
+  managed.ensureInstalled.mockRejectedValueOnce(new Error('offline'))
   const token = await confirm(store.install(actor, id))
   await expect(store.install(actor, id, undefined, token)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await db.transaction(tx => tx.run("UPDATE market_sources SET enabled=FALSE WHERE source_code='open-source'"))
   expect(await retry()).toEqual({ processed: 1, failed: 1 })
   expect(await sync.recover()).toEqual({ processed: 2, failed: 0 })
-  expect(external.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1', expect.objectContaining({ commit: first }))
-  expect(managed.removeInstalled).not.toHaveBeenCalled()
+  expect(managed.removeInstalled).toHaveBeenCalledWith('report.owner/open-source/report/v1', expect.objectContaining({ commit: first }))
+  expect(external.removeInstalled).not.toHaveBeenCalled()
   expect(managed.ensureInstalled).toHaveBeenLastCalledWith('report.owner/mine/report/v1', expect.objectContaining({ commit: pin.commit }))
-  expect(managed.ensureInstalled).toHaveBeenCalledTimes(2)
+  expect(managed.ensureInstalled).toHaveBeenCalledTimes(3)
+})
+
+test('external plugin metadata comes from a single validated Git read outside SQL', async t => {
+  const { db, external, store, id } = await fixture(t, 'plugin')
+  const read = external.read.getMockImplementation()!
+  external.read.mockImplementation(async (...args) => {
+    const heartbeat = db.transaction(tx => tx.rows('SELECT id FROM schema_migrations'))
+    const available = await Promise.race([heartbeat, new Promise(resolve =>
+      AbortSignal.timeout(1500).addEventListener('abort', () => resolve(null), { once: true }))])
+    if (!available) throw new Error('blocked')
+    return read(...args)
+  })
+  expect((await store.install(actor, id)).pluginSkills).toEqual([{ id: 'report', path: 'skills/report/SKILL.md' }])
+  expect(external.read).toHaveBeenCalledTimes(1)
 })

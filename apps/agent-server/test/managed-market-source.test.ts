@@ -148,7 +148,7 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     expect(await market.officialCredential(actor, source)).toEqual(credential)
   })
 
-  test('allows changing an unused official binding during external cleanup but always prevents deletion', async t => {
+  test('locks the official skill binding for pending cleanups from both external and managed sources', async t => {
     const { database, market } = await fixture(t)
     await market.createSource(actor, { ...source, credential })
     await database.transaction(async tx => {
@@ -168,6 +168,8 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
       { repoUrl: 'https://git.example.org/team/other', credential }, 'allSources')
     await expect(rebind()).rejects.toMatchObject(locked)
     await setLegacyPayload({})
+    await expect(rebind()).rejects.toMatchObject(locked)
+    await database.transaction(tx => tx.run("UPDATE skill_install_git_operations SET status='complete' WHERE status='pending'"))
     await expect(rebind()).resolves.toMatchObject({ repoUrl: 'https://git.example.org/team/other' })
     expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: 'official' }])
     await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject(cannotDelete)

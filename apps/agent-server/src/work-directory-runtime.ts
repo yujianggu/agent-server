@@ -9,7 +9,7 @@ const codes = ['skill_repo_dir', 'plugin_repo_dir'] as const
 export const projectRootCode = 'project-root-dir'
 type RepoCode = typeof codes[number]
 type DirectoryCode = RepoCode | typeof projectRootCode
-type Options = { dataDir: string; protectedPaths: readonly string[] }
+type Options = { protectedPaths: readonly string[] }
 type Reason = 'missing' | 'absolute' | 'unavailable' | 'overlap'
 function invalid(code: DirectoryCode, reason: Reason) {
   return new ServiceError('WORK_DIRECTORY_INVALID', 400, undefined, { workDirectory: { code, reason } })
@@ -27,22 +27,23 @@ async function writableDirectoryOrParent(path: string): Promise<void> {
   await access(path, constants.R_OK | constants.W_OK | constants.X_OK)
 }
 
-function absoluteDirectory(code: DirectoryCode, path: string) {
+function absoluteDirectory(code: DirectoryCode, path?: string) {
+  if (!path?.trim()) throw invalid(code, 'missing')
   const components = path.split(sep === '\\' ? /[\\/]/ : '/')
   if (!isAbsolute(path) || /[\x00-\x1f\x7f]/.test(path) || components.includes('..')) throw invalid(code, 'absolute')
   return resolve(path)
 }
 
 export function projectRootPath(path?: string) {
-  if (!path) throw invalid(projectRootCode, 'missing')
-  if (path.includes('"')) throw invalid(projectRootCode, 'absolute')
+  if (path?.includes('"')) throw invalid(projectRootCode, 'absolute')
   return absoluteDirectory(projectRootCode, path)
 }
 
 async function checkServiceDirectory(code: DirectoryCode, path: string) {
   try {
     const entry = await lstat(path)
-    if (!entry.isDirectory() || (entry.mode & 0o022) !== 0 ||
+    const forbiddenMode = code === projectRootCode ? 0o022 : 0o077
+    if (!entry.isDirectory() || (entry.mode & forbiddenMode) !== 0 ||
       (process.getuid && entry.uid !== process.getuid())) throw invalid(code, 'unavailable')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -74,8 +75,8 @@ export async function validateProjectRoot(root: string, forbidden: readonly stri
 
 export async function createWorkDirectoryRuntime(options: Options, configured: Record<string, string>) {
   const effectivePaths = Object.freeze({
-    skill_repo_dir: absoluteDirectory('skill_repo_dir', configured.skill_repo_dir ?? options.dataDir + '.skills'),
-    plugin_repo_dir: absoluteDirectory('plugin_repo_dir', configured.plugin_repo_dir ?? options.dataDir + '.plugins'),
+    skill_repo_dir: absoluteDirectory('skill_repo_dir', configured.skill_repo_dir),
+    plugin_repo_dir: absoluteDirectory('plugin_repo_dir', configured.plugin_repo_dir),
   })
   for (const code of codes) {
     const other = code === 'skill_repo_dir' ? 'plugin_repo_dir' : 'skill_repo_dir'

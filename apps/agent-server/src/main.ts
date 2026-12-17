@@ -93,6 +93,7 @@ async function main() {
   let app: ReturnType<typeof createAgentServer> | undefined
   const indexController = new AbortController()
   let indexing: Promise<void> = Promise.resolve()
+  let stopCheckouts: (() => Promise<void>) | undefined
 
   const publicMarketRoot = marketStoragePath(dataDir, target)
   async function close() {
@@ -112,7 +113,7 @@ async function main() {
     const configured = await new WorkDirectoryRepository(database).configured()
     const executionRoot = projectRootPath(configured[projectRootCode])
     const namedWorkspaceRoot = runtimePath('AGENT_NAMED_WORKSPACE_ROOT', resolve(executionRoot, 'by-name'))
-    const workDirectories = await createWorkDirectoryRuntime({ dataDir,
+    const workDirectories = await createWorkDirectoryRuntime({
       protectedPaths: [...protectedPaths, executionRoot, executionRoot + '.codex-state', namedWorkspaceRoot] }, configured)
     const gitPaths = Object.values(workDirectories.effectivePaths)
     await validateProjectRoot(executionRoot, [...protectedPaths, ...gitPaths])
@@ -171,7 +172,7 @@ async function main() {
           trustProxyIp: config.trustProxyIp,
         }) }
       : { identity: () => localActor }
-    const { store, managedSkills, managedPlugins, installedPlugins } = createMarketRuntime(
+    const { store, managedSkills, managedPlugins, installedPlugins, refreshInstalledCheckouts, stopInstalledCheckouts } = createMarketRuntime(
       database, publicMarketRoot, workDirectories.effectivePaths)
     app = createAgentServer({
       ...identity, store, provider, attachments, library, allowLibraryExecution: providerMode === 'mock', publicOrigin: config.publicOrigin,
@@ -188,6 +189,8 @@ async function main() {
     })
     if (config.mode === 'development') await store.ensureLocalActor(localActor, localProjects)
     const origin = await app.start(port, host)
+    stopCheckouts = stopInstalledCheckouts
+    void refreshInstalledCheckouts()
     console.log(`Agent Server listening at ${origin} (${providerMode}, ${config.mode})`)
     if (providerMode === 'codex' && (config.mode === 'development' || container)) {
       const userId = config.mode === 'development' ? localActor.userId : undefined
@@ -202,7 +205,7 @@ async function main() {
 
   function halt() {
     indexController.abort()
-    void indexing.then(close).catch(() => {
+    void Promise.all([indexing, stopCheckouts?.()]).then(close).catch(() => {
       console.error('Agent Server shutdown failed')
       process.exitCode = 1
     })

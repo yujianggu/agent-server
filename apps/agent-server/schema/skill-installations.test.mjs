@@ -1,8 +1,8 @@
-import { deepStrictEqual, rejects, throws } from 'node:assert/strict'
+import { deepStrictEqual, doesNotMatch, rejects, throws } from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
-import { renderDatabaseSchema, systemSkillSeedStatements } from './index.mjs'
+import { renderDatabaseSchema } from './index.mjs'
 
 function fixtures(engine) {
   const now = engine === 'sqlite' ? '0' : 'CURRENT_TIMESTAMP'
@@ -38,9 +38,8 @@ function fixtures(engine) {
         (owner_user_id, scope_type, scope_id, skill_key, kind, source, status, payload, next_attempt_at, ${audit})
         VALUES ('member', 'user', 'member', 'repo_1', 'download', 'repository', 'complete', '{}', ${now}, ${actor});
       ${userInstall}; ${projectInstall};
-      DELETE FROM managed_skill_installations WHERE scope_type = 'system' AND skill_code = 'skill-creator';
-      ${systemSkillSeedStatements(engine).join('\n')}
-      ${systemSkillSeedStatements(engine).join('\n')}`,
+      INSERT INTO managed_skill_installations (scope_type, skill_code, source, installed_at, ${audit})
+        VALUES ('system', 'skill-creator', 'system', ${now}, ${actor});`,
     accepted: repository('project', 'NULL', projectId, '例'.repeat(255)),
     violations: installationViolations({ install, repository, projectId, userInstall, projectInstall, audit, now, actor }),
   }
@@ -101,9 +100,14 @@ const deleteProject = "DELETE FROM projects WHERE name = '团队项目'"
 const remaining = 'SELECT scope_type, user_id, CAST(skill_id AS TEXT) AS skill_id, skill_code FROM managed_skill_installations ORDER BY scope_type, skill_code'
 const expected = [
   { scope_type: 'system', user_id: null, skill_id: null, skill_code: 'skill-creator' },
-  { scope_type: 'system', user_id: null, skill_id: null, skill_code: 'skill-installer' },
   { scope_type: 'user', user_id: 'member', skill_id: '1', skill_code: 'skill-creator' },
 ]
+
+for (const engine of ['postgres', 'mysql', 'sqlite']) {
+  test(engine + ' leaves skill installations empty on creation', () => {
+    doesNotMatch(renderDatabaseSchema(engine), /INSERT\s+INTO\s+managed_skill_installations/i)
+  })
+}
 
 test('PostgreSQL enforces skill installation ownership, scoped uniqueness and project deletion', async () => {
   const db = new PGlite()

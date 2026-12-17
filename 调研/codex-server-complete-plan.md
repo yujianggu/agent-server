@@ -56,6 +56,8 @@
                          ↕
               Workspace / Shell / MCP
 ```
+cluade deepseek
+
 
 省略网关时，用户端直接连接 Agent Server。请求向下传递，响应、流式事件和审批请求向上返回；用户的审批决定再经同一链路回传。图中的 Workspace 是执行环境与文件资源，不是必须经过的网络服务跳数。
 

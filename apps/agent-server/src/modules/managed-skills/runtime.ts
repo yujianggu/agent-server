@@ -4,6 +4,8 @@ import { managedMarketSource, managedMarketSourceInTransaction } from '../../ada
 import { ServiceError } from '../../service-error.js'
 import { canonicalRepositoryUrl, officialRepositoryUrl, requireTrustedRepositoryHost } from '../marketplace/links.js'
 import { GitSkillUnavailable, ManagedSkillGit, probeManagedRemote } from './git-repository.js'
+import { SkillChangeResolver } from './skill-change-resolver.js'
+import { createSkillSource } from './skill-source.js'
 import { SkillInstallSync } from './install-sync.js'
 import { ManagedSkillRepository } from './repository.js'
 
@@ -52,9 +54,13 @@ export function createManagedGit(database: Database, kind: MarketKind, directory
   }
 }
 
-export function createManagedSkills(database: Database, directory: string, external?: () => Promise<ManagedSkillGit>) {
+export function createManagedSkills(database: Database, directory: string, external?: () => Promise<ManagedSkillGit>,
+  refreshCheckout?: () => Promise<void>) {
   const git = createManagedGit(database, 'skill', directory)
-  const installedSync = new SkillInstallSync(database, git, 'skill', external)
+  const installedSync = new SkillInstallSync(database, git, 'skill', external, refreshCheckout)
   const repository = new ManagedSkillRepository(database, installedSync)
-  return { repository, git, installedSync }
+  const source = createSkillSource(database, directory, async signal => {
+    await (await git()).refreshInstalledCheckout('skill', signal)
+  })
+  return { repository, git, installedSync, skillChanges: new SkillChangeResolver(database, repository, { root: directory, source }) }
 }

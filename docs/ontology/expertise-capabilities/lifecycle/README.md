@@ -13,9 +13,11 @@
 
 | 操作 | 适用条件 | 结果 |
 | --- | --- | --- |
-| 永久删除 | 从未发布，当前无安装且无待处理任务。可以有确认版本或曾经安装过。 | 标记删除中，清理当前草稿目录，再删除版本和作品，释放作者名下的技能代号。平台无法恢复，Git 历史保留。 |
-| 归档 | 曾发布，当前已下架，且无待处理任务。允许保留安装。 | 退出开发列表，保留本人的代号、市场卡片及代号、版本、发布、Git 文件和已有安装。 |
+| 永久删除 | 从未发布，当前无安装且无待处理安装任务。可以有确认版本或曾经安装过。 | 标记删除中，清理当前草稿目录，再删除版本和作品，释放作者名下的技能代号。平台无法恢复，Git 历史保留。 |
+| 归档 | 曾发布，当前已下架，且无待处理安装任务。允许保留安装。 | 退出开发列表，保留本人的代号、市场卡片及代号、版本、发布、Git 文件和已有安装。 |
 | 恢复 | 作者自己的已归档作品 | 回到开发列表，保留原作品主键，仍处于下架状态。 |
+
+**发布任务与安装任务分开处理。** 作者详情页在发布中提示先取消发布或等待结束。若另一窗口同时归档或进入删除流程，服务在成功归档或标记删除的事务中取消该作品尚未完成的[官方发布任务](../packages/README.md#官方发布任务)。下架也会取消活动发布。已推送的提交保留，旧任务不能重新上架。待处理安装任务仍按原有条件限制归档和删除。[服务端检查](../../../../apps/agent-server/src/modules/managed-skills/repository.ts)
 
 首次尝试写入草稿前，在独立事务记录 `draft_started_at`，保存成功后记录 `draft_commit`。只要尝试过写入，删除时就要核对 Git，即使未收到提交结果。若目录存在且没有已确认提交，或该目录的最近变更提交不同，服务端退出删除中状态。作者需刷新页面、核对草稿并重新保存。
 
@@ -34,7 +36,7 @@ HTTP 路径以 `/api/v1` 为前缀。
 | 作者作品与使用情况 | `GET /skills/mine` 可查 `workId`、删除中的 `deleting=true`，`GET /skills/mine?archived=true` 查询已归档作品。`GET /skills/{id}/detail` 的 `usage` 提供个人安装数 `users`、项目安装数 `projects` 及待处理标记 `pending`。 | `ReadManagedPackageDirectory`、`ReadSkillUsage` | [ESkillLifecycle](#实现证据) |
 | 校验作者写入对象 | 以 `/skills/{id}` 为基础路径的 `PATCH`、`DELETE`，以及 `PUT /sources`、`POST /versions`、`PUT` 或 `DELETE /publication`、`POST /archive`、`POST /restore`、`PUT /installation`（仅 `source=mine`），要求 `X-Skill-Id` 传入 `workId`。路径中的 `id` 仍为代号。 | `MatchSkillWorkId`、`OwnedPackageWrites` | [EPackageApi](../packages/README.md#实现证据) · [ESkillLifecycle](#实现证据) |
 | 永久删除或重试 | `DELETE /skills/{id}`。未曾发布、当前无安装及待处理任务的作品，尝试过写入的草稿须核对远端目录。提交冲突时返回 HTTP 409（`SKILL_DELETE_CONFLICT`），退出删除中，核对后重新保存。清理成功后删除版本和作品记录，释放个人代号。 | `DeleteUnpublishedSkill`、`RemoveOwnedSkill`、`RemoveSkillDraft` | [ESkillLifecycle、ESkillDraftDeletion](#实现证据) |
-| 归档和恢复技能 | `POST /skills/{id}/archive`、`POST /skills/{id}/restore`。仅曾发布且已下架、无待处理任务的技能可归档。保留已有安装，恢复后仍须手动上架。 | `ArchiveManagedPackage`、`RestoreArchivedSkill`、`PackageArchiveEligibility` | [ESkillLifecycle](#实现证据) |
+| 归档和恢复技能 | `POST /skills/{id}/archive`、`POST /skills/{id}/restore`。仅曾发布且已下架、无待处理安装任务的技能可归档。保留已有安装，恢复后仍须手动上架。 | `ArchiveManagedPackage`、`RestoreArchivedSkill`、`PackageArchiveEligibility` | [ESkillLifecycle](#实现证据) |
 
 ## 实现证据
 

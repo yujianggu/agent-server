@@ -1,0 +1,15 @@
+codex-cli 0.172.0
+locations	input	expected	observed	result
+root	name	root	root	PASS
+root,src	name	-	-	PASS
+src,user	name	-	-	PASS
+user,legacy	name	-	-	PASS
+root,src,user,legacy	name	-	-	PASS
+root,src,user,legacy	plain	-	-	PASS
+root,src,user,legacy	text-path	-	-	PASS
+root,src,user,legacy	root	root	root	PASS
+root,src,user,legacy	src	src	src	PASS
+root,src,user,legacy	user	user	user	PASS
+root,src,user,legacy	legacy	legacy	legacy	PASS
+root,src,user,legacy	root+src	root,src	root,src	PASS
+root,src,user,legacy	src+root	root,src	root,src	PASS

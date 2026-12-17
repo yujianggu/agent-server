@@ -13,13 +13,9 @@ export const schemaTables = [
   'core', 'catalog', 'market', 'market-source-sync', 'skill-market-categories', 'managed-skills',
   'managed-plugins', 'home-work-items', 'business-dashboards', 'data-dictionaries',
   'skill-install-git-operations', 'plugin-install-git-operations', 'server-work-directories', 'auth-identity-providers',
+  'user-resource-changes', 'market-publication-operations',
 ].flatMap(model)
-export const schemaVersion = 77
-
-export const systemSkills = [
-  { id: 'skill-creator', name: 'Skill Creator', summary: 'Create or update reusable Codex skills' },
-  { id: 'skill-installer', name: 'Skill Installer', summary: 'Install Codex skills from a catalog or a repository' },
-]
+export const schemaVersion = 79
 
 const auditNow = { postgres: "(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')", mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
@@ -85,15 +81,6 @@ function statementsFor(engine, tables) {
   }
 }
 
-export function systemSkillSeedStatements(engine) {
-  const now = auditNow[engine]
-  const from = engine === 'mysql' ? ' FROM DUAL' : ''
-  return systemSkills.map(({ id }) => `INSERT INTO managed_skill_installations
-  (skill_code, scope_type, source, installed_at, created_at, updated_at, created_by_user_id, updated_by_user_id)
-SELECT '${id}', 'system', 'system', ${now}, ${now}, ${now}, 'system', 'system'${from}
-WHERE NOT EXISTS (SELECT 1 FROM managed_skill_installations WHERE scope_type = 'system' AND skill_code = '${id}');`)
-}
-
 function dictionaryValueSeed(engine, type, code, name, order) {
   const now = auditNow[engine]
   return `INSERT INTO data_dictionary_values (type_id, code, name, sort_order, created_at, updated_at, created_by_user_id, updated_by_user_id)
@@ -124,7 +111,7 @@ function marketKindSeedStatements(engine) {
 
 export function schemaStatements(engine) {
   return [...statementsFor(engine, schemaTables), ...expertMarketTaxonomySeedStatements(engine),
-    ...systemSkillSeedStatements(engine), ...skillMarketCategorySeedStatements(engine),
+    ...skillMarketCategorySeedStatements(engine),
     ...marketKindSeedStatements(engine), ...workDirectorySeedStatements(engine), projectRootDirectorySeedStatement(engine), marker(schemaVersion, auditNow[engine])]
 }
 

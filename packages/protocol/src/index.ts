@@ -3,6 +3,7 @@ import { conversationIdSchema, expertIdSchema, idSchema, libraryIdSchema, librar
 import { modelCatalogSchema, modelIdSchema } from './models.js'
 import { directoryIcons as projectIcons } from './directory-icons.js'
 import { expertSourceSchema } from './experts.js'
+import { marketSkillCodeSchema } from './market.js'
 import { managedSkillIdSchema, skillReplacementSchema } from './managed-skills.js'
 
 export { conversationIdSchema, expertIdSchema, idSchema, libraryIdSchema, libraryReferenceSchema, projectIdSchema, turnStatusSchema } from './primitives.js'
@@ -12,6 +13,7 @@ export * from './library.js'
 export * from './market.js'
 export * from './market-sync.js'
 export * from './managed-skills.js'
+export * from './system-skills.js'
 export * from './plugin-structure.js'
 export * from './experts.js'
 export * from './business-systems.js'
@@ -170,7 +172,16 @@ export const messageSchema = z.object({
 })
 const turnFeedbackSchema = z.enum(['helpful', 'unhelpful'])
 export const turnFeedbackUpdateSchema = z.strictObject({ feedback: turnFeedbackSchema.nullable() })
+export const turnSkillNoticeSchema = z.object({
+  skillCode: marketSkillCodeSchema,
+  version: z.int().positive(),
+  state: z.enum(['unavailable', 'recovered']),
+  reason: z.enum(['source', 'install', 'discovery', 'format', 'conflict']).optional(),
+})
+export type TurnSkillNotice = z.infer<typeof turnSkillNoticeSchema>
+export const turnSkillNoticesSchema = z.object({ notices: z.array(turnSkillNoticeSchema).min(1) })
 export const turnSchema = z.object({
+  skillNotices: z.array(turnSkillNoticeSchema).optional(),
   id: idSchema,
   userMessageId: idSchema,
   modelId: modelIdSchema.optional(),
@@ -200,6 +211,7 @@ export const conversationEventSchema = z.discriminatedUnion('type', [
   z.object({ ...eventFields, type: z.literal('turn.started'), data: turnPayload }),
   z.object({ ...eventFields, type: z.literal('turn.stopping'), data: turnPayload }),
   z.object({ ...eventFields, type: z.literal('turn.finished'), data: turnPayload }),
+  z.object({ ...eventFields, type: z.literal('turn.skill_notice'), data: turnSkillNoticesSchema }),
   z.object({ ...eventFields, type: z.literal('turn.feedback'), data: turnFeedbackUpdateSchema }),
   z.object({ ...eventFields, type: z.literal('message.delta'), data: z.object({ messageId: idSchema, text: z.string(), sequence: positiveSequence, createdAt: timestamp }) }),
   z.object({ ...eventFields, type: z.literal('message.updated'), data: z.object({ message: messageSchema }) }),

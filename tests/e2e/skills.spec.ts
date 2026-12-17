@@ -21,6 +21,15 @@ async function openSkillView(page: Page, name: '已安装技能' | '我的技能
   return main
 }
 
+function mockSystemSkill(page: Page) {
+  return page.route('**/api/v1/skills/installations?scope=system', route => route.fulfill({
+    json: { success: true, data: { items: [{
+      scope: 'system', source: 'system', installedAt: '2026-01-01T00:00:00.000Z',
+      skill: { id: 'review-helper', name: '审核助手', summary: '检查记录' },
+    }] } },
+  }))
+}
+
 async function openSkills(page: Page) {
   await page.goto('/plugins')
   return openSkillView(page, '已安装技能')
@@ -151,13 +160,14 @@ test('新建技能在代号字段提示目录命名错误并保留原始输入',
 })
 
 test('已安装技能将关键词和安装归属组合筛选', async ({ page, request }) => {
+  await mockSystemSkill(page)
   await seedInstalledDirectory(page, request, { skills: legacySkills })
   const main = await openSkills(page)
   const header = main.locator('.market-header')
   const scope = header.getByRole('combobox', { name: '安装归属', exact: true })
   const search = header.getByRole('searchbox', { name: '搜索已安装技能' })
   const personal = main.getByRole('article', { name: 'Agent Sort', exact: true })
-  const system = main.getByRole('article', { name: 'Skill Creator', exact: true })
+  const system = main.getByRole('article', { name: '审核助手', exact: true })
 
   await expect(header).toHaveCSS('border-bottom-width', '0px')
   await expect(scope.getByRole('option')).toHaveText(['全部归属', '个人', '项目', '系统'])
@@ -174,10 +184,10 @@ test('已安装技能将关键词和安装归属组合筛选', async ({ page, re
   await scope.selectOption({ label: '系统' })
   await expect(search).toHaveValue('Agent Sort')
   await expect(main.getByText('没有匹配的已安装技能')).toBeVisible()
-  await search.fill('sKiLl-CrEaToR')
+  await search.fill('rEvIeW-HeLpEr')
   await expect(system).toBeVisible()
   await scope.selectOption({ label: '个人' })
-  await expect(search).toHaveValue('sKiLl-CrEaToR')
+  await expect(search).toHaveValue('rEvIeW-HeLpEr')
   await expect(main.getByText('没有匹配的已安装技能')).toBeVisible()
   await scope.selectOption({ label: '全部归属' })
   await expect(system).toBeVisible()
@@ -201,12 +211,20 @@ test('个人技能保持目录顺序并支持搜索', async ({ page, request }) 
   await expect(installed.getByText(preview[0]!, { exact: true })).toHaveCount(0)
 })
 
-test('系统预装技能随新账号目录加载，支持重试和刷新，只读展示', async ({ page }) => {
+test('系统范围默认没有预装技能', async ({ page }) => {
+  const main = await openSkills(page)
+  await main.getByRole('combobox', { name: '安装归属', exact: true }).selectOption({ label: '系统' })
+  await expect(main.getByText('暂无已安装技能')).toBeVisible()
+  await expect(main.getByRole('article')).toHaveCount(0)
+})
+
+test('已登记的系统技能支持重试和刷新，只读展示', async ({ page }) => {
+  await mockSystemSkill(page)
   const main = await openSkills(page)
   const scope = main.getByRole('combobox', { name: '安装归属', exact: true })
   await scope.selectOption({ label: '系统' })
-  const creator = main.getByRole('article', { name: 'Skill Creator', exact: true })
-  await expect(creator).toContainText('系统预装')
+  const reviewCard = main.getByRole('article', { name: '审核助手', exact: true })
+  await expect(reviewCard).toContainText('系统预装')
   await page.route('**/api/v1/skills/installations?scope=system', route => route.fulfill({
     status: 503, json: { success: false, error: { code: 'UNAVAILABLE', message: '预装目录暂时不可用。', requestId: 'system-list' } },
   }), { times: 1 })
@@ -215,20 +233,19 @@ test('系统预装技能随新账号目录加载，支持重试和刷新，只�
   await expect(failure).toContainText('预装目录暂时不可用。')
   await failure.getByRole('button', { name: '重试' }).click()
   await expect(failure).toHaveCount(0)
-  await expect(creator).toContainText('系统预装')
-  await expect(main.getByRole('article', { name: 'Skill Installer', exact: true })).toBeVisible()
-  await creator.getByRole('button', { name: '查看详情' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Skill Creator' })
-  await expect(dialog).toContainText('skill-creator')
+  await expect(reviewCard).toContainText('系统预装')
+  await reviewCard.getByRole('button', { name: '查看详情' }).click()
+  const dialog = page.getByRole('dialog', { name: '审核助手' })
+  await expect(dialog).toContainText('review-helper')
   await expect(dialog.getByRole('button', { name: '移除技能' })).toHaveCount(0)
   await dialog.getByRole('button', { name: '关闭弹窗' }).click()
   const refreshed = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/v1/skills/installations' && new URL(response.url()).searchParams.get('scope') === 'system')
   await main.getByRole('button', { name: '刷新技能' }).click()
   expect((await refreshed).ok()).toBe(true)
-  await expect(creator).toHaveCount(1)
+  await expect(reviewCard).toHaveCount(1)
   await scope.selectOption({ label: '个人' })
-  await expect(main.getByRole('article', { name: 'Skill Creator', exact: true })).toHaveCount(0)
+  await expect(main.getByRole('article', { name: '审核助手', exact: true })).toHaveCount(0)
 })
 
 test('窄屏个人技能列表按单列展示，移除后刷新仍保留结果', async ({ page, request }) => {
@@ -525,7 +542,13 @@ test('我的技能导入 ZIP 并展示目录，曾发布的技能下架后可带
   await expect(listing.getByText('源文件版本：v1')).toBeVisible()
   await expect(listing.getByLabel('试跑场景')).toHaveCount(0)
   await listing.getByRole('combobox', { name: '分类' }).selectOption({ label: '办公' })
+  const queued = page.waitForResponse(response => response.request().method() === 'PUT'
+    && new URL(response.url()).pathname.endsWith('/publication-operation'))
   await listing.getByRole('button', { name: '发布到市场' }).click()
+  const operation = await queued
+  expect(operation.ok()).toBe(true)
+  expect(operation.request().headers()['x-skill-id']).toBeTruthy()
+  await expect(main.getByRole('region', { name: '发布进度' })).toContainText('v1 已发布', { timeout: 20_000 })
   await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()
   await expect(main.getByLabel('源文件版本').getByRole('option')).toHaveCount(2)
   await more.click()
@@ -759,4 +782,66 @@ test('文件树就地新建文件及目录，切换和刷新后恢复各文件�
   const detached = main.getByRole('region', { name: '缺少源文件的草稿' })
   await detached.getByText('查看本地草稿 · references/review/notes.md', { exact: true }).click()
   await expect(detached.getByText('# 替换 ZIP 前的草稿', { exact: true })).toBeVisible()
+})
+
+test('发布任务可跨刷新查看、失败重试和单独取消，原市场版本始终有效', async ({ page }) => {
+  const id = 'journal-' + crypto.randomUUID()
+  const name = '发布记录检查'
+  const endpoint = '**/api/v1/skills/' + id
+  const now = new Date().toISOString()
+  let workId = ''
+  let operation: { requestId: string; categoryId: string; version: number; status: string; attemptCount: number
+    nextAttemptAt: string | null; lastError: string | null } | null = null
+  const attempts: string[] = []
+  // Keep the backend journal in a deterministic retry state, independent of network speed.
+  await page.route(endpoint + '/detail', async route => {
+    const response = await route.fetch()
+    const result = await response.json()
+    workId = result.data.skill.workId
+    result.data.versions = [{ version: 2, commit: 'b'.repeat(40), name, summary: name, createdAt: now, firstInstalledAt: now }]
+    result.data.published = { version: 1, commit: 'a'.repeat(40), category: '办公', categoryId: 'office', status: 'published', publishedAt: now }
+    await route.fulfill({ response, json: result })
+  })
+  await page.route(endpoint + '/publication-operation', async route => {
+    expect(workId).toBeTruthy()
+    expect(route.request().headers()['x-skill-id']).toBe(workId)
+    if (route.request().method() === 'PUT') {
+      const input = route.request().postDataJSON()
+      expect(input).toMatchObject({ categoryId: 'office', version: 2 })
+      attempts.push(input.requestId)
+      operation = { ...input, status: 'running', attemptCount: 1, lastError: null, nextAttemptAt: null }
+    } else if (route.request().method() === 'DELETE') {
+      expect(route.request().postDataJSON()).toEqual({ requestId: operation!.requestId })
+      operation!.status = 'cancelled'
+    }
+    await route.fulfill({ json: { success: true, data: operation } })
+  })
+  await page.goto('/plugins')
+  const main = await createSkill(page, name, id)
+  await main.getByRole('button', { name: new RegExp('^' + name) }).click()
+  await main.locator('summary[aria-label="更多操作"]').click()
+  await main.getByRole('button', { name: '发布新版本' }).click()
+  const publish = page.getByRole('dialog', { name: '发布新版本' })
+  await publish.getByRole('button', { name: '发布到市场' }).click()
+  const progress = main.getByRole('region', { name: '发布进度' })
+  await expect(progress).toContainText('v2 更新发布中')
+  await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()
+  Object.assign(operation!, { status: 'pending', nextAttemptAt: now, lastError: 'SKILL_GIT_UNAVAILABLE' })
+  await page.reload()
+  await expect(progress).toContainText('等待重试')
+  await main.locator('summary[aria-label="更多操作"]').click()
+  await expect(main.getByRole('button', { name: '发布新版本' })).toBeDisabled()
+  await main.getByRole('button', { name: '下架技能' }).click()
+  const unlist = page.getByRole('dialog', { name: '下架技能' })
+  await expect(unlist).toContainText('同时取消进行中的发布')
+  await unlist.getByRole('button', { name: '取消', exact: true }).click()
+  Object.assign(operation!, { status: 'failed', nextAttemptAt: null })
+  await expect(progress).toContainText('发布失败')
+  await progress.getByRole('button', { name: '重试发布' }).click()
+  await publish.getByRole('button', { name: '发布到市场' }).click()
+  await expect(progress).toContainText('更新发布中')
+  expect(new Set(attempts).size).toBe(2)
+  await progress.getByRole('button', { name: '取消发布' }).click()
+  await expect(progress).toContainText('已取消发布')
+  await expect(main.getByText('市场 v1', { exact: true })).toBeVisible()
 })

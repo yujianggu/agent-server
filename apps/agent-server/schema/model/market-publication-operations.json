@@ -1,0 +1,44 @@
+[
+  {
+    "name": "market_publication_operations",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"resource_type","type":"text","nullable":false,"limit":16},
+      {"name":"resource_id","type":"bigint","nullable":false},
+      {"name":"resource_code","type":"text","nullable":false,"limit":128},
+      {"name":"owner_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"source_code","type":"text","nullable":false,"limit":128},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"category_id","type":"text","nullable":false,"limit":128},
+      {"name":"draft_commit","type":"text","nullable":false,"limit":64},
+      {"name":"market_commit","type":"text","nullable":true,"limit":64},
+      {"name":"target_path","type":"text","nullable":false,"limit":512},
+      {"name":"status","type":"text","nullable":false,"limit":16,"default":"pending"},
+      {"name":"lease_token","type":"text","nullable":true,"limit":64},
+      {"name":"lease_until","type":"instant","nullable":true,"precision":3},
+      {"name":"attempt_count","type":"integer","nullable":false,"default":0},
+      {"name":"next_attempt_at","type":"instant","nullable":false,"precision":3},
+      {"name":"last_error","type":"text","nullable":true,"limit":128},
+      {"name":"payload","type":"json","nullable":false},
+      {"name":"active_key","type":"text","nullable":true,"limit":64},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"market_publication_pkey","kind":"primary","columns":["id"]},
+      {"name":"market_publication_request_key","kind":"unique","columns":["resource_type","resource_id","request_id"]},
+      {"name":"market_publication_active_key","kind":"unique","columns":["active_key"]},
+      {"name":"market_publication_type_check","kind":"check","expression":"resource_type IN ('skill', 'plugin')"},
+      {"name":"market_publication_status_check","kind":"check","expression":"status IN ('pending', 'running', 'git_completed', 'completed', 'failed', 'superseded', 'cancelled')"},
+      {"name":"market_publication_numbers_check","kind":"check","expression":"version_number > 0 AND attempt_count >= 0"}
+    ],
+    "indexes": [
+      {"name":"market_publication_due","unique":false,"columns":["status","next_attempt_at","id"]},
+      {"name":"market_publication_lease","unique":false,"columns":["status","lease_until","id"]}
+    ]
+  }
+]
