@@ -29,9 +29,9 @@ async function fixture(t: TestContext, databaseUrl?: string) {
 const engines = [undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])]
 test.for(engines)('selects only authorized chat pins without exposing internal fields in effective installations (%s)', async (url, t) => {
   const { database, skills } = await fixture(t, url)
-  await database.transaction(tx => tx.run(`INSERT INTO managed_skill_installations
-    (skill_code, scope_type, source, installed_at, installation_metadata)
-    VALUES ('built-in', 'system', 'system', now(), $1::jsonb)`, [JSON.stringify({ title: 'System', summary: 'Built-in' })]))
+  await database.transaction(tx => tx.run(`INSERT INTO managed_package_installations
+    (package_kind, package_code, scope_type, source, installed_at, installation_metadata)
+    VALUES ('skill', 'built-in', 'system', 'system', now(), $1::jsonb)`, [JSON.stringify({ title: 'System', summary: 'Built-in' })]))
   const plugins = new ManagedPluginRepository(database)
   await plugins.create(owner, { id: 'only-plugin', name: 'Example', summary: 'Not an independent skill' })
   await plugins.createVersion(owner, 'only-plugin', { commit: 'e'.repeat(40), packageVersion: '1.0.0', packageDigest: 'f'.repeat(64) })
@@ -47,7 +47,8 @@ test.for(engines)('selects only authorized chat pins without exposing internal f
   expect(await skills.effectiveInstallations(owner, project)).toEqual({ items: [
     system, { scope: 'project', projectId: project, skillCode, source: 'repository', itemId: '321', version: 3, commit: external.sourceCommit },
   ] })
-  await database.transaction(tx => tx.run('DELETE FROM managed_skill_installations WHERE project_id=CAST($1 AS BIGINT)', [project]))
+  await database.transaction(tx => tx.run(
+    "DELETE FROM managed_package_installations WHERE package_kind='skill' AND project_id=CAST($1 AS BIGINT)", [project]))
   expect(await skills.effectiveChatSkills(owner, project)).toEqual([personal])
 })
 
@@ -66,10 +67,11 @@ test('returns the pinned market work identity and version independently of its a
 
 test('uses only valid pinned content hashes and fails closed for a malformed commit', async t => {
   const { database, skills } = await fixture(t)
-  await database.transaction(tx => tx.run(`UPDATE managed_skill_installations
-    SET installation_metadata=$1::jsonb WHERE source='repository'`, [JSON.stringify({ contentHash: 'bad' })]))
+  await database.transaction(tx => tx.run(`UPDATE managed_package_installations
+    SET installation_metadata=$1::jsonb WHERE package_kind='skill' AND source='repository'`, [JSON.stringify({ contentHash: 'bad' })]))
   expect(await skills.effectiveChatSkills(owner, project)).toEqual([external])
-  await database.transaction(tx => tx.run("UPDATE managed_skill_installations SET source_commit=$1 WHERE source='mine'", ['x'.repeat(40)]))
+  await database.transaction(tx => tx.run(
+    "UPDATE managed_package_installations SET source_commit=$1 WHERE package_kind='skill' AND source='mine'", ['x'.repeat(40)]))
   await expect(skills.effectiveChatSkills(owner)).rejects.toMatchObject({ code: 'SKILL_SOURCE_INVALID' })
 })
 

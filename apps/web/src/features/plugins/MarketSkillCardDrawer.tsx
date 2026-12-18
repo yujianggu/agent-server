@@ -1,5 +1,9 @@
-import { useLayoutEffect } from 'react'
-import type { CreateMarketItemInput, MarketItem, RepositoryMarketSource } from '@agent-server/protocol'
+import { useCallback, useLayoutEffect } from 'react'
+import type { CreateMarketItemInput, MarketItem, MarketKind, RepositoryMarketSource } from '@agent-server/protocol'
+import { useProjectRequest } from '../projects/queries'
+import { ManagedPackageSources } from './ManagedMarketSkill'
+import { decodeManagedSkillSources } from './managed-skill-sources'
+import { syncApi } from './market-sync-api'
 import { Modal } from '../../app/Modal'
 import { MarketSkillProfile } from './MarketSkillProfile'
 import { MarketItemForm } from './MarketAdminForms'
@@ -7,6 +11,7 @@ import { syncTime } from './market-sync-format'
 import './MarketSkillCardDrawer.css'
 
 type DrawerProps = {
+  kind?: MarketKind
   item?: MarketItem
   sources: RepositoryMarketSource[]
   readOnly?: boolean
@@ -18,7 +23,17 @@ type DrawerProps = {
 
 const referenceNames = { branch: '分支', tag: '标签', commit: '提交' }
 
-function SkillCardDetails({ item, close }: { item?: MarketItem; close: () => void }) {
+function PackageFiles({ item, version }: { item: MarketItem; version: number }) {
+  const load = useCallback(async (signal: AbortSignal) => {
+    const snapshot = await syncApi.preview(item.sourceCode, item.id, version, signal)
+    return decodeManagedSkillSources(item.title, snapshot)
+  }, [item, version])
+  const noun = item.kind === 'plugin' ? '插件' : '技能'
+  const sources = useProjectRequest(load, `读取${noun}源文件失败，请刷新列表后重试。`)
+  return <ManagedPackageSources sources={sources} kind={item.kind} label={`正在读取${noun}源文件…`} />
+}
+
+function CardDetails({ item, close }: { item?: MarketItem; close: () => void }) {
   return <div className="market-admin-form">
     {item ? <div className="skill-card-details">
       <MarketSkillProfile item={item} readOnly />
@@ -44,6 +59,7 @@ function SkillCardDetails({ item, close }: { item?: MarketItem; close: () => voi
         <div><dt>上架时间</dt><dd>{syncTime(item.publishedAt)}</dd></div>
         <div><dt>安装数量</dt><dd>{item.installationCount ?? '—'}</dd></div>
       </dl>
+      {item.syncManaged && item.version && <PackageFiles item={item} version={item.version} />}
     </div> : <p className="market-admin-error" role="alert">无法读取卡片详情，请刷新列表后重试。</p>}
     <footer className="modal-footer market-admin-actions">
       <button type="button" className="market-admin-button" onClick={close}>关闭</button>
@@ -51,7 +67,7 @@ function SkillCardDetails({ item, close }: { item?: MarketItem; close: () => voi
   </div>
 }
 
-export function MarketSkillCardDrawer({ item, sources, readOnly, busy, close, save, error }: DrawerProps) {
+export function MarketSkillCardDrawer({ item, kind = item?.kind ?? 'skill', sources, readOnly, busy, close, save, error }: DrawerProps) {
   useLayoutEffect(() => {
     const opener = document.activeElement
     return () => {
@@ -65,7 +81,7 @@ export function MarketSkillCardDrawer({ item, sources, readOnly, busy, close, sa
 
   return <Modal title={readOnly ? '卡片详情' : item ? '修改卡片' : '新建卡片'} close={close} dismissible={!busy}
     className="admin-drawer market-source-drawer market-skill-card-drawer">
-    {readOnly ? <SkillCardDetails item={item} close={close} /> :
-      <MarketItemForm kind="skill" skillDrawer item={item} sources={sources} busy={busy} close={close} save={save} submitError={error} />}
+    {readOnly ? <CardDetails item={item} close={close} /> :
+      <MarketItemForm kind={kind} drawer item={item} sources={sources} busy={busy} close={close} save={save} submitError={error} />}
   </Modal>
 }

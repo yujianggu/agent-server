@@ -17,19 +17,20 @@ for (const engine of ['postgres', 'sqlite'] as const) {
     const actor = { userId: 'member' }
     const store = new Store(database)
     const repository = new ManagedSkillRepository(database)
-    const rows = () => database.transaction(tx => tx.rows('SELECT skill_code FROM managed_skill_installations ORDER BY skill_code'))
+    const rows = () => database.transaction(tx => tx.rows(
+      "SELECT package_code FROM managed_package_installations WHERE package_kind='skill' ORDER BY package_code"))
     await initialize(raw, engine)
     await initialize(raw, engine)
     expect(await rows()).toEqual([])
     await store.ensureLocalActor(actor)
     await database.transaction(async tx => {
       for (const code of ['skill-creator', 'skill-installer']) {
-        await tx.run(`INSERT INTO managed_skill_installations (scope_type, skill_code, source, installed_at)
-          VALUES ('system', $1, 'system', now())`, [code])
+        await tx.run(`INSERT INTO managed_package_installations (package_kind, scope_type, package_code, source, installed_at)
+          VALUES ('skill', 'system', $1, 'system', now())`, [code])
       }
     })
     await initialize(raw, engine)
-    expect(await rows()).toEqual([{ skill_code: 'skill-creator' }, { skill_code: 'skill-installer' }])
+    expect(await rows()).toEqual([{ package_code: 'skill-creator' }, { package_code: 'skill-installer' }])
     expect(await store.listSystemSkillInstallations(actor)).toEqual([])
     expect(await repository.effectiveInstallations(actor)).toEqual({ items: [] })
 

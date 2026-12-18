@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
-import { systemSkillChangeResultSchema, type AdminSystemSkill } from '@agent-server/protocol'
+import { systemSkillChangeResultSchema, type AdminSystemSkill, type MarketKind, type SystemSkillCandidate } from '@agent-server/protocol'
 import { currentSessionRevision, request } from '../../api/client'
 import { Modal } from '../../app/Modal'
-import { systemAction, systemChangeRequest, systemSkillFailure, systemSkillsPath, type SystemAction } from './system-skills'
+import { systemAction, systemChangeRequest, systemSkillFailure, packageLabel, systemPath, type SystemAction } from './system-skills'
 
 type Change = { item: AdminSystemSkill; action: SystemAction }
 
@@ -21,9 +21,18 @@ export function SystemSkillActions({ item, view, disabled, review }: {
   </>
 }
 
-function ConfirmChange({ change, close, complete }: {
-  change: Change; close: (reload: boolean) => void; complete: (message: string) => void
+function VersionSummary({ item }: { item: SystemSkillCandidate }) {
+  return <>
+    {item.title} · {item.sourceName}（{item.sourceCode}） · v{item.version}
+    {item.packageVersion && <> · 清单版本 {item.packageVersion}</>}
+    {item.pluginSkills && <> · 内置技能 {item.pluginSkills.length} 个</>}
+  </>
+}
+
+function ConfirmChange({ kind, change, close, complete }: {
+  kind: MarketKind; change: Change; close: (reload: boolean) => void; complete: (message: string) => void
 }) {
+  const label = packageLabel[kind]
   const { item, action } = change
   const { installed, candidate, skillCode } = item
   const remove = action === '卸载'
@@ -40,23 +49,24 @@ function ConfirmChange({ change, close, complete }: {
     setBusy(true)
     setError(undefined)
     try {
-      await request(systemSkillsPath, systemSkillChangeResultSchema, systemChangeRequest(item, action))
-      if (session === currentSessionRevision()) complete('已' + action + '系统技能「' + skillCode + '」。')
+      await request(systemPath(kind), systemSkillChangeResultSchema, systemChangeRequest(item, action))
+      if (session === currentSessionRevision()) complete('已' + action + '系统' + label + '「' + skillCode + '」。')
     } catch (failure) {
       if (session !== currentSessionRevision()) return
-      setError(systemSkillFailure(failure, action))
+      setError(systemSkillFailure(failure, action, kind))
     } finally {
       submitting.current = false
       setBusy(false)
     }
   }
 
-  return <Modal title={action + '系统技能'} close={() => close(refresh)} className="market-admin-modal"
+  return <Modal title={action + '系统' + label} close={() => close(refresh)} className="market-admin-modal"
     initialFocus={cancel} dismissible={!busy}>
     <div className="market-admin-delete-confirmation">
-      <p>技能代号 <code>{skillCode}</code></p>
-      {installed && <p>当前安装　{installed.title} · {installed.sourceName}（{installed.sourceCode}） · v{installed.version}</p>}
-      {!remove && candidate && <p>目标版本　{candidate.title} · {candidate.sourceName}（{candidate.sourceCode}） · v{candidate.version}</p>}
+      <p>{label}代号 <code>{skillCode}</code></p>
+      {installed && <p>当前安装　<VersionSummary item={installed} /></p>}
+      {!remove && candidate && <p>目标版本　<VersionSummary item={candidate} /></p>}
+      {kind === 'plugin' && !remove && <p>整包安装插件，内置技能随包管理，不会自动运行脚本或启动服务。</p>}
       <p className="source-delete-impact">{remove ? '卸载后，所有用户将无法再使用该系统版本。个人和项目安装不受影响。'
         : '此操作对所有平台用户生效。同代号的项目和个人安装仍优先生效。'}</p>
     </div>
@@ -70,7 +80,7 @@ function ConfirmChange({ change, close, complete }: {
   </Modal>
 }
 
-export function useSystemSkillChanges(reload: () => void, notice: (message: string) => void) {
+export function useSystemSkillChanges(reload: () => void, notice: (message: string) => void, kind: MarketKind) {
   const [change, setChange] = useState<Change>()
   function close(refresh: boolean) {
     setChange(undefined)
@@ -78,6 +88,6 @@ export function useSystemSkillChanges(reload: () => void, notice: (message: stri
   }
   return {
     review(next: Change) { notice(''); setChange(next) },
-    dialog: change && <ConfirmChange change={change} close={close} complete={message => { notice(message); close(true) }} />,
+    dialog: change && <ConfirmChange kind={kind} change={change} close={close} complete={message => { notice(message); close(true) }} />,
   }
 }

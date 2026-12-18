@@ -115,7 +115,7 @@ test('only the owner can permanently delete an archived chat through HTTP', asyn
 
 test('serves administration pages as deep links', async t => {
   const get = await start(t)
-  for (const path of ['/admin', '/admin/overview', '/admin/skills/overview', '/admin/skills/installations', '/admin/skills/system', '/admin/skills/system/install', '/admin/skills/sources', '/admin/plugins', '/admin/plugins/overview', '/admin/market/sources', '/admin/dictionaries', '/admin/work-directories', '/admin/projects']) {
+  for (const path of ['/admin', '/admin/overview', '/admin/skills/overview', '/admin/skills/installations', '/admin/skills/system', '/admin/skills/system/install', '/admin/skills/sources', '/admin/plugins', '/admin/plugins/overview', '/admin/plugins/system', '/admin/plugins/system/install', '/admin/plugins/installations', '/admin/market/sources', '/admin/dictionaries', '/admin/work-directories', '/admin/projects']) {
     assert.equal(returnPath(path), path)
     const response = await get(path)
     assert.equal(response.status, 200)

@@ -2,7 +2,8 @@ import { insertOfficialMarketSources } from './official-market-fixture.js'
 import { publishInternalVersion } from './synced-skill-fixture.js'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { createMarketItemSchema, createProjectSchema, marketItemPageSchema, skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
+import { createMarketItemSchema, createProjectSchema, marketItemPageSchema, repositorySkillInstallationSchema,
+  skillMarketItemsSchema, type MarketItem, type MarketSource } from '@agent-server/protocol'
 import { SkillInstallSync, type InstalledProjectionGit } from '../src/modules/managed-skills/install-sync.js'
 import { test, type TestContext } from 'vitest'
 import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
@@ -18,7 +19,7 @@ type Audience = 'owner' | 'member' | 'other' | 'anonymous'
 type MarketPage = { items: MarketItem[]; categories: string[]; nextCursor: string | null }
 type Sources = { sources: MarketSource[]; canManage: boolean }
 
-const codeForPath = async (_source: unknown, input: { repoPath: string }) =>
+const codeForPath = async (_source: unknown, input: { repoPath: string; status?: string }) =>
   createHash('sha256').update(input.repoPath).digest('hex')
 
 async function start(t: TestContext, loadCode = codeForPath, read?: InstalledProjectionGit['read'], pluginGit?: InstalledProjectionGit) {
@@ -43,7 +44,7 @@ async function start(t: TestContext, loadCode = codeForPath, read?: InstalledPro
   t.onTestFinished(() => app.close())
   for (const actor of Object.values(identities)) await store.ensureLocalActor(actor)
   const origin = await app.start(0)
-  return { owner, member, other, database, store, request(path: string, audience: Audience = 'owner', method = 'GET', body?: unknown) {
+  return { origin, owner, member, other, database, store, request(path: string, audience: Audience = 'owner', method = 'GET', body?: unknown) {
     return fetch(`${origin}/api/v1/market${path}`, {
       method, headers: { Authorization: audience, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -77,21 +78,22 @@ function item(sourceCode: string, repoPath: string, extras: object = {}) {
 function reviewed(card: MarketItem) {
   const { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef } = card
   assert.ok(skillCode)
-  return { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef }
+  return { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef, expectedVersion: card.version ?? null }
 }
 
 function excludedSkills(database: Database, sourceCode: string) {
-  return database.transaction(tx => tx.rows(`SELECT e.skill_code FROM market_source_skill_exclusions e
+  return database.transaction(tx => tx.rows(`SELECT e.skill_code FROM market_source_item_exclusions e
     JOIN market_sources s ON e.source_id = s.id WHERE s.source_code = $1`, [sourceCode]))
 }
 
 test('only an admin can remove a withdrawn external skill after all installations and Git operations finish', async t => {
   const code = 'repo-' + randomUUID()
   const commit = 'a'.repeat(40)
+  const content = Buffer.from('---\nname: report\ndescription: Example\n---\nExample').toString('base64')
+  const snapshot = { commit, directories: [], files: [{ path: 'SKILL.md', content }] }
   const { owner, member, database, store, request } = await start(t, async () => 'report', async (branch, path, revision) => {
     assert.deepEqual([branch, path, revision], ['external/' + code, 'skills/report', commit])
-    const content = Buffer.from('---\nname: report\ndescription: Example\n---\nExample').toString('base64')
-    return { commit, directories: [], files: [{ path: 'SKILL.md', content }] }
+    return snapshot
   })
   const market = store.market
   const project = await store.projectManagement.create(member, randomUUID(),
@@ -114,24 +116,27 @@ test('only an admin can remove a withdrawn external skill after all installation
   await assert.rejects(market.deleteItem(owner, card.id, reviewed(card)), { code: 'MARKET_ITEM_PUBLISHED' })
   const installs = market.skillInstallations
   await assert.rejects(installs.install(member, card.id), { code: 'MARKET_SKILL_NOT_SYNCED' })
-  await database.transaction(tx => publishInternalVersion(tx, card.id, commit, 1))
+  await database.transaction(tx => publishInternalVersion(tx, card.id, commit, 1, snapshot))
   const installPath = '/items/' + card.id + '/installation'
   await data(await request(installPath, 'member', 'PUT'))
-  await data(await request(installPath + '?projectId=' + project.id, 'member', 'PUT'))
+  const projectInstall = repositorySkillInstallationSchema.parse(await data(await request(installPath + '?projectId=' + project.id, 'member', 'PUT')))
+  assert.equal(projectInstall.skillCode, card.skillCode)
+  assert.equal(projectInstall.projectName, project.name)
+  assert.equal(projectInstall.pluginCode, undefined)
   await checkRestrictions('published', 2)
   for (const path of ['/items?kind=skill', '/admin/items?kind=skill']) {
     const [listed] = (await data<MarketPage>(await request(path + '&sourceCode=' + code))).items
     assert.ok(listed && !('deletionBlocker' in listed) && !('installationCount' in listed))
   }
   const installed = await database.transaction(tx => tx.rows(`SELECT scope_type, version_number, source_commit, installation_metadata
-    FROM managed_skill_installations WHERE repository_item_id=CAST($1 AS BIGINT) ORDER BY scope_type`, [card.id]))
+    FROM managed_package_installations WHERE package_kind='skill' AND repository_item_id=CAST($1 AS BIGINT) ORDER BY scope_type`, [card.id]))
   assert.deepEqual(installed.map(row => row.scope_type), ['project', 'user'])
   for (const row of installed) {
     assert.equal(row.version_number, 1)
     assert.equal(row.source_commit, commit)
     assert.equal((row.installation_metadata as { sourceCode: string }).sourceCode, code)
   }
-  const withdrawn = await market.updateItem(owner, card.id, { status: 'unlisted' })
+  const withdrawn = await market.updateItem(owner, card.id, { status: 'unlisted', expected: reviewed(await market.item(owner, card.id)) })
   const remove = () => market.deleteItem(owner, card.id, reviewed(withdrawn))
   await checkRestrictions('installed', 2)
   await assert.rejects(remove(), { code: 'MARKET_ITEM_IN_USE' })
@@ -230,12 +235,12 @@ test('reserves normalized skill codes per source, including drafts and unlisted 
   assert.equal(draft.skillCode, 'report')
   await error(await create('one', 'b'), 409, 'MARKET_SKILL_CODE_CONFLICT')
   const other = await data<MarketItem>(await create('one', 'other'), 201)
-  await error(await patch(other.id, { repoPath: 'c' }), 409, 'MARKET_SKILL_CODE_CONFLICT')
+  await error(await patch(other.id, { repoPath: 'c', expectedRevision: other.revision }), 409, 'MARKET_SKILL_CODE_CONFLICT')
   const second = await data<MarketItem>(await create('two', 'b', { status: 'published' }), 201)
-  await error(await patch(second.id, { sourceCode: 'one' }), 409, 'MARKET_SKILL_CODE_CONFLICT')
-  await data(await patch(draft.id, { status: 'published' }))
+  await error(await patch(second.id, { sourceCode: 'one', expectedRevision: second.revision }), 409, 'MARKET_SKILL_CODE_CONFLICT')
+  const published = await data<MarketItem>(await patch(draft.id, { status: 'published', expectedRevision: draft.revision }))
   assert.equal(skillMarketItemsSchema.parse(await data(await request('/skills?q=REPORT'))).items.length, 2)
-  await data(await patch(draft.id, { status: 'unlisted' }))
+  await data(await patch(draft.id, { status: 'unlisted', expected: reviewed(published) }))
   await error(await create('one', 'b'), 409, 'MARKET_SKILL_CODE_CONFLICT')
   assert.equal((await data<MarketPage>(await request('/admin/items?kind=skill&q=report'))).items.length, 2)
 })
@@ -270,7 +275,7 @@ test('seeding retains canonical card identities when an administrator changes th
   const { items } = await market.items(owner, { kind: 'skill', sourceCode: first.sourceCode, limit: 2 })
   assert.equal(items.length, 2)
   for (const entry of items) {
-    await market.updateItem(owner, entry.id, { repoPath: 'retargeted/' + entry.id })
+    await market.updateItem(owner, entry.id, { repoPath: 'retargeted/' + entry.id, expectedRevision: entry.revision! })
   }
   const second = await seedOpenAiSkills(database)
   assert.equal(second.inserted, 0)
@@ -319,10 +324,10 @@ test('repository scopes admin item reads and locked writes to an explicit market
     VALUES ($1, CAST($2 AS BIGINT))`, [legacy, card.id]))
   assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy.toUpperCase()}`))).id, card.id)
   await error(await request(`/admin/items/${legacy}`, 'other'), 403, 'FORBIDDEN')
-  assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy}`, 'owner', 'PATCH', { summary: 'Updated' }))).id, card.id)
+  assert.equal((await data<MarketItem>(await request(`/admin/items/${legacy}`, 'owner', 'PATCH', { summary: 'Updated', expectedRevision: card.revision }))).id, card.id)
 
   await assert.rejects(market.item(owner, card.id, true, 'skill'), { code: 'NOT_FOUND' })
-  await assert.rejects(market.updateItem(owner, card.id, { title: '被拒绝' }, 'skill'), { code: 'NOT_FOUND' })
+  await assert.rejects(market.updateItem(owner, card.id, { title: '被拒绝', expectedRevision: card.revision! }, 'skill'), { code: 'NOT_FOUND' })
   await assert.rejects(market.updateSource(owner, code, { enabled: false }, 'skill'), { code: 'NOT_FOUND' })
 
   const skillCode = `skill-scope-${randomUUID()}`
@@ -352,7 +357,7 @@ test('lists configured sources by market type and rejects cards assigned to the 
   await error(await request('/sources?kind=other', 'member'), 400, 'INVALID_INPUT')
   await error(await request('/admin/items', 'owner', 'POST', item(plugin, 'skills/report')), 400, 'MARKET_SOURCE_KIND_MISMATCH')
   const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(skill, 'skills/report')), 201)
-  await error(await request(`/admin/items/${card.id}`, 'owner', 'PATCH', { sourceCode: plugin }), 400, 'MARKET_SOURCE_KIND_MISMATCH')
+  await error(await request(`/admin/items/${card.id}`, 'owner', 'PATCH', { sourceCode: plugin, expectedRevision: card.revision }), 400, 'MARKET_SOURCE_KIND_MISMATCH')
   await error(await request(`/admin/sources/${skill}`, 'owner', 'PATCH', { kind: 'plugin' }), 409, 'MARKET_SOURCE_KIND_LOCKED')
   await data(await request(`/admin/sources/${plugin}`, 'owner', 'PATCH', { enabled: false }))
   const publicPlugins = (await data<Sources>(await request('/sources?kind=plugin', 'member'))).sources
@@ -389,7 +394,7 @@ test('market uses shared sources and keeps management and unpublished cards rest
   assert.equal(draft.status, 'draft')
   assert.equal(draft.publishedAt, null)
   assert.equal(draft.browseUrl, 'https://git.example.org/team/apps/catalog/-/blob/review%2Fquality/skills/report/SKILL.md?ref_type=heads')
-  const tagged = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { repoRefType: 'tag' }))
+  const tagged = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { repoRefType: 'tag', expectedRevision: draft.revision }))
   assert.equal(tagged.browseUrl, 'https://git.example.org/team/apps/catalog/-/blob/review%2Fquality/skills/report/SKILL.md?ref_type=tags')
   await error(await request(`/items/${draft.id}`, 'member'), 404, 'NOT_FOUND')
   assert.deepEqual(await data<MarketPage>(await request('/items?kind=skill', 'member')), { items: [], nextCursor: null, categories: [] })
@@ -398,7 +403,7 @@ test('market uses shared sources and keeps management and unpublished cards rest
   await error(await request(`/admin/items/${draft.id}`, 'member', 'PATCH', { status: 'published' }), 403, 'FORBIDDEN')
   await error(await request(`/admin/sources/${code}`, 'owner', 'PATCH', { repoUrl: 'https://git.example.org/team/new-catalog' }), 409, 'MARKET_SOURCE_REPOSITORY_LOCKED')
 
-  const published = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'published' }))
+  const published = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'published', expectedRevision: tagged.revision }))
   assert.ok(published.publishedAt)
   const market = await data<MarketPage>(await request(`/items?kind=skill&sourceCode=${code}&q=${encodeURIComponent('复盘')}`, 'member'))
   assert.deepEqual(market.categories, ['效率工具'])
@@ -413,9 +418,9 @@ test('market uses shared sources and keeps management and unpublished cards rest
   await error(await request(`/items/${draft.id}`, 'member'), 404, 'NOT_FOUND')
   assert.deepEqual(await data<Sources>(await request('/sources?kind=skill', 'member')), initial)
   await data(await request(`/admin/sources/${code}`, 'owner', 'PATCH', { enabled: true }))
-  await data(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'unlisted' }))
+  const withdrawn = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'unlisted', expected: reviewed(published) }))
   await error(await request(`/items/${draft.id}`, 'member'), 404, 'NOT_FOUND')
-  const republished = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'published', title: '质量回顾' }))
+  const republished = await data<MarketItem>(await request(`/admin/items/${draft.id}`, 'owner', 'PATCH', { status: 'published', title: '质量回顾', expectedRevision: withdrawn.revision }))
   assert.equal(republished.id, draft.id)
   assert.equal(republished.publishedAt, published.publishedAt)
   await database.transaction(tx => tx.run('UPDATE users SET active = false WHERE user_id = $1', [member.userId]))
@@ -441,7 +446,7 @@ test('market item paths and URLs are validated and list pagination is stable acr
   await error(await request('/admin/items', 'owner', 'POST', item(code, 'skills/x', { iconUrl: 'javascript:alert(1)' })), 400, 'INVALID_INPUT')
   const first = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'Skills/资料', { status: 'published', category: '效率' })), 201)
   assert.equal(first.browseUrl, 'https://github.com/team/catalog/tree/refs/heads/main/Skills/%E8%B5%84%E6%96%99')
-  const tagged = await data<MarketItem>(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', { repoRefType: 'tag', repoRef: 'main' }))
+  const tagged = await data<MarketItem>(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', { repoRefType: 'tag', repoRef: 'main', expectedRevision: first.revision }))
   assert.equal(tagged.browseUrl, 'https://github.com/team/catalog/tree/refs/tags/main/Skills/%E8%B5%84%E6%96%99')
   await error(await request('/admin/items', 'owner', 'POST', item(code, 'Skills/资料')), 409, 'MARKET_ITEM_CONFLICT')
   const second = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'skills/资料', { status: 'published', category: '办公' })), 201)
@@ -455,14 +460,14 @@ test('market item paths and URLs are validated and list pagination is stable acr
   assert.equal(tail.nextCursor, null)
   await error(await request('/items?kind=skill&cursor=bad'), 400, 'INVALID_CURSOR')
   const moved = await data<MarketItem>(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', {
-    sourceCode: alternative, repoRefType: null, repoRef: null,
+    sourceCode: alternative, repoRefType: null, repoRef: null, expectedRevision: tagged.revision,
   }))
   assert.equal(moved.id, first.id)
   assert.equal(moved.sourceCode, alternative)
   assert.equal(moved.browseUrl, 'https://git.example.org/team/apps/catalog/-/tree/main/Skills/%E8%B5%84%E6%96%99?ref_type=heads')
-  await error(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', { repoRef: 'next' }), 400, 'INVALID_INPUT')
+  await error(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', { repoRef: 'next', expectedRevision: moved.revision }), 400, 'INVALID_INPUT')
   const commit = 'a'.repeat(40)
-  const pinned = await data<MarketItem>(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', { repoRefType: 'commit', repoRef: commit }))
+  const pinned = await data<MarketItem>(await request(`/admin/items/${first.id}`, 'owner', 'PATCH', { repoRefType: 'commit', repoRef: commit, expectedRevision: moved.revision }))
   assert.equal(pinned.browseUrl, `https://git.example.org/team/apps/catalog/-/tree/${commit}/Skills/%E8%B5%84%E6%96%99`)
 })
 
@@ -476,7 +481,7 @@ test('paginates official and repository skill cards together and protects their 
   const categoryId = randomUUID()
   const categoryName = '新版分类' + categoryId
   const authorName = '新版作者名' + owner.userId
-  await database.transaction(tx => tx.run(`INSERT INTO skill_market_categories (category_id, name, name_key, sort_order, enabled)
+  await database.transaction(tx => tx.run(`INSERT INTO market_categories (category_id, name, name_key, sort_order, enabled)
     VALUES ($1, $1, $1, 0, TRUE)`, [categoryId]))
   await managed.create(owner, { id: skillId, name: '发布时名称', summary: '官方摘要' })
   await managed.createVersion(owner, skillId, { commit })
@@ -510,7 +515,7 @@ test('paginates official and repository skill cards together and protects their 
     await tx.run('UPDATE market_items SET published_at = $1::timestamptz WHERE kind = $2 AND status = $3',
       [sortTime, 'skill', 'published'])
     await tx.run('UPDATE users SET display_name = $1 WHERE user_id = $2', [authorName, owner.userId])
-    await tx.run('UPDATE skill_market_categories SET name = $1, name_key = $2 WHERE category_id = $3', [categoryName, categoryName, categoryId])
+    await tx.run('UPDATE market_categories SET name = $1, name_key = $2 WHERE category_id = $3', [categoryName, categoryName, categoryId])
   })
   const get = async (query: string, audience: Audience = 'member') =>
     skillMarketItemsSchema.parse(await data(await request('/skills' + query, audience)))
@@ -522,7 +527,8 @@ test('paginates official and repository skill cards together and protects their 
   const cards = [...first.items, ...next.items]
   const ids = cards.map(card => card.sourceType === 'official' ? card.id : card.item.id)
   assert.deepEqual(ids, [...ids].sort().reverse())
-  assert.deepEqual(cards.find(card => card.sourceType === 'repository')?.item, { ...external, publishedAt: sortTime.toISOString() })
+  const current = await data<MarketItem>(await request('/admin/items/' + external.id))
+  assert.deepEqual(cards.find(card => card.sourceType === 'repository')?.item, { ...external, revision: current.revision, publishedAt: sortTime.toISOString() })
   const official = cards.find(card => card.sourceType === 'official')
   assert.ok(official)
   await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
@@ -543,7 +549,7 @@ test('paginates official and repository skill cards together and protects their 
   assert.equal(publicCards.find(card => card.sourceType === 'official')?.item.installation, null)
   await error(await request('/skills?cursor=bad'), 400, 'INVALID_CURSOR')
   await error(await request('/admin/items/' + official.id), 404, 'NOT_FOUND')
-  await error(await request('/admin/items/' + official.id, 'owner', 'PATCH', { title: '外部修改', sourceCode: code }), 404, 'NOT_FOUND')
+  await error(await request('/admin/items/' + official.id, 'owner', 'PATCH', { title: '外部修改', sourceCode: code, expectedRevision: 'a'.repeat(64) }), 404, 'NOT_FOUND')
   await error(await request('/items/' + official.id + '/installation', 'member', 'PUT'), 404, 'NOT_FOUND')
   const setEnabled = (enabled: boolean) => database.transaction(tx => tx.run(
     'UPDATE market_sources SET enabled = $1 WHERE source_code = $2', [enabled, official.sourceCode]))
@@ -571,7 +577,7 @@ test('keeps the repository directory pinned while its first Git installation is 
     skillKey: 'repo_' + card.id, kind: 'install', source: 'repository', sourceCommit: 'a'.repeat(40),
     versionNumber: null, releaseRequestId: null, oldPath: null, targetPath: 'pending-path', payload: {},
   }))
-  const edit = () => request('/admin/items/' + card.id, 'owner', 'PATCH', { repoPath: 'another' })
+  const edit = () => request('/admin/items/' + card.id, 'owner', 'PATCH', { repoPath: 'another', expectedRevision: card.revision })
   await error(await edit(), 409, 'MARKET_SKILL_DIRECTORY_INSTALLED')
   await database.transaction(tx => cancelGitOperation(tx, pending))
   await error(await edit(), 409, 'MARKET_SKILL_DIRECTORY_INSTALLED')
@@ -593,9 +599,10 @@ test('plugin catalogs search by manifest name and keep roots, codes and replacem
   assert.deepEqual((await data<MarketPage>(await request('/skills?q=release-check', 'member'))).items, [])
   assert.deepEqual(await data(await request('/plugin-installations', 'member')), { items: [] })
   await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
-  const card = await store.market.updateItem(owner, published.id, { status: 'unlisted' }, 'plugin')
-  const { title, repoPath, sourceCode, repoPathType, repoRefType, repoRef, status } = card
-  const review = { title, repoPath, sourceCode, repoPathType, repoRefType, repoRef, status, pluginCode: 'release-check' }
+  const { title, repoPath, sourceCode, repoPathType, repoRefType, repoRef, status } = published
+  const expected = { title, repoPath, sourceCode, repoPathType, repoRefType, repoRef, status, pluginCode: 'release-check', expectedVersion: null }
+  const card = await store.market.updateItem(owner, published.id, { status: 'unlisted', expected }, 'plugin')
+  const review = { ...expected, status: card.status }
   await assert.rejects(store.market.deleteItem(owner, published.id, { ...review, pluginCode: 'old-name' }), { code: 'MARKET_ITEM_CHANGED' })
   assert.equal(await store.market.deleteItem(owner, published.id, review), published.id)
   assert.deepEqual((await data<MarketPage>(await request('/plugins', 'member'))).items, [])
@@ -606,24 +613,31 @@ test('plugin catalogs search by manifest name and keep roots, codes and replacem
     { code: 'INVALID_INPUT' })
 })
 
-test('external plugins install as one validated package, isolated from same-code skills and pinned across updates', async t => {
+async function externalPluginFixture(t: TestContext) {
   const original = '1'.repeat(40)
   const latest = '2'.repeat(40)
   const unsupported = '3'.repeat(40)
   const projections: string[] = []
+  const snapshot = (commit: string) => {
+    const manifest = JSON.stringify({ name: 'report', version: commit === latest ? '2.0.0' : '1.0.0', skills: './skills/' })
+    const entry = '---\nname: review\ndescription: Review notes\n---\nSummary ' + commit
+    const files = [
+      { path: '.codex-plugin/plugin.json', content: Buffer.from(manifest).toString('base64') },
+      { path: 'skills/review/SKILL.md', content: Buffer.from(entry).toString('base64') },
+    ]
+    const mcp = commit === unsupported ? '{"mcpServers":[]}' : '{"mcpServers":{"test":{}}}'
+    files.push({ path: '.mcp.json', content: Buffer.from(mcp).toString('base64') })
+    return { directories: [], files, commit }
+  }
+  let changed = false
   const { owner, member, store, database, request } = await start(t, async () => 'report', undefined, {
     read: async (branch, path, commit) => {
       assert.equal(branch, 'external/team-plugins')
       assert.equal(path, 'plugins/report')
       assert.ok(commit)
-      const manifest = JSON.stringify({ name: 'report', version: '1.0.0', skills: './skills/' })
-      const entry = '---\nname: review\ndescription: Review notes\n---\nSummary ' + commit
-      const files = [
-        { path: '.codex-plugin/plugin.json', content: Buffer.from(manifest).toString('base64') },
-        { path: 'skills/review/SKILL.md', content: Buffer.from(entry).toString('base64') },
-      ]
-      if (commit === unsupported) files.push({ path: '.mcp.json', content: Buffer.from('{}').toString('base64') })
-      return { directories: [], files, commit }
+      const result = snapshot(commit)
+      if (changed) result.files.push({ path: 'extra.txt', content: 'YQ==' })
+      return result
     },
     ensureInstalled: async path => { projections.push(path) },
     removeInstalled: async () => undefined,
@@ -633,9 +647,60 @@ test('external plugins install as one validated package, isolated from same-code
     repoUrl: 'https://github.com/example/plugins', enabled: true, sortOrder: 0 })
   const input = createMarketItemSchema.parse(item('team-plugins', 'plugins/report', { kind: 'plugin', status: 'published' }))
   const card = await queries.createItem(owner, input)
-  const publish = (commit: string, version: number) => database.transaction(tx => publishInternalVersion(tx, card.id, commit, version))
+  const publish = (commit: string, version: number) => database.transaction(tx => publishInternalVersion(tx, card.id, commit, version, snapshot(commit)))
   await publish(original, 1)
   const installs = queries.pluginInstallations
+  return { owner, member, store, database, request, queries, input, card, publish, installs, projections, original, latest,
+    unsupported, changeMirror: () => { changed = true } }
+}
+
+test('installed skill sources and downloads reject different bytes at the same commit', async t => {
+  const commit = 'a'.repeat(40)
+  const content = Buffer.from('---\nname: report\ndescription: Example\n---\nExample').toString('base64')
+  const snapshot = { commit, directories: [], files: [{ path: 'SKILL.md', content }] }
+  let changed = false
+  const { request, database } = await start(t, async () => 'report', async () => changed
+    ? { ...snapshot, files: [...snapshot.files, { path: 'extra.txt', content: 'YQ==' }] }
+    : snapshot)
+  const code = 'repo-' + randomUUID()
+  await data(await request('/admin/sources', 'owner', 'POST', source(code, code)), 201)
+  const card = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'report', { status: 'published' })), 201)
+  await database.transaction(tx => publishInternalVersion(tx, card.id, commit, 1, snapshot))
+  const path = '/items/' + card.id + '/installation'
+  await data(await request(path, 'member', 'PUT'))
+  changed = true
+  for (const action of ['sources', 'download']) {
+    await error(await request(path + '/' + action, 'member'), 422, 'SKILL_SOURCE_INVALID')
+  }
+  changed = false
+  assert.deepEqual(await data(await request(path + '/sources', 'member')), snapshot)
+  assert.equal((await request(path + '/download', 'member')).status, 200)
+})
+
+test('installed plugin sources and downloads reject different bytes at the same commit', async t => {
+  const { member, card, installs, request, changeMirror } = await externalPluginFixture(t)
+  await installs.install(member, card.id)
+  changeMirror()
+  for (const action of ['sources', 'download']) {
+    await error(await request('/items/' + card.id + '/installation/' + action, 'member'), 422, 'PLUGIN_SOURCE_INVALID')
+  }
+})
+
+test('installed plugin reads check the recorded package digest independently of the content hash', async t => {
+  const { member, card, installs, database, request } = await externalPluginFixture(t)
+  await installs.install(member, card.id)
+  await database.transaction(async tx => {
+    const [row] = await tx.rows<{ installation_metadata: Record<string, unknown> }>(
+      "SELECT installation_metadata FROM managed_package_installations WHERE package_kind='plugin' AND user_id=$1", [member.userId])
+    await tx.run("UPDATE managed_package_installations SET installation_metadata=$2::jsonb WHERE package_kind='plugin' AND user_id=$1",
+      [member.userId, JSON.stringify({ ...row!.installation_metadata, packageDigest: '0'.repeat(64) })])
+  })
+  await error(await request('/items/' + card.id + '/installation/download', 'member'), 422, 'PLUGIN_SOURCE_INVALID')
+})
+
+test('external plugins install as one validated package, isolated from same-code skills and pinned across updates', async t => {
+  const { owner, member, store, database, request, queries, input, card, publish, installs, projections, original, latest,
+    unsupported } = await externalPluginFixture(t)
   assert.equal(await queries.installationKind(member, card.id), 'plugin')
   await assert.rejects(store.market.skillInstallations.install(member, card.id), { code: 'NOT_FOUND' })
   const path = '/items/' + card.id + '/installation'
@@ -648,8 +713,17 @@ test('external plugins install as one validated package, isolated from same-code
   assert.ok(projections[0]?.endsWith('/team-plugins/report/v1'))
   const project = await store.projectManagement.create(member, randomUUID(),
     createProjectSchema.parse({ name: 'Project', description: 'Private project', icon: 'folder' }))
-  await installs.install(member, card.id, project.id)
+  const installedProject = repositorySkillInstallationSchema.parse(await data(await request(path + '?projectId=' + project.id, 'member', 'PUT')))
+  assert.equal(installedProject.projectName, project.name)
+  assert.equal(installedProject.pluginCode, 'report')
+  assert.equal(installedProject.skillCode, undefined)
+  assert.deepEqual((await installs.list(member, 'project'))[0], installedProject)
   await assert.rejects(installs.install(owner, card.id, project.id), { code: 'FORBIDDEN' })
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role = 'admin' WHERE user_id = $1", [owner.userId]))
+  const adminCard = async () => (await queries.skillItemsPage(owner, { page: 1, limit: 1, sourceCode: input.sourceCode }, 'plugin')).items[0]!
+  assert.equal((await adminCard()).installationCount, 2)
+  const publicCard = (await data<MarketPage>(await request('/items?kind=plugin&sourceCode=' + input.sourceCode, 'member'))).items[0]!
+  assert.ok(!('deletionBlocker' in publicCard) && !('installationCount' in publicCard))
   await publish(latest, 2)
   assert.equal((await installs.install(member, card.id)).commit, original)
   await error(await request(path, 'member', 'PUT', { expectedVersion: 2 }), 409, 'MARKET_ITEM_CHANGED')
@@ -657,6 +731,11 @@ test('external plugins install as one validated package, isolated from same-code
   assert.equal((await installs.sources(member, card.id)).commit, original)
   const refreshed = await data<{ commit: string }>(await request(path + '/refresh', 'member', 'POST', { expectedVersion: 2 }))
   assert.equal(refreshed.commit, latest)
+  const audit = await store.adminPluginInstallations.list({ keyword: 'report', page: 1, pageSize: 10, source: 'repository' })
+  assert.equal(audit.total, 2)
+  assert.equal(audit.items.find(row => row.scope === 'project')?.packageVersion, '1.0.0')
+  assert.equal(audit.items.find(row => row.scope === 'user')?.packageVersion, '2.0.0')
+  assert.ok(audit.items.every(row => row.skillCount === 1))
   assert.equal((await installs.list(member, 'project'))[0]?.commit, original)
   assert.equal((await installs.sources(member, card.id, project.id)).commit, original)
   const archive = await request(path + '/download?projectId=' + project.id + '&commit=' + original, 'member')
@@ -671,8 +750,10 @@ test('external plugins install as one validated package, isolated from same-code
   assert.equal((await installs.sources(member, card.id)).commit, latest)
   await data(await request(path, 'member', 'DELETE', { expectedCommit: latest }))
   assert.deepEqual(await installs.list(member, 'user'), [])
+  assert.equal((await adminCard()).installationCount, 1)
   await installs.uninstall(member, card.id, project.id)
   assert.deepEqual(await installs.list(member, 'project'), [])
+  assert.equal((await adminCard()).installationCount, 0)
 })
 
 test('market maintainers create disabled repository sources unless explicitly enabled', async t => {
@@ -682,4 +763,73 @@ test('market maintainers create disabled repository sources unless explicitly en
   assert.equal(created.enabled, false)
   const listed = await data<Sources>(await request('/sources?kind=skill', 'member'))
   assert.ok(!listed.sources.some(row => row.sourceCode === created.sourceCode))
+})
+
+test('legacy writes require reviewed revisions, including same-version edits and withdrawals', async t => {
+  const { request, database } = await start(t, async () => 'report')
+  const code = 'external'
+  await data(await request('/admin/sources', 'owner', 'POST', source(code, code)), 201)
+  const first = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item(code, 'report', { status: 'published' })), 201)
+  const patch = (body: object) => request('/admin/items/' + first.id, 'owner', 'PATCH', body)
+  await error(await patch({ status: 'unlisted' }), 400, 'INVALID_INPUT')
+  await error(await patch({ summary: 'new' }), 400, 'INVALID_INPUT')
+  await error(await patch({ expectedRevision: first.revision }), 400, 'INVALID_INPUT')
+  const second = await data<MarketItem>(await patch({ summary: 'new', expectedRevision: first.revision }))
+  assert.notEqual(first.revision, second.revision)
+  await error(await patch({ category: 'office', expectedRevision: first.revision }), 409, 'MARKET_ITEM_CHANGED')
+  await database.transaction(tx => publishInternalVersion(tx, first.id, 'a'.repeat(40), 1))
+  await error(await patch({ category: 'office', expectedRevision: second.revision }), 409, 'MARKET_ITEM_CHANGED')
+  await error(await patch({ status: 'unlisted', expected: reviewed(second) }), 409, 'MARKET_ITEM_CHANGED')
+  const latest = await data<MarketItem>(await request('/admin/items/' + first.id))
+  assert.equal(latest.summary, 'new')
+  assert.equal(latest.category, null)
+  const withdrawn = await data<MarketItem>(await patch({ status: 'unlisted', expected: reviewed(latest) }))
+  assert.equal(withdrawn.status, 'unlisted')
+})
+
+test.for(['plugin', 'skill'])('cannot create a published excluded %s but can publish after inclusion', async (kind, t) => {
+  const { request, owner, store, database } = await start(t, async () => 'REPORT')
+  await database.transaction(tx => tx.run("UPDATE users SET platform_role='admin' WHERE user_id=$1", [owner.userId]))
+  await data(await request('/admin/sources', 'owner', 'POST', source('repo', 'repo', 'github', kind)), 201)
+  await store.market.sourceSync.exclude(owner, 'repo', 'report')
+  const create = () => request('/admin/items', 'owner', 'POST', item('repo', 'report', { kind, status: 'published' }))
+  await error(await create(), 409, 'MARKET_SKILL_EXCLUDED')
+  assert.equal((await data<MarketPage>(await request('/admin/items?kind=' + kind))).items.length, 0)
+  const draft = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item('repo', 'report', { kind })), 201)
+  const publish = () => request('/admin/items/' + draft.id, 'owner', 'PATCH', { status: 'published', expectedRevision: draft.revision })
+  await error(await publish(), 409, 'MARKET_SKILL_EXCLUDED')
+  await store.market.sourceSync.include(owner, 'repo', 'report')
+  assert.equal((await data<MarketItem>(await publish())).status, 'published')
+})
+
+test('rejects a concurrent card edit while reading the publication manifest', async t => {
+  let draft: MarketItem
+  const { request } = await start(t, async (_, input) => {
+    if (input.status === 'published') {
+      await data(await request('/admin/items/' + draft.id, 'owner', 'PATCH', {
+        summary: 'second editor', expectedRevision: draft.revision,
+      }))
+    }
+    return 'report'
+  })
+  await data(await request('/admin/sources', 'owner', 'POST', source('repo', 'repo', 'github', 'plugin')), 201)
+  draft = await data<MarketItem>(await request('/admin/items', 'owner', 'POST', item('repo', 'report', { kind: 'plugin' })), 201)
+  const path = '/admin/items/' + draft.id
+  await error(await request(path, 'owner', 'PATCH', { status: 'published', expectedRevision: draft.revision }), 409, 'MARKET_ITEM_CHANGED')
+  const latest = await data<MarketItem>(await request(path))
+  assert.equal(latest.status, 'draft')
+  assert.equal(latest.summary, 'second editor')
+})
+
+test('market categories remain readable without a managed Git runtime for either package kind', async t => {
+  const { origin, database } = await start(t)
+  const expected = await database.transaction(tx => tx.rows(
+    'SELECT category_id AS id, name FROM market_categories WHERE enabled ORDER BY sort_order, category_id'))
+  assert.ok(expected.length > 0)
+  for (const collection of ['skills', 'plugins']) {
+    const url = origin + '/api/v1/' + collection + '/market/categories'
+    assert.equal((await fetch(url)).status, 401)
+    const result = await data(await fetch(url, { headers: { Authorization: 'member' } }))
+    assert.deepEqual(result, { items: expected })
+  }
 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import {
-  marketGitCredentialSchema, marketSourceConnectionResultSchema, marketSourceConnectionSchema, type MarketSource,
+  marketGitCredentialSchema, marketSourceConnectionResultSchema, marketSourceConnectionSchema, type MarketSource, type OfficialMarketSource,
 } from '@agent-server/protocol'
 import { errorText, request, write } from '../../api/client'
 
@@ -10,25 +10,35 @@ type Props = {
   sourceType: MarketSource['sourceType']
   kind: string
   defaultBranch?: string
-  savedCode?: string
+  savedSource?: OfficialMarketSource
 }
 type Check = 'read' | 'write'
 
-export function readCredential(form: FormData, reuse: boolean) {
+export const tokenMask = '••••••••'
+
+export function readCredential(form: FormData, savedSource?: OfficialMarketSource) {
   const username = String(form.get('gitUsername') ?? '')
   const token = String(form.get('gitToken') ?? '')
-  return reuse && !username && !token ? undefined : { username, token }
+  return savedSource && username === (savedSource.gitUsername ?? '') && !token ? undefined : { username, token }
 }
 
-export function MarketSourceAccess({ gitProvider, repoUrl, sourceType, kind, savedCode, defaultBranch }: Props) {
+function credentialHint(savedSource?: OfficialMarketSource) {
+  if (!savedSource) return '使用 Access Token 认证。请填写此仓库的 Git 用户名和令牌。'
+  if (savedSource.kind !== 'plugin') return 'Access Token 已配置。两项均留空可保留原凭据，更换时请同时填写。'
+  return savedSource.gitUsername
+    ? 'Access Token 已配置。留空保留原令牌，修改 Git 用户名时请填写新令牌。'
+    : '已保存凭据，但无法读取 Git 用户名。更换凭据时请同时填写两项。'
+}
+
+export function MarketSourceAccess({ gitProvider, repoUrl, sourceType, kind, savedSource, defaultBranch }: Props) {
   const official = sourceType === 'official'
-  const [mode, setMode] = useState<'empty' | 'valid' | 'invalid'>('empty')
+  const [mode, setMode] = useState<'unchanged' | 'valid' | 'invalid'>('unchanged')
   const [checking, setChecking] = useState<Check>()
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
-  const required = !savedCode || mode !== 'empty'
+  const required = !savedSource || mode !== 'unchanged'
   const target = { gitProvider, repoUrl, kind, sourceType, defaultBranch }
   const ready = !!gitProvider && !!kind && !!repoUrl && (!official || !required || mode === 'valid')
 
@@ -36,16 +46,16 @@ export function MarketSourceAccess({ gitProvider, repoUrl, sourceType, kind, sav
     pending.current?.abort()
     setError('')
     setNotice('')
-    const value = readCredential(new FormData(event.currentTarget.form!), true)
-    setMode(!value ? 'empty' : marketGitCredentialSchema.safeParse(value).success ? 'valid' : 'invalid')
+    const value = readCredential(new FormData(event.currentTarget.form!), savedSource)
+    setMode(!value ? 'unchanged' : marketGitCredentialSchema.safeParse(value).success ? 'valid' : 'invalid')
   }
 
   async function test(event: MouseEvent<HTMLButtonElement>, check: Check) {
     if (pending.current) return
     const data = new FormData(event.currentTarget.form!)
-    const credential = official ? readCredential(data, !!savedCode) : undefined
+    const credential = official ? readCredential(data, savedSource) : undefined
     const input = marketSourceConnectionSchema.safeParse({
-      ...target, check, ...(credential ? { credential } : savedCode ? { sourceCode: savedCode } : {}),
+      ...target, check, ...(credential ? { credential } : savedSource ? { sourceCode: savedSource.sourceCode } : {}),
     })
     if (!input.success) {
       setError('请检查 Git 平台和 HTTPS 仓库地址。')
@@ -74,12 +84,12 @@ export function MarketSourceAccess({ gitProvider, repoUrl, sourceType, kind, sav
   return <>
     {official && <>
       <div className="market-admin-wide market-admin-hint">
-        {savedCode ? 'Access Token 已配置。两项均留空可保留原凭据，更换时请同时填写。' : '使用 Access Token 认证。请填写此仓库的 Git 用户名和令牌。'}
+        {credentialHint(savedSource)}
       </div>
       <label>Git 用户名<input name="gitUsername" required={required} autoComplete="off" spellCheck={false}
-        maxLength={256} autoCapitalize="none" onChange={onCredentialChange} /></label>
+        defaultValue={savedSource?.gitUsername} maxLength={256} autoCapitalize="none" onChange={onCredentialChange} /></label>
       <label>Access Token<input name="gitToken" required={required} type="password" autoComplete="new-password"
-        maxLength={4096} onChange={onCredentialChange} /></label>
+        placeholder={!required && kind === 'plugin' ? tokenMask : undefined} maxLength={4096} onChange={onCredentialChange} /></label>
     </>}
     <div className="market-admin-wide market-admin-section">
       <div className="market-admin-actions">

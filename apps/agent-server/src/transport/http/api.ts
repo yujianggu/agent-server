@@ -12,7 +12,7 @@ import type { HomeWorkItemRepository } from '../../modules/home-work-items/repos
 import type { BusinessDashboardRepository } from '../../modules/business-dashboards/repository.js'
 import type { BusinessSystemRepository } from '../../modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from '../../modules/library/service.js'
-import type { ListSystemSkillInstallations, ManagedSkills } from '../../modules/managed-skills/service.js'
+import type { ManagedSkills, PackageDirectory } from '../../modules/managed-skills/service.js'
 import type { ExpertCapabilityCatalog } from '../../modules/experts/application/capabilities.js'
 import type { ExpertRepository } from '../../modules/experts/ports/expert-repository.js'
 import type { MarketplaceRepository } from '../../modules/marketplace/marketplace-repository.js'
@@ -39,11 +39,12 @@ import type { createWorkDirectoryApi } from './work-directories.js'
 import type { FeishuOAuthHttp } from './library-feishu-auth.js'
 
 type RouteContext = {
-  store: ConversationRepository & TurnRepository & {
+  store: ConversationRepository & TurnRepository & PackageDirectory & {
     adminProjects: AdminProjects
     systemSkills: SystemSkillService
+    systemPlugins: SystemSkillService
     adminSkillInstallations: AdminSkillInstallations
-    listSystemSkillInstallations: ListSystemSkillInstallations
+    adminPluginInstallations: AdminSkillInstallations
     projectManagement: ProjectRepository
     schedules: TaskRepository
     expertManagement: ExpertRepository
@@ -91,8 +92,8 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
   const skillMarketAdmin = createSkillMarketAdminApi(store.market)
   const pluginMarketAdmin = createSkillMarketAdminApi(store.market, 'plugin')
   const dashboards = createBusinessDashboardApi(store.businessDashboards, businessDashboardAdminUserIds, publicOrigin)
-  const skills = createManagedSkillApi(managedSkills, 'skills', actor => store.listSystemSkillInstallations(actor))
-  const plugins = createManagedSkillApi(managedPlugins, 'plugins')
+  const skills = createManagedSkillApi(managedSkills, 'skills', store)
+  const plugins = createManagedSkillApi(managedPlugins, 'plugins', store)
 
   async function verifyLocalFiles(actor: Actor, refs: FileRef[] = []) {
     const local = refs.filter(({ kind }) => kind !== 'library-version')
@@ -138,17 +139,20 @@ export function createApi({ store, modelProvider, marketAdminUserIds, expertCapa
       if (path === '/admin/market' || path.startsWith('/admin/market/')) {
         return marketSourcesAdmin(actor, path, params, request, response, requireAdmin)
       }
-      if (path === '/admin/plugins' || path.startsWith('/admin/plugins/')) {
-        return pluginMarketAdmin(actor, path, params, request, response, requireAdmin)
-      }
-      if (path === '/admin/skills/system' || path === '/admin/skills/system/files') {
-        return systemSkillsApi(store.systemSkills, actor, path, params, request, response, requireAdmin)
-      }
-      if (route === 'GET /admin/skills/installations') {
-        return listAdminSkillInstallations(store.adminSkillInstallations, params, response, requireAdmin)
-      }
-      if (path === '/admin/skills' || path.startsWith('/admin/skills/')) {
-        return skillMarketAdmin(actor, path, params, request, response, requireAdmin)
+      const collection = /^\/admin\/(skills|plugins)(?:\/|$)/.exec(path)?.[1]
+      if (collection) {
+        const plugin = collection === 'plugins'
+        const root = '/admin/' + collection
+        if (path === root + '/system' || path === root + '/system/files') {
+          const service = plugin ? store.systemPlugins : store.systemSkills
+          return systemSkillsApi(service, actor, path, params, request, response, requireAdmin)
+        }
+        if (request.method === 'GET' && path === root + '/installations') {
+          const queries = plugin ? store.adminPluginInstallations : store.adminSkillInstallations
+          return listAdminSkillInstallations(queries, params, response, requireAdmin)
+        }
+        const marketAdmin = plugin ? pluginMarketAdmin : skillMarketAdmin
+        return marketAdmin(actor, path, params, request, response, requireAdmin)
       }
       if (path === '/admin/work-directories' || path.startsWith('/admin/work-directories/')) {
         if (!workDirectories) throw new HttpError('CAPABILITY_UNAVAILABLE', 503)

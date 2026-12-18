@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import type { MarketSource } from '@agent-server/protocol'
 import { AdminMarketSourceForm, scanPath } from '../src/features/plugins/AdminMarketSourceForm'
+import { readCredential } from '../src/features/plugins/MarketSourceAccess'
 
 const official: MarketSource = {
   kind: 'skill', sourceType: 'official', sourceCode: 'official-skill', name: '系统技能',
@@ -10,6 +11,40 @@ const official: MarketSource = {
 }
 const unavailable = { data: [], error: '', loading: false, reload: () => {} }
 const props = { busy: false, marketKinds: unavailable, close: () => {}, save: () => {} }
+const plugin = {
+  ...official, kind: 'plugin', sourceCode: 'official-plugin', name: '官方插件', gitProvider: 'gitlab',
+  repoUrl: 'https://git.example.org/team/plugins', credentialConfigured: true, gitUsername: 'plugin-bot',
+} as const
+
+test('official plugin drawers display the saved username and a fixed token mask without a token value', () => {
+  const detail = renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source: plugin, readOnly: true }))
+  expect(detail).toContain('<dt>Git 用户名</dt><dd>plugin-bot</dd>')
+  expect(detail).toContain('<dt>Access Token</dt><dd>••••••••</dd>')
+  const edit = renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source: plugin }))
+  expect(edit).toMatch(/<input[^>]*name="gitUsername"[^>]*value="plugin-bot"/)
+  const token = edit.match(/<input[^>]*name="gitToken"[^>]*>/)?.[0]
+  expect(token).toContain('placeholder="••••••••"')
+  expect(token).not.toContain('value=')
+  const missing = { ...plugin, credentialConfigured: false, gitUsername: undefined }
+  const empty = renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source: missing, readOnly: true }))
+  expect(empty).toContain('<dt>Access Token</dt><dd>未配置</dd>')
+  expect(empty).not.toContain('••••••••')
+  const unreadable = { ...plugin, gitUsername: undefined }
+  const fallback = renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source: unreadable, readOnly: true }))
+  expect(fallback).toContain('<dt>Git 用户名</dt><dd>无法读取</dd>')
+  expect(renderToStaticMarkup(createElement(AdminMarketSourceForm, { ...props, source: unreadable }))).toContain('无法读取 Git 用户名')
+})
+
+test('only an unchanged Git username with no replacement token reuses saved credentials', () => {
+  const form = new FormData()
+  form.set('gitUsername', plugin.gitUsername)
+  expect(readCredential(form, plugin)).toBeUndefined()
+  form.set('gitToken', 'replacement')
+  expect(readCredential(form, plugin)).toEqual({ username: plugin.gitUsername, token: 'replacement' })
+  form.set('gitUsername', 'other')
+  form.delete('gitToken')
+  expect(readCredential(form, plugin)).toEqual({ username: 'other', token: '' })
+})
 
 test('official source details show empty repository fields, status and the configured market label', () => {
   const html = renderToStaticMarkup(createElement(AdminMarketSourceForm, {

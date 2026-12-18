@@ -85,7 +85,7 @@ test('keeps drafts and write access tied to the creator after a display name cha
   assert.equal(owned.draftPath, original.draftPath)
   assert.equal(owned.draftPath, 'skills/chen.ming/meeting-notes')
   const creators = await database.transaction(tx => tx.rows(
-    'SELECT created_by_user_id FROM managed_skills WHERE skill_code = $1', [input.id]))
+    "SELECT created_by_user_id FROM managed_packages WHERE package_kind='skill' AND package_code = $1", [input.id]))
   assert.deepEqual(creators, [{ created_by_user_id: author.userId }])
 })
 
@@ -113,7 +113,7 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     await insertOfficialMarketSources(database)
     const permanentId = '9007199254740993'
     await withAuditUser(author.userId, () => database.transaction(tx => tx.run(
-      'INSERT INTO managed_skills (id, skill_code, name, summary) VALUES (CAST($1 AS BIGINT), $2, $3, $4)',
+      "INSERT INTO managed_packages (package_kind, id, package_code, name, summary) VALUES ('skill', CAST($1 AS BIGINT), $2, $3, $4)",
       [permanentId, input.id, input.name, input.summary])))
     const other = await skills.create(member, { ...input, name: '同代号的其他技能' })
     await skills.createVersion(author, input.id, { commit: draftOne })
@@ -138,9 +138,10 @@ for (const engine of ['pglite', 'sqlite'] as const) {
     assert.ok(replacementToken)
     assert.equal((await skills.ownedInstallation(member, input.id))?.commit, draftTwo)
     const market = await skills.install(member, input.id, { ...target, replacementToken })
-    const [stored] = await database.transaction(tx => tx.rows(`SELECT i.skill_id FROM managed_skill_installations i
-      JOIN market_items m ON m.skill_id = i.skill_id WHERE i.user_id = $1 AND m.skill_code = $2`, [member.userId, input.id]))
-    assert.equal(String(stored?.skill_id), permanentId)
+    const [stored] = await database.transaction(tx => tx.rows(`SELECT i.package_id FROM managed_package_installations i
+      JOIN market_items m ON m.kind = i.package_kind AND m.skill_id = i.package_id
+      WHERE i.user_id = $1 AND m.skill_code = $2`, [member.userId, input.id]))
+    assert.equal(String(stored?.package_id), permanentId)
     assert.equal(market.skill.name, input.name)
     assert.equal(market.commit, marketOne)
     assert.equal(await skills.ownedInstallation(member, input.id), null)
@@ -250,7 +251,7 @@ for (const databaseUrl of [undefined, 'sqlite::memory:']) {
     await skills.install(member, input.id, { source: 'market', version: 1 })
     const storedScopes = () => database.transaction(async tx => {
       const rows = await tx.rows(`SELECT scope_type, user_id, project_id, source_commit
-        FROM managed_skill_installations WHERE skill_code = $1 ORDER BY scope_type`, [input.id])
+        FROM managed_package_installations WHERE package_kind='skill' AND package_code = $1 ORDER BY scope_type`, [input.id])
       return rows.map(row => ({ ...row, project_id: row.project_id === null ? null : String(row.project_id) }))
     })
     const personalRow = { scope_type: 'user', user_id: member.userId, project_id: null, source_commit: marketOne }

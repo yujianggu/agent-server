@@ -53,24 +53,19 @@
 | `expert_revisions` | `ExpertRevision` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
 | `expert_shares` | `ExpertShare` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
 | `experts` | `Expert` | [定义](expertise-capabilities/experts/ontology.yaml) · [证据](expertise-capabilities/experts/README.md#实现证据) |
-| `managed_plugin_installations` | `PluginInstallation` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `plugin_install_git_operations` | `PluginInstallGitOperation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
-| `managed_plugin_releases` | `PluginPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `managed_plugin_versions` | `PluginVersion` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `managed_plugins` | `ManagedPlugin` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `managed_skill_installable_versions` | `SkillVersion` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `managed_skill_installations` | `SkillInstallation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
-| `managed_skill_market_publications` | `SkillPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `managed_skills` | `ManagedSkill` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_package_installations` | `SkillInstallation`、`PluginInstallation` | [技能安装](expertise-capabilities/installations/ontology.yaml) · [插件安装](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
+| `managed_package_releases` | `SkillPublication`、`PluginPublication` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_package_versions` | `SkillVersion`、`PluginVersion` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `managed_packages` | `ManagedSkill`、`ManagedPlugin` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
+| `market_categories` | `MarketCategory` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `market_items` | `MarketItem` | [定义](expertise-capabilities/market/ontology.yaml) · [证据](expertise-capabilities/market/README.md#实现证据) |
 | `market_publication_operations` | `MarketPublicationOperation` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
 | `market_sources` | `MarketSource` | [定义](expertise-capabilities/repositories/ontology.yaml) · [证据](expertise-capabilities/repositories/README.md#实现证据) |
-| `market_source_skill_exclusions` | `MarketSourceSkillExclusion` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
+| `market_source_item_exclusions` | `MarketSourceItemExclusion` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
 | `market_source_sync_details` | `MarketSourceSyncDetail` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
 | `market_source_sync_tasks` | `MarketSourceSyncTask` | [定义](expertise-capabilities/sync/ontology.yaml) · [证据](expertise-capabilities/sync/README.md#实现证据) |
-| `skill_install_git_operations` | `SkillInstallGitOperation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
-| `skill_market_categories` | `SkillMarketCategory` | [定义](expertise-capabilities/packages/ontology.yaml) · [证据](expertise-capabilities/packages/README.md#实现证据) |
-| `user_resource_changes` | `UserResourceChange` | [定义](expertise-capabilities/installations/ontology.yaml) · [技能变更与本地确认](expertise-capabilities/installations/README.md#技能变更与本地确认) · [证据](expertise-capabilities/installations/README.md#实现证据) |
+| `package_install_git_operations` | `SkillInstallGitOperation`、`PluginInstallGitOperation` | [定义](expertise-capabilities/installations/ontology.yaml) · [证据](expertise-capabilities/installations/README.md#实现证据) |
+| `user_resource_changes` | `UserResourceChange` | [定义](expertise-capabilities/installations/ontology.yaml) · [技能变更与本地确认](expertise-capabilities/installations/README.md#技能变更与本地确认) · [插件变更与仓库核验](expertise-capabilities/installations/README.md#插件变更与仓库核验) · [证据](expertise-capabilities/installations/README.md#实现证据) |
 
 ## 资料空间
 

@@ -16,9 +16,9 @@ async function seed(db: Database) {
   await seedAdminSkillInstallations(db, userId)
   await db.transaction(async tx => {
     await tx.run("INSERT INTO market_sources (source_code, kind, source_type, name) VALUES ('official', 'skill', 'official', '官方')")
-    await tx.run(`INSERT INTO managed_skill_market_publications
-      (skill_id, request_id, version_number, market_commit, category_id, category, category_key, published_at)
-      VALUES (123, 'release', 2, $1, 'office', '办公', '办公', now())`, ['a'.repeat(40)])
+    await tx.run(`INSERT INTO managed_package_releases
+      (package_kind, package_id, request_id, version_number, market_commit, category_id, category, category_key, published_at)
+      VALUES ('skill', 123, 'release', 2, $1, 'office', '办公', '办公', now())`, ['a'.repeat(40)])
     await tx.run(`INSERT INTO market_items
       (id, source_code, kind, source_type, skill_id, skill_code, request_id, title, summary, tags, repo_path, repo_path_type, status, published_at)
       VALUES (9007199254740994, 'official', 'skill', 'official', 123, 'report-tools', 'release', '官方报表', '描述', $1, NULL, NULL, 'published', now())`, [[]])
@@ -27,8 +27,8 @@ async function seed(db: Database) {
       WHERE id=321`, ['c'.repeat(40), 'd'.repeat(64)])
     await tx.run(`INSERT INTO market_items (id, source_code, kind, skill_code, title, summary, tags, repo_path, status, published_at)
       VALUES (322, 'reports', 'skill', 'manual', '手工', '示例', $1, 'manual', 'published', now())`, [[]])
-    await tx.run(`INSERT INTO managed_skill_installations (scope_type, skill_code, source, installed_at, installation_metadata)
-      VALUES ('system', 'report-tools', 'system', now(), $1::jsonb), ('system', 'manual', 'system', now(), NULL)`, [external])
+    await tx.run(`INSERT INTO managed_package_installations (package_kind, scope_type, package_code, source, installed_at, installation_metadata)
+      VALUES ('skill', 'system', 'report-tools', 'system', now(), $1::jsonb), ('skill', 'system', 'manual', 'system', now(), NULL)`, [external])
   })
 }
 
@@ -68,6 +68,6 @@ test.for(engines)('system directory joins immutable pins, published releases and
   const card = { id: 321, source_code: 'reports', skill_code: 'report-tools', plugin_code: null, status: 'unlisted' as const }
   const ref = () => db.transaction(async tx => (await cardReferences(tx, [card], 'delete'))(card))
   expect(await ref()).toEqual({ installationCount: 2, blocker: 'installed' })
-  await db.transaction(tx => tx.run("DELETE FROM managed_skill_installations WHERE scope_type='project'"))
+  await db.transaction(tx => tx.run("DELETE FROM managed_package_installations WHERE package_kind='skill' AND scope_type='project'"))
   expect(await ref()).toEqual({ installationCount: 1, blocker: 'installed' })
 })

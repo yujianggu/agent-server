@@ -12,6 +12,10 @@
 .skill-source-heading h2 { font-size: 17px; font-weight: 620; }
 .skill-source-heading > span, .skill-source-muted { color: var(--muted); font-size: 13px; }
 .skill-source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.skill-source-draft-actions[data-kind="plugin"] { flex-wrap: nowrap; }
+.skill-source-draft-actions .plugin-add { display: flex; }
+.skill-source-draft-actions .plugin-add-trigger { min-height: 34px; padding-inline: 10px; font-size: 13px; border-radius: 7px; }
+.skill-source-draft-actions .plugin-add-trigger:disabled { opacity: .53; }
 .skill-source-button, .skill-source-switch button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px;
   padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; font-size: 13px; white-space: nowrap;
@@ -153,5 +157,5 @@
   .skill-source-breadcrumb > span { display: none; }
 }
 @media (pointer: coarse) {
-  .skill-source-button, .skill-source-switch button, .skill-source-root summary, .skill-source-file { min-height: 44px; }
+  .skill-source-draft-actions .plugin-add-trigger, .skill-source-button, .skill-source-switch button, .skill-source-root summary, .skill-source-file { min-height: 44px; }
 }

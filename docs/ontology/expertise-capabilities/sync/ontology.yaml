@@ -67,18 +67,18 @@ objectTypes:
       - { name: before_commit, type: text, description: 原本地提交。 }
       - { name: after_commit, type: text, description: 新本地提交。 }
       - { name: before_metadata, type: json, description: 原展示元数据。 }
-      - { name: after_metadata, type: json, description: 新展示元数据。 }
+      - { name: after_metadata, type: json, description: 同步后的展示元数据。可安装的插件还记录清单版本、整包摘要和内置技能，供系统安装筛选固定版本。 }
       - { name: error_code, type: text, description: 错误代号。 }
       - { name: message, type: text, description: 结果说明。 }
     evidence: [EMarketSyncModel]
-  - id: MarketSourceSkillExclusion
+  - id: MarketSourceItemExclusion
     description: 在同一个来源内按作品代号排除同步。删除来源时级联删除。
     primaryKey: id
-    tables: [market_source_skill_exclusions]
+    tables: [market_source_item_exclusions]
     properties:
       - { name: id, type: bigint, description: 排除记录主键。 }
       - { name: source_id, type: bigint, description: 所属来源主键。 }
-      - { name: skill_code, type: text, description: 来源内排除的作品代号。 }
+      - { name: skill_code, type: text, description: 来源内排除的技能或插件代号。 }
       - { name: reason, type: text, description: 排除原因。 }
     evidence: [EMarketSyncModel]
 
@@ -87,7 +87,7 @@ linkTypes:
   - { id: SyncTaskHasDetails, from: MarketSourceSyncTask, to: MarketSourceSyncDetail, cardinality: "1:N", description: 同步任务记录每项技能或插件的处理结果。, evidence: [EMarketSyncModel] }
   - { id: SyncTaskRetries, from: MarketSourceSyncTask, to: MarketSourceSyncTask, cardinality: "N:0..1", description: 重试任务指向发起重试的原任务。, evidence: [EMarketSyncModel] }
   - { id: SyncDetailIdentifiesItem, from: MarketSourceSyncDetail, to: MarketItem, cardinality: "N:0..1", description: 按历史主键记录处理过的卡片，保留各版本的内部提交。, evidence: [EMarketSyncModel] }
-  - { id: MarketSourceExcludesSkills, from: MarketSource, to: MarketSourceSkillExclusion, cardinality: "1:N", description: 来源拥有按作品代号唯一的排除名单。, evidence: [EMarketSyncModel] }
+  - { id: MarketSourceExcludesItems, from: MarketSource, to: MarketSourceItemExclusion, cardinality: "1:N", description: 来源拥有按作品代号唯一的排除名单。, evidence: [EMarketSyncModel] }
 
 actionTypes:
   - id: QueueMarketSourceSync
@@ -110,7 +110,7 @@ actionTypes:
   - id: ExecuteMarketSourceSync
     description: 领取和续租任务，核验本地版本与上游提交。符合条件时直接记录无变化，其余按固定上游提交扫描、写入本地裸仓并发布逐项结果。
     entryPoint: ["MarketSourceSync.run", "MarketSourceSync.process"]
-    targets: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketItem, MarketSourceSkillExclusion]
+    targets: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketItem, MarketSourceItemExclusion]
     parameters:
       - { name: id, source: context, type: bigintIdSchema, required: true }
     logic: [CheckMarketSyncBaseline, DiscoverExternalSkills, CompareExternalSkills, ResolvePublicRepository, PublishExternalSkills]
@@ -122,13 +122,13 @@ actionTypes:
       - { object: MarketItem, operation: upsert, properties: [source_code, kind, skill_code, plugin_code, title, summary, repo_path, repo_path_type, repo_ref, repo_ref_type, version_number, market_commit, upstream_commit, upstream_version, content_hash, synced_at, sync_managed, status, unlisted_reason, published_at], when: 新技能、新插件或允许更新的外部卡片 }
       - { object: MarketSource, operation: update, properties: [sync_status, last_sync_commit, last_market_commit, last_synced_at], when: 更新来源状态，成功或部分成功时记录提交和时间 }
     preconditions: [按当前任务、租约和来源核验执行资格]
-    effects: [记录 success、partial_success 或 failed 及结果统计, 预检查确认无变化时记录成功并刷新同步时间，不创建逐项明细或改动卡片, 保持来源当前启停状态和用户安装版本]
+    effects: [记录 success、partial_success 或 failed 及结果统计, 恢复时单项目录冲突不改变原卡片或已核验的 Git 提交, 预检查确认无变化时记录成功并刷新同步时间，不创建逐项明细或改动卡片, 保持来源当前启停状态和用户安装版本]
     sideEffects: [匿名读取上游仓库, 有文件变更时向所属市场的本地裸仓 external/<来源代号> 写入单次同步的文件变更]
     evidence: [EMarketSyncModel, EMarketSync, EMarketDiscovery, EMarketSyncGit]
   - id: ManageMarketExclusions
     description: 平台管理员按来源排除或重新允许同步某个作品代号。
     entryPoint: ["POST /api/v1/admin/market/sources/{code}/exclusions", "DELETE /api/v1/admin/market/sources/{code}/exclusions?skillCode={skillCode}", "DELETE /api/v1/admin/market/sources/{code}/exclusions/{skillCode}"]
-    targets: [MarketSource, MarketSourceSkillExclusion, MarketItem]
+    targets: [MarketSource, MarketSourceItemExclusion, MarketItem]
     parameters:
       - { name: code, source: path, type: marketSourceCodeSchema, required: true }
       - { name: skillCode, source: path, type: string, required: true, when: 移除排除项 }
@@ -136,10 +136,10 @@ actionTypes:
       - { name: reason, source: body, type: string, required: false, when: 新增排除项 }
     logic: [SetSourceExclusion]
     policies: [ManageExternalSourceSync, PreserveSyncedVersions]
-    linkEffects: [MarketSourceExcludesSkills]
+    linkEffects: [MarketSourceExcludesItems]
     changes:
-      - { object: MarketSourceSkillExclusion, operation: create, properties: [source_id, skill_code, reason], when: 该来源尚未排除该代号 }
-      - { object: MarketSourceSkillExclusion, operation: delete, when: 移除排除项 }
+      - { object: MarketSourceItemExclusion, operation: create, properties: [source_id, skill_code, reason], when: 该来源尚未排除该代号 }
+      - { object: MarketSourceItemExclusion, operation: delete, when: 移除排除项 }
       - { object: MarketItem, operation: update, properties: [status, unlisted_reason], when: 被排除的代号对应已上架的卡片 }
     preconditions: [平台管理员, 外部技能或插件来源, 无活动同步任务]
     effects: [排除时下架并跳过后续同步, 移出名单后由下次同步重新判断, 已有安装保持固定]
@@ -154,17 +154,17 @@ functions:
   - id: ReadSourceSyncRecords
     description: 管理员按来源查询任务列表和详情，支持按状态、操作人、起止时间筛选并分页，可选字段 force 和 noChanges 分别标明强制同步与未扫描即确认无变化。也可查看排除名单。
     implementation: sourceSyncApi / MarketSyncRecords.history / MarketSyncRecords.record / taskView / MarketSyncRecords.exclusions
-    objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketSourceSkillExclusion]
+    objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketSourceItemExclusion]
     evidence: [EMarketSync, EMarketSyncModel]
   - id: SetSourceExclusion
     description: 规范化来源内作品代号，阻止活动任务期间修改。排除时同步下架对应的已发布卡片，移出名单只删除排除记录。
     implementation: sourceSyncApi / MarketSyncRecords.exclude / MarketSyncRecords.include / MarketSyncRecords.setExclusion / addExclusion
-    objects: [MarketSource, MarketSourceSkillExclusion, MarketItem]
+    objects: [MarketSource, MarketSourceItemExclusion, MarketItem]
     evidence: [EMarketSync]
   - id: CheckMarketSyncBaseline
-    description: 普通任务按来源主键查上一次任务。仅上次成功、已有本地提交核验通过、基准提交一致且市场类型、Git 平台、仓库、分支、扫描根目录、排除代号和卡片摘要匹配时才比较上游提交。提交相同则记录成功和 noChanges，沿用本地版本，刷新来源同步时间。强制同步、重试或缺少摘要时完整扫描。恢复已有写入计划时按原计划和回执处理。
+    description: 普通任务按来源主键查上一次任务。仅上次成功、已有本地提交核验通过、基准提交一致且市场类型、Git 平台、仓库、分支、扫描根目录、排除代号和卡片摘要匹配时才比较上游提交。提交相同则记录成功和 noChanges，沿用本地版本，刷新来源同步时间。强制同步、重试或缺少摘要时完整扫描。排除代号被未同步卡片复用时使旧摘要失效，成功清理一次后恢复正常预检查。恢复旧计划时只有确认计划包含对应清理才启用新版清理摘要。写入阶段无回执且重算计划不一致时，延后再核对一次原回执，确认无回执则结束为失败。
     implementation: MarketSourceSync.execute / MarketSourceSync.prepare / previousSync / syncInputHash / finishUnchanged
-    objects: [MarketSource, MarketSourceSyncTask, MarketSourceSkillExclusion, MarketItem]
+    objects: [MarketSource, MarketSourceSyncTask, MarketSourceItemExclusion, MarketItem]
     evidence: [EMarketSync, EMarketSyncModel, EMarketDiscovery, EMarketSyncGit]
   - id: DiscoverExternalSkills
     description: 匿名解析 GitHub 或 GitLab 分支，满足预检查条件且上游提交相同时跳过扫描，否则固定提交并读取文件。扫描 github.com 仓库遇到接口限流或网络连接失败，可改用临时裸仓匿名浅拉取，沿用已解析提交，仍核验对象和扫描上限。技能按 SKILL.md 发现，跳过插件包。插件按最外层 .codex-plugin/plugin.json 确定目录，检查整包内容，收集内容摘要、兼容性说明和逐项错误。
@@ -172,17 +172,17 @@ functions:
     objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail]
     evidence: [EMarketDiscovery]
   - id: CompareExternalSkills
-    description: 核对排除名单、重复代号及目录冲突，比较内容摘要，区分手动下架与上游移除，防止异常批量下架。同步卡片删除后在下一次成功同步时清理内部目录，保留 Git 历史。
-    implementation: planChanges / planSourceSync
-    objects: [MarketSourceSyncTask, MarketSourceSyncDetail, MarketSourceSkillExclusion, MarketItem]
+    description: 核对排除名单、重复代号和规范化目录的全部占用者，目录与入口文件指向同一作品时按同一位置判断，比较内容摘要，区分手动下架与上游移除，防止异常批量下架。同步卡片删除后在下一次成功同步时清理内部目录，保留 Git 历史。同代号的未同步草稿不阻止清理。
+    implementation: planChanges / existingCards / directoryConflict / planSourceSync
+    objects: [MarketSourceSyncTask, MarketSourceSyncDetail, MarketSourceItemExclusion, MarketItem]
     evidence: [EMarketDiscovery, EMarketSync]
   - id: PublishExternalSkills
-    description: 执行及恢复时先核对本地来源分支包含已有基准提交，历史缺失时返回 MARKET_HISTORY_UNAVAILABLE 并保留原版本。按市场类型将变更写入对应本地裸仓 external/<来源代号> 下的 skills/<安全代号>/ 或 plugins/<安全代号>/，确认提交后发布卡片版本和明细。成功时将发布后的同步条件摘要存入任务快照。无文件变更时复用基准提交。执行中续租，写入结果不明时依据原任务计划和 Git 回执恢复。
+    description: 执行及恢复时先核对本地来源分支包含已有基准提交，历史缺失时返回 MARKET_HISTORY_UNAVAILABLE 并保留原版本。按市场类型将变更写入对应本地裸仓 external/<来源代号> 下的 skills/<安全代号>/ 或 plugins/<安全代号>/，确认提交后发布卡片版本和明细。成功时将发布后的同步条件摘要存入任务快照。无文件变更时复用基准提交。执行中续租，写入结果不明时依据原任务计划和 Git 回执恢复。恢复发布时重新核对目录，冲突项记录 MARKET_SYNC_CONFLICT，保留原卡片与已确认的 Git 提交，其他项继续发布。
     implementation: MarketSourceSync.run / MarketSourceSync.process / MarketSourceSync.writeSnapshot / ManagedSkillGit.verifyExternalBase / ManagedSkillGit.syncExternal / ManagedSkillGit.externalReceipt / publishChanges / syncInputHash
     objects: [MarketSource, MarketSourceSyncTask, MarketSourceSyncDetail, MarketItem]
     evidence: [EMarketSyncGit, EMarketSync, EMarketSyncModel]
   - id: ReadExternalMarketFiles
-    description: 普通市场只允许按已启用来源的已上架卡片读取本地提交，校验可选的 version，返回源文件或 ZIP 包。平台管理员可按来源、卡片和必填的 version 预览已同步文件，包括停用来源和已下架卡片，读取前后均复核，版本不符返回 HTTP 409。插件预览按安装规则严格校验整包并返回 executable，校验未通过时保留源文件并返回 compatibilityReason 错误码。
+    description: 普通市场只允许按已启用来源的已上架卡片读取本地提交，校验可选的 version，返回源文件或 ZIP 包。平台管理员可按来源、卡片和必填的 version 预览已同步文件，包括停用来源和已下架卡片，读取前后均复核，版本不符返回 HTTP 409。发送文件前复核当前会话及对应权限。插件预览按安装规则严格校验整包并返回 executable，校验未通过时保留源文件并返回 compatibilityReason 错误码。
     implementation: marketApi / sourceSyncApi / MarketSourceSync.preview / MarketSourceSync.readFiles / MarketSourceSync.revision / MarketSourceSync.files / validateManagedPlugin / MarketSourceSync.archive / ManagedSkillGit.read
     objects: [MarketSource, MarketItem]
     evidence: [EMarketSyncGit, EMarketSync]

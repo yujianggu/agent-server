@@ -4,7 +4,7 @@ import { MarketSkillBatchDialog } from '../src/features/plugins/MarketSkillBatch
 import { afterEach, expect, test, vi } from 'vitest'
 import { createMarketItemSchema, type MarketItem } from '@agent-server/protocol'
 import { advanceSessionRevision } from '../src/api/client'
-import { deleteSkillCards, skillDeletionReason, unlistSkillCards } from '../src/features/plugins/market-skill-batch'
+import { deleteMarketCards, cardDeletionReason, unlistMarketCards } from '../src/features/plugins/market-skill-batch'
 
 const fields = createMarketItemSchema.parse({ kind: 'skill', sourceCode: 'reports', title: '日报', summary: '整理记录' })
 const card = (id: string): MarketItem => ({ ...fields, id, sourceName: '团队仓库', skillCode: 'report-' + id,
@@ -22,12 +22,12 @@ test('only confirmed eligible skill cards are deleted with the reviewed fields',
   const unknown = { ...card('2'), deletionBlocker: undefined }
   const used = { ...card('3'), deletionBlocker: 'installed' as const, installationCount: 2 }
   const published = { ...card('4'), status: 'published' as const }
-  expect(skillDeletionReason(unknown)).toContain('核实')
-  expect(skillDeletionReason(used)).toContain('卸载')
-  expect(skillDeletionReason(published)).toContain('下架')
-  expect(skillDeletionReason({ ...card('5'), deletionBlocker: 'pending' })).toContain('Git')
-  expect(skillDeletionReason({ ...card('6'), deletionBlocker: 'sync' })).toContain('同步')
-  expect(await deleteSkillCards([unknown, used, published, card('1')])).toEqual(new Map())
+  expect(cardDeletionReason(unknown)).toContain('核实')
+  expect(cardDeletionReason(used)).toContain('卸载')
+  expect(cardDeletionReason(published)).toContain('下架')
+  expect(cardDeletionReason({ ...card('5'), deletionBlocker: 'pending' })).toContain('Git')
+  expect(cardDeletionReason({ ...card('6'), deletionBlocker: 'sync' })).toContain('同步')
+  expect(await deleteMarketCards([unknown, used, published, card('1')])).toEqual(new Map())
   expect(fetch).toHaveBeenCalledTimes(1)
   const [url, init] = fetch.mock.calls[0]!
   expect([url, init?.method]).toEqual(['/api/v1/admin/skills/items/1', 'DELETE'])
@@ -45,7 +45,7 @@ test('deletion distinguishes conflicts, lost responses, mismatched IDs and skipp
     .mockResolvedValueOnce(success('4'))
     .mockResolvedValueOnce(failure(403, 'FORBIDDEN'))
   vi.stubGlobal('fetch', fetch)
-  const result = await deleteSkillCards(['1', '2', '3', '4', '5', '6'].map(card))
+  const result = await deleteMarketCards(['1', '2', '3', '4', '5', '6'].map(card))
   expect(result?.get('1')).toContain('卡片已变更')
   expect(result?.get('2')).toContain('结果未确认')
   expect(result?.get('3')).toContain('结果未确认')
@@ -61,7 +61,7 @@ test('account changes stop deletion and discard results', async () => {
     return success('1')
   })
   vi.stubGlobal('fetch', fetch)
-  expect(await deleteSkillCards([card('1'), card('2')])).toBeNull()
+  expect(await deleteMarketCards([card('1'), card('2')])).toBeNull()
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
@@ -79,7 +79,7 @@ test('synced card review explains the exclusion and sends the displayed internal
   expect(html).toContain('确认删除 1 张技能卡片')
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(success('7'))
   vi.stubGlobal('fetch', fetch)
-  await deleteSkillCards([synced, installed])
+  await deleteMarketCards([synced, installed])
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toMatchObject({ expectedVersion: 3 })
 })
@@ -102,7 +102,7 @@ test('unlisting reviews only published skills and patches their status without d
     success: true, data: unlisted(String(url).split('/').at(-1)!),
   }))
   vi.stubGlobal('fetch', fetch)
-  expect(await unlistSkillCards(targets)).toEqual(new Map())
+  expect(await unlistMarketCards(targets)).toEqual(new Map())
   expect(fetch.mock.calls.map(([url, init]) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual(
     ['2', '4'].map(id => ['/api/v1/admin/skills/items/' + id, 'PATCH', {
       status: 'unlisted', expected: {
@@ -118,10 +118,38 @@ test('unlisting checks the response and stops on permission loss', async () => {
     .mockResolvedValueOnce(failure(409, 'MARKET_ITEM_CHANGED'))
     .mockResolvedValueOnce(failure(403, 'FORBIDDEN'))
   vi.stubGlobal('fetch', fetch)
-  const failures = await unlistSkillCards(['1', '2', '3', '4'].map(published))
+  const failures = await unlistMarketCards(['1', '2', '3', '4'].map(published))
   expect(failures?.get('1')).toContain('下架结果未确认')
   expect(failures?.get('2')).toContain('已变更')
   expect(failures?.get('3')).toContain('无权')
   expect(failures?.get('4')).toContain('未执行下架')
   expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+test('plugin cards use reviewed plugin identity and version in both actions including legacy links', async () => {
+  const plugin: MarketItem = { ...published('7'), kind: 'plugin', skillCode: null,
+    pluginCode: 'report-tools', version: 3, syncManaged: true }
+  const draft: MarketItem = { ...card('8'), kind: 'plugin', skillCode: null, pluginCode: null }
+  const targets = [plugin, draft]
+  const html = renderToStaticMarkup(createElement(MarketSkillBatchDialog, {
+    action: 'delete', targets, close: () => {}, complete: () => {},
+  }))
+  expect(html).toContain('确认删除 1 张插件卡片')
+  expect(html).toContain('report-tools')
+  expect(html).toContain('请先下架')
+  expect(html).not.toContain('技能')
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ success: true, data: { ...plugin, status: 'unlisted' } }))
+    .mockResolvedValueOnce(success('8'))
+  vi.stubGlobal('fetch', fetch)
+  expect(await unlistMarketCards(targets)).toEqual(new Map())
+  expect(await deleteMarketCards(targets)).toEqual(new Map())
+  expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    ['/api/v1/admin/plugins/items/7', 'PATCH'], ['/api/v1/admin/plugins/items/8', 'DELETE'],
+  ])
+  const [unlist, remove] = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+  expect(unlist.expected).toMatchObject({ pluginCode: 'report-tools', expectedVersion: 3 })
+  expect(remove).toMatchObject({ pluginCode: null, expectedVersion: null })
+  expect(unlist.expected).not.toHaveProperty('skillCode')
+  expect(remove).not.toHaveProperty('skillCode')
 })

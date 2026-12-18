@@ -173,7 +173,9 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
   const hasPublicationTarget = publicationVersions.length > 0 && !publication.active
   const failedCategory = publication.operation?.status === 'failed' && publication.operation.version === latest?.version
     ? publication.operation.categoryId : undefined
-  const missingSources = incompatible ? '此插件的草稿暂不支持安装' : `请先初始化或导入${noun}源文件`
+  const missingSources = incompatible
+    ? structure?.errors[0] ?? structure?.reasons[0] ?? '此插件的草稿暂不支持安装'
+    : `请先初始化或导入${noun}源文件`
   const publicationHint = publication.active ? '已有发布任务正在进行' : !latest?.firstInstalledAt ? `请先安装${noun}的最新版本` : '当前没有可发布的新版本'
 
   useEffect(() => {
@@ -290,7 +292,7 @@ export function SkillDetail({ workspaceKey, detail, edit, remove, kind = 'skill'
         : <SourceStatus error={draft.error} reload={draft.reload} />)
         : (released.data && selected ? <section aria-label={`${packageVersionLabel(selected)} 源文件`}>
           {compare && draft.state && <SourceComparison released={released.data} draft={draft.state.sources} />}
-          <ReadonlySkillSources key={version} sources={released.data} entryPath={plugin ? pluginEntryPath : undefined} />
+          <ReadonlySkillSources key={version} sources={released.data} entryPath={plugin ? pluginEntryPath : undefined} authorView={plugin} />
         </section> : <SourceStatus error={released.error} reload={released.reload} />)}
     </section>
     {uninstallTargets && <UninstallDialog kind={kind} skill={skill} targets={uninstallTargets}

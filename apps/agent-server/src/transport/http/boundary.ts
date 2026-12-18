@@ -190,6 +190,8 @@ const messages: Record<string, string> = {
   MARKET_SKILL_DIRECTORY_INSTALLED: '此作品已有安装。如需更改来源、目录或代号，请新建市场卡片。',
   MARKET_SNAPSHOT_CONFLICT: '此卡片已关联同一提交中的另一份作品，请联系管理员为新目录创建卡片。',
   MARKET_INSTALLATION_CHANGED: '安装记录已变更，请刷新列表后重试。',
+  SYSTEM_SKILL_CLEANUP_PENDING: '旧版本目录正在清理，请稍后重新安装。',
+  SYSTEM_SKILL_PATH_IN_USE: '该版本目录正在使用。请先卸载当前系统安装的版本，再安装新卡片。',
   MARKET_ITEM_PUBLISHED: '已上架的市场卡片需要先下架才能删除。',
   MARKET_ITEM_IN_USE: '仍有安装记录或待处理的 Git 同步，暂时无法删除此市场卡片。',
   MARKET_ITEM_CHANGED: '市场卡片已变更，请刷新后重试。',

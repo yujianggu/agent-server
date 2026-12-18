@@ -115,6 +115,14 @@ describe('market catalog contracts', () => {
     expect(response).not.toHaveProperty('credential')
   })
 
+  it('accepts a validated plugin Git username in source responses only and strips token fields', () => {
+    const plugin = { ...source, kind: 'plugin', sourceType: 'official', enabled: true, sortOrder: 0,
+      credentialConfigured: true, gitUsername: 'plugin-operator' }
+    expect(marketSourceSchema.parse({ ...plugin, token: 'ignored', gitToken: 'ignored' })).toEqual(plugin)
+    expect(marketSourceSchema.safeParse({ ...plugin, gitUsername: 'a:b' }).success).toBe(false)
+    expect(adminUpdateMarketSourceSchema.safeParse({ gitUsername: plugin.gitUsername }).success).toBe(false)
+  })
+
   it('limits public sources to anonymous read checks and accepts supplied or saved official credentials', () => {
     const input = { gitProvider: source.gitProvider, repoUrl: source.repoUrl, kind: 'skill', sourceType: 'repository', check: 'read' }
     const credential = { username: 'git-operator', token: 'example' }
@@ -142,7 +150,12 @@ describe('market catalog contracts', () => {
       status: 'draft', repoPath: '', repoPathType: 'directory', repoRef: null, tags: [],
     })
     expect(updateMarketSourceSchema.parse({ enabled: false })).toEqual({ enabled: false })
-    expect(updateMarketItemSchema.parse({ iconUrl: null })).toEqual({ iconUrl: null })
+    const expectedRevision = 'a'.repeat(64)
+    expect(updateMarketItemSchema.parse({ expectedRevision, iconUrl: null })).toEqual({ expectedRevision, iconUrl: null })
+    for (const patch of [{ iconUrl: null }, { expectedRevision }, { expectedRevision, status: 'unlisted' },
+      { expectedRevision: 'old', summary: 'changed' }]) {
+      expect(updateMarketItemSchema.safeParse(patch).success).toBe(false)
+    }
     expect(updateMarketSourceSchema.safeParse({ sourceCode: 'another' }).success).toBe(false)
     expect(updateMarketItemSchema.safeParse({ kind: 'plugin' }).success).toBe(false)
   })

@@ -15,6 +15,7 @@ import { ProjectQueries } from '../src/adapters/persistence/projects.js'
 import { lockInstallCatalog } from '../src/adapters/persistence/skill-install-git-operations.js'
 import { installedSkillPath, ManagedSkillGit } from '../src/modules/managed-skills/git-repository.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
+import { sourceHash } from '../src/modules/managed-skills/skill-source-digest.js'
 
 test('project deletion preserves shared installed files and recovers abandoned Git writes', async t => {
   const root = await mkdtemp(join(tmpdir(), 'project-skill-delete-'))
@@ -42,13 +43,13 @@ test('project deletion preserves shared installed files and recovers abandoned G
   const files = { directories: [], files: [{ path: 'SKILL.md', content: Buffer.from('---\nname: summary\ndescription: summarize\n---\nbody').toString('base64') }] }
   const commit = await git.syncExternal('example', '1', null, [{ skillCode: 'summary', files }])
   assert.ok(commit)
-  await db.transaction(tx => publishInternalVersion(tx, item.id, commit, 1))
+  await db.transaction(tx => publishInternalVersion(tx, item.id, commit, 1, files))
   for (const { id } of [first, second]) await market.skillInstallations.install(actor, item.id, id)
   const key = 'repo_' + item.id
   const effectivePath = `${username}/example/summary/v1`
   assert.deepEqual(filesOnBranch(), [effectivePath + '/SKILL.md'])
   const operations = await db.transaction(tx => tx.rows(`SELECT owner_user_id, scope_id, target_path
-    FROM skill_install_git_operations WHERE kind = 'install' ORDER BY id`))
+    FROM package_install_git_operations WHERE package_kind='skill' AND kind = 'install' ORDER BY id`))
   assert.deepEqual(operations, [first, second].map(project => ({
     owner_user_id: actor.userId, scope_id: project.id, target_path: effectivePath,
   })))
@@ -57,8 +58,8 @@ test('project deletion preserves shared installed files and recovers abandoned G
   const previous = `users/${actor.userId}/${key}/${commit}/${key}`
   await git.ensureInstalled(previous, files)
   await git.removeInstalled(effectivePath)
-  await db.transaction(tx => tx.run(`UPDATE skill_install_git_operations SET target_path=$1
-    WHERE target_path=$2 AND status='complete'`, [previous, effectivePath]))
+  await db.transaction(tx => tx.run(`UPDATE package_install_git_operations SET target_path=$1
+    WHERE package_kind='skill' AND target_path=$2 AND status='complete'`, [previous, effectivePath]))
   assert.equal((await sync.backfill()).enqueued, 2)
   assert.deepEqual(await sync.recover(1), { processed: 1, failed: 0 })
   assert.deepEqual(filesOnBranch(), [effectivePath + '/SKILL.md', previous + '/SKILL.md'])
@@ -73,9 +74,12 @@ test('project deletion preserves shared installed files and recovers abandoned G
   assert.notEqual(next, commit)
   await db.transaction(async tx => {
     await lockInstallCatalog(tx)
-    await publishInternalVersion(tx, item.id, next, 2)
+    await publishInternalVersion(tx, item.id, next, 2, updated)
     await sync.planInstall(tx, { ownerUserId: actor.userId, projectId: first.id, skillKey: key },
-      { source: 'repository', version: 2, commit: next })
+      { source: 'repository', version: 2, commit: next }, { metadata: {
+        sourceCode: 'example', sourceName: 'Examples', title: item.title, summary: item.summary,
+        authorName: item.authorName, contentHash: sourceHash(updated),
+      } })
   })
   await git.ensureInstalled(installedSkillPath(username, key, 'v2', 'example', 'summary'), updated)
   await projects.remove(actor, first.id)

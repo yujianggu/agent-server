@@ -7,7 +7,10 @@ import { Store } from '../src/adapters/persistence/index.js'
 import { MarketQueries } from '../src/adapters/persistence/market.js'
 import { ManagedPluginRepository } from '../src/modules/managed-plugins/repository.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
+import { activate, effective } from '../src/modules/managed-skills/install-state.js'
+import { packageTransaction } from '../src/modules/managed-skills/records.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
+import { currentResourceToken, markResourceChange, markSystemResourceChange } from '../src/modules/managed-skills/resource-changes.js'
 import { ServiceError } from '../src/service-error.js'
 import { insertOfficialMarketSources } from './official-market-fixture.js'
 import { publishInternalVersion } from './synced-skill-fixture.js'
@@ -37,7 +40,7 @@ async function fixture(t: TestContext, databaseUrl?: string) {
   const location = { ownerUserId: owner.userId, skillKey: workId! }
   const token = async () => {
     const rows = await db.transaction(tx => tx.rows<{ user_id: string; resource_type: string; change_token: string }>(
-      'SELECT user_id, resource_type, change_token FROM user_resource_changes'))
+      "SELECT user_id, resource_type, change_token FROM user_resource_changes WHERE resource_type='skill'"))
     if (!rows.length) return undefined
     expect(rows).toEqual([{ user_id: owner.userId, resource_type: 'skill', change_token: expect.any(String) }])
     return rows[0]!.change_token
@@ -136,27 +139,65 @@ test('a rolled-back activation leaves no installation or change token', async t 
   expect(await token()).toBeUndefined()
 })
 
-test('project installs and removal signal the owner, while plugin-only changes do not', async t => {
-  const { db, store, changed, token, sync } = await fixture(t)
-  const project = (name: string) => store.projectManagement.create(owner, randomUUID(), { name, icon: 'folder', description: '' })
+async function pluginFixture(t: TestContext, databaseUrl?: string) {
+  const base = await fixture(t, databaseUrl)
+  const { db } = base
+  const pluginToken = () => db.transaction(tx => currentResourceToken(tx, owner.userId, 'plugin'))
   const plugins = new ManagedPluginRepository(db)
   await plugins.create(owner, definition)
   await plugins.createVersion(owner, code, { commit, packageVersion: '1.0.0', packageDigest: 'd'.repeat(64) })
-  const pluginProject = await project('Plugins')
+  return { ...base, pluginToken, plugins }
+}
+
+test.for(engines)('plugin installs, changes and removals signal only effective writes (%s)', async (databaseUrl, t) => {
+  const { plugins, pluginToken, token } = await pluginFixture(t, databaseUrl)
+  expect(await pluginToken()).toBeNull()
   await plugins.install(owner, code, version)
+  const installedPlugin = await pluginToken()
+  expect(installedPlugin).toBeTruthy()
+  await plugins.install(owner, code, version)
+  expect(await pluginToken()).toBe(installedPlugin)
+  await plugins.createVersion(owner, code, { commit: 'e'.repeat(40), packageVersion: '2.0.0', packageDigest: 'f'.repeat(64) })
+  expect(await pluginToken()).toBe(installedPlugin)
+  await plugins.install(owner, code, { ...version, version: 2 })
+  const upgraded = await pluginToken()
+  expect(upgraded).not.toBe(installedPlugin)
   await plugins.uninstall(owner, code)
+  const uninstalled = await pluginToken()
+  expect(uninstalled).toBeTruthy()
+  expect(uninstalled).not.toBe(upgraded)
+  await plugins.uninstall(owner, code)
+  expect(await pluginToken()).toBe(uninstalled)
+  expect(await token()).toBeUndefined()
+})
+
+test.for(engines)('project removal marks each installed kind independently (%s)', async (databaseUrl, t) => {
+  const { db, store, changed, token, sync, plugins, pluginToken } = await pluginFixture(t, databaseUrl)
+  const project = (name: string) => store.projectManagement.create(owner, randomUUID(), { name, icon: 'folder', description: '' })
+  const pluginProject = await project('Plugins')
   await plugins.install(owner, code, version, undefined, pluginProject.id)
+  const inProject = await pluginToken()
+  expect(inProject).toBeTruthy()
   await store.projectManagement.remove(owner, pluginProject.id)
+  const afterRemoval = await pluginToken()
+  expect(afterRemoval).not.toBe(inProject)
   expect(await token()).toBeUndefined()
 
   const skills = new ManagedSkillRepository(db, sync)
   const { id } = await project('Skills')
   await skills.install(owner, code, version, undefined, id)
   const first = await changed()
+  expect(await pluginToken()).toBe(afterRemoval)
+  await plugins.install(owner, code, version, undefined, id)
+  const projectPlugin = await pluginToken()
+  expect(await token()).toBe(first)
   await store.projectManagement.remove(owner, id)
   const removed = await changed(first)
+  const removedPlugin = await pluginToken()
+  expect(removedPlugin).not.toBe(projectPlugin)
   await store.projectManagement.remove(owner, id)
   expect(await token()).toBe(removed)
+  expect(await pluginToken()).toBe(removedPlugin)
   const legacy = await project('Legacy project')
   await skills.install(owner, code, version, undefined, legacy.id)
   const installed = await changed(removed)
@@ -174,10 +215,11 @@ test('market refresh counts as an install only when a different pin takes effect
   const { id } = await market.createItem(owner, createMarketItemSchema.parse({ kind: 'skill', sourceCode,
     title: 'Summary', summary: 'Example', status: 'published', repoPath: code }))
   const installs = market.skillInstallations
-  await db.transaction(tx => publishInternalVersion(tx, id, commit, 1))
+  const snapshot = await git.read('external/' + sourceCode, 'skills/' + code, commit)
+  await db.transaction(tx => publishInternalVersion(tx, id, commit, 1, snapshot))
   await installs.install(owner, id)
   const first = await changed()
-  await db.transaction(tx => publishInternalVersion(tx, id, 'b'.repeat(40), 2))
+  await db.transaction(tx => publishInternalVersion(tx, id, 'b'.repeat(40), 2, snapshot))
   expect(await token()).toBe(first)
   await installs.install(owner, id)
   expect(await token()).toBe(first)
@@ -192,4 +234,67 @@ test('market refresh counts as an install only when a different pin takes effect
   const removed = await changed(second)
   await installs.uninstall(owner, id)
   expect(await token()).toBe(removed)
+})
+
+test.for(engines)('system and user tokens are isolated per kind, including rollback (%s)', async (databaseUrl, t) => {
+  const { db } = await fixture(t, databaseUrl)
+  const all = () => db.transaction(async tx => ({
+    user: await currentResourceToken(tx, owner.userId, 'skill'),
+    plugin: await currentResourceToken(tx, owner.userId, 'plugin', true),
+    system: await currentResourceToken(tx, '_system', 'skill'),
+    sharedPlugin: await currentResourceToken(tx, '_system', 'plugin', true),
+  }))
+  await db.transaction(async tx => {
+    await markResourceChange(tx, owner.userId, 'skill')
+    await markResourceChange(tx, owner.userId, 'plugin')
+    await markSystemResourceChange(tx, 'skill')
+    await markSystemResourceChange(tx, 'plugin')
+  })
+  const before = await all()
+  expect(Object.values(before)).not.toContain(null)
+  expect(new Set(Object.values(before)).size).toBe(4)
+  await expect(db.transaction(async tx => {
+    await markSystemResourceChange(tx, 'plugin')
+    await markResourceChange(tx, owner.userId, 'plugin')
+    throw new Error('rollback')
+  })).rejects.toThrow('rollback')
+  expect(await all()).toEqual(before)
+  await db.transaction(tx => markSystemResourceChange(tx, 'plugin'))
+  const after = await all()
+  expect(after).toEqual({ ...before, sharedPlugin: expect.any(String) })
+  expect(after.sharedPlugin).not.toBe(before.sharedPlugin)
+})
+
+test.for(engines)('repairing missing plugin metadata on a pinned commit leaves installation and marker stamps alone (%s)', async (databaseUrl, t) => {
+  const { db } = await fixture(t, databaseUrl)
+  const userId = owner.userId
+  const location = { ownerUserId: userId, skillKey: 'repo_123' }
+  const metadata = { sourceCode: 'external', sourceName: 'External', title: 'Original', contentHash: '1'.repeat(64) }
+  const inventory = { packageDigest: '2'.repeat(64), packageVersion: '1.0.0', pluginSkills: [] }
+  const activation = { ...location, skillCode: code, scopeType: 'user' as const, scopeId: userId,
+    versionNumber: 1, source: 'repository' as const, sourceCommit: commit, releaseRequestId: null }
+  await db.transaction(async raw => {
+    const tx = packageTransaction(raw, 'plugin')
+    await tx.run(`INSERT INTO market_sources (source_code, kind, name, git_provider, repo_url, default_branch, enabled)
+      VALUES ('external', 'plugin', 'External', 'github', 'https://github.com/test/plugins', 'main', false)`)
+    await tx.run(`INSERT INTO market_items (id, source_code, kind, plugin_code, title, summary, tags, repo_path, status, published_at)
+      VALUES (123, 'external', 'plugin', $1, 'New', 'Example', $2, 'tools', 'unlisted', now())`, [code, []])
+    await activate(tx, { ...activation, payload: { metadata } }, undefined)
+  })
+  const read = () => db.transaction(async tx => {
+    const [row] = await tx.rows<{ installed_at: Date; installation_metadata: unknown }>(`SELECT installed_at, installation_metadata
+      FROM managed_package_installations WHERE package_kind='plugin' AND user_id=$1`, [userId])
+    return { ...row, token: await currentResourceToken(tx, userId, 'plugin') }
+  })
+  const before = await read()
+  const repair = (contentHash = metadata.contentHash) => db.transaction(async raw => {
+    const tx = packageTransaction(raw, 'plugin')
+    const payload = { metadata: { ...metadata, ...inventory, title: 'New', contentHash } }
+    await activate(tx, { ...activation, payload }, await effective(tx, location))
+  })
+  await repair('3'.repeat(64))
+  expect(await read()).toEqual(before)
+  await repair()
+  await repair()
+  expect(await read()).toEqual({ ...before, installation_metadata: { ...metadata, ...inventory } })
 })

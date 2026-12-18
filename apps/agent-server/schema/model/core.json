@@ -538,6 +538,7 @@
       {"name": "updated_by_user_id","type": "text","nullable": true,"limit": 128}
     ],
     "constraints": [
+      {"name": "users_reserved_id_check","kind": "check","expression": "user_id <> '_system'"},
       {"name": "users_username_key","kind": "unique","columns": ["username"]},
       {"name": "users_username_format","kind": "check","expression": "username REGEXP '^[a-z0-9][a-z0-9._-]{0,63}$'"},
       {"name": "users_platform_role_check","kind": "check","expression": "platform_role IN ('member', 'admin')"},

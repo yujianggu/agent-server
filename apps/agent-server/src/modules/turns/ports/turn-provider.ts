@@ -35,7 +35,7 @@ export interface ProviderInput {
   // Server-only callback. A transient execution environment has no persistent location.
   inspectSkills?(location: SkillInstallLocation | null): Promise<void>
   projectSkills?: ProjectSkillContext
-  beforeDispatch(verifiedSkillToken?: string | null): Promise<void>
+  beforeDispatch(verifiedSkillToken?: string | null, verifiedSystemToken?: string | null): Promise<void>
   bindTurn(turnId: string): Promise<void>
   delta(text: string): Promise<void>
   replace(text: string): Promise<void>

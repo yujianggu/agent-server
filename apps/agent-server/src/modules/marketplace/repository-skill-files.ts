@@ -4,8 +4,9 @@ import { inspectPluginStructure, managedSkillCommitSchema, managedSkillFileBytes
 import { z } from 'zod'
 import { boundedBytes, discardBody } from '../../adapters/library/http.js'
 import { ServiceError } from '../../service-error.js'
+import { sourceHash } from '../managed-skills/skill-source-digest.js'
 import { repositorySkillMetadata, validateRepositorySkillEntry } from '../managed-skills/validate-source.js'
-import { validateManagedPlugin } from '../managed-plugins/validate-source.js'
+import { inspectPluginFiles, validateManagedPlugin } from '../managed-plugins/validate-source.js'
 import type { RepositoryDiscovery, SourceSyncError, SyncEntry } from './source-sync-plan.js'
 import { githubSkillArchive } from './github-skill-archive.js'
 import { withPublicGit } from './github-public-git.js'
@@ -19,7 +20,7 @@ const pluginEntry = '.codex-plugin/plugin.json'
 const skillEntry = 'SKILL.md'
 type Kind = RepositoryMarketSource['kind']
 const entryPath = (kind: Kind) => kind === 'plugin' ? pluginEntry : skillEntry
-const maxScanSkills = 256
+export const maxScanSkills = 256
 const maxScanBytes = 64 * 1024 * 1024
 type Selection = Pick<CreateMarketItemInput, 'kind' | 'sourceCode' | 'repoPath' | 'repoPathType' | 'repoRef' | 'repoRefType'>
 
@@ -221,7 +222,7 @@ async function gitlabTree(location: Location, ref: string, refType: MarketItem['
   return remoteTree(commit, entries, entry => base + '/blobs/' + entry.sha + '/raw')
 }
 
-function safePath(path: string, scan: boolean) {
+export function safePath(path: string, scan: boolean) {
   const parts = path.split('/')
   if ((scan ? Buffer.byteLength(path) > 1024 : path.length > 192) || parts.length > (scan ? 32 : 10)
     || /[\\:\p{Cc}\p{Cf}\p{Cs}]/u.test(path)
@@ -346,19 +347,22 @@ function label(value: string, max: number) {
 
 function pluginMetadata(files: ManagedSkillSources) {
   const body = files.files.find(entry => entry.path === pluginEntry)!
-  const info = inspectPluginStructure(files.files.map(entry => entry.path), manifestText(Buffer.from(body.content, 'base64')))
+  const info = inspectPluginFiles(files, manifestText(Buffer.from(body.content, 'base64')))
   if (info.errors.length) throw new ServiceError('PLUGIN_PACKAGE_INVALID', 422)
   let compatibility = info.reasons[0]
+  let plugin
   if (info.executable) {
-    try { validateManagedPlugin(info.name, files, true) }
-    catch (error) {
+    try {
+      const { packageVersion, packageDigest, pluginSkills } = validateManagedPlugin(info.name, files, true)
+      plugin = { packageVersion, packageDigest, pluginSkills }
+    } catch (error) {
       if (!(error instanceof ServiceError)) throw error
       compatibility = '此插件仅支持预览（' + error.code + '）。'
     }
   }
   return { skillCode: info.name, title: label(info.displayName, 80) || info.name,
     summary: label(info.description, 500) || info.name, authorName: label(info.authorName, 128) || null,
-    upstreamVersion: info.version, ...(compatibility ? { compatibility: label(compatibility, 500) } : {}) }
+    upstreamVersion: info.version, ...(plugin && { plugin }), ...(compatibility ? { compatibility: label(compatibility, 500) } : {}) }
 }
 
 function packageRoots(tree: Tree, kind: Kind) {
@@ -391,14 +395,6 @@ function subtree(tree: Tree, prefix: string, count: (bytes: number) => void): Tr
   } }
 }
 
-// readFiles sorts relative paths and records the executable bit. The upstream commit and parent path
-// are deliberately outside the digest so unrelated commits and directory moves do not bump versions.
-function contentHash({ directories, files }: ManagedSkillSources) {
-  const hash = createHash('sha256').update(JSON.stringify(directories))
-  for (const file of files) hash.update(JSON.stringify([file.path, !!file.executable, file.content]))
-  return hash.digest('hex')
-}
-
 async function scanPackages(tree: Tree, root: string, signal: AbortSignal, kind: Kind): Promise<RepositoryDiscovery> {
   const roots = packageRoots(tree, kind)
   const entries: SyncEntry[] = []
@@ -418,7 +414,7 @@ async function scanPackages(tree: Tree, root: string, signal: AbortSignal, kind:
     try {
       const files = await readFiles(subtree(tree, prefix, count), signal, kind)
       const metadata = kind === 'plugin' ? pluginMetadata(files) : repositorySkillMetadata(files)
-      entries.push({ ...metadata, repoPath, files, contentHash: contentHash(files) })
+      entries.push({ ...metadata, repoPath, files, contentHash: sourceHash(files) })
     } catch (error) {
       if (!(error instanceof ServiceError) || total > maxScanBytes) throw error
       if (kind === 'plugin' && error.status === 422) {

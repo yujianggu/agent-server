@@ -17,7 +17,13 @@ function readPlugins(key: string) {
   }
 }
 
-export function ProjectInstalledPlugins({ workspaceKey, projectId }: { workspaceKey: string; projectId: string }) {
+type ProjectInstallationProps = { workspaceKey: string; projectId: string }
+
+export function ProjectInstalledSkills({ workspaceKey, projectId }: ProjectInstallationProps) {
+  return <InstalledSkillsWorkspace workspaceKey={workspaceKey} plugins={[]} project={{ id: projectId, kind: 'skill' }} />
+}
+
+export function ProjectInstalledPlugins({ workspaceKey, projectId }: ProjectInstallationProps) {
   const key = pluginDirectoryKey(workspaceKey)
   const [{ plugins, error }, setResult] = useState(() => readPlugins(key))
   const reload = () => setResult(readPlugins(key))
@@ -45,7 +51,7 @@ export function ProjectInstalledPlugins({ workspaceKey, projectId }: { workspace
       </ul>
     </section>}
   </>
-  return <InstalledSkillsWorkspace workspaceKey={workspaceKey} plugins={[]} project={{ id: projectId, legacy }} />
+  return <InstalledSkillsWorkspace workspaceKey={workspaceKey} plugins={[]} project={{ id: projectId, kind: 'plugin', legacy }} />
 }
 
 export function ProjectInstalledExperts({ navigate }: { navigate: Navigate }) {

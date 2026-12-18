@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
 import type { MarketGitCredential, MarketKind, RepositoryMarketSource } from '@agent-server/protocol'
 import type { Database, Transaction } from '../../adapters/persistence/database.js'
 import { managedMarketSource, managedMarketSourceInTransaction } from '../../adapters/persistence/managed-market-source.js'
@@ -62,5 +64,7 @@ export function createManagedSkills(database: Database, directory: string, exter
   const source = createSkillSource(database, directory, async signal => {
     await (await git()).refreshInstalledCheckout('skill', signal)
   })
-  return { repository, git, installedSync, skillChanges: new SkillChangeResolver(database, repository, { root: directory, source }) }
+  const systemDirectory = resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'), 'skills')
+  const skillChanges = new SkillChangeResolver(database, repository, { root: directory, source, systemDirectory })
+  return { repository, git, installedSync, skillChanges }
 }

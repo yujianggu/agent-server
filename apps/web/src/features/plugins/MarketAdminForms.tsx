@@ -1,4 +1,8 @@
 import { useState, type FormEvent } from 'react'
+import { Select } from '../../app/Select'
+import { useProjectRequest } from '../projects/queries'
+import { managedPluginsApi } from './managed-plugins-api'
+import { managedSkillsApi } from './managed-skills-api'
 import { MarketSkillProfile } from './MarketSkillProfile'
 import { RepositoryRootFields, RepositoryVisibility } from './AdminMarketSourceForm'
 import { Box, ExternalLink, Puzzle, UserRound } from 'lucide-react'
@@ -14,9 +18,9 @@ const fieldNames: Record<string, string> = {
   repoPathType: '路径类型', repoRefType: 'Git 引用类型', repoRef: 'Git 引用',
 }
 
-function fieldError(issues: readonly { path: readonly PropertyKey[] }[], skillDrawer = false) {
+function fieldError(issues: readonly { path: readonly PropertyKey[] }[], drawer?: MarketKind) {
   const field = String(issues[0]?.path[0] ?? '')
-  const label = skillDrawer && field === 'title' ? '技能名称' : fieldNames[field]
+  const label = drawer && field === 'title' ? (drawer === 'plugin' ? '插件名称' : '技能名称') : fieldNames[field]
   return label ? `请检查「${label}」的填写格式。` : '请检查表单填写格式。'
 }
 
@@ -135,7 +139,21 @@ function itemValues(kind: MarketKind, form: HTMLFormElement, synced?: MarketItem
   })
 }
 
-export function MarketItemForm({ kind, item, sources, busy, close, save, submitError, skillDrawer = false }: {
+function MarketCategory({ kind, category }: { kind: MarketKind; category?: string | null }) {
+  const api = kind === 'plugin' ? managedPluginsApi : managedSkillsApi
+  const categories = useProjectRequest(api.marketCategories, kind === 'plugin' ? '无法读取插件市场分类。' : '无法读取技能市场分类。')
+  const names = new Set(categories.data?.items.map(item => item.name))
+  if (category) names.add(category)
+  return <div>
+    <label>分类<Select name="category" defaultValue={category ?? ''}>
+      <option value="">{categories.loading ? '正在加载分类…' : '未分类'}</option>
+      {Array.from(names, name => <option key={name} value={name}>{name}</option>)}
+    </Select></label>
+    {categories.error && <p role="alert">{categories.error} <button type="button" className="text-button" onClick={categories.reload}>重试</button></p>}
+  </div>
+}
+
+export function MarketItemForm({ kind, item, sources, busy, close, save, submitError, drawer = false }: {
   kind: MarketKind
   item?: MarketItem
   sources: RepositoryMarketSource[]
@@ -143,7 +161,7 @@ export function MarketItemForm({ kind, item, sources, busy, close, save, submitE
   close: () => void
   save: (input: CreateMarketItemInput) => void
   submitError?: string
-  skillDrawer?: boolean
+  drawer?: boolean
 }) {
   const [refType, setRefType] = useState<string>(item?.repoRefType ?? '')
   const [preview, setPreview] = useState<CreateMarketItemInput>()
@@ -155,19 +173,19 @@ export function MarketItemForm({ kind, item, sources, busy, close, save, submitE
     if (busy) return
     const result = itemValues(kind, form, item?.syncManaged ? item : undefined)
     if (!result.success) {
-      setError(fieldError(result.error.issues, skillDrawer))
+      setError(fieldError(result.error.issues, drawer ? kind : undefined))
       return
     }
     setError('')
     return result.data
   }
 
-  const sourceField = <label className={skillDrawer ? 'market-admin-wide' : undefined}>来源<select name="sourceCode" aria-label="来源" disabled={item?.syncManaged} required defaultValue={item?.sourceCode ?? sources[0]?.sourceCode ?? ''}>
+  const sourceField = <label className={drawer ? 'market-admin-wide' : undefined}>来源<Select name="sourceCode" aria-label="来源" disabled={item?.syncManaged} required defaultValue={item?.sourceCode ?? sources[0]?.sourceCode ?? ''}>
     <option value="" disabled>选择来源</option>
     {sources.map(source => <option key={source.sourceCode} value={source.sourceCode}>
       {source.name}{source.enabled ? '' : '（已停用）'}
     </option>)}
-  </select></label>
+  </Select></label>
 
   return <>
     <form className="market-admin-form" onSubmit={event => {
@@ -176,39 +194,39 @@ export function MarketItemForm({ kind, item, sources, busy, close, save, submitE
       if (values) save(values)
     }} hidden={!!preview}>
       <fieldset disabled={busy}>
-        {skillDrawer ? <MarketSkillProfile item={item} /> : <>
+        {drawer ? <MarketSkillProfile kind={kind} item={item} /> : <>
           {sourceField}
           <label>标题<input name="title" maxLength={80} required defaultValue={item?.title} autoFocus /></label>
         </>}
         <label className="market-admin-wide">简介<textarea name="summary" rows={3} maxLength={500} required defaultValue={item?.summary} /></label>
-        {!skillDrawer && <>
+        {!drawer && <>
           <label>图标地址<input name="iconUrl" type="url" maxLength={2048} defaultValue={item?.iconUrl ?? ''} /></label>
           <label>作者<input name="authorName" maxLength={128} defaultValue={item?.authorName ?? ''} /></label>
           <label>作者头像地址<input name="authorAvatarUrl" type="url" maxLength={2048} defaultValue={item?.authorAvatarUrl ?? ''} /></label>
         </>}
-        <label>分类<input name="category" maxLength={64} defaultValue={item?.category ?? ''} /></label>
-        <label className={skillDrawer ? undefined : 'market-admin-wide'}>标签<textarea name="tags" rows={2} maxLength={820} defaultValue={item?.tags.join('\n') ?? ''}
+        <MarketCategory kind={kind} category={item?.category} />
+        <label className={drawer ? undefined : 'market-admin-wide'}>标签<textarea name="tags" rows={2} maxLength={820} defaultValue={item?.tags.join('\n') ?? ''}
           placeholder="每行一个标签" /></label>
-        {skillDrawer && <>
+        {drawer && <>
           <h3 className="skill-card-section market-admin-wide">仓库信息</h3>
           {sourceField}
         </>}
         <label>仓库内路径<input name="repoPath" readOnly={item?.syncManaged} maxLength={1024} defaultValue={item?.repoPath ?? ''} placeholder="留空表示仓库根目录" /></label>
-        <label>路径类型<select name="repoPathType" disabled={item?.syncManaged} aria-label="路径类型" defaultValue={item?.repoPathType ?? 'directory'}>
+        <label>路径类型<Select name="repoPathType" disabled={item?.syncManaged} aria-label="路径类型" defaultValue={item?.repoPathType ?? 'directory'}>
           <option value="directory">目录</option><option value="file">文件</option>
-        </select></label>
-        <label>Git 引用类型<select name="repoRefType" disabled={item?.syncManaged} aria-label="Git 引用类型" value={refType} onChange={event => setRefType(event.target.value)}>
+        </Select></label>
+        <label>Git 引用类型<Select name="repoRefType" disabled={item?.syncManaged} aria-label="Git 引用类型" value={refType} onChange={event => setRefType(event.target.value)}>
           <option value="">来源分支</option><option value="branch">分支</option><option value="tag">标签</option><option value="commit">提交</option>
-        </select></label>
+        </Select></label>
         <label>Git 引用<input name="repoRef" readOnly={item?.syncManaged} maxLength={255} defaultValue={item?.repoRef ?? ''} disabled={!refType} required={!!refType} /></label>
         {item?.syncManaged ? <p className="market-admin-wide market-admin-hint">
-          {skillDrawer ? '内部版本 ' : <>{kind === 'plugin' ? '插件' : '技能'}代号 <code>{item.pluginCode || item.skillCode}</code> · </>}v{item.version}。来源、仓库内路径和 Git 引用由同步任务维护。
+          {drawer ? '内部版本 ' : <>{kind === 'plugin' ? '插件' : '技能'}代号 <code>{item.pluginCode || item.skillCode}</code> · </>}v{item.version}。来源、仓库内路径和 Git 引用由同步任务维护。
         </p> : kind === 'plugin' ? <p className="market-admin-wide market-admin-hint">
-          {item?.pluginCode && <>已保存的插件代号为 <code>{item.pluginCode}</code>。<br /></>}
+          {!drawer && item?.pluginCode && <>已保存的插件代号为 <code>{item.pluginCode}</code>。<br /></>}
           保存时，系统从 <code>.codex-plugin/plugin.json</code> 读取 <code>name</code> 作为插件代号。
-          同一来源内代号须唯一。未同步的卡片提供仓库链接。
+          同一来源内代号须唯一。发布后可查看仓库，完成同步后才能安装。
         </p> : <p className="market-admin-wide market-admin-hint">
-          {!skillDrawer && item?.skillCode && <>已保存的技能代号为 <code>{item.skillCode}</code>。<br /></>}
+          {!drawer && item?.skillCode && <>已保存的技能代号为 <code>{item.skillCode}</code>。<br /></>}
           新建卡片、变更仓库目标或上架时，系统从技能目录下的 <code>SKILL.md</code> 读取 <code>name</code> 作为技能代号。
           同一来源内代号须唯一，草稿和已下架卡片也占用代号。不同来源可使用相同代号。
         </p>}
@@ -216,7 +234,7 @@ export function MarketItemForm({ kind, item, sources, busy, close, save, submitE
       {!preview && (error || submitError) && <p className="market-admin-error" role="alert">{error || submitError}</p>}
       <footer className="modal-footer market-admin-actions">
         <button type="button" className="market-admin-button" disabled={busy} onClick={close}>取消</button>
-        {!skillDrawer && <button type="button" className="market-admin-button" disabled={busy || !sources.length} onClick={event => {
+        {!drawer && <button type="button" className="market-admin-button" disabled={busy || !sources.length} onClick={event => {
           const form = event.currentTarget.form
           if (form?.reportValidity()) setPreview(validate(form))
         }}>预览卡片</button>}

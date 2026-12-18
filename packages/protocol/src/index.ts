@@ -180,7 +180,10 @@ export const turnSkillNoticeSchema = z.object({
 })
 export type TurnSkillNotice = z.infer<typeof turnSkillNoticeSchema>
 export const turnSkillNoticesSchema = z.object({ notices: z.array(turnSkillNoticeSchema).min(1) })
+export const turnPluginNoticeSchema = z.strictObject({ state: z.enum(['unavailable', 'recovered']) })
+export type TurnPluginNotice = z.infer<typeof turnPluginNoticeSchema>
 export const turnSchema = z.object({
+  pluginNotice: turnPluginNoticeSchema.optional(),
   skillNotices: z.array(turnSkillNoticeSchema).optional(),
   id: idSchema,
   userMessageId: idSchema,
@@ -211,6 +214,7 @@ export const conversationEventSchema = z.discriminatedUnion('type', [
   z.object({ ...eventFields, type: z.literal('turn.started'), data: turnPayload }),
   z.object({ ...eventFields, type: z.literal('turn.stopping'), data: turnPayload }),
   z.object({ ...eventFields, type: z.literal('turn.finished'), data: turnPayload }),
+  z.object({ ...eventFields, type: z.literal('turn.plugin_notice'), data: turnPluginNoticeSchema }),
   z.object({ ...eventFields, type: z.literal('turn.skill_notice'), data: turnSkillNoticesSchema }),
   z.object({ ...eventFields, type: z.literal('turn.feedback'), data: turnFeedbackUpdateSchema }),
   z.object({ ...eventFields, type: z.literal('message.delta'), data: z.object({ messageId: idSchema, text: z.string(), sequence: positiveSequence, createdAt: timestamp }) }),

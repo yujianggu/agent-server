@@ -3,7 +3,7 @@ import { Copy, FileText, Save } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { PluginStructurePanel } from './PluginStructurePanel'
-import type { SavePluginChange } from './PluginSkillDialog'
+import type { OpenPluginSkillDialog } from './PluginSkillDialog'
 import { pluginEntryPath } from './plugin-sources'
 import { SkillSourceTree } from './SkillSourceTree'
 import type { SkillFileDraft } from './skill-source-drafts'
@@ -229,14 +229,15 @@ function FileReader({ sources, file, saveNotice, disabled, autoFocus, readOnly =
   </section>
 }
 
-export function SkillSourceBrowser({ dirtyPaths, onCreate, onPluginChange, ...reader }: ReaderProps & {
-  onPluginChange?: SavePluginChange
+export function SkillSourceBrowser({ dirtyPaths, onCreate, onPluginEdit, authorView = !!onPluginEdit, ...reader }: ReaderProps & {
+  authorView?: boolean
+  onPluginEdit?: OpenPluginSkillDialog
   dirtyPaths: ReadonlySet<string>
   onCreate?: (directory: string, name: string, kind: 'file' | 'directory') => Promise<void>
 }) {
   return <>
     {reader.sources.files.some(file => file.path === pluginEntryPath) && <PluginStructurePanel sources={reader.sources}
-      disabled={reader.disabled} onSelect={reader.onSelect} save={onPluginChange} />}
+      disabled={reader.disabled || !reader.draftsReady} onSelect={reader.onSelect} edit={onPluginEdit} authorView={authorView} />}
     <div className="skill-source-layout">
       <SkillSourceTree sources={reader.sources} selected={reader.file.path} disabled={reader.disabled}
         dirtyPaths={dirtyPaths} onSelect={reader.onSelect} onCreate={onCreate} />
@@ -248,14 +249,14 @@ export function SkillSourceBrowser({ dirtyPaths, onCreate, onPluginChange, ...re
 const noEdits = () => {}
 const noDrafts = new Set<string>()
 
-export function ReadonlySkillSources({ sources, entryPath = skillEntryPath, initialPath }: {
-  sources: SkillSources; entryPath?: string; initialPath?: string
+export function ReadonlySkillSources({ sources, entryPath = skillEntryPath, initialPath, authorView }: {
+  sources: SkillSources; entryPath?: string; initialPath?: string; authorView?: boolean
 }) {
   const [selectedPath, setSelectedPath] = useState(initialPath)
   const file = sources.files.find(entry => entry.path === selectedPath)
     ?? sources.files.find(entry => entry.path === entryPath)
     ?? sources.files[0]
   if (!file) return <p className="skill-source-muted">暂无源文件。</p>
-  return <SkillSourceBrowser sources={sources} file={file} readOnly disabled={false} autoFocus={false}
+  return <SkillSourceBrowser sources={sources} file={file} readOnly disabled={false} autoFocus={false} authorView={authorView}
     draftsReady draftPending={false} dirtyPaths={noDrafts} onSelect={setSelectedPath} onDraftChange={noEdits} onSave={noEdits} />
 }

@@ -126,12 +126,15 @@ export const marketSourceSchema = z.discriminatedUnion('sourceType', [
     ...registeredSourceFields,
     sourceType: z.literal('official'),
     credentialConfigured: z.boolean().optional(),
+    gitUsername: marketGitCredentialSchema.shape.username.optional(),
     ...officialRepositoryFields,
   }),
 ])
 export const marketSourcesSchema = z.object({ sources: z.array(marketSourceSchema), canManage: z.boolean() })
 
 export const repositorySkillInstallationSchema = z.object({
+  skillCode: marketSkillCodeSchema.optional(),
+  pluginCode: marketSkillCodeSchema.optional(),
   pluginSkills: z.array(z.object({ id: z.string(), path: z.string() })).optional(),
   itemId: marketItemIdSchema,
   sourceCode: marketSourceCodeSchema,
@@ -182,10 +185,13 @@ export const createMarketItemSchema = z.strictObject({
   if ((value.repoRefType === null) !== (value.repoRef === null)) return false
   return value.repoRefType !== 'commit' || /^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(value.repoRef ?? '')
 })
+const marketItemRevision = z.string().regex(/^[a-f0-9]{64}$/)
 export const updateMarketItemSchema = z.strictObject(itemFields).omit({ kind: true }).partial()
-  .refine(value => Object.keys(value).length > 0)
+  .extend({ expectedRevision: marketItemRevision, status: z.literal('published').optional() })
+  .refine(value => Object.keys(value).length > 1)
 export const marketItemSchema = z.object({
   id: marketItemIdSchema,
+  revision: marketItemRevision.optional(),
   ...itemFields,
   skillCode: marketSkillCodeSchema.nullable(),
   pluginCode: marketSkillCodeSchema.nullable().optional(),

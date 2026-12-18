@@ -20,17 +20,19 @@ const marketQuery = z.strictObject({
 })
 
 const reviewedMarketCard = z.strictObject({
-  sourceCode: marketSourceCodeSchema, skillCode: marketSkillCodeSchema, title: marketItemSchema.shape.title,
-  status: marketItemStatusSchema, repoPath: marketItemSchema.shape.repoPath, repoPathType: marketItemSchema.shape.repoPathType,
+  sourceCode: marketSourceCodeSchema, title: marketItemSchema.shape.title, status: marketItemStatusSchema,
+  repoPath: marketItemSchema.shape.repoPath, repoPathType: marketItemSchema.shape.repoPathType,
   repoRef: marketItemSchema.shape.repoRef, repoRefType: marketItemSchema.shape.repoRefType,
+  expectedVersion: z.int().positive().nullable(),
 })
 
-const reviewedMarketSkill = reviewedMarketCard.extend({ expectedVersion: z.int().positive().nullable().optional() })
-const adminSkillPatch = z.union([updateMarketItemSchema, z.strictObject({
-  status: z.literal('unlisted'),
-  expected: reviewedMarketSkill.extend({ status: z.literal('published'), expectedVersion: z.int().positive().nullable() }),
-})])
-const reviewedMarketPlugin = reviewedMarketCard.omit({ skillCode: true }).extend({ pluginCode: marketSkillCodeSchema.nullable() })
+const reviewedMarketSkill = reviewedMarketCard.extend({ skillCode: marketSkillCodeSchema })
+const reviewedMarketPlugin = reviewedMarketCard.extend({ pluginCode: marketSkillCodeSchema.nullable() })
+const published = { status: z.literal('published') }
+const reviewedPublished = {
+  skill: reviewedMarketSkill.extend(published),
+  plugin: reviewedMarketPlugin.extend(published),
+}
 
 const pluginMarketAdminRoot = '/admin/plugins'
 const marketAdminRoot = '/market/admin'
@@ -56,6 +58,8 @@ export function createMarketSourcesAdminApi(market: MarketplaceRepository) {
 function marketApi(market: MarketplaceRepository, access: MarketAccess) {
   const adminRoot = access.root
   const requiredKind = adminRoot === skillMarketAdminRoot ? 'skill' : adminRoot === pluginMarketAdminRoot ? 'plugin' : undefined
+  const expected = requiredKind ? reviewedPublished[requiredKind] : z.union([reviewedPublished.skill, reviewedPublished.plugin])
+  const cardPatch = z.union([updateMarketItemSchema, z.strictObject({ status: z.literal('unlisted'), expected })])
 
   function checkKind(kind: MarketKind) {
     if (requiredKind && kind !== requiredKind) throw new HttpError('FORBIDDEN', 403)
@@ -71,6 +75,10 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     const route = path.slice(admin ? adminRoot.length : '/market'.length)
     if (adminRoot === sourcesAdminRoot && route !== '/sources' && !route.startsWith('/sources/')) throw new HttpError('NOT_FOUND', 404)
     const method = request.method
+    async function sendQuery(result: unknown) {
+      await requireActiveSession()
+      return success(response, result)
+    }
     if (adminRoot===sourcesAdminRoot && /^\/sources\/[^/]+\//.test(route)) {
       return sourceSyncApi(market.sourceSync,actor,route,params,request,response,requireActiveSession)
     }
@@ -81,12 +89,12 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       const credential = source.sourceType === 'official' && !source.credential && source.sourceCode
         ? await market.officialCredential(actor, { ...source, sourceCode: source.sourceCode })
         : source.credential
-      return success(response, await testMarketConnection({ ...source, credential }))
+      return sendQuery(await testMarketConnection({ ...source, credential }))
     }
     if (method === 'GET' && route === '/sources') {
       const kind = adminRoot === sourcesAdminRoot && !params.has('kind') ? undefined
         : checkKind(parse(marketKindSchema, params.get('kind') ?? requiredKind))
-      return success(response, { sources: await market.sources(actor, kind, admin, adminRoot === sourcesAdminRoot), canManage })
+      return sendQuery({ sources: await market.sources(actor, kind, admin, adminRoot === sourcesAdminRoot), canManage })
     }
     if (!admin && method === 'GET' && (route === '/skills' || route === '/plugins')) {
       const query = parse(marketQuery.omit({ kind: true, status: true }), {
@@ -95,8 +103,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       })
       const result = await market.skillCatalog(actor, { ...query, limit: boundedInteger(params.get('limit'), 24, 1, 100) },
         route === '/plugins' ? 'plugin' : 'skill')
-      await requireActiveSession()
-      return success(response, result)
+      return sendQuery(result)
     }
     if (method === 'GET' && route === '/items') {
       const query = parse(marketQuery, { kind: params.get('kind') ?? requiredKind, sourceCode: params.get('sourceCode') || undefined,
@@ -108,10 +115,9 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
         if (query.cursor !== undefined) throw new HttpError('INVALID_INPUT', 400)
         const page = boundedInteger(params.get('page'), 1, 1, 2_147_483_647)
         const result = await market.skillItemsPage(actor, { ...query, limit, page }, requiredKind)
-        await requireActiveSession()
-        return success(response, result)
+        return sendQuery(result)
       }
-      return success(response, await market.items(actor, { ...query, limit }, admin))
+      return sendQuery(await market.items(actor, { ...query, limit }, admin))
     }
 
     if (!admin && method === 'GET' && (route === '/skill-installations' || route === '/plugin-installations')) {
@@ -119,7 +125,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
       const projectId = parse(projectIdSchema.optional(), params.get('projectId') ?? undefined)
       const scope = parse(z.enum(['user', 'project']), params.get('scope') ?? (projectId ? 'project' : 'user'))
       const installs = route === '/plugin-installations' ? market.pluginInstallations : market.skillInstallations
-      return success(response, { items: await installs.list(actor, scope, projectId) })
+      return sendQuery({ items: await installs.list(actor, scope, projectId) })
     }
     const artifact = /^\/items\/([^/]+)\/(sources|download)$/.exec(route)
     if (!admin && artifact && method==='GET') {
@@ -132,8 +138,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
         return sendArchive(response, id, zip, kind)
       }
       const files = await market.sourceSync.files(actor,id,version)
-      await requireActiveSession()
-      return success(response,files)
+      return sendQuery(files)
     }
 
     const installation = /^\/items\/([^/]+)\/installation(?:\/(sources|refresh|download))?$/.exec(route)
@@ -171,7 +176,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     }
 
     const item = /^\/items\/([^/]+)$/.exec(route)
-    if (method === 'GET' && item) return success(response, await market.item(actor, parse(marketItemReferenceSchema, item[1]), admin, requiredKind))
+    if (method === 'GET' && item) return sendQuery(await market.item(actor, parse(marketItemReferenceSchema, item[1]), admin, requiredKind))
     if (admin && method === 'POST' && route === '/sources') {
       const body = await readJson(request)
       const input = adminRoot === sourcesAdminRoot ? parse(adminCreateMarketSourceSchema, body) : parse(createMarketSourceSchema, body)
@@ -187,7 +192,7 @@ function marketApi(market: MarketplaceRepository, access: MarketAccess) {
     }
     if (admin && method === 'PATCH' && item) {
       const id = parse(marketItemReferenceSchema, item[1])
-      const input = parse(requiredKind === 'skill' ? adminSkillPatch : updateMarketItemSchema, await readJson(request))
+      const input = parse(cardPatch, await readJson(request))
       await requireActiveSession()
       return success(response, await market.updateItem(actor, id, input, requiredKind, requireActiveSession))
     }

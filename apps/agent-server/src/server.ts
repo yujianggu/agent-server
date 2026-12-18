@@ -10,13 +10,13 @@ import type { HomeWorkItemRepository } from './modules/home-work-items/repositor
 import type { BusinessDashboardRepository } from './modules/business-dashboards/repository.js'
 import type { BusinessSystemRepository } from './modules/business-systems/ports/business-system-repository.js'
 import type { LibraryService } from './modules/library/service.js'
-import type { ListSystemSkillInstallations, ManagedSkills } from './modules/managed-skills/service.js'
+import type { ManagedSkills, PackageDirectory } from './modules/managed-skills/service.js'
 import { publicationRuntime } from './modules/managed-skills/publication-worker.js'
 import { managedPluginExpertCapabilities } from './modules/managed-plugins/expert-capabilities.js'
 import { createExpertCapabilityCatalog, withInstalledExpertPlugins, type ExpertCapabilityCatalog } from './modules/experts/application/capabilities.js'
 import type { ExpertRepository } from './modules/experts/ports/expert-repository.js'
 import type { MarketplaceRepository } from './modules/marketplace/marketplace-repository.js'
-import { createRunner, type ReportEvent } from './modules/turns/application/runner.js'
+import { createRunner, type PluginChecks, type ReportEvent } from './modules/turns/application/runner.js'
 import type { TurnProvider } from './modules/turns/ports/turn-provider.js'
 import { ServiceError } from './service-error.js'
 import type { Actor, ConversationRepository } from './modules/conversations/ports/conversation-repository.js'
@@ -36,11 +36,12 @@ import { HttpError, json, publicError, success, validateRequestOrigin } from './
 import { serveWeb } from './transport/http/static-web.js'
 
 type ServerOptions = {
-  store: ConversationRepository & TurnRepository & {
+  store: ConversationRepository & TurnRepository & PackageDirectory & {
     adminProjects: AdminProjects
     systemSkills: SystemSkillService
+    systemPlugins: SystemSkillService
     adminSkillInstallations: AdminSkillInstallations
-    listSystemSkillInstallations: ListSystemSkillInstallations
+    adminPluginInstallations: AdminSkillInstallations
     projectManagement: ProjectRepository
     expertManagement: ExpertRepository
     market: MarketplaceRepository
@@ -62,7 +63,10 @@ type ServerOptions = {
   installedPlugins?: Pick<SkillInstallSync, 'backfill' | 'recover'>
   installedSkills?: Pick<SkillInstallSync, 'backfill' | 'recover'>
   managedSkills?: ManagedSkills
-  managedPlugins?: ManagedSkills
+  managedPlugins?: ManagedSkills & {
+    pluginChanges?: PluginChecks
+    backfillSystemPlugins?: (signal: AbortSignal) => Promise<void>
+  }
   allowLibraryExecution?: boolean
   feishuOAuth?: FeishuOAuthHttp
   publicOrigin?: string
@@ -86,7 +90,7 @@ export function createAgentServer(options: ServerOptions) {
   const expertCapabilities = options.managedPlugins
     ? withInstalledExpertPlugins(configuredCapabilities, managedPluginExpertCapabilities(options.managedPlugins, store.market.pluginInstallations)) : configuredCapabilities
   const runner = createRunner(store, provider, pollMs, report, attachments, library, allowLibraryExecution,
-    expertCapabilities, options.managedSkills?.skillChanges)
+    expertCapabilities, options.managedSkills?.skillChanges, options.managedPlugins?.pluginChanges)
   const api = createApi({ store, modelProvider: provider, marketAdminUserIds: options.marketAdminUserIds,
     businessDashboardAdminUserIds: options.businessDashboardAdminUserIds, canAccessAdmin: managedAuth?.canAccessAdmin,
     userAccess: options.userAccess, dictionaries: options.dictionaries, workDirectories: options.workDirectories, publicOrigin,
@@ -164,7 +168,8 @@ export function createAgentServer(options: ServerOptions) {
     runner.start()
     publicationRecovery = Promise.all([skillPublications?.run(shutdown.signal), pluginPublications?.run(shutdown.signal)])
     syncRecovery = store.market.sourceSync.run(shutdown.signal, report)
-    if (options.installedPlugins) pluginRecovery = recoverInstalledSkills(options.installedPlugins, shutdown.signal, report)
+    if (options.installedPlugins) pluginRecovery = recoverInstalledSkills(options.installedPlugins, shutdown.signal, report,
+      undefined, options.managedPlugins?.backfillSystemPlugins)
     if (options.installedSkills) installRecovery = recoverInstalledSkills(options.installedSkills, shutdown.signal, report)
     scheduler = runScheduler(store.schedules, shutdown.signal, report)
     const bound = server.address() as AddressInfo

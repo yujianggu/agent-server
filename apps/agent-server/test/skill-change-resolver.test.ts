@@ -153,13 +153,13 @@ test('a project inherits other user skills while its own pin wins, then removing
   select.mockRestore()
   await withAuditUser(owner.userId, () => seedAdminSkillInstallations(db, owner.userId))
   await withAuditUser(owner.userId, () => db.transaction(async tx => {
-    await tx.run("INSERT INTO managed_skills (id, skill_code, name, summary) VALUES (124,'notes','Notes','Example')")
-    await tx.run(`INSERT INTO managed_skill_installable_versions
-      (skill_id, version_number, draft_commit, name, summary, confirmed_by, confirmed_at)
-      VALUES (124, 2, $1, 'Notes', 'Example', $2, now())`, [notes.sourceCommit, owner.userId])
-    await tx.run(`INSERT INTO managed_skill_installations
-      (scope_type, user_id, skill_id, skill_code, version_number, source, source_commit, installed_at)
-      VALUES ('user', $1, 124, 'notes', 2, 'mine', $2, now())`, [owner.userId, notes.sourceCommit])
+    await tx.run("INSERT INTO managed_packages (package_kind, id, package_code, name, summary) VALUES ('skill', 124,'notes','Notes','Example')")
+    await tx.run(`INSERT INTO managed_package_versions
+      (package_kind, package_id, version_number, draft_commit, name, summary, confirmed_by, confirmed_at)
+      VALUES ('skill', 124, 2, $1, 'Notes', 'Example', $2, now())`, [notes.sourceCommit, owner.userId])
+    await tx.run(`INSERT INTO managed_package_installations
+      (package_kind, scope_type, user_id, package_id, package_code, version_number, source, source_commit, installed_at)
+      VALUES ('skill', 'user', $1, 124, 'notes', 2, 'mine', $2, now())`, [owner.userId, notes.sourceCommit])
   }))
   const scope = { ...project, projectId: '9007199254740993' }
   const combined = await resolver.inspect(scope, location, token)
@@ -169,7 +169,7 @@ test('a project inherits other user skills while its own pin wins, then removing
   ])
   await save(combined!.add)
   expect(await resolver.inspect(scope, location, token)).toBeUndefined()
-  await db.transaction(tx => tx.run("DELETE FROM managed_skill_installations WHERE scope_type='project'"))
+  await db.transaction(tx => tx.run("DELETE FROM managed_package_installations WHERE package_kind='skill' AND scope_type='project'"))
   const next = await current()
   const fallback = await resolver.inspect(scope, location, next)
   expect(fallback?.replace).toEqual([{ current: combined!.add[1], target: {

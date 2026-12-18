@@ -14,12 +14,14 @@
 | 上架请求已受理后何时切换市场版本？如何查进度和取消？ | [官方发布任务](packages/README.md#官方发布任务) | [定义](packages/ontology.yaml) |
 | 作品能否删除？归档后能否复用代号、继续使用已安装版本？ | [删除、归档与恢复](lifecycle/README.md) | [定义](lifecycle/ontology.yaml) |
 | 同名技能能否上架？官方卡片怎样关联作者的作品？ | [市场卡片与技能代号](market/README.md) | [定义](market/ontology.yaml) |
+| 如何从本地 JSON 补齐插件市场卡片？ | [导入插件目录快照](market/README.md#导入插件目录快照) | [定义](market/ontology.yaml) |
 | 怎样配置官方仓库和外部来源？哪些操作需要凭据？ | [市场来源与 Git 凭据](repositories/README.md) | [定义](repositories/ontology.yaml) |
 | 何时显示「无变化」？怎样强制同步、预览和重试？如何管理上架与排除名单？ | [外部技能和插件同步与版本](sync/README.md) | [定义](sync/ontology.yaml) |
+| 聊天时怎样核验插件仓库，何时修复？ | [插件变更与仓库核验](installations/README.md#插件变更与仓库核验) | [定义](installations/ontology.yaml) |
 | 当前聊天环境的技能要改哪些？何时确认该目录已处理？ | [技能变更与本地确认](installations/README.md#技能变更与本地确认) | [定义](installations/ontology.yaml) |
 | 本机 Codex 从哪里安装项目技能？如何保护运行中的回合？ | [本机项目技能安装](installations/README.md#本机项目技能安装) | [定义](installations/ontology.yaml) |
 | Git 写入期间能否撤销安装？谁能更新有效版本？ | [安装任务与并发控制](installations/README.md#安装任务与并发控制) | [定义](installations/ontology.yaml) |
-| 管理员如何安装、升级、替换或卸载全平台的默认技能？ | [系统安装技能](installations/README.md#系统安装技能) | [定义](installations/ontology.yaml) |
+| 管理员如何安装、升级、替换或卸载全平台的默认技能和插件？ | [系统安装技能](installations/README.md#系统安装技能) · [系统安装插件](installations/README.md#系统安装插件) | [定义](installations/ontology.yaml) |
 | 同代号安装如何替换？项目、个人和预装版本哪个生效？文件存在哪里？ | [个人与项目安装](installations/README.md) | [定义](installations/ontology.yaml) |
 
 专家是可用于对话的执行角色。其修订固定指令及能力标识，分享和市场安装决定成员如何取得使用权。托管技能与插件各自维护草稿、可用版本、发布及安装。市场卡片用于发现可分发作品，执行时由具体安装记录、部署能力目录和回合记录确定实际使用的版本。

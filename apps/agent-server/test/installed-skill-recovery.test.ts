@@ -17,3 +17,19 @@ test('retries a failed historical scan, drains the journal in batches and exits 
   expect(recover).toHaveBeenCalledTimes(3)
   expect(events).toEqual(['skill_install.backfill_failed', 'skill_install.backfill'])
 })
+
+test('failed system plugin backfill does not starve the journal and stops retrying after success', async () => {
+  const controller = new AbortController()
+  const report = vi.fn()
+  const backfill = vi.fn().mockResolvedValue({ enqueued: 0, skipped: 0, unresolved: 0 })
+  const system = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+  let count = 0
+  const recover = async () => {
+    if (++count === 3) controller.abort()
+    return { processed: 0, failed: 0 }
+  }
+  await recoverInstalledSkills({ backfill, recover }, controller.signal, report, 1, system)
+  expect(system).toHaveBeenCalledTimes(2)
+  expect(backfill).toHaveBeenCalledOnce()
+  expect(report).toHaveBeenCalledWith('plugin_install.system_backfill_failed')
+})

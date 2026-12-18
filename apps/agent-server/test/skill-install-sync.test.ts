@@ -8,6 +8,8 @@ import { ServiceError } from '../src/service-error.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
 import { installTarget } from '../src/modules/managed-skills/install-target.js'
+import { currentSkillToken } from '../src/modules/managed-skills/resource-changes.js'
+import { makePendingInstallsDue } from './synced-skill-fixture.js'
 
 const commit = 'a'.repeat(40)
 const skillId = '9007199254740993'
@@ -19,10 +21,11 @@ const files = { directories: [], files: [{ path: 'SKILL.md', content: 'c2tpbGw='
 async function seed(db: Database) {
   await withAuditUser('owner', () => db.transaction(async tx => {
     await tx.run("INSERT INTO users (user_id, username, display_name) VALUES ('owner', 'report.author', 'Owner')")
-    await tx.run("INSERT INTO managed_skills (id,skill_code,name,summary) VALUES (CAST($1 AS BIGINT),'report','Report','Summary')", [skillId])
+    await tx.run(`INSERT INTO managed_packages (package_kind, id, package_code, name, summary)
+      VALUES ('skill', CAST($1 AS BIGINT),'report','Report','Summary')`, [skillId])
     for (const version of [1, 2]) {
-      await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,
-        confirmed_by,confirmed_at) VALUES (CAST($3 AS BIGINT),$1,$2,'Report','Summary','owner',now())`,
+      await tx.run(`INSERT INTO managed_package_versions (package_kind, package_id,version_number,draft_commit,name,summary,
+        confirmed_by,confirmed_at) VALUES ('skill', CAST($3 AS BIGINT),$1,$2,'Report','Summary','owner',now())`,
       [version, version === 1 ? commit : 'b'.repeat(40), skillId])
     }
   }))
@@ -43,7 +46,8 @@ test.for(engines)('queues before visibility, preserves the old version on failur
     async ensureInstalled(path: string) { if (offline) throw new Error('offline'); paths.add(path) },
     async removeInstalled(path: string) { paths.delete(path) } }
   const sync = new SkillInstallSync(db, projection)
-  const current = () => db.transaction(tx => tx.rows("SELECT version_number FROM managed_skill_installations WHERE skill_code='report'"))
+  const current = () => db.transaction(tx => tx.rows(
+    "SELECT version_number FROM managed_package_installations WHERE package_kind='skill' AND package_code='report'"))
   const initial = await db.transaction(tx => sync.planInstall(tx, location, pin, options))
   expect(await current()).toEqual([])
   await sync.run(initial)
@@ -77,7 +81,7 @@ test('recovers an already-written Git tree after the effective SQL transaction r
   let inject = true
   const failing: Database = { close: () => db.close(), transaction: action => db.transaction(async tx => {
     const guarded: Transaction = { ...tx, async run(sql, values) {
-      if (inject && sql.includes('INSERT INTO managed_skill_installations')) { inject = false; throw new Error('lost database connection') }
+      if (inject && sql.includes('INSERT INTO managed_package_installations')) { inject = false; throw new Error('lost database connection') }
       return tx.run(sql, values)
     } }
     return action(guarded)
@@ -85,7 +89,8 @@ test('recovers an already-written Git tree after the effective SQL transaction r
   const original = new SkillInstallSync(failing, git)
   const op = await db.transaction(tx => original.planInstall(tx, location, pin, options))
   await expect(original.run(op)).rejects.toThrow()
-  const count = () => db.transaction(tx => tx.rows("SELECT id FROM managed_skill_installations WHERE skill_code='report'"))
+  const count = () => db.transaction(tx => tx.rows(
+    "SELECT id FROM managed_package_installations WHERE package_kind='skill' AND package_code='report'"))
   expect(await count()).toHaveLength(0)
   expect(paths.size).toBe(1)
   const recovered = new SkillInstallSync(db, git)
@@ -94,7 +99,7 @@ test('recovers an already-written Git tree after the effective SQL transaction r
   expect(writes).toBe(1)
 
   // A stored v1 is authoritative for backfill even if it cannot be newly installed.
-  await db.transaction(tx => tx.run("UPDATE managed_skills SET archived_at=now() WHERE skill_code='report'"))
+  await db.transaction(tx => tx.run("UPDATE managed_packages SET archived_at=now() WHERE package_kind='skill' AND package_code='report'"))
   expect((await recovered.backfill({ repair: true })).enqueued).toBe(1)
   paths.clear()
   expect(await recovered.recover()).toEqual({ processed: 1, failed: 0 })
@@ -146,22 +151,25 @@ test('rejects a pending install whose skill was archived after staging', async t
     async ensureInstalled() { throw new Error('A revoked source must not be written') }, async removeInstalled() {} }
   const sync = new SkillInstallSync(db, git)
   const op = await db.transaction(tx => sync.planInstall(tx, location, pin, options))
-  await db.transaction(tx => tx.run("UPDATE managed_skills SET archived_at=now() WHERE skill_code='report'"))
+  await db.transaction(tx => tx.run("UPDATE managed_packages SET archived_at=now() WHERE package_kind='skill' AND package_code='report'"))
   await expect(sync.run(op)).rejects.toMatchObject({ code: 'MARKET_INSTALLATION_CHANGED' })
-  expect(await db.transaction(tx => tx.rows('SELECT status FROM skill_install_git_operations WHERE id=CAST($1 AS BIGINT)', [op])))
+  expect(await db.transaction(tx => tx.rows(
+    "SELECT status FROM package_install_git_operations WHERE package_kind='skill' AND id=CAST($1 AS BIGINT)", [op])))
     .toEqual([{ status: 'superseded' }])
-  expect(await db.transaction(tx => tx.rows("SELECT id FROM managed_skill_installations WHERE skill_code='report'"))).toEqual([])
+  expect(await db.transaction(tx => tx.rows(
+    "SELECT id FROM managed_package_installations WHERE package_kind='skill' AND package_code='report'"))).toEqual([])
 })
 
-test('a disabled official source blocks new intents without losing a pending operation or an active installation', async t => {
+test('a disabled official source blocks new installs but defers only Git cleanup on removal', async t => {
   const db = await openDatabase({})
   t.onTestFinished(() => db.close())
   await seed(db)
   let enabled = false
   const disabled = { code: 'MARKET_OFFICIAL_SOURCE_DISABLED' }
+  const removed: string[] = []
   const sync = new SkillInstallSync(db, async () => {
     if (!enabled) throw new ServiceError(disabled.code, 409)
-    return { async read() { return { ...files, commit } }, async ensureInstalled() {}, async removeInstalled() {} }
+    return { async read() { return { ...files, commit } }, async ensureInstalled() {}, async removeInstalled(path) { removed.push(path) } }
   })
   const install = () => db.transaction(tx => sync.planInstall(tx, location, pin, options))
   await expect(install()).rejects.toMatchObject(disabled)
@@ -170,14 +178,28 @@ test('a disabled official source blocks new intents without losing a pending ope
   enabled = false
   await expect(sync.run(pending)).rejects.toMatchObject(disabled)
   // Advance only the retry deadline instead of waiting for the exponential backoff.
-  await db.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at = $1 WHERE id = CAST($2 AS BIGINT)",
+  await db.transaction(tx => tx.run(
+    "UPDATE package_install_git_operations SET next_attempt_at = $1 WHERE package_kind='skill' AND id = CAST($2 AS BIGINT)",
     [new Date(0), pending]))
   enabled = true
   expect(await sync.recover()).toEqual({ processed: 1, failed: 0 })
   enabled = false
-  await expect(db.transaction(tx => sync.planRemove(tx, location))).rejects.toMatchObject(disabled)
-  expect(await db.transaction(tx => tx.rows("SELECT version_number FROM managed_skill_installations WHERE skill_code='report'")))
-    .toEqual([{ version_number: 1 }])
+  const token = () => db.transaction(tx => currentSkillToken(tx, location.ownerUserId))
+  const before = await token()
+  const repository = new ManagedSkillRepository(db, sync)
+  await repository.uninstall({ userId: location.ownerUserId }, options.skillCode)
+  expect(await db.transaction(tx => tx.rows(
+    "SELECT version_number FROM managed_package_installations WHERE package_kind='skill' AND package_code='report'")))
+    .toEqual([])
+  const after = await token()
+  expect(after).toBeTruthy()
+  expect(after).not.toBe(before)
+  expect(removed).toEqual([])
+  enabled = true
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
+  expect(await sync.recover()).toEqual({ processed: 1, failed: 0 })
+  expect(removed).toEqual(['report.author/mine/report/v1'])
+  expect(await token()).toBe(after)
 })
 
 test('uninstall by code cancels a pending managed install when no effective row exists', async t => {
@@ -194,7 +216,8 @@ test('uninstall by code cancels a pending managed install when no effective row 
   await expect(sync.run(pending)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await new ManagedSkillRepository(db, sync).uninstall({ userId: location.ownerUserId }, options.skillCode)
   await expect(sync.run(pending)).rejects.toMatchObject({ code: 'MARKET_INSTALLATION_CHANGED' })
-  expect(await db.transaction(tx => tx.rows("SELECT id FROM managed_skill_installations WHERE skill_code='report'"))).toEqual([])
+  expect(await db.transaction(tx => tx.rows(
+    "SELECT id FROM managed_package_installations WHERE package_kind='skill' AND package_code='report'"))).toEqual([])
 })
 
 test('replacement consent distinguishes same-code, same-version targets beyond the safe integer range', async t => {
@@ -233,7 +256,8 @@ async function legacyFixture(db: Database, pending = false, previous = oldPath) 
     paths.clear()
     paths.add(previous)
   }
-  await db.transaction(tx => tx.run('UPDATE skill_install_git_operations SET target_path=$1 WHERE id=CAST($2 AS BIGINT)', [previous, id]))
+  await db.transaction(tx => tx.run(
+    "UPDATE package_install_git_operations SET target_path=$1 WHERE package_kind='skill' AND id=CAST($2 AS BIGINT)", [previous, id]))
   return { sync, id, paths, git }
 }
 
@@ -242,7 +266,7 @@ test.for(engines)('backfill moves a completed install only after the username tr
   t.onTestFinished(() => db.close())
   const previous = databaseUrl ? priorUsernamePath : oldPath
   const { paths, sync, git } = await legacyFixture(db, false, previous)
-  const current = () => db.transaction(tx => tx.rows('SELECT * FROM managed_skill_installations'))
+  const current = () => db.transaction(tx => tx.rows("SELECT * FROM managed_package_installations WHERE package_kind='skill'"))
   const before = await current()
   expect(await sync.backfill()).toMatchObject({ enqueued: 1 })
   expect(await sync.backfill()).toMatchObject({ enqueued: 0 })
@@ -250,7 +274,8 @@ test.for(engines)('backfill moves a completed install only after the username tr
   expect(await offline.recover()).toEqual({ processed: 1, failed: 1 })
   expect([...paths]).toEqual([previous])
   expect(await current()).toEqual(before)
-  const [retry] = await db.transaction(tx => tx.rows<{ id: string }>("SELECT id FROM skill_install_git_operations WHERE status='pending'"))
+  const [retry] = await db.transaction(tx => tx.rows<{ id: string }>(
+    "SELECT id FROM package_install_git_operations WHERE package_kind='skill' AND status='pending'"))
   await sync.run(String(retry!.id))
   expect([...paths]).toEqual([usernamePath])
   expect(await current()).toEqual(before)
@@ -272,8 +297,8 @@ test('resumes a legacy pending job under the login name without changing its ide
   const { sync, id, paths } = await legacyFixture(db, true)
   await sync.run(id)
   expect([...paths]).toEqual([usernamePath])
-  expect(await db.transaction(tx => tx.rows(`SELECT owner_user_id, scope_id, target_path, status FROM skill_install_git_operations
-    WHERE id=CAST($1 AS BIGINT)`, [id]))).toEqual([
+  expect(await db.transaction(tx => tx.rows(`SELECT owner_user_id, scope_id, target_path, status FROM package_install_git_operations
+    WHERE package_kind='skill' AND id=CAST($1 AS BIGINT)`, [id]))).toEqual([
     { owner_user_id: 'owner', scope_id: 'owner', target_path: usernamePath, status: 'complete' },
   ])
 })
@@ -345,11 +370,12 @@ test('a late cleanup cannot delete a new work using the same source, code and ve
   const removal = await db.transaction(tx => sync.planRemove(tx, location))
   const replacement = { ...location, skillKey: '9007199254740994' }
   await withAuditUser('owner', () => db.transaction(async tx => {
-    await tx.run("UPDATE managed_skills SET skill_code='other' WHERE id=CAST($1 AS BIGINT)", [skillId])
-    await tx.run("INSERT INTO managed_skills (id,skill_code,name,summary) VALUES (CAST($1 AS BIGINT),'report','New','Summary')",
+    await tx.run("UPDATE managed_packages SET package_code='other' WHERE package_kind='skill' AND id=CAST($1 AS BIGINT)", [skillId])
+    await tx.run(`INSERT INTO managed_packages (package_kind, id, package_code, name, summary)
+      VALUES ('skill', CAST($1 AS BIGINT),'report','New','Summary')`,
       [replacement.skillKey])
-    await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,
-      confirmed_by,confirmed_at) VALUES (CAST($1 AS BIGINT),1,$2,'New','Summary','owner',now())`,
+    await tx.run(`INSERT INTO managed_package_versions (package_kind, package_id,version_number,draft_commit,name,summary,
+      confirmed_by,confirmed_at) VALUES ('skill', CAST($1 AS BIGINT),1,$2,'New','Summary','owner',now())`,
     [replacement.skillKey, commit])
   }))
   await sync.run(await db.transaction(tx => sync.planInstall(tx, replacement, pin, options)))
@@ -412,7 +438,7 @@ test('a superseded Git write cannot activate an old pin or release a competing w
   await expect(attempt).rejects.toMatchObject({ code: 'MARKET_INSTALLATION_CHANGED' })
   await sync.recover()
   expect(paths.size).toBe(0)
-  expect(await db.transaction(tx => tx.rows('SELECT id FROM managed_skill_installations'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows("SELECT id FROM managed_package_installations WHERE package_kind='skill'"))).toEqual([])
 })
 
 test('a draft changed while Git was reading is rejected before installing', async t => {
@@ -422,9 +448,10 @@ test('a draft changed while Git was reading is rejected before installing', asyn
   const repo = new ManagedSkillRepository(db)
   const actor = { userId: location.ownerUserId }
   await expect(repo.install(actor, 'report', { source: 'mine', approval: { commit } }, async () => {
-    await db.transaction(tx => tx.run("UPDATE managed_skills SET draft_commit=$1 WHERE skill_code='report'", ['b'.repeat(40)]))
+    await db.transaction(tx => tx.run(
+      "UPDATE managed_packages SET draft_commit=$1 WHERE package_kind='skill' AND package_code='report'", ['b'.repeat(40)]))
   })).rejects.toMatchObject({ code: 'SKILL_SOURCE_CONFLICT' })
-  expect(await db.transaction(tx => tx.rows('SELECT id FROM managed_skill_installations'))).toEqual([])
+  expect(await db.transaction(tx => tx.rows("SELECT id FROM managed_package_installations WHERE package_kind='skill'"))).toEqual([])
 })
 
 test('another worker can reclaim an expired path without a stale reader writing or cancelling the winner', async t => {
@@ -453,15 +480,18 @@ test('another worker can reclaim an expired path without a stale reader writing 
   await expect(next.run(id)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   expect(await next.recover()).toEqual({ processed: 0, failed: 0 })
   await db.transaction(async tx => {
-    const [op] = await tx.rows<{ payload: { pathLease: { token: string } } }>('SELECT payload FROM skill_install_git_operations')
+    const [op] = await tx.rows<{ payload: { pathLease: { token: string } } }>(
+      "SELECT payload FROM package_install_git_operations WHERE package_kind='skill'")
     const payload = { ...op!.payload, pathLease: { ...op!.payload.pathLease, until: 0 } }
-    await tx.run('UPDATE skill_install_git_operations SET payload=$1::jsonb, next_attempt_at=$2', [JSON.stringify(payload), new Date(0)])
+    await tx.run(
+      "UPDATE package_install_git_operations SET payload=$1::jsonb, next_attempt_at=$2 WHERE package_kind='skill'", [JSON.stringify(payload), new Date(0)])
   })
   expect(await next.recover()).toEqual({ processed: 1, failed: 0 })
   release()
   await expect(stale).rejects.toMatchObject({ code: 'MARKET_INSTALLATION_CHANGED' })
   expect(calls).toEqual(['next'])
-  expect(await db.transaction(tx => tx.rows('SELECT status FROM skill_install_git_operations'))).toEqual([{ status: 'complete' }])
+  expect(await db.transaction(tx => tx.rows(
+    "SELECT status FROM package_install_git_operations WHERE package_kind='skill'"))).toEqual([{ status: 'complete' }])
 })
 
 test.for(['withdrawn', 'offline'])('reclaiming an expired job records a preflight failure (%s)', async (reason, t) => {
@@ -472,9 +502,10 @@ test.for(['withdrawn', 'offline'])('reclaiming an expired job records a prefligh
   const sync = new SkillInstallSync(db, projection)
   const id = await db.transaction(tx => sync.planInstall(tx, location, pin, options))
   await db.transaction(async tx => {
-    await tx.run('UPDATE skill_install_git_operations SET payload=$1::jsonb, next_attempt_at=$2',
+    await tx.run("UPDATE package_install_git_operations SET payload=$1::jsonb, next_attempt_at=$2 WHERE package_kind='skill'",
       [JSON.stringify({ pathLease: { token: 'old', until: 0 } }), new Date(0)])
-    if (reason === 'withdrawn') await tx.run("UPDATE managed_skills SET archived_at=now() WHERE skill_code='report'")
+    if (reason === 'withdrawn') await tx.run(
+      "UPDATE managed_packages SET archived_at=now() WHERE package_kind='skill' AND package_code='report'")
   })
   const worker = new SkillInstallSync(db, async () => {
     if (reason === 'offline') throw new ServiceError('MARKET_GIT_CREDENTIAL_REQUIRED', 409)
@@ -482,7 +513,7 @@ test.for(['withdrawn', 'offline'])('reclaiming an expired job records a prefligh
   })
   await expect(worker.run(id)).rejects.toThrow()
   const [op] = await db.transaction(tx => tx.rows(`SELECT payload, status, attempt_count, last_error
-    FROM skill_install_git_operations WHERE id=CAST($1 AS BIGINT)`, [id]))
+    FROM package_install_git_operations WHERE package_kind='skill' AND id=CAST($1 AS BIGINT)`, [id]))
   expect(op?.payload).not.toHaveProperty('pathLease')
   if (reason === 'withdrawn') expect(op?.status).toBe('superseded')
   else expect(op).toMatchObject({ status: 'pending', attempt_count: 1, last_error: 'MARKET_GIT_CREDENTIAL_REQUIRED' })
@@ -498,7 +529,7 @@ test('an expired reader cannot overwrite the next worker failure after the lease
   const original = new SkillInstallSync(db, {
     async read() {
       await db.transaction(async tx => {
-        await tx.run('UPDATE skill_install_git_operations SET payload=$1::jsonb, next_attempt_at=$2',
+        await tx.run("UPDATE package_install_git_operations SET payload=$1::jsonb, next_attempt_at=$2 WHERE package_kind='skill'",
           [JSON.stringify({ pathLease: { token: 'expired', until: 0 } }), new Date(0)])
       })
       expect(await retry.recover()).toEqual({ processed: 1, failed: 1 })
@@ -509,6 +540,6 @@ test('an expired reader cannot overwrite the next worker failure after the lease
   const id = await db.transaction(tx => original.planInstall(tx, location, pin, options))
   await expect(original.run(id)).rejects.toMatchObject({ code: 'SKILL_INSTALL_CODE_CHANGED' })
   const [op] = await db.transaction(tx => tx.rows(`SELECT status, attempt_count, last_error
-    FROM skill_install_git_operations WHERE id=CAST($1 AS BIGINT)`, [id]))
+    FROM package_install_git_operations WHERE package_kind='skill' AND id=CAST($1 AS BIGINT)`, [id]))
   expect(op).toMatchObject({ status: 'pending', attempt_count: 1, last_error: 'SKILL_GIT_UNAVAILABLE' })
 })

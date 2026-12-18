@@ -20,17 +20,55 @@ it('recognizes metadata, skill-local references, artwork and multiple skills as 
 })
 
 it('recognizes an app without skills and both declared and implicit components', () => {
-  const app = inspect(['.app.json'], { apps: './.app.json' })
-  expect(app).toMatchObject({ errors: [], executable: false, skills: [], components: [{ path: '.app.json' }] })
-  expect(app.reasons.join()).toContain('技能')
+  const app = inspectPluginStructure([manifest, '.app.json'], JSON.stringify({ ...base, apps: './.app.json' }),
+    { '.app.json': '{"apps":{"calendar":{}}}' })
+  expect(app).toMatchObject({ errors: [], executable: true, skills: [], components: [{ path: '.app.json' }] })
+  expect(app.reasons).toEqual([])
   const paths = ['.app.json', '.mcp.json', 'hooks.json', 'scripts/run.sh', 'agents/design.md', 'commands/build.md', 'ui/index.html']
-  const mixed = inspect([entry, ...paths], { skills: './skills/', apps: './.app.json' })
-  expect(mixed.executable).toBe(false)
+  const mixed = inspectPluginStructure([manifest, entry, ...paths], JSON.stringify({ ...base, skills: './skills/', apps: './.app.json' }),
+    { '.app.json': '{"apps":{"calendar":{}}}', '.mcp.json': '{"mcpServers":{"sample":{}}}', 'hooks.json': '{"hooks":{"start":[]}}' })
+  expect(mixed.executable).toBe(true)
   expect(mixed.errors).toEqual([])
   expect(mixed.components.map(item => item.path).sort()).toEqual(
     ['.app.json', '.mcp.json', 'agents', 'commands', 'hooks.json', 'scripts', 'ui'])
   const absent = inspect([entry], { mcpServers: './custom.json', skills: './skills/' })
   expect(absent.errors.join()).toContain('custom.json')
+})
+
+it('accepts root CHANGELOG.md and verified empty connector files, with or without declarations', () => {
+  const paths = [manifest, entry, 'CHANGELOG.md', '.app.json', '.mcp.json']
+  const fields = { ...base, skills: './skills/' }
+  for (const declarations of [{}, { apps: './.app.json', mcpServers: '.mcp.json' }]) {
+    const text = JSON.stringify({ ...fields, ...declarations })
+    expect(inspectPluginStructure(paths, text).executable).toBe(false)
+    for (const configs of [
+      { '.app.json': '{}', '.mcp.json': '{}' },
+      { '.app.json': '{ "apps": {} }\n', '.mcp.json': '{\r\n  "mcpServers": { }\r\n}' },
+    ]) {
+      expect(inspectPluginStructure(paths, text, configs)).toMatchObject({ errors: [], reasons: [], executable: true, components: [] })
+    }
+  }
+  expect(inspect([entry, 'CHANGELOG.md'], fields).executable).toBe(true)
+  expect(inspect([entry, 'CHANGELOG.sh'], fields).executable).toBe(true)
+})
+
+it('rejects malformed or misdeclared root connectors while retaining nested files', () => {
+  const fields = { ...base, skills: './skills/' }
+  const config = { '.app.json': '{}', '.mcp.json': '{}' }
+  const paths = [manifest, entry, '.app.json', '.mcp.json']
+  for (const text of ['', 'not json', '\u00a0{}', 'null', '[]', '{"apps":[]}', '{"other":{}}', '{"mcpServers":{}}',
+    '{"apps":{"calendar":{}},"apps":{}}']) {
+    const report = inspectPluginStructure(paths, JSON.stringify(fields), { ...config, '.app.json': text })
+    expect(report).toMatchObject({ errors: [], executable: false, components: [{ path: '.app.json' }] })
+  }
+  for (const declaration of [{ hooks: './.app.json' }, { apps: './.mcp.json' }, { mcpServers: './.app.json' }]) {
+    expect(inspectPluginStructure(paths, JSON.stringify({ ...fields, ...declaration }), config).executable).toBe(false)
+  }
+  for (const extra of ['.MCP.json', 'skills/builds/.app.json', 'scripts/run.sh']) {
+    expect(inspectPluginStructure([manifest, entry, extra], JSON.stringify(fields), config).executable).toBe(true)
+  }
+  const missing = inspectPluginStructure([manifest, entry], JSON.stringify({ ...fields, apps: './.app.json' }), config)
+  expect(missing.errors.join()).toContain('.app.json')
 })
 
 it('counts all skill entries, including nested skills, excluding test packages', () => {
@@ -67,7 +105,7 @@ it('reports malformed manifests, conflicting names and incomplete declarations w
   expect(inspect([entry, 'skills']).errors.length).toBeGreaterThan(0)
   expect(inspect(['skills/x/abc.md'], { skills: './skills/' }).executable).toBe(false)
   expect(inspect([entry], { skills: 'skills', unknownRuntime: true }).executable).toBe(false)
-  expect(inspect([entry], { skills: './skills/', hooks: {} }).executable).toBe(false)
+  expect(inspect([], { hooks: {} }).executable).toBe(false)
 })
 
 it('distinguishes passive metadata from executable components in skills and previews', () => {
@@ -75,11 +113,11 @@ it('distinguishes passive metadata from executable components in skills and prev
     executable: true, components: [], reasons: [],
   })
   const active = inspect([entry, 'skills/builds/agents/task.md'], { skills: 'skills' })
-  expect(active.executable).toBe(false)
+  expect(active.executable).toBe(true)
   expect(active.components).toContainEqual({ label: '代理', path: 'skills/builds/agents' })
   expect(inspect([entry, 'skills/builds/scripts/task.json'], { skills: 'skills' }).components)
     .toContainEqual({ label: '脚本', path: 'skills/builds/scripts' })
-  expect(inspect([entry, 'skills/builds/commands/test.md'], { skills: 'skills' }).executable).toBe(false)
+  expect(inspect([entry, 'skills/builds/commands/test.md'], { skills: 'skills' }).executable).toBe(true)
 })
 
 it('rejects lookalike paths and escaped relative paths including declaration targets', () => {
@@ -97,15 +135,30 @@ it('treats a README in the skills root as documentation, not a missing skill ent
 })
 
 it('previews inline hooks as a manifest component without loading them', () => {
-  const report = inspect([entry], { skills: './skills/', hooks: {} })
-  expect(report).toMatchObject({ name: 'sample', errors: [], executable: false,
+  const report = inspect([], { hooks: { start: ['sample'] } })
+  expect(report).toMatchObject({ name: 'sample', errors: [], executable: true,
     components: [{ label: '钩子', path: manifest }] })
   expect(inspect([entry], { hooks: 42 }).errors.length).toBeGreaterThan(0)
 })
 
 it('preserves a Git placeholder in an external package without allowing a placeholder directory', () => {
   const report = inspect([entry, 'assets/.gitkeep'], { skills: './skills/' })
-  expect(report).toMatchObject({ errors: [], executable: false, skills: [{ id: 'builds', path: entry }] })
+  expect(report).toMatchObject({ errors: [], executable: true, skills: [{ id: 'builds', path: entry }] })
   expect(inspect(['assets/.gitkeep/file']).errors.length).toBeGreaterThan(0)
   expect(inspect([entry], { apps: 'assets/.gitkeep' }).errors.length).toBeGreaterThan(0)
+})
+
+it('checks declared component files and ignores empty directories in component-only packages', () => {
+  const paths = [manifest, 'config/services.json', 'skills/.gitkeep', 'hooks/hooks.json']
+  const text = JSON.stringify({ ...base, mcpServers: './config/services.json' })
+  const inspectConfig = (mcp: string, hooks = '{}') =>
+    inspectPluginStructure(paths, text, { 'config/services.json': mcp, 'hooks/hooks.json': hooks })
+  expect(inspectConfig('{"mcpServers":{"local":{"command":"example"}}}')).toMatchObject({
+    executable: true, skills: [], components: [{ label: 'MCP', path: 'config/services.json' }],
+  })
+  expect(inspectConfig('{}', '{"hooks":{"start":[{}]}}').executable).toBe(true)
+  expect(inspectConfig('{}', '{"hooks":{}}').executable).toBe(false)
+  expect(inspectConfig('not json', '{"hooks":{"start":[{}]}}').executable).toBe(false)
+  expect(inspectConfig('{"mcpServers":{"invalid":null}}').executable).toBe(false)
+  expect(inspectConfig('{"mcpServers":{"local":{}}}', 'not json').executable).toBe(false)
 })

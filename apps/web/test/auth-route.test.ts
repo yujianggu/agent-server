@@ -25,6 +25,11 @@ describe('auth return routes', () => {
     expect(safeReturnTo('/admin/skills/overview')).toBe('/admin/skills/overview')
     expect(safeReturnTo('/admin/plugins')).toBe('/admin/plugins')
     expect(safeReturnTo('/admin/plugins/overview')).toBe('/admin/plugins/overview')
+    for (const suffix of ['system', 'system/install', 'installations']) {
+      const target = '/admin/plugins/' + suffix + '?page=2'
+      expect(safeReturnTo(target)).toBe(target)
+    }
+    expect(safeReturnTo('/admin/plugins/system/files')).toBe('/')
     expect(safeReturnTo('/admin/plugins/sources')).toBe('/')
     expect(safeReturnTo('/admin/unknown')).toBe('/')
     expect(safeReturnTo('/auto-skill')).toBe('/auto-skill')

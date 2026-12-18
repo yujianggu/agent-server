@@ -16,9 +16,10 @@
   gap: 10px 20px;
 }
 .admin-market-search-fields label { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
-.admin-market-search-fields .search-field { min-height: 36px; min-width: 0; }
-.admin-market-search-fields label > :is(select, .search-field) { flex: 1; }
-.admin-market-search-fields select, .admin-market-pagination :is(select, input) {
+.admin-market-search-fields .search-field { min-height: 40px; min-width: 0; }
+.admin-market-search-fields label > :is(select, .form-select, .search-field) { flex: 1; }
+.admin-market-pagination > .form-select { width: 120px; }
+.admin-market-search-fields label > select, .admin-market-pagination input {
   min-width: 0;
   min-height: 36px;
   padding: 5px 8px;
@@ -81,7 +82,7 @@
   .admin-market-search { padding: 12px; }
   .admin-market-search-fields { grid-template-columns: minmax(0, 1fr); }
   .admin-market-search-fields label { flex-wrap: wrap; }
-  .admin-market-search-fields label > :is(select, .search-field) { min-width: min(160px, 100%); }
+  .admin-market-search-fields label > :is(select, .form-select, .search-field) { min-width: min(160px, 100%); }
   .admin-market-pagination { justify-content: flex-start; }
 }
 

@@ -25,7 +25,7 @@ function sample(version: number, guidance: string) {
   return { snapshot, installation }
 }
 
-function fixture() {
+function fixture(componentOnly = false) {
   const personal = sample(1, 'Personal guidance')
   const project = sample(2, 'Project guidance')
   const external = sample(3, 'External guidance')
@@ -41,8 +41,8 @@ function fixture() {
       source: 'market', skillCode: 'report', version: pin.version, commit: pin.commit }] }
   })
   const repository = {
-    installations: async () => [personal.installation],
-    projectInstallations: async () => [project.installation, projectOnly],
+    installations: async () => componentOnly ? [{ ...personal.installation, pluginSkills: [] }] : [personal.installation],
+    projectInstallations: async () => componentOnly ? [] : [project.installation, projectOnly],
     installation, effectiveInstallations,
     installedSource: async (_actor: unknown, _code: string, projectId?: string) => ({ branch: 'market/shared',
       path: 'plugins/report', commit: choose(projectId).commit, version: choose(projectId).version }),
@@ -53,7 +53,7 @@ function fixture() {
   const installed = managedPluginExpertCapabilities({ repository, git: { read } } as unknown as ManagedSkills, {
     list: async (_actor, scope) => scope === 'project' ? [{ itemId: '52', title: 'Report', summary: 'Report',
       sourceCode: 'ext', sourceName: 'External', authorName: null, installedAt: personal.installation.installedAt,
-      version: 3, projectId: '3', commit: external.snapshot.commit }] : [],
+      ...(componentOnly && { pluginSkills: [] }), version: 3, projectId: '3', commit: external.snapshot.commit }] : [],
     sources,
   })
   const catalog = withInstalledExpertPlugins(createExpertCapabilityCatalog(), installed)
@@ -120,5 +120,13 @@ it('fails closed when project priority or the source changes during a remote rea
   effectiveInstallations.mockResolvedValueOnce({ items: [{ scope: 'project', projectId: '3',
     source: 'repository', itemId: '52', skillCode: 'report', version: 3, commit: '3'.repeat(40) }] })
   effectiveInstallations.mockResolvedValueOnce({ items: [] })
+  await expect(catalog.resolve(actor, { pluginIds: ['repository-plugin/52'] }, undefined, '3')).rejects.toMatchObject(unavailable)
+})
+
+it('keeps component-only installations out of expert choices and rejects stale bindings', async () => {
+  const { catalog, external, sources } = fixture(true)
+  expect((await catalog.list(actor)).plugins).toEqual([])
+  const script = { path: 'scripts/task.py', content: Buffer.from('print(1)').toString('base64') }
+  sources.mockResolvedValueOnce({ ...external.snapshot, files: [external.snapshot.files[0]!, script] })
   await expect(catalog.resolve(actor, { pluginIds: ['repository-plugin/52'] }, undefined, '3')).rejects.toMatchObject(unavailable)
 })

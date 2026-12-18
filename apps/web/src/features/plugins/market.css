@@ -1,39 +1,15 @@
 .market-catalog .market-header { border-block-end: 0; padding-block-end: 0; }
-.market-filters { display: flex; flex-wrap: wrap; gap: 9px; margin-block-end: 20px; }
-.market-filters label {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 39px;
-  padding-inline: 10px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: white;
-  color: var(--muted);
-  font-size: 13px;
-}
-.market-filters select { width: clamp(96px, 18cqw, 170px); padding-block: 7px; border: 0; background: transparent; color: var(--ink); }
 .skill-market-catalog .market-actions { flex-wrap: wrap; max-width: 100%; }
 .skill-market-catalog .market-filters {
-  display: grid; grid-template-columns: minmax(0, 3fr) minmax(min(96px, 50%), 2fr); gap: 8px;
-  width: 244px; max-width: 100%; min-width: 0; margin: 0;
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(min(112px, 50%), 2fr); gap: 8px;
+  width: 280px; max-width: 100%; min-width: 0; margin: 0;
 }
-.skill-market-catalog .market-filters label { position: relative; min-width: 0; padding: 0; }
-.skill-market-catalog .market-filters label::after {
-  content: ''; position: absolute; inset-inline-end: 13px; top: calc(50% - 4px);
-  width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg); pointer-events: none;
-}
-.skill-market-catalog .market-filters select {
-  appearance: none; width: 100%; min-width: 0; align-self: stretch;
-  padding-inline: 11px 30px; border-radius: inherit; color: inherit; font: inherit; text-overflow: ellipsis; cursor: pointer;
-}
-.skill-market-catalog .market-filters label[data-active="true"] { color: var(--accent-dark); background: var(--selection); }
-.skill-market-catalog .market-filters label:is(:hover, :focus-within) { border-color: var(--accent); }
+.market-filters .form-select { font-size: 13px; }
+.market-filters select[data-active="true"] { color: var(--accent-dark); background: var(--selection); }
 @container (max-width: 570px) {
   .skill-market-catalog .market-actions { justify-content: flex-start; }
   .skill-market-catalog .market-header .search-field { flex-basis: 100%; }
-  .skill-market-catalog .market-filters { flex: 1 1 244px; }
+  .skill-market-catalog .market-filters { flex: 1 1 280px; }
 }
 .market-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .market-card {

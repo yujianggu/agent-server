@@ -9,7 +9,7 @@ import { Store } from '../src/adapters/persistence/index.js'
 import { codexSkillLocation } from '../src/adapters/providers/codex/skill-location.js'
 import { withAuditUser } from '../src/audit-actor.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
-import { markSkillChange } from '../src/modules/managed-skills/resource-changes.js'
+import { currentSkillToken, markSkillChange, markSystemSkillChange } from '../src/modules/managed-skills/resource-changes.js'
 import { SkillChangeMarker } from '../src/modules/managed-skills/skill-change-marker.js'
 import { SkillChangeResolver } from '../src/modules/managed-skills/skill-change-resolver.js'
 import { seedAdminSkillInstallations } from './admin-skill-installations-fixture.js'
@@ -26,11 +26,13 @@ const projectId = '9007199254740993'
 async function installSystem(db: Database, update: Record<string, unknown> = {}) {
   const record = { ...metadata, revision: randomUUID(), ...update }
   await db.transaction(async tx => {
-    await tx.run("DELETE FROM managed_skill_installations WHERE scope_type='system'")
-    await tx.run(`INSERT INTO managed_skill_installations
-      (skill_code, scope_type, source, installed_at, installation_metadata)
-      VALUES ($1, 'system', 'system', now(), $2::jsonb)`, [code, record])
+    await tx.run("DELETE FROM managed_package_installations WHERE package_kind='skill' AND scope_type='system'")
+    await tx.run(`INSERT INTO managed_package_installations
+      (package_kind, package_code, scope_type, source, installed_at, installation_metadata)
+      VALUES ('skill', $1, 'system', 'system', now(), $2::jsonb)`, [code, record])
+    await markSystemSkillChange(tx)
   })
+  return record.revision
 }
 
 async function fixture(t: TestContext, databaseUrl?: string) {
@@ -42,31 +44,38 @@ async function fixture(t: TestContext, databaseUrl?: string) {
   })
   const store = new Store(db)
   await store.ensureLocalActor(owner)
-  await installSystem(db)
+  await db.transaction(tx => tx.run("UPDATE users SET platform_role='admin' WHERE user_id=$1", [owner.userId]))
+  const revision = await installSystem(db)
   await store.ensureLocalActor(newUser)
   const skills = new ManagedSkillRepository(db)
-  return { db, store, root, skills }
+  return { db, store, root, skills, revision }
 }
 
 const engines = [undefined, ...(isBuiltin('node:sqlite') ? ['sqlite::memory:'] : [])]
-test.for(engines)('chat uses only pinned system versions below personal and project overrides (%s)', async (url, t) => {
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+
+test.for(engines)('shared chat sources stay independent of personal and project selections (%s)', async (url, t) => {
   const { db, skills } = await fixture(t, url)
   await withAuditUser(owner.userId, () => seedAdminSkillInstallations(db, owner.userId))
   expect(await skills.effectiveChatSkills(owner, projectId)).toMatchObject([{ source: 'repository', version: 3 }])
   expect(await skills.effectiveChatSkills(owner)).toMatchObject([{ source: 'mine', version: 2 }])
   const systemPin = { skillCode: code, source: 'repository', repositoryItemId: '321', version: 1,
     sourceCommit: metadata.commit, contentHash: metadata.contentHash }
-  expect(await skills.effectiveChatSkills(newUser)).toEqual([systemPin])
-  await db.transaction(tx => tx.run("DELETE FROM managed_skill_installations WHERE scope_type <> 'system'"))
-  expect(await skills.effectiveChatSkills(owner, projectId)).toEqual([systemPin])
-  await installSystem(db, { sourceType: 'official', skillId: '123', itemId: '456', sourceCode: 'official-skill' })
-  expect(await skills.effectiveChatSkills(owner)).toEqual([{ skillCode: code, source: 'market', skillId: '123', version: 1,
-    sourceCommit: metadata.commit, contentHash: metadata.contentHash }])
+  const shared = [{ reference: systemPin, systemPath: '_system/321/report-tools/v1' }]
+  expect(await skills.systemChatSkillSources(owner)).toEqual(shared)
+  expect(await skills.systemChatSkillSources(newUser)).toEqual(shared)
+  expect(await skills.effectiveChatSkills(newUser)).toEqual([])
+  await db.transaction(tx => tx.run("DELETE FROM managed_package_installations WHERE package_kind='skill' AND scope_type <> 'system'"))
+  expect(await skills.effectiveChatSkills(owner, projectId)).toEqual([])
+  await installSystem(db, { sourceType: 'official', skillId: '123', itemId: '456', sourceCode: 'official-skill', pathLayout: 'source' })
+  expect(await skills.systemChatSkillSources(owner)).toEqual([{ systemPath: '_system/official-skill/report-tools/v1',
+    reference: { skillCode: code, source: 'market', skillId: '123', version: 1,
+      sourceCommit: metadata.commit, contentHash: metadata.contentHash } }])
   await installSystem(db, { contentHash: 'invalid' })
-  await expect(skills.effectiveChatSkills(owner)).rejects.toMatchObject({ code: 'SKILL_SOURCE_INVALID' })
+  await expect(skills.systemChatSkillSources(owner)).rejects.toMatchObject({ code: 'SKILL_SOURCE_INVALID' })
 })
 
-test.for(engines)('claims reflect shared changes for new users and fence stale dispatch and confirmations (%s)', async (url, t) => {
+test.for(engines)('claims and dispatch check independent user and system tokens (%s)', async (url, t) => {
   const { db, store, root, skills } = await fixture(t, url)
   const marker = new SkillChangeMarker(db)
   const dir = join(root, 'personal')
@@ -79,45 +88,58 @@ test.for(engines)('claims reflect shared changes for new users and fence stale d
     return (await store.claim('worker', 60_000))!
   }
   const first = await claim('first')
-  const initial = first.skillChangeToken!
-  expect(initial).toMatch(/^[a-f0-9]{64}$/)
-  expect((await resolver.inspect(scope, null, initial))?.add).toMatchObject([{ skillCode: code, version: 1 }])
-  expect(await marker.acknowledge(location, scope.userId, initial)).toBe(true)
+  expect(first.skillChangeToken).toBeNull()
+  expect(first.systemSkillChangeToken).toMatch(uuid)
+  expect(await resolver.inspect(scope, null, null)).toBeUndefined()
 
-  await installSystem(db, { version: 2, commit: 'd'.repeat(40) })
-  await expect(store.beginDispatch(first, [], [], initial)).rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
-  expect(await marker.acknowledge(location, scope.userId, initial)).toBe(false)
-  const upgraded = (await claim('second')).skillChangeToken!
-  expect(await marker.check(location, upgraded)).toBe(true)
-  expect((await resolver.inspect(scope, null, upgraded))?.add).toMatchObject([{ skillCode: code, version: 2 }])
-  expect(await marker.acknowledge(location, scope.userId, upgraded)).toBe(true)
+  const revision = await installSystem(db, { version: 2, commit: 'd'.repeat(40) })
+  await expect(store.beginDispatch(first, [], [], null, first.systemSkillChangeToken))
+    .rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
+  const second = await claim('second')
+  expect(second.skillChangeToken).toBeNull()
+  expect(second.systemSkillChangeToken).toMatch(uuid)
+  expect(second.systemSkillChangeToken).not.toBe(first.systemSkillChangeToken)
+  expect(await marker.check(location, null)).toBe(false)
 
   await db.transaction(tx => markSkillChange(tx, newUser.userId))
-  const combined = (await claim('personal')).skillChangeToken!
-  expect(combined).not.toEqual(upgraded)
-  expect(await marker.acknowledge(location, scope.userId, combined)).toBe(true)
-  await db.transaction(tx => tx.run("DELETE FROM managed_skill_installations WHERE scope_type='system'"))
-  expect(await marker.acknowledge(location, scope.userId, combined)).toBe(false)
-  const restored = (await claim('removed')).skillChangeToken!
-  expect(restored).toMatch(/^[a-f0-9-]{36}$/)
-  expect(await marker.check(location, restored)).toBe(true)
-  expect(await marker.acknowledge(location, scope.userId, restored)).toBe(true)
+  await expect(store.beginDispatch(second, [], [], null, second.systemSkillChangeToken))
+    .rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
+  const personal = await claim('personal')
+  const token = personal.skillChangeToken!
+  expect(token).toMatch(uuid)
+  expect(personal.systemSkillChangeToken).toBe(second.systemSkillChangeToken)
+  expect(await marker.acknowledge(location, scope.userId, token)).toBe(true)
+
+  await store.systemSkills.remove(owner, { skillCode: code, expectedRevision: revision })
+  await expect(store.beginDispatch(personal, [], [], token, personal.systemSkillChangeToken))
+    .rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
+  const removed = await claim('removed')
+  expect(removed.skillChangeToken).toBe(token)
+  expect(removed.systemSkillChangeToken).toMatch(uuid)
+  expect(removed.systemSkillChangeToken).not.toBe(personal.systemSkillChangeToken)
+  expect(await skills.systemChatSkillSources(newUser)).toEqual([])
+  expect(await marker.check(location, token)).toBe(false)
+  expect(await marker.acknowledge(location, scope.userId, token)).toBe(true)
 })
 
-test('a transient system install cannot be selected under the previous token even if removal would restore it', async t => {
-  const { db, skills, root, store } = await fixture(t)
-  const scope = { ...newUser, projectKind: 'personal' as const, projectId: (await store.personalProject(newUser)).id }
-  const source = {
-    async pin() { throw new Error('unexpected checkout') },
-    async acquire() { throw new Error('unexpected source acquisition') },
+test.for(engines)('the last uninstall invalidates both old and empty system selections, while user selection stays valid (%s)', async (url, t) => {
+  const { db, store, revision, skills } = await fixture(t, url)
+  const systemToken = () => db.transaction(tx => currentSkillToken(tx, '_system'))
+  const initial = await systemToken()
+  expect(initial).toMatch(uuid)
+  expect(await skills.systemChatSkillSources(newUser, initial)).toHaveLength(1)
+  await store.systemSkills.remove(owner, { skillCode: code, expectedRevision: revision })
+  const removed = await systemToken()
+  expect(removed).toMatch(uuid)
+  expect(removed).not.toBe(initial)
+  for (const stale of [null, initial]) {
+    await expect(skills.systemChatSkillSources(newUser, stale)).rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
   }
-  const resolver = new SkillChangeResolver(db, skills, { root, source })
-  const current = resolver.forTurn(scope, null)!
-  const location = codexSkillLocation(root)
-  await expect(current.resolve(location, null, AbortSignal.timeout(5000))).rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
-  await db.transaction(tx => tx.run("DELETE FROM managed_skill_installations WHERE scope_type='system'"))
-  expect(await current.current()).toBeNull()
-  const resolved = await current.resolve(location, null, AbortSignal.timeout(5000))
-  expect(resolved.expected).toEqual([])
-  resolved.release()
+  expect(await skills.systemChatSkillSources(newUser, removed)).toEqual([])
+  expect(await skills.effectiveChatSkills(newUser, undefined, null)).toEqual([])
+  await store.submit(newUser, 'removed', { text: 'Hello', providerId: 'codex' })
+  const job = (await store.claim('worker', 60_000))!
+  expect(job.skillChangeToken).toBeNull()
+  expect(job.systemSkillChangeToken).toBe(removed)
+  await expect(store.beginDispatch(job, [], [], null, null)).rejects.toMatchObject({ code: 'SKILL_SELECTION_CHANGED' })
 })

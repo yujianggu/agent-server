@@ -11,9 +11,11 @@ import { isSkillLoadCurrent, discoverAvailableSkills, mentionedSkillCodes, verif
 import { dueForRetry, readFailures, recordFailures, samePin, saveFailures, type Failures } from '../../../modules/managed-skills/skill-failure-state.js'
 
 type Selection = Awaited<ReturnType<ProjectSkillContext['resolve']>>
+type SystemLease = Awaited<ReturnType<NonNullable<ProjectSkillContext['system']>['acquire']>>
 type Snapshot = Pick<Selection, 'targets' | 'generation'> & {
   root: string
   token: string | null
+  systemToken?: string | null
   loaded: LoadedSkills
   errors: Failures
   immutable?: boolean
@@ -66,16 +68,16 @@ async function lockProject(directory: string, signal: AbortSignal) {
   }
 }
 
-function retain(project: Project, snapshot: Snapshot, release: () => void) {
+function retain(project: Project, snapshot: Snapshot, system?: SystemLease, release?: () => void) {
   const done = deferred()
   project.snapshot = snapshot
   project.readers.add(done.promise)
   return {
-    loaded: snapshot.loaded, token: snapshot.token,
+    loaded: snapshot.loaded, token: snapshot.token, systemToken: snapshot.systemToken,
     release() {
       if (!project.readers.delete(done.promise)) return
-      release()
       done.resolve()
+      try { release?.() } finally { system?.release() }
     },
   }
 }
@@ -85,6 +87,7 @@ interface Request {
   cwd: string
   location: SkillInstallLocation
   context: ProjectSkillContext
+  system?: SystemLease
   signal: AbortSignal
   mentions: Set<string>
   notify: ProviderInput['skillNotice']
@@ -100,37 +103,39 @@ async function directoryStamp(location: SkillInstallLocation) {
 async function currentSnapshot(project: Project, request: Request) {
   const { connection, cwd, context, location } = request
   const saved = project.snapshot
-  if (!saved || saved.token !== context.claimedToken || saved.root !== context.root ||
-      !isSkillLoadCurrent(connection, cwd, saved.targets) || await context.check(location, saved.token) ||
+  if (!saved || saved.token !== context.claimedToken || saved.systemToken !== request.system?.token ||
+      saved.root !== context.root ||
+      !isSkillLoadCurrent(connection, cwd, saved.targets, request.system?.targets) || await context.check(location, saved.token) ||
       await directoryStamp(location) !== saved.directoryStamp) return
   // An explicit mention will be verified again immediately before dispatch.
   // If the cached entry drifted, attempt the normal source repair first.
   try {
     for (const code of request.mentions) {
-      const target = saved.targets.get(code)
-      if (target) await verifySkillEntry(saved.loaded, join(target, 'SKILL.md'))
+      for (const target of [saved.targets.get(code), request.system?.targets.get(code)]) {
+        if (target) await verifySkillEntry(saved.loaded, join(target, 'SKILL.md'))
+      }
     }
   } catch { return }
-  if (isSkillLoadCurrent(connection, cwd, saved.targets)) return saved
+  if (isSkillLoadCurrent(connection, cwd, saved.targets, request.system?.targets)) return saved
 }
 
 async function reuse(project: Project, request: Request, saved: Snapshot) {
   const { connection, cwd, context, signal } = request
-  if (saved.immutable || !saved.targets.size) return retain(project, saved, () => {})
+  if (saved.immutable || !saved.targets.size) return retain(project, saved, request.system)
   const lease = await context.pin(signal).catch(error => {
     if (error.code !== 'ENOENT') throw error
     return undefined
   })
   if (!lease) return
-  if (lease.generation === saved.generation && isSkillLoadCurrent(connection, cwd, saved.targets)) {
-    return retain(project, saved, () => lease.release())
+  if (lease.generation === saved.generation && isSkillLoadCurrent(connection, cwd, saved.targets, request.system?.targets)) {
+    return retain(project, saved, request.system, () => lease.release())
   }
   lease.release()
 }
 
 async function discover(request: Request, targets: Selection['targets'], root: string, excluded: Set<string>) {
   const { connection, cwd, signal } = request
-  const refresh = () => discoverAvailableSkills(connection, cwd, targets, true, root, excluded)
+  const refresh = () => discoverAvailableSkills(connection, cwd, targets, true, root, excluded, request.system?.targets)
   try {
     return await refresh()
   } catch (error) {
@@ -140,7 +145,7 @@ async function discover(request: Request, targets: Selection['targets'], root: s
     return refresh().catch(failure => {
       // No authoritative list was obtained. A plain turn can only proceed
       // after another scan proves that every affected link is out of scope.
-      if (!targets.size || !(failure instanceof RpcFailure) || connection.closed ||
+      if (!targets.size || request.system?.targets.size || !(failure instanceof RpcFailure) || connection.closed ||
           !['oversized', 'timeout', 'rejected'].includes(failure.reason)) throw failure
       const failures = new Map([...targets.keys()].map(code => [code, 'SKILL_NOT_FOUND']))
       return { failures, loaded: new Map<string, string>(), nativeErrors: 0 }
@@ -212,7 +217,7 @@ async function load(request: Request, selection: Selection, token: string | null
     retryCount: 0, state: 'native', notify: false })
   for (const notice of notices) await notify?.(notice)
   return { root: context.root, targets, generation: selection.generation, immutable: selection.immutable,
-    token, loaded, errors, directoryStamp: await directoryStamp(location), revision: connection.skillRevision }
+    token, systemToken: request.system?.token, loaded, errors, directoryStamp: await directoryStamp(location), revision: connection.skillRevision }
 }
 
 // On a partial retry, preserve the original trust boundary. Discovery may only
@@ -263,7 +268,7 @@ async function prepare(project: Project, request: Request) {
     if ([...snapshot.errors.keys()].some(code => mentions.has(code.toLowerCase().normalize('NFC')))) {
       throw new ProviderFailure('SKILL_EXPLICIT_UNAVAILABLE')
     }
-    return retain(project, snapshot, () => selection.release())
+    return retain(project, snapshot, request.system, () => selection.release())
   } catch (error) {
     selection.release()
     throw error
@@ -273,10 +278,14 @@ async function prepare(project: Project, request: Request) {
 export async function prepareProjectSkills(connection: CodexConnection, cwd: string, location: SkillInstallLocation,
   context: ProjectSkillContext, signal: AbortSignal, input?: Pick<ProviderInput, 'userText' | 'skillNotice'>) {
   const { project, unlock } = await lockProject(location.directory, signal)
+  let system: SystemLease | undefined
   try {
+    system = await context.system?.acquire(signal)
+    signal.throwIfAborted()
     const mentions = mentionedSkillCodes(input?.userText ?? '')
-    return await prepare(project, { connection, cwd, location, context, signal, mentions, notify: input?.skillNotice })
+    return await prepare(project, { connection, cwd, location, context, system, signal, mentions, notify: input?.skillNotice })
   } catch (error) {
+    system?.release()
     signal.throwIfAborted()
     if (error instanceof ProviderFailure || (error instanceof ServiceError && error.code === 'SKILL_SELECTION_CHANGED')) throw error
     throw new ProviderFailure('SKILL_PREPARATION_FAILED')

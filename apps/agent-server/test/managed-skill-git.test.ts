@@ -68,14 +68,14 @@ describe('managed skill Git storage', () => {
     await expect(probeManagedRemote('https://user:secret@example.invalid/repo')).rejects.toBeInstanceOf(GitSkillUnavailable)
   })
 
-  it('cleans up temporary workspaces after successful and failed Git operations', async () => {
+  it('successful and failed temporary Git operations leave the checkout path absent', async () => {
     const root = join(directory, 'workspace')
     const draftVersion = await repository.write(draft, authorPath, null, sources('first'), 'Initialize skill')
-    expect(await readdir(root)).toEqual([])
+    await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
     await repository.archive(draft, authorPath, draftVersion.commit!)
-    expect(await readdir(root)).toEqual([])
+    await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(repository.write(draft, authorPath, null, sources('other'), 'Stale')).rejects.toBeInstanceOf(GitSkillConflict)
-    expect(await readdir(root)).toEqual([])
+    await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('syncs external skills atomically and keeps executable files and empty directories pinned to each commit', async () => {
@@ -201,6 +201,32 @@ describe('managed skill Git storage', () => {
       expect(() => installedSkillKey(path)).toThrow(GitSkillInvalid)
     }
     expect(() => installedSkillPath('a', 'repo_42', 'f'.repeat(40), 'team', 'test')).toThrow(GitSkillInvalid)
+  })
+
+  it('reclaims only vacant system paths under a fresh pre-push check, keeping Git history', async () => {
+    const path = '_system/team/weekly-report/v1'
+    const read = (revision: string) => git('show', revision + ':' + path + '/SKILL.md')
+    const guard = vi.fn(async () => {})
+    await repository.ensureInstalled(path, sources('old'))
+    const previous = git('rev-parse', 'installed/shared')
+    await expect(repository.ensureInstalled(path, sources('new'))).rejects.toBeInstanceOf(GitSkillConflict)
+    guard.mockRejectedValueOnce(new ServiceError('MARKET_INSTALLATION_CHANGED', 409))
+    await expect(repository.ensureInstalled(path, sources('new'), 'skill', guard, 'reclaim-system'))
+      .rejects.toMatchObject({ code: 'MARKET_INSTALLATION_CHANGED' })
+    expect(read('installed/shared')).toBe('old')
+    await repository.ensureInstalled(path, sources('new'), 'skill', guard, 'reclaim-system')
+    expect(read('installed/shared')).toBe('new')
+    expect(read(previous)).toBe('old')
+    const head = git('rev-parse', 'installed/shared')
+    await repository.ensureInstalled(path, sources('new'), 'skill', guard, 'reclaim-system')
+    expect(git('rev-parse', 'installed/shared')).not.toBe(head)
+    expect(guard).toHaveBeenCalledTimes(3)
+    for (const unsafe of ['alice/team/weekly-report/v1', '_system/45/weekly-report/v1']) {
+      await expect(repository.ensureInstalled(unsafe, sources('new'), 'skill', guard, 'reclaim-system'))
+        .rejects.toBeInstanceOf(GitSkillInvalid)
+    }
+    await expect(repository.ensureInstalled(path, sources('new'), 'skill', undefined, 'reclaim-system'))
+      .rejects.toBeInstanceOf(GitSkillInvalid)
   })
 
   it('materializes immutable installations on a separate orphan branch and prunes only unreferenced directories', async () => {
@@ -576,7 +602,7 @@ describe('managed skill Git storage', () => {
   it('reports unavailable repositories without throwing command output', async () => {
     const unavailable = new ManagedSkillGit({ remote: join(directory, 'missing'), workspaceRoot: join(directory, 'offline-workspace') })
     await expect(unavailable.read('market/shared', marketPath)).rejects.toBeInstanceOf(GitSkillUnavailable)
-    expect(await readdir(join(directory, 'offline-workspace'))).toEqual([])
+    await expect(readdir(join(directory, 'offline-workspace'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('keeps published history unchanged when a remote refuses a push', async () => {

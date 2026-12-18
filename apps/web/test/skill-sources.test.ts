@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
+import { parse } from 'yaml'
 import { describe, expect, it, vi } from 'vitest'
 import { importSkillArchive, readSkillSourceText, withSkillSourceDirectory, withSkillSourceFile } from '../src/features/plugins/skill-sources'
-import { importPluginArchive, initializePluginSources, pluginEntryPath, inspectPluginSources, appendPluginSkill, createPluginSkill, removePluginSkill } from '../src/features/plugins/plugin-sources'
+import { importPluginArchive, initializePluginSources, pluginEntryPath, inspectPluginSources, appendPluginSkill, createPluginSkill, pluginSkillLabel, removePluginSkill } from '../src/features/plugins/plugin-sources'
 
 type Entry = { path: string; text?: string; bytes?: Uint8Array; deflate?: boolean; descriptor?: boolean;
   attributes?: number; unpackedSize?: number; checksum?: number }
@@ -74,13 +75,46 @@ function archive(entries: Entry[], name = 'notes.zip') {
 }
 
 describe('managed plugin sources', () => {
-  it('initializes a compatible plugin manifest and a nested skill', async () => {
+  it('initializes a plugin with four empty directories and only the five base files', async () => {
     const sources = initializePluginSources({ root: 'review', files: [] }, '整理周报', '周报助手')
-    expect(sources.files.map(file => file.path)).toEqual([pluginEntryPath, 'skills/review/SKILL.md'])
-    expect(JSON.parse((await readSkillSourceText(sources.files[0]!))!)).toEqual({
+    const files = new Map(sources.files.map(file => [file.path, file.contents]))
+    expect([...files.keys()].sort()).toEqual([pluginEntryPath, '.mcp.json', '.app.json', 'README.md', 'CHANGELOG.md'].sort())
+    expect(sources.directories).toEqual(['skills', 'hooks', 'scripts', 'assets'])
+    expect(await files.get('README.md')!.text()).not.toMatch(/\/SKILL\.md|install\.sh|示例截图|assets\/screenshots|Python 3/)
+    expect(JSON.parse(await files.get('.mcp.json')!.text())).toEqual({ mcpServers: {} })
+    expect(JSON.parse(await files.get('.app.json')!.text())).toEqual({ apps: {} })
+    expect(JSON.parse(await files.get(pluginEntryPath)!.text())).toEqual({
       name: 'review', description: '整理周报', version: '1.0.0', skills: './skills/',
+      apps: './.app.json', mcpServers: './.mcp.json',
+      interface: { displayName: '周报助手', shortDescription: '整理周报' },
     })
-    expect(await readSkillSourceText(sources.files[1]!)).toContain('name: "review"')
+    const report = await inspectPluginSources(sources)
+    expect(report.errors).toEqual([])
+    expect(report.skills).toEqual([])
+    expect(report.components).toEqual([])
+    expect(report.executable).toBe(false)
+    expect(() => initializePluginSources(sources, '说明', '标题')).toThrow('已有源文件')
+    expect(() => initializePluginSources({ root: 'demo', files: [], directories: ['assets'] }, '说明', '标题')).toThrow('已有源文件')
+  })
+
+  it('allows the initialized template with skill instructions, a connector and an executable script', async () => {
+    const source = initializePluginSources({ root: 'review', files: [] }, '整理周报', '周报助手')
+    const skill = createPluginSkill({ id: 'report', name: '周报', summary: '生成报告' })
+    const { sources, path } = await appendPluginSkill(source, skill)
+    expect((await inspectPluginSources(sources)).executable).toBe(false)
+    const entry = await sources.files.find(file => file.path === path)!.contents.text()
+    const ready = withSkillSourceFile(sources, path, entry + '\n汇总进展。', true)
+    expect(await inspectPluginSources(ready)).toMatchObject({ executable: true, reasons: [], errors: [] })
+    for (const header of ['name: other\ndescription: 周报', 'name: report', 'name: [']) {
+      const broken = withSkillSourceFile(ready, path, `---\n${header}\n---\n汇总进展。`, true)
+      expect((await inspectPluginSources(broken)).executable).toBe(false)
+    }
+    const active = withSkillSourceFile(ready, '.mcp.json', '{"mcpServers":{"test":{}}}', true)
+    const script = { path: 'skills/report/scripts/example.py', contents: new Blob(['print(1)']), executable: true }
+    expect(await inspectPluginSources({ ...active, files: [...active.files, script] }))
+      .toMatchObject({ executable: true, reasons: [], errors: [] })
+    const invalid = withSkillSourceFile(ready, '.app.json', '{', true)
+    expect((await inspectPluginSources(invalid)).executable).toBe(false)
   })
 
   it('recognizes the manifest at the archive root or below one outer directory', async () => {
@@ -104,7 +138,13 @@ describe('managed plugin sources', () => {
     const report = await inspectPluginSources(source)
     expect(report.executable).toBe(false)
     expect(report.skills).toHaveLength(0)
-    expect(report.components.map(item => item.path)).toEqual(expect.arrayContaining(['.app.json', '.mcp.json']))
+    expect(report.components).toEqual([])
+    const custom = { ...manifest, apps: './config/apps.json' }
+    const configured = withSkillSourceFile(source, pluginEntryPath, JSON.stringify(custom), true)
+    const empty = withSkillSourceFile(configured, 'config/apps.json', '{}')
+    expect((await inspectPluginSources(empty)).executable).toBe(false)
+    const linked = withSkillSourceFile(empty, 'config/apps.json', '{"apps":{"calendar":{}}}', true)
+    expect(await inspectPluginSources(linked)).toMatchObject({ executable: true, skills: [], reasons: [] })
     await expect(importPluginArchive(archive([...entries, { path: 'other/' + pluginEntryPath }]), 'mail'))
       .rejects.toThrow('一个插件')
   })
@@ -120,20 +160,85 @@ describe('managed plugin sources', () => {
     expect(added.sources.files.at(-1)?.contents).toBe(skill.files.at(-1)?.contents)
     expect(added.sources.directories).toContain('skills/review-plus/assets')
     expect((await inspectPluginSources(added.sources)).skills.map(item => item.id)).toContain('review-plus')
-    expect(source.files).toHaveLength(2)
+    expect(source.files.some(file => file.path.startsWith('skills/review-plus/'))).toBe(false)
     await expect(appendPluginSkill(added.sources, skill)).rejects.toThrow('已存在')
-    expect(removePluginSkill(added.sources, 'skills/review/SKILL.md').files.map(file => file.path))
-      .toEqual([pluginEntryPath, 'skills/review-plus/SKILL.md', 'skills/review-plus/assets/guide.png'])
+    const removed = removePluginSkill(added.sources, added.path)
+    expect(removed).toEqual(source)
     expect(() => removePluginSkill(added.sources, 'skills/../SKILL.md')).toThrow()
+  })
+
+  it('scaffolds an embedded skill with a stable code and quoted display metadata', async () => {
+    const source = initializePluginSources({ root: 'review', files: [] }, '周报', '周报')
+    const name = '周报 "汇总"'
+    const summary = '报告: 本周进度\n# 重点'
+    const skill = createPluginSkill({ id: 'report', name, summary })
+    const { sources, path } = await appendPluginSkill(source, skill)
+    expect(path).toBe('skills/report/SKILL.md')
+    expect(sources.directories).toEqual([...source.directories!, 'skills/report/agents', 'skills/report/assets',
+      'skills/report/references', 'skills/report/scripts'])
+    expect(skill.files.map(file => file.path)).toEqual(['SKILL.md', 'agents/openai.yaml'])
+    const entry = await sources.files.find(file => file.path === path)!.contents.text()
+    expect(parse(entry.split('---')[1]!)).toEqual({ name: 'report', description: summary })
+    expect(entry.endsWith('# ' + name + '\n')).toBe(true)
+    const yaml = await sources.files.find(file => file.path === 'skills/report/agents/openai.yaml')!.contents.text()
+    expect(parse(yaml)).toEqual({
+      interface: { display_name: name, short_description: summary },
+      policy: { allow_implicit_invocation: true }, dependencies: { tools: [] },
+    })
+    expect(await pluginSkillLabel(sources, { id: 'report', path })).toBe(name)
+    expect(removePluginSkill(sources, path)).toEqual(source)
+  })
+
+  it('prefers a Chinese label and falls back safely for missing or invalid metadata', async () => {
+    const skill = { id: 'report', path: 'skills/report/SKILL.md' }
+    const path = 'skills/report/agents/openai.yaml'
+    const base = withSkillSourceFile({ root: 'review', files: [] }, skill.path, '---\n# 注释\n---\n\n# 周报\n')
+    expect(await pluginSkillLabel(base, skill)).toBe('周报')
+    for (const value of ['[', '[]', 'Report']) {
+      const sources = withSkillSourceFile(base, path, 'interface:\n  display_name: ' + value)
+      expect(await pluginSkillLabel(sources, skill)).toBe('周报')
+    }
+    const named = withSkillSourceFile(base, path, 'interface:\n  display_name: 自动周报')
+    expect(await pluginSkillLabel(named, skill)).toBe('自动周报')
+    expect(await pluginSkillLabel(withSkillSourceFile(base, skill.path, '正文', true), skill)).toBe('report')
+  })
+
+  it('keeps empty headings, binary metadata and oversized instructions out of the skill label', async () => {
+    const skill = { id: 'report', path: 'skills/report/SKILL.md' }
+    const source = initializePluginSources({ root: 'review', files: [] }, '周报', '周报')
+    const metadata = { path: 'skills/report/agents/openai.yaml', contents: new Blob([new Uint8Array([255])]) }
+    const empty = withSkillSourceFile(source, skill.path, '#\n\n这是正文')
+    expect(await pluginSkillLabel({ ...empty, files: [...empty.files, metadata] }, skill)).toBe(skill.id)
+    const oversized = { path: skill.path, contents: new Blob(['# ' + '名'.repeat(6000)]), executable: true }
+    const next = { ...source, files: [...source.files, oversized] }
+    expect(await pluginSkillLabel(next, skill)).toBe(skill.id)
+    expect((await inspectPluginSources(next)).reasons).toEqual(expect.arrayContaining([
+      '单个技能的 SKILL.md 超过 16 KB。',
+    ]))
+  })
+
+  it('protects existing plugin contents when a manifest or skill tree is invalid', async () => {
+    const source = initializePluginSources({ root: 'review', files: [] }, '周报', '周报')
+    const skill = createPluginSkill({ id: 'report', name: '周报', summary: '整理周报' })
+    const invalid = withSkillSourceFile(source, pluginEntryPath, '{', true)
+    expect((await inspectPluginSources(invalid)).errors.length).toBeGreaterThan(0)
+    await expect(appendPluginSkill(invalid, skill)).rejects.toThrow('JSON')
+    await expect(appendPluginSkill({ ...source, root: 'other' }, skill)).rejects.toThrow('插件代号')
+    await expect(appendPluginSkill(source, { root: 'empty', files: [] })).rejects.toThrow('SKILL.md')
+    const { sources, path } = await appendPluginSkill(source, skill)
+    const nested = withSkillSourceFile(sources, 'skills/report/nested/SKILL.md', '# 周报')
+    expect(() => removePluginSkill(nested, path)).toThrow('嵌套技能')
   })
 
   it('validates skill metadata and refuses to overwrite a custom skill root', async () => {
     const source = initializePluginSources({ root: 'review', files: [] }, '周报', '周报')
-    expect(() => createPluginSkill('../outside', '说明')).toThrow()
-    expect(() => createPluginSkill('report', '  ')).toThrow()
-    const skill = createPluginSkill('report', '生成报告')
-    const next = await appendPluginSkill(source, skill)
-    expect(await next.sources.files.at(-1)?.contents.text()).toContain('name: "report"')
+    const input = { id: 'report', name: '周报', summary: '生成报告' }
+    expect(() => createPluginSkill({ ...input, id: '../outside' })).toThrow()
+    expect(() => createPluginSkill({ ...input, summary: '  ' })).toThrow('技能说明')
+    for (const name of [' ', '名'.repeat(81), '名\0称']) {
+      expect(() => createPluginSkill({ ...input, name })).toThrow('技能名称')
+    }
+    const skill = createPluginSkill(input)
     const broken = withSkillSourceFile(skill, 'SKILL.md', '---\nname: ../bad\n---', true)
     await expect(appendPluginSkill(source, broken)).rejects.toThrow('SKILL.md')
     const custom = withSkillSourceFile(source, pluginEntryPath, '{"name":"review","skills":"./tools/"}', true)

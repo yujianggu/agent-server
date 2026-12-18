@@ -167,6 +167,17 @@ test('requires each current table to have one catalog row with the matching onto
   assert.match(errors, /missing data entity table schema_migrations/)
 })
 
+test('validates every object or link listed for a shared table', t => {
+  const { root, update, project, entities } = fixture(t)
+  update(project + '/ontology.yaml', '    to: Project', '    to: Project\n    tables: [projects]')
+  update(entities, '`Project`', '`Project`、`OwnedProjectLink`')
+  assert.deepEqual(validateOntology(root).errors, [])
+  update(entities, '`OwnedProjectLink`', '`UnknownProject`')
+  assert.match(validateOntology(root).errors.join('\n'), /projects does not map to UnknownProject/)
+  update(entities, '`UnknownProject`', '`Project`')
+  assert.match(validateOntology(root).errors.join('\n'), /duplicate definition Project for projects/)
+})
+
 test('accepts a table that persists an ontology link', t => {
   const { root, update, project, entities } = fixture(t)
   update(project + '/ontology.yaml', '    tables: [projects]\n', '')

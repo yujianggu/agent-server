@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode, type Ref } from 'react'
 import { Box, ChevronRight, Puzzle, RefreshCw } from 'lucide-react'
-import type { RepositorySkillInstallation } from '@agent-server/protocol'
+import type { MarketKind, RepositorySkillInstallation } from '@agent-server/protocol'
 import { api, ApiError, currentSessionRevision, errorText } from '../../api/client'
 import { Modal } from '../../app/Modal'
+import { Select } from '../../app/Select'
 import { ProjectStatus } from '../projects/ProjectStatus'
 import { useProjectRequest } from '../projects/queries'
 import type { Plugin } from './catalog'
@@ -17,7 +18,8 @@ import { InstalledManagedSkillSources } from './SkillDetail'
 import { managedPluginsApi } from './managed-plugins-api'
 import { useInstalledPlugins } from './ManagedInstalledPlugins'
 import {
-  groupByProject, matchesEffectiveInstallation, pluginSkillEntries, scopeLabels, scopeOptions, type InstalledEntry, type Scope,
+  groupByProject, matchesEffectiveInstallation, pluginSkillEntries, repositoryEntry, scopeLabels, scopeOptions,
+  withRefreshedInstallation, withoutRemovedInstallation, type InstalledEntry, type Scope,
 } from './installed-packages'
 import { managedSkillsApi } from './managed-skills-api'
 import { notifyManagedSkillsChanged, useManagedSkillUpdates } from './managed-skill-events'
@@ -32,13 +34,15 @@ type PluginControls = {
   actions: ReactNode; records: ReactNode
 }
 
-type ProjectView = { id: string; legacy: ReactNode }
+type ProjectView = { id: string; kind: MarketKind; legacy?: ReactNode }
 
 export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls, openPlugin, project }: {
   workspaceKey: string; plugins: Plugin[]; pluginControls?: PluginControls; project?: ProjectView; openPlugin?: (name: string) => void
 }) {
-  const plugin = !!pluginControls || !!project
-  const kind = plugin ? 'plugin' : 'skill'
+  const kind = project?.kind ?? (pluginControls ? 'plugin' : 'skill')
+  const plugin = kind === 'plugin'
+  const showAllSkills = !project && !plugin
+  const Icon = plugin ? Puzzle : Box
   const noun = plugin ? '插件' : '技能'
   const managedApi = plugin ? managedPluginsApi : managedSkillsApi
   const [scope, setScope] = useState<Scope>('all')
@@ -53,44 +57,42 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
   const skillProjects = useProjectRequest(managedSkillsApi.projectInstallations, '无法读取项目安装的技能。', 0, !plugin)
   const system = useProjectRequest(managedApi.systemInstallations, `无法读取系统预装${noun}。`)
   const skillRepository = useRepositorySkillInstallations(workspaceKey, !plugin)
-  const installedPlugins = useInstalledPlugins(workspaceKey)
+  const installedPlugins = useInstalledPlugins(workspaceKey, plugin || showAllSkills)
   const { personal, projects, repository } = plugin ? installedPlugins
     : { personal: skillPersonal, projects: skillProjects, repository: skillRepository }
   const projectId = project?.id
   const loadEffective = useCallback((signal: AbortSignal) => managedApi.effectiveInstallations(projectId!, signal),
     [managedApi, projectId])
-  const effective = useProjectRequest(loadEffective, '无法读取项目生效插件。', 0, !!projectId)
+  const effective = useProjectRequest(loadEffective, `无法读取项目生效${noun}。`, 0, !!projectId)
   const reloadEffective = effective.reload
+  const reloadSystem = system.reload
   const replacement = useSkillReplacement(kind)
   const reloadPersonal = personal.reload
   const reloadProjects = projects.reload
   useManagedSkillUpdates(workspaceKey, useCallback(change => {
     if (change.kind !== 'directory') return
-    if (projectId) reloadEffective()
+    if (projectId) { reloadEffective(); reloadSystem() }
     if (kind === 'skill') { reloadPersonal(); reloadProjects() }
-  }, [reloadPersonal, reloadProjects, reloadEffective, projectId, kind]), kind)
+  }, [reloadPersonal, reloadProjects, reloadEffective, reloadSystem, projectId, kind]), kind)
 
   const reloadLocal = useCallback(() => {
-    if (kind === 'plugin') return
+    if (!showAllSkills) return
     try { setLocal(readSkillDirectory(workspaceKey).installed) }
     catch { setError('无法读取浏览器中的技能记录。') }
-  }, [workspaceKey, kind])
+  }, [workspaceKey, showAllSkills])
   useEffect(() => {
+    if (!showAllSkills) return
     reloadLocal()
     function sync(event: StorageEvent) {
       if (event.key === null || event.key === skillStorageKey(workspaceKey)) reloadLocal()
     }
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
-  }, [workspaceKey, reloadLocal])
+  }, [workspaceKey, reloadLocal, showAllSkills])
 
   const entries: InstalledEntry[] = [
-    ...[...(repository.personal.data?.items ?? []), ...(repository.projects.data?.items ?? [])].map(installation => ({
-      key: 'repository/' + (installation.projectId ?? 'user') + '/' + installation.itemId,
-      scope: installation.projectId ? 'project' as const : 'user' as const,
-      projectName: installation.projectName, repository: installation,
-      skill: { id: installation.itemId, name: installation.title, summary: installation.summary, authorName: installation.authorName ?? undefined },
-    })),
+    ...(repository.personal.data?.items ?? []).map(repositoryEntry),
+    ...(repository.projects.data?.items ?? []).map(repositoryEntry),
     ...(personal.data?.items ?? []).map(managed => ({
       key: 'user/' + managed.skill.id, scope: 'user' as const, skill: managed.skill, managed,
     })),
@@ -101,10 +103,11 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
       key: 'project/' + managed.projectId + '/' + managed.skill.id, scope: 'project' as const,
       skill: managed.skill, managed, projectName: managed.projectName,
     })),
-    ...(system.data?.items ?? []).map(({ skill }) => ({
-      key: 'system/' + skill.id, scope: 'system' as const, skill, provided: 'system' as const,
+    ...(system.data?.items ?? []).map(installation => ({
+      key: 'system/' + installation.skill.id, scope: 'system' as const, skill: installation.skill,
+      provided: 'system' as const, system: installation,
     })),
-    ...(!plugin ? pluginSkillEntries(installedPlugins.installations) : []),
+    ...(showAllSkills ? pluginSkillEntries(installedPlugins.installations) : []),
     ...plugins.flatMap(plugin => plugin.skills.map(name => ({
       key: 'plugin/' + plugin.id + '/' + name, scope: 'user' as const, provided: 'plugin' as const,
       skill: { id: plugin.id + '/' + name, name, summary: '浏览器本地记录 · 来自插件「' + plugin.name + '」' },
@@ -114,7 +117,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
   const visible = entries.filter(entry => {
     if (project) return effective.data?.items.some(pin => matchesEffectiveInstallation(entry, pin, project.id))
     if (scope !== 'all' && entry.scope !== scope) return false
-    return [entry.skill.name, entry.skill.summary, entry.skill.id, entry.projectName, entry.repository?.sourceName, scopeLabels[entry.scope], entry.scope]
+    return [entry.skill.name, entry.skill.summary, entry.skill.id, entry.projectName, entry.repository?.sourceName, entry.system?.sourceName, scopeLabels[entry.scope], entry.scope]
       .some(field => field?.toLowerCase().includes(term))
   })
   const detail = (project ? visible : entries).find(item => item.key === detailKey)
@@ -125,7 +128,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
   const installedRepository = refreshed && detail?.repository?.commit === refreshed.previousCommit ? refreshed.row : detail?.repository
   const updateVersion = installedRepository && availableUpdate(installedRepository)
   const updatePreview = useRepositoryPreview(installedRepository?.itemId ?? '', plugin && canManage ? updateVersion : undefined,
-    installedRepository?.title ?? '', kind, false)
+    installedRepository?.pluginCode ?? installedRepository?.title ?? '', kind, !!installedRepository?.pluginCode)
   const updateBlocked = plugin && !updatePreview.data?.executable
   const includedSkillRequests = [
     ['user', installedPlugins.personal, 'plugin-user'], ['project', installedPlugins.projects, 'plugin-project'],
@@ -134,7 +137,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
   ] as const
   const requests = [['user', personal, 'user'], ['project', projects, 'project'], ['system', system, 'system'],
     ['user', repository.personal, 'repository-user'], ['project', repository.projects, 'repository-project'],
-    ...(!plugin ? includedSkillRequests : [])] as const
+    ...(showAllSkills ? includedSkillRequests : [])] as const
   const activeRequests = requests.filter(([owner]) => scope === 'all' || owner === scope)
 
   function selectScope(next: Scope) {
@@ -153,6 +156,11 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
         token => marketApi.refresh(installation.itemId, updateVersion, installation.projectId, token))
       if (!row || session !== currentSessionRevision()) return
       setRefreshResult({ key: entry.key, previousCommit: installation.commit, row })
+      // The project view also needs its effective selection before changing the visible row.
+      if (!project) {
+        const list = installation.projectId ? repository.projects : repository.personal
+        list.updateData(data => withRefreshedInstallation(data, installation, row))
+      }
       notifyManagedSkillsChanged(workspaceKey, undefined, kind)
     } catch (failure) {
       if (session !== currentSessionRevision()) return
@@ -165,16 +173,26 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
     }
   }
 
-  async function remove(entry: InstalledEntry) {
-    if (entry.provided || busy) return
+  async function remove() {
+    const entry = detail
+    if (!entry || entry.provided || busy) return
+    const session = currentSessionRevision()
     setBusy('remove')
     setError('')
     try {
-      if (entry.repository) {
-        await marketApi.uninstall(entry.repository.itemId, entry.repository.projectId, entry.repository.commit)
+      if (installedRepository) {
+        const { itemId, projectId, commit } = installedRepository
+        await marketApi.uninstall(itemId, projectId, commit)
+        if (session !== currentSessionRevision()) return
+        const list = projectId ? repository.projects : repository.personal
+        list.updateData(data => withoutRemovedInstallation(data, installedRepository, entry.repository?.commit))
         notifyManagedSkillsChanged(workspaceKey, undefined, kind)
       } else if (entry.managed) {
-        await managedApi.uninstall(entry.skill.id, entry.managed, entry.managed.projectId)
+        const removed = entry.managed
+        await managedApi.uninstall(entry.skill.id, removed, removed.projectId)
+        if (session !== currentSessionRevision()) return
+        if (removed.projectId) projects.updateData(data => withoutRemovedInstallation(data, removed))
+        else personal.updateData(data => withoutRemovedInstallation(data, removed))
         notifyManagedSkillsChanged(workspaceKey, undefined, kind)
       } else {
         const current = readSkillDirectory(workspaceKey)
@@ -182,8 +200,10 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
         writeSkillDirectory(workspaceKey, { ...current, installed })
         setLocal(installed)
       }
+      setRefreshResult(undefined)
       setDetailKey(undefined)
     } catch (failure) {
+      if (session !== currentSessionRevision()) return
       setError(errorText(failure, `无法卸载${noun}。`))
       if (failure instanceof ApiError && failure.code === 'MARKET_INSTALLATION_CHANGED') notifyManagedSkillsChanged(workspaceKey, undefined, kind)
     }
@@ -194,9 +214,11 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
     return <SkillCard kind={kind} key={entry.key} skill={entry.skill}
       meta={entry.repository && <span>{entry.repository.sourceName}</span>}
       labels={<>
+        {(entry.repository?.pluginCode || entry.repository?.skillCode) && <li>代号 <code>{entry.skill.id}</code></li>}
         {scope !== 'project' && <li>{entry.projectName ? '项目 · ' + entry.projectName : entry.provided === 'system' ? '系统预装' : scopeLabels[entry.scope]}</li>}
         {entry.provided === 'plugin' && <li>插件内置</li>}
         {entry.managed && <li>已安装 v{entry.managed.version}</li>}
+        {entry.system?.version && <li>已安装 v{entry.system.version}</li>}
         {entry.repository && <li>{entry.repository.version ? '已安装 v' + entry.repository.version : '已安装旧版'}</li>}
         {entry.repository && availableUpdate(entry.repository) && <li className="market-card-category">可更新至 v{entry.repository.latestVersion}</li>}
       </>}
@@ -211,32 +233,33 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
       reload={request.reload} loading={false} label="" />)
 
   return <>
-    {project ? <section aria-labelledby="project-installed-plugins-heading">
+    {project ? <section aria-labelledby={`project-installed-${kind}s-heading`}>
       <div className="project-section-header">
-        <h2 id="project-installed-plugins-heading">当前项目生效的插件</h2>
+        <h2 id={`project-installed-${kind}s-heading`}>当前项目生效的{noun}</h2>
       </div>
       {statuses}
-      <ProjectStatus error={effective.error} loading={loading} reload={effective.reload} label="正在读取项目生效插件…" />
+      <ProjectStatus error={effective.error} loading={loading} reload={effective.reload} label={`正在读取项目生效${noun}…`} />
       {visible.length > 0 && <ul className="project-list">
         {visible.map(entry => <li key={entry.key}>
           <button className="project-list-row" type="button" onClick={() => { setDetailKey(entry.key); setError('') }}>
-            <Puzzle size={19} aria-hidden="true" />
+            <Icon size={19} aria-hidden="true" />
             <span className="project-list-label"><strong>{entry.skill.name}</strong><small>{entry.skill.summary}</small></span>
-            <small>{scopeLabels[entry.scope]} · {entry.provided ? '系统预装' : 'v' + (entry.managed?.version ?? entry.repository?.version)}</small>
+            <small>{scopeLabels[entry.scope]} · {entry.system && !entry.system.version ? '系统预装'
+              : 'v' + (entry.managed?.version ?? entry.repository?.version ?? entry.system?.version)}</small>
             <ChevronRight size={17} aria-hidden="true" />
           </button>
         </li>)}
       </ul>}
-      {!visible.length && !loading && !hasError && <div className="project-empty"><p>当前项目还没有生效的插件。</p></div>}
+      {!visible.length && !loading && !hasError && <div className="project-empty"><p>当前项目还没有生效的{noun}。</p></div>}
       {project.legacy}
     </section> : <div className="plugin-page installed-skills-page">
-      <MarketHeader title={'已安装' + noun} icon={pluginControls ? Puzzle : Box} searchLabel={'搜索已安装' + noun}
+      <MarketHeader title={'已安装' + noun} icon={Icon} searchLabel={'搜索已安装' + noun}
         query={query} onSearch={pluginControls?.onSearch ?? setSearch} searchRef={pluginControls?.searchRef}>
         {pluginControls?.actions}
         <label className="skill-scope-filter">
-          <select aria-label="安装归属" value={scope} onChange={event => selectScope(event.currentTarget.value as Scope)}>
+          <Select aria-label="安装归属" value={scope} onChange={event => selectScope(event.currentTarget.value as Scope)}>
             {scopeOptions.map(({ value, label }) => <option key={value} value={value}>{value === 'all' ? '全部归属' : label}</option>)}
-          </select>
+          </Select>
         </label>
         <button type="button" className="icon-button market-action" aria-label={'刷新' + noun} title={'刷新' + noun}
           onClick={() => {
@@ -275,9 +298,17 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
             initialPath={detail.plugin.path} />}
           {openPlugin && <button type="button" className="line-button" onClick={() => openPlugin(detail.plugin!.name)}>查看所属插件</button>}
         </>}
-        {detail.provided === 'system' && <small>{detail.skill.id} · 系统预装</small>}
+        {detail.system && <small>{detail.skill.id} · 系统预装{detail.system.sourceName && ' · ' + detail.system.sourceName}</small>}
+        {detail.system?.version && <>
+          <small>已安装 v{detail.system.version} · 清单版本 {detail.system.packageVersion}</small>
+          <small>内置技能 {detail.system.pluginSkills?.length ?? 0} 个
+            {detail.system.pluginSkills?.length ? ' · ' + detail.system.pluginSkills.map(skill => skill.id).join('、') : ''}
+          </small>
+        </>}
         {installedRepository && <>
-          <small>{installedRepository.projectId ? '项目 · ' + (detail.projectName ?? installedRepository.projectId) : '个人'} · {installedRepository.sourceName}</small>
+          <small>{installedRepository.projectId ? '项目 · ' + (installedRepository.projectName ?? detail.projectName ?? installedRepository.projectId) : '个人'} · {installedRepository.sourceName}</small>
+          {(installedRepository.pluginCode || installedRepository.skillCode) &&
+            <small>代号 <code>{installedRepository.pluginCode ?? installedRepository.skillCode}</code></small>}
           <small>{installedRepository.version ? '已安装 v' + installedRepository.version : '已安装旧版'}
             {availableUpdate(installedRepository) && <> · 可更新至 v{installedRepository.latestVersion}</>}
             {' · '}提交 <code>{installedRepository.commit.slice(0, 12)}</code>
@@ -304,7 +335,7 @@ export function InstalledSkillsWorkspace({ workspaceKey, plugins, pluginControls
           {plugin && updateVersion && updatePreview.data?.reason && <p role="status" className="skill-error">v{updateVersion} 暂不可更新。{updatePreview.data.reason}</p>}
           {installedRepository && updateVersion && <button type="button" className="line-button" disabled={!!busy || updateBlocked}
             onClick={() => void refresh(detail, installedRepository)}>{busy === 'refresh' ? '正在更新…' : '更新到 v' + installedRepository.latestVersion}</button>}
-          <button type="button" className="line-button" disabled={!!busy} onClick={() => void remove(detail)}>移除{noun}</button>
+          <button type="button" className="line-button" disabled={!!busy} onClick={() => void remove()}>移除{noun}</button>
         </div>}
       </div>
     </Modal>}

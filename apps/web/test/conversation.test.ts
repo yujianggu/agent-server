@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConversationDetail, Turn } from '@agent-server/protocol'
+import { ConversationFeed } from '../src/features/chat/ConversationView'
 import { applyConversationEvent, mergeEarlierTurns, mergeMessages } from '../src/features/chat/conversationState'
 
 const createdAt = '2026-12-02T00:00:00.000Z'
@@ -13,6 +16,11 @@ const details: ConversationDetail = {
   },
   messages: [user], turns: [turn], activeTurn: turn, cursor: 1, nextCursor: null,
 }
+
+const render = (view: ConversationDetail) => renderToStaticMarkup(createElement(ConversationFeed, {
+  view, connecting: false, loadingEarlier: false, loadEarlier: async () => {}, retry() {}, canRetry: true,
+  modelSelectionEnabled: true, positions: new Map(), notify() {}, setFeedback: async () => {},
+}))
 
 describe('conversation snapshots', () => {
   it('appends each streamed delta once and retains partial content when stopped', () => {
@@ -63,7 +71,7 @@ describe('conversation snapshots', () => {
   })
 })
 
-it('keeps skill notices through stream replay, turn completion and recovery without changing the answer', async () => {
+it('keeps skill notices through stream replay, turn completion and recovery without changing the answer', () => {
   const event = { type: 'turn.skill_notice' as const, conversationId: 'chat', turnId: 'turn', seq: 2, occurredAt: createdAt,
     data: { notices: [{ state: 'unavailable', reason: 'discovery', version: 1, skillCode: 'report' } as const] } }
   const warned = applyConversationEvent(applyConversationEvent(details, event), event)
@@ -73,13 +81,6 @@ it('keeps skill notices through stream replay, turn completion and recovery with
     data: { turn: { ...turn, status: 'completed' } } })
   expect(done.turns[0]?.skillNotices).toHaveLength(2)
   expect(done.messages).toEqual(details.messages)
-  const { createElement } = await import('react')
-  const { renderToStaticMarkup } = await import('react-dom/server')
-  const { ConversationFeed } = await import('../src/features/chat/ConversationView')
-  const render = (view: ConversationDetail) => renderToStaticMarkup(createElement(ConversationFeed, {
-    view, connecting: false, loadingEarlier: false, loadEarlier: async () => {}, retry() {}, canRetry: true,
-    modelSelectionEnabled: true, positions: new Map(), notify() {}, setFeedback: async () => {},
-  }))
   expect(render(warned)).toMatch(/report.*暂时不可用/)
   expect(render(warned)).toContain('Codex 未发现该技能')
   expect(render(warned)).not.toContain('重试本轮')
@@ -92,4 +93,36 @@ it('keeps skill notices through stream replay, turn completion and recovery with
     errorCode: 'SKILL_EXPLICIT_UNAVAILABLE' }] })
   expect(blocked).toContain('点名')
   expect(blocked).toContain('重试本轮')
+})
+
+it('shows the plugin repository warning without a reply and retains both notices through completion', () => {
+  const event = { type: 'turn.plugin_notice', conversationId: 'chat', turnId: 'turn', seq: 2, occurredAt: createdAt,
+    data: { state: 'unavailable' } } as const
+  const warned = applyConversationEvent(applyConversationEvent(details, event), event)
+  expect(warned.activeTurn?.pluginNotice).toEqual(event.data)
+  expect(render(warned).match(/插件仓库核验失败/g)).toHaveLength(1)
+  const skill = { state: 'recovered', version: 2, skillCode: 'report' } as const
+  const both = applyConversationEvent(warned, { ...event, seq: 3, type: 'turn.skill_notice', data: { notices: [skill] } })
+  const done = applyConversationEvent(both, { ...event, type: 'turn.finished', seq: 4,
+    data: { turn: { ...turn, status: 'completed' } } })
+  expect(done.turns[0]).toMatchObject({ skillNotices: [skill], pluginNotice: event.data })
+  expect(render(done)).toContain('插件仓库核验失败')
+  expect(render(done)).toMatch(/report.*已恢复/)
+  expect(render(done)).not.toContain('重试本轮')
+  expect(done.messages).toEqual(details.messages)
+})
+
+it('attaches a late plugin repository notice to the completed reply without changing the next active turn', () => {
+  const completed = { ...turn, status: 'completed' } as const
+  const next = { ...turn, id: 'next', userMessageId: 'another-user' }
+  const answer = { ...user, role: 'assistant', id: 'answer', text: '你好', turnId: turn.id, sequence: 2 } as const
+  const view = { ...details, turns: [completed, next], activeTurn: next, messages: [user, answer] }
+  const restored = applyConversationEvent(view, {
+    type: 'turn.plugin_notice', conversationId: 'chat', turnId: 'turn', seq: 2, occurredAt: createdAt,
+    data: { state: 'recovered' },
+  })
+  expect(restored.activeTurn).toBe(next)
+  expect(restored.turns[0]?.pluginNotice?.state).toBe('recovered')
+  expect(render(restored)).toMatch(/插件仓库核验已恢复.*Codex 回复/)
+  expect(restored.messages).toEqual(view.messages)
 })

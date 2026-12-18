@@ -1,0 +1,145 @@
+[
+  {
+    "name": "managed_packages",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"package_kind","type":"text","nullable":false,"limit":16},
+      {"name":"package_code","type":"text","nullable":false,"limit":64},
+      {"name":"name","type":"text","nullable":false,"limit":80},
+      {"name":"summary","type":"text","nullable":false,"limit":500},
+      {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"draft_started_at","type":"instant","nullable":true,"precision":3},
+      {"name":"deleting_at","type":"instant","nullable":true,"precision":3},
+      {"name":"draft_commit","type":"text","nullable":true,"limit":64},
+      {"name":"archived_at","type":"instant","nullable":true,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_packages_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_packages_kind_check","kind":"check","expression":"package_kind IN ('skill', 'plugin')"},
+      {"name":"managed_packages_code_key","kind":"unique","columns":["package_kind","created_by_user_id","package_code"]},
+      {"name":"managed_packages_kind_id_key","kind":"unique","columns":["package_kind","id"]},
+      {"name":"managed_packages_identity_key","kind":"unique","columns":["package_kind","id","package_code"]},
+      {"name":"managed_packages_creator_fkey","kind":"foreign","columns":["created_by_user_id"],"references":{"table":"users","columns":["user_id"]}},
+      {"name":"managed_packages_lifecycle_check","kind":"check","expression":"archived_at IS NULL OR deleting_at IS NULL"},
+      {"name":"managed_packages_code_check","kind":"check","expression":"package_code REGEXP '^[a-z0-9]+(-[a-z0-9]+)*$'"}
+    ],
+    "indexes": [
+      {"name":"managed_packages_creator_list","unique":false,"columns":["package_kind","created_by_user_id","archived_at","updated_at DESC","package_code"]}
+    ]
+  },
+  {
+    "name": "managed_package_versions",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"package_kind","type":"text","nullable":false,"limit":16},
+      {"name":"package_id","type":"bigint","nullable":false},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"draft_commit","type":"text","nullable":false,"limit":64},
+      {"name":"package_version","type":"text","nullable":true,"limit":64},
+      {"name":"package_digest","type":"text","nullable":true,"limit":64},
+      {"name":"plugin_skills","type":"json","nullable":true},
+      {"name":"name","type":"text","nullable":false,"limit":80},
+      {"name":"summary","type":"text","nullable":false,"limit":500},
+      {"name":"icon","type":"text","nullable":true,"limit":64},
+      {"name":"confirmed_by","type":"text","nullable":false,"limit":128},
+      {"name":"confirmed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"first_installed_at","type":"instant","nullable":true,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_package_versions_metadata_check","kind":"check","expression":"(package_kind = 'skill' AND package_version IS NULL AND package_digest IS NULL AND plugin_skills IS NULL) OR (package_kind = 'plugin' AND package_version IS NOT NULL AND package_digest IS NOT NULL AND char_length(package_digest) = 64 AND plugin_skills IS NOT NULL)"},
+      {"name":"managed_package_versions_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_package_versions_number_key","kind":"unique","columns":["package_kind","package_id","version_number"]},
+      {"name":"managed_package_versions_package_fkey","kind":"foreign","columns":["package_kind","package_id"],"references":{"table":"managed_packages","columns":["package_kind","id"]}},
+      {"name":"managed_package_versions_number_check","kind":"check","expression":"version_number > 0"},
+      {"name":"managed_package_versions_commit_check","kind":"check","expression":"(char_length(draft_commit) = 40 OR char_length(draft_commit) = 64)"}
+    ],
+    "indexes": []
+  },
+  {
+    "name": "managed_package_releases",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"package_kind","type":"text","nullable":false,"limit":16},
+      {"name":"package_id","type":"bigint","nullable":false},
+      {"name":"request_id","type":"text","nullable":false,"limit":128},
+      {"name":"version_number","type":"integer","nullable":false},
+      {"name":"market_commit","type":"text","nullable":false,"limit":64},
+      {"name":"category_id","type":"text","nullable":false,"limit":128},
+      {"name":"category","type":"text","nullable":false,"limit":64},
+      {"name":"category_key","type":"text","nullable":false,"byteLimit":256},
+      {"name":"published_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"managed_package_releases_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_package_releases_request_key","kind":"unique","columns":["package_kind","package_id","request_id"]},
+      {"name":"managed_package_releases_category_fkey","kind":"foreign","columns":["category_id"],"references":{"table":"market_categories","columns":["category_id"]}},
+      {"name":"managed_package_releases_package_fkey","kind":"foreign","columns":["package_kind","package_id"],"references":{"table":"managed_packages","columns":["package_kind","id"]}},
+      {"name":"managed_package_releases_version_fkey","kind":"foreign","columns":["package_kind","package_id","version_number"],"references":{"table":"managed_package_versions","columns":["package_kind","package_id","version_number"]}},
+      {"name":"managed_package_releases_commit_check","kind":"check","expression":"(char_length(market_commit) = 40 OR char_length(market_commit) = 64)"}
+    ],
+    "indexes": [
+      {"name":"managed_package_releases_category","unique":false,"columns":["category_id"]}
+    ]
+  },
+  {
+    "name": "managed_package_installations",
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"package_kind","type":"text","nullable":false,"limit":16},
+      {"name":"scope_type","type":"text","nullable":false,"limit":16},
+      {"name":"user_id","type":"text","nullable":true,"limit":128},
+      {"name":"project_id","type":"bigint","nullable":true},
+      {"name":"package_id","type":"bigint","nullable":true},
+      {"name":"package_code","type":"text","nullable":false,"limit":255},
+      {"name":"repository_item_id","type":"bigint","nullable":true},
+      {"name":"installation_metadata","type":"json","nullable":true},
+      {"name":"version_number","type":"integer","nullable":true},
+      {"name":"source","type":"text","nullable":false,"limit":16},
+      {"name":"source_commit","type":"text","nullable":true,"limit":64},
+      {"name":"release_request_id","type":"text","nullable":true,"limit":128},
+      {"name":"installed_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"package_install_pkey","kind":"primary","columns":["id"]},
+      {"name":"managed_package_installations_kind_check","kind":"check","expression":"package_kind IN ('skill', 'plugin')"},
+      {"name":"package_install_user_key","kind":"unique","columns":["package_kind","user_id","package_id"]},
+      {"name":"package_install_project_key","kind":"unique","columns":["package_kind","project_id","package_id"]},
+      {"name":"package_install_user_code_key","kind":"unique","columns":["package_kind","user_id","package_code"]},
+      {"name":"package_install_project_code_key","kind":"unique","columns":["package_kind","project_id","package_code"]},
+      {"name":"package_install_repo_user_key","kind":"unique","columns":["package_kind","user_id","repository_item_id"]},
+      {"name":"package_install_repo_project_key","kind":"unique","columns":["package_kind","project_id","repository_item_id"]},
+      {"name":"package_install_package_fkey","kind":"foreign","columns":["package_kind","package_id","package_code"],"references":{"table":"managed_packages","columns":["package_kind","id","package_code"]}},
+      {"name":"package_install_item_fkey","kind":"foreign","columns":["package_kind","repository_item_id"],"references":{"table":"market_items","columns":["kind","id"]}},
+      {"name":"package_install_code_check","kind":"check","expression":"char_length(trim(package_code)) > 0"},
+      {"name":"package_install_identity_check","kind":"check","expression":"(source = 'repository' AND package_id IS NULL AND repository_item_id IS NOT NULL) OR (source IN ('mine', 'market') AND package_id IS NOT NULL AND repository_item_id IS NULL) OR (source = 'system' AND package_id IS NULL AND repository_item_id IS NULL)"},
+      {"name":"package_install_scope_check","kind":"check","expression":"(scope_type = 'user' AND user_id IS NOT NULL AND project_id IS NULL) OR (scope_type = 'project' AND user_id IS NULL AND project_id IS NOT NULL) OR (scope_type = 'system' AND user_id IS NULL AND project_id IS NULL)","mysqlTrigger":true},
+      {"name":"package_install_project_fkey","kind":"foreign","columns":["project_id"],"references":{"table":"projects","columns":["id"]},"onDelete":"cascade"},
+      {"name":"package_install_member_fkey","kind":"foreign","columns":["user_id"],"references":{"table":"users","columns":["user_id"]}},
+      {"name":"package_install_version_fkey","kind":"foreign","columns":["package_kind","package_id","version_number"],"references":{"table":"managed_package_versions","columns":["package_kind","package_id","version_number"]}},
+      {"name":"package_install_release_fkey","kind":"foreign","columns":["package_kind","package_id","release_request_id"],"references":{"table":"managed_package_releases","columns":["package_kind","package_id","request_id"]}},
+      {"name":"package_install_source_check","kind":"check","expression":"(scope_type = 'system' AND source = 'system' AND release_request_id IS NULL) OR (scope_type <> 'system' AND ((source IN ('mine', 'repository') AND release_request_id IS NULL) OR (source = 'market' AND release_request_id IS NOT NULL)))"},
+      {"name":"package_install_commit_check","kind":"check","expression":"(scope_type = 'system' AND source_commit IS NULL AND version_number IS NULL) OR (scope_type <> 'system' AND version_number IS NOT NULL AND version_number > 0 AND source_commit IS NOT NULL AND char_length(source_commit) IN (40, 64))"}
+    ],
+    "indexes": [
+      {"name":"package_install_system_key","unique":true,"columns":["package_kind","package_code"],"where":"scope_type = 'system'"},
+      {"name":"package_install_package","unique":false,"columns":["package_kind","package_id"]}
+    ]
+  }
+]

@@ -17,7 +17,11 @@ export function updateTurnFeedback(state: ConversationDetail, turnId: string, fe
 export function setTurn(state: ConversationDetail, turn: Turn): ConversationDetail {
   const active = turn.status === 'running' || turn.status === 'queued' || turn.status === 'stopping'
   const previous = state.turns.find(current => current.id === turn.id)
-  const next = previous?.skillNotices && !turn.skillNotices ? { ...turn, skillNotices: previous.skillNotices } : turn
+  const next = previous ? {
+    ...turn,
+    ...(!turn.skillNotices && previous.skillNotices && { skillNotices: previous.skillNotices }),
+    ...(!turn.pluginNotice && previous.pluginNotice && { pluginNotice: previous.pluginNotice }),
+  } : turn
   const turns = previous ? state.turns.map(current => current.id === turn.id ? next : current) : [...state.turns, next]
   return { ...state, turns, activeTurn: active ? next : state.activeTurn?.id === turn.id ? null : state.activeTurn }
 }
@@ -38,6 +42,10 @@ export function applyConversationEvent(state: ConversationDetail, event: Convers
     case 'turn.skill_notice': {
       const turn = current.turns.find(item => item.id === event.turnId)
       return turn ? setTurn(current, { ...turn, skillNotices: [...(turn.skillNotices ?? []), ...event.data.notices] }) : current
+    }
+    case 'turn.plugin_notice': {
+      const turn = current.turns.find(item => item.id === event.turnId)
+      return turn ? setTurn(current, { ...turn, pluginNotice: event.data }) : current
     }
     case 'turn.feedback':
       return updateTurnFeedback(current, event.turnId, event.data.feedback)

@@ -8,7 +8,10 @@ import { GitSkillConflict, GitSkillCredentialRejected, GitSkillInvalid, GitSkill
 import { managedSkillMarketPath, type ManagedSkillRepository, type MirrorVersion, type ReportPublicationFailure, type OwnedSkill, type PackagePublishInput } from './repository.js'
 import { prepareManagedSkillImport, validateManagedSkillSource } from './validate-source.js'
 
-export type ListSystemSkillInstallations = (actor: Actor) => Promise<SystemSkillInstallation[]>
+export interface PackageDirectory {
+  listSystemSkillInstallations(actor: Actor): Promise<SystemSkillInstallation[]>
+  marketCategories: ManagedSkillRepository['marketCategories']
+}
 
 type SourceGit = Pick<ManagedSkillGit, 'read' | 'write' | 'publish' | 'archive' | 'removeDraft'> & { readonly remote?: string }
 
@@ -34,7 +37,9 @@ const skillPolicy: SourcePolicy = {
 }
 
 export function createManagedSkillService({ repository, git, wakePublications }: ManagedSkills, policy = skillPolicy) {
-  const bind = async () => packageOperations(repository, typeof git === 'function' ? await git() : git, policy)
+  const bind = async () => typeof git === 'function'
+    ? packageOperations(repository, await git(), policy, git)
+    : packageOperations(repository, git, policy)
   // Resolve credentials only after the worker claims an operation, outside its transaction.
   const mirror: MirrorVersion = async (...args) => (await bind()).mirror(...args)
   type Operations = ReturnType<typeof packageOperations>
@@ -60,7 +65,8 @@ export function createManagedSkillService({ repository, git, wakePublications }:
   }
 }
 
-function packageOperations(repository: ManagedSkills['repository'], git: SourceGit, policy: SourcePolicy) {
+function packageOperations(repository: ManagedSkills['repository'], git: SourceGit, policy: SourcePolicy,
+  resolveGit?: () => Promise<SourceGit>) {
   const errorPrefix = policy.kind.toUpperCase()
   const conflict = () => new ServiceError(`${errorPrefix}_SOURCE_CONFLICT`, 409)
   const unavailable = () => new ServiceError(`${errorPrefix}_GIT_UNAVAILABLE`, 503)
@@ -78,6 +84,18 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
   const read = (branch: string, path: string, commit?: string) =>
     gitResult(() => git.read(branch, path, commit))
 
+  async function recheckSource() {
+    // The official source may have been disabled or rebound during a Git operation.
+    if (resolveGit && (await resolveGit()).remote !== git.remote) throw new ServiceError('MARKET_ITEM_CHANGED', 409)
+  }
+
+  async function recheckOwner(actor: Actor, owned: OwnedSkill) {
+    await recheckSource()
+    const current = await repository.owned(actor, owned.id)
+    if (current.workId !== owned.workId || current.draftBranch !== owned.draftBranch
+      || current.draftPath !== owned.draftPath) throw conflict()
+  }
+
   async function sources(actor: Actor, id: string, view: ManagedSkillSourcesView, expectedVersion?: number, projectId?: string) {
     if (projectId !== undefined && view !== 'installed') throw new ServiceError('INVALID_INPUT', 400)
     if (view === 'installed') {
@@ -85,21 +103,33 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
       if (expectedVersion !== undefined && expectedVersion !== pinned.version) throw new ServiceError('NOT_FOUND', 404)
       const snapshot = await read(pinned.branch, pinned.path, pinned.commit)
       // Recheck both access and the exact pin after the remote read, including archived authors.
+      await recheckSource()
       const current = await repository.installedSource(actor, id, projectId)
-      if (current.commit !== pinned.commit || current.version !== pinned.version || current.branch !== pinned.branch
-        || current.path !== pinned.path) throw new ServiceError('MARKET_INSTALLATION_CHANGED', 409)
+      if (snapshot.commit !== pinned.commit || current.commit !== pinned.commit || current.version !== pinned.version
+        || current.branch !== pinned.branch || current.path !== pinned.path) throw new ServiceError('MARKET_INSTALLATION_CHANGED', 409)
       return snapshot
     }
     if (view === 'market') {
       const { publication } = await repository.market(actor, id)
-      if (expectedVersion !== undefined && expectedVersion !== publication.version) throw new ServiceError(`${errorPrefix}_MARKET_VERSION_CHANGED`, 409)
-      return read(marketBranch, policy.marketPath(id), publication.commit)
+      const changed = () => new ServiceError(`${errorPrefix}_MARKET_VERSION_CHANGED`, 409)
+      if (expectedVersion !== undefined && expectedVersion !== publication.version) throw changed()
+      const snapshot = await read(marketBranch, policy.marketPath(id), publication.commit)
+      await recheckSource()
+      const { publication: current } = await repository.market(actor, id)
+      if (snapshot.commit !== publication.commit || current.commit !== publication.commit
+        || current.version !== publication.version || current.publishedAt !== publication.publishedAt) throw changed()
+      return snapshot
     }
     const owned = await repository.owned(actor, id)
-    if (view === 'draft') return read(owned.draftBranch, owned.draftPath)
-    if (!expectedVersion) throw new ServiceError('INVALID_INPUT', 400)
-    const version = await repository.version(actor, id, expectedVersion)
-    return read(owned.draftBranch, owned.draftPath, version.commit)
+    let commit: string | undefined
+    if (view === 'version') {
+      if (!expectedVersion) throw new ServiceError('INVALID_INPUT', 400)
+      commit = (await repository.version(actor, id, expectedVersion)).commit
+    }
+    const snapshot = await read(owned.draftBranch, owned.draftPath, commit)
+    await recheckOwner(actor, owned)
+    if (commit && snapshot.commit !== commit) throw conflict()
+    return snapshot
   }
 
   async function removeDraft(owned: OwnedSkill, commit: string | null) {
@@ -168,8 +198,11 @@ function packageOperations(repository: ManagedSkills['repository'], git: SourceG
   async function trialPackage(actor: Actor, id: string, commit: string) {
     const owned = await repository.owned(actor, id)
     const candidate = await read(owned.draftBranch, owned.draftPath, commit)
+    if (candidate.commit !== commit) throw conflict()
     policy.validate(id, candidate, true)
-    return gitResult(() => git.archive(owned.draftBranch, owned.draftPath, commit))
+    const archive = await gitResult(() => git.archive(owned.draftBranch, owned.draftPath, commit))
+    await recheckOwner(actor, owned)
+    return archive
   }
 
   return { removeDraft, sources, saveSources, approve, install, mirror, trialPackage }

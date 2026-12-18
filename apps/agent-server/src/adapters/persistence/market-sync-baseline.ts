@@ -4,7 +4,7 @@ import type { Source } from './market-sync-records.js'
 
 // Compare the state *after* successful publication. The same upstream commit can
 // require work after changing scan settings, deleting a card or lifting an exclusion.
-export async function syncInputHash(tx: Transaction, source: Source) {
+export async function syncInputHash(tx: Transaction, source: Source, cleanupDrafts = true) {
   const cards = await tx.rows(
     `SELECT id,skill_code,plugin_code,repo_path,repo_path_type,status,unlisted_reason,
       version_number,content_hash,market_commit,updated_at FROM market_items
@@ -12,11 +12,16 @@ export async function syncInputHash(tx: Transaction, source: Source) {
     [source.sourceCode, source.kind]
   )
   const exclusions = await tx.rows(
-    `SELECT skill_code FROM market_source_skill_exclusions WHERE source_id=CAST($1 AS BIGINT) ORDER BY skill_code`,
+    `SELECT skill_code FROM market_source_item_exclusions WHERE source_id=CAST($1 AS BIGINT) ORDER BY skill_code`,
     [source.id]
   )
   const inputs = [source.kind, source.gitProvider, source.repoUrl, source.defaultBranch, source.skillsRoot, cards, exclusions]
-  return createHash('sha256').update(JSON.stringify(inputs)).digest('hex')
+  // Older scans could leave a deleted directory behind when a manual card reused its code.
+  // Invalidate only those baselines so the next ordinary scan performs the cleanup once.
+  const manual = new Set(cards.filter(card => card.version_number === null).map(card => card.plugin_code ?? card.skill_code))
+  const hash = createHash('sha256').update(JSON.stringify(inputs))
+  if (cleanupDrafts && exclusions.some(row => manual.has(row.skill_code))) hash.update('cleanup-excluded-drafts')
+  return hash.digest('hex')
 }
 
 type Previous = {

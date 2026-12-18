@@ -67,7 +67,8 @@ export function useManagedPackageSources(kind: MarketKind, id: string, view: 'ma
 }
 
 export function ManagedPackageSources({ sources, kind, label, initialPath }: {
-  sources: ReturnType<typeof useManagedPackageSources>; kind: MarketKind; label: string; initialPath?: string
+  sources: Pick<ReturnType<typeof useManagedPackageSources>, 'data' | 'error' | 'loading' | 'reload'>
+  kind: MarketKind; label: string; initialPath?: string
 }) {
   return <section className="skill-source-section" aria-label="源文件">
     <h3>源文件</h3>
@@ -77,10 +78,11 @@ export function ManagedPackageSources({ sources, kind, label, initialPath }: {
 }
 
 export function ManagedMarketDetails({ kind, item, sourceName, pending, locked, install, uninstall, error, close,
-  projectId, onTargetChange, projectStatus }: PackageActions & {
+  projectId, onTargetChange, projectStatus, refreshStatus }: PackageActions & {
   sourceName: string; uninstall: () => void; error: string; close: (refresh: boolean) => void
   projectId?: string; onTargetChange: (id?: string) => void
   projectStatus?: { loading: boolean; error: string; reload: () => void }
+  refreshStatus: { loading: boolean; error: string; reload: () => void }
 }) {
   const { skill, publication, installation } = item
   const sources = useManagedPackageSources(kind, skill.id, 'market', publication.version, publication.commit)
@@ -97,6 +99,7 @@ export function ManagedMarketDetails({ kind, item, sourceName, pending, locked, 
         {installation && installation.version !== publication.version && <li>已安装 {packageVersionLabel(installation)}</li>}
       </ul>
       <div className="skill-install-location">
+        <ProjectStatus {...refreshStatus} label="正在刷新市场信息…" />
         <SkillInstallationTarget projectId={projectId} onChange={onTargetChange} disabled={locked} />
         {projectStatus?.error && <ProjectStatus error={projectStatus.error} reload={projectStatus.reload} loading={false} label="" />}
       </div>

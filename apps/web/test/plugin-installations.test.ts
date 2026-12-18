@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
-import { groupByProject, matchesEffectiveInstallation, pluginSkillEntries } from '../src/features/plugins/installed-packages'
+import {
+  groupByProject, matchesEffectiveInstallation, pluginSkillEntries, repositoryEntry, withRefreshedInstallation, withoutRemovedInstallation,
+} from '../src/features/plugins/installed-packages'
 
 const plugin = { id: 'review', name: '项目评审', summary: '评审记录' }
 const installation = {
@@ -8,6 +10,43 @@ const installation = {
 }
 const projectPin = { source: 'market' as const, scope: 'project' as const, projectId: '102',
   version: 1, commit: installation.commit, skillCode: plugin.id }
+
+test('repository codes identify displayed packages without combining two sources or installation locations', () => {
+  const base = { itemId: '201', title: plugin.name, sourceCode: 'team', sourceName: '团队仓库', authorName: null,
+    installedAt: installation.installedAt, summary: plugin.summary, commit: installation.commit }
+  const row = { ...base, pluginCode: 'review-package', pluginSkills: installation.pluginSkills }
+  const project = { ...row, projectId: '102', projectName: '研发' }
+  const entries = [row, project, { ...row, sourceCode: 'other', itemId: '202' }].map(repositoryEntry)
+  expect(entries.map(entry => entry.skill.id)).toEqual(Array(3).fill('review-package'))
+  expect(new Set(entries.map(entry => entry.key)).size).toBe(3)
+  expect(groupByProject(entries).get('102')).toEqual({ name: '研发', entries: [entries[1]] })
+  expect(repositoryEntry({ ...base, skillCode: 'review-skill' }).skill.id).toBe('review-skill')
+  expect(repositoryEntry(base).skill.id).toBe(base.itemId)
+  const bundled = pluginSkillEntries([{ repository: row, name: row.title },
+    { repository: { ...row, itemId: '202' }, name: row.title }])
+  expect(bundled.map(entry => entry.skill.id)).toEqual(['review-package/summary', 'review-package/summary'])
+  expect(new Set(bundled.map(entry => entry.key)).size).toBe(2)
+})
+
+test('removal of the just-upgraded item drops a stale list row without hiding a different scope or a newer pin', () => {
+  const previous = { itemId: '201', version: 1, commit: installation.commit, sourceName: '仓库', projectId: '102',
+    sourceCode: 'custom', authorName: null, installedAt: installation.installedAt, title: plugin.name, summary: plugin.summary }
+  const upgraded = { ...previous, commit: 'b'.repeat(40), version: 2 }
+  const newer = { ...previous, commit: 'c'.repeat(40), version: 3 }
+  const other = [{ ...previous, projectId: '103' }, { ...previous, itemId: '202' }, { ...upgraded, projectId: undefined }]
+  const list = { items: [{ ...previous, projectName: '研发' }, ...other] }
+  expect(withRefreshedInstallation(list, previous, upgraded).items).toEqual([{ ...upgraded, projectName: '研发' }, ...other])
+  expect(withRefreshedInstallation({ items: [newer] }, previous, upgraded).items).toEqual([newer])
+  for (const row of [previous, upgraded]) {
+    expect(withoutRemovedInstallation({ items: [row, ...other] }, upgraded, previous.commit).items).toEqual(other)
+  }
+  expect(withoutRemovedInstallation({ items: [newer] }, upgraded, previous.commit).items).toEqual([newer])
+})
+
+test('managed plugin removal also matches the observed source and code', () => {
+  const other = [{ ...installation, source: 'mine' as const }, { ...installation, skill: { ...plugin, id: 'other' } }]
+  expect(withoutRemovedInstallation({ items: [installation, ...other] }, installation).items).toEqual(other)
+})
 
 test('a project installation must match both the current project and effective snapshot', () => {
   const entry = { key: '1', scope: 'project' as const, skill: plugin, managed: installation }
@@ -48,4 +87,13 @@ test('system and external installations only match their own source and scope', 
   expect(matchesEffectiveInstallation(external, pin, '102')).toBe(true)
   expect(matchesEffectiveInstallation(external, { ...pin, itemId: '202' }, '102')).toBe(false)
   expect(matchesEffectiveInstallation(external, { ...pin, version: 1 }, '102')).toBe(false)
+})
+
+test('project system entries require the same revision as the effective installation', () => {
+  const system = { scope: 'system' as const, source: 'system' as const, skill: plugin, revision: 'current', installedAt: installation.installedAt }
+  const pin = { scope: system.scope, source: system.source, skillCode: plugin.id, revision: 'current' }
+  const entry = { key: 'system', scope: system.scope, skill: plugin, system }
+  expect(matchesEffectiveInstallation(entry, pin, '102')).toBe(true)
+  expect(matchesEffectiveInstallation(entry, { ...pin, revision: 'different' }, '102')).toBe(false)
+  expect(matchesEffectiveInstallation({ ...entry, system: undefined }, pin, '102')).toBe(false)
 })

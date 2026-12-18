@@ -15,6 +15,11 @@ export const managedSkillIdSchema = z.string()
 export const newManagedSkillIdSchema = managedSkillIdSchema
   .regex(/^[a-z]/, '技能代号须以小写英文字母开头。')
   .refine(value => !reservedDirectoryName.test(value), '该代号是系统保留的目录名，请更换。')
+
+export function hasSkillInstructions(body: string) {
+  return body.split('\n').some(line => /[\p{L}\p{N}]/u.test(line) && !/^\s*#/.test(line))
+}
+
 export const managedSkillCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
 export const managedSkillVersionNumberSchema = z.number().int().min(1).max(2_147_483_647)
 export const managedSkillFileBytes = 1024 * 1024
@@ -86,9 +91,17 @@ export const managedSkillUninstallSchema = z.strictObject({
 })
 export type ManagedSkillUninstallInput = z.infer<typeof managedSkillUninstallSchema>
 export const skillReplacementTokenSchema = z.string().regex(/^[a-f0-9]{64}$/)
+const replacementSource = z.enum(['mine', 'market', 'repository'])
+const replacementSourceInfo = z.strictObject({
+  sourceName: z.string().min(1).max(80), sourceCode: marketSourceCodeSchema,
+}).nullable()
 export const skillReplacementSchema = z.strictObject({
   skillCode: marketSkillCodeSchema,
-  currentSource: z.enum(['mine', 'market', 'repository']),
+  project: z.strictObject({ id: projectIdSchema, name: z.string().min(1).max(80) }).nullable(),
+  currentSource: replacementSource, currentSourceInfo: replacementSourceInfo,
+  currentVersion: managedSkillVersionNumberSchema.nullable(),
+  targetSource: replacementSource, targetSourceInfo: replacementSourceInfo,
+  targetVersion: managedSkillVersionNumberSchema,
   replacementToken: skillReplacementTokenSchema,
 })
 export type SkillReplacement = z.infer<typeof skillReplacementSchema>
@@ -101,6 +114,7 @@ const adminInstallation = z.strictObject({
   owner: z.strictObject({ username: z.string(), displayName: z.string() }),
   source: adminSkillInstallationSourceSchema, sourceName: z.string().nullable(),
   version: managedSkillVersionNumberSchema, installedAt: timestamp,
+  packageVersion: z.string().min(1).max(64).optional(), skillCount: z.int().nonnegative().optional(),
 })
 export const adminSkillInstallationSchema = z.discriminatedUnion('scope', [
   adminInstallation.extend({ scope: z.literal('user'), project: z.null() }),
@@ -121,7 +135,7 @@ const effectivePin = z.discriminatedUnion('source', [
 ])
 export const effectiveSkillInstallationsSchema = z.object({
   items: z.array(z.union([
-    z.strictObject({ scope: z.literal('system'), source: z.literal('system'), skillCode: marketSkillCodeSchema }),
+    z.strictObject({ scope: z.literal('system'), source: z.literal('system'), skillCode: marketSkillCodeSchema, revision: z.uuid().optional() }),
     z.intersection(effectiveScope, effectivePin),
   ])),
 })
@@ -140,6 +154,8 @@ export const projectSkillInstallationsSchema = z.object({ items: z.array(project
 export const systemSkillInstallationSchema = z.strictObject({
   scope: z.literal('system'), source: z.literal('system'),
   skill: managedSkillSchema.pick({ name: true, summary: true }).extend({ id: marketSkillCodeSchema }), installedAt: timestamp,
+  revision: z.uuid().optional(), sourceName: z.string().optional(), version: managedSkillVersionNumberSchema.optional(),
+  packageVersion: packageMetadata.packageVersion, pluginSkills: managedSkillInstallationSchema.shape.pluginSkills,
 })
 export const systemSkillInstallationsSchema = z.object({ items: z.array(systemSkillInstallationSchema) })
 export const managedSkillMarketItemSchema = z.object({

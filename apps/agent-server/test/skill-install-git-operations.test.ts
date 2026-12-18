@@ -5,8 +5,9 @@ import { auditDatabase } from '../src/adapters/persistence/audit-transaction.js'
 import { initialize } from '../src/adapters/persistence/initialize.js'
 import { openPgliteConnection } from '../src/adapters/persistence/postgres-connections.js'
 import { openSqliteConnection } from '../src/adapters/persistence/sqlite-connection.js'
-import { cancelGitOperation, failGitOperation, finishGitOperation, getGitOperation, insertGitOperation, latestGitOperationId, lockInstallCatalog,
-  pendingGitOperations, type GitOperationInput } from '../src/adapters/persistence/skill-install-git-operations.js'
+import { packageTransaction } from '../src/modules/managed-skills/records.js'
+import { cancelGitOperation, scheduleGitRetry, finishGitOperation, getGitOperation, insertGitOperation, latestGitOperationId, lockInstallCatalog,
+  latestIntent, pendingGitOperations, reservePath, type GitOperationInput } from '../src/adapters/persistence/skill-install-git-operations.js'
 
 const engines = [
   { engine: 'postgres', open: openPgliteConnection },
@@ -46,7 +47,7 @@ test.for(engines)('retains numeric Git queue operations across restart ($engine)
     expect(pending).toEqual(expect.arrayContaining([removed, project]))
     const cleanup = pending.find(id => id !== removed && id !== project)!
     expect(await getGitOperation(tx, cleanup)).toMatchObject({ kind: 'cleanup', oldPath: install.targetPath, targetPath: null })
-    await failGitOperation(tx, project, 'retry')
+    await scheduleGitRetry(tx, project, 'retry')
     await finishGitOperation(tx, removed)
     expect(await pendingGitOperations(tx, 20)).toEqual([cleanup])
     await cancelGitOperation(tx, project)
@@ -67,5 +68,36 @@ test.for(engines)('retains numeric Git queue operations across restart ($engine)
     const states = await Promise.all(simultaneous.map(id => getGitOperation(tx, id)))
     expect(states.find(op => op?.id === winner)?.status).toBe('pending')
     expect(states.find(op => op?.id !== winner)?.status).toBe('superseded')
+  })
+})
+
+test.for(engines)('isolates same-code Git intents, path leases and cleanup by package kind ($engine)', async ({ engine, open }, t) => {
+  const raw = await open()
+  t.onTestFinished(() => raw.close())
+  await initialize(raw, engine)
+  const db = auditDatabase(raw)
+  const shared = { ...install, skillCode: 'demo', targetPath: 'user/mine/demo/v1' }
+  await db.transaction(async tx => {
+    await tx.run("INSERT INTO users (user_id, display_name) VALUES ('user', 'Fixture user')")
+    await lockInstallCatalog(tx)
+    const plugin = packageTransaction(tx, 'plugin')
+    const skillId = await insertGitOperation(tx, shared)
+    const pluginId = await insertGitOperation(plugin, shared)
+    expect(pluginId).not.toBe(skillId)
+    expect(await latestIntent(tx, shared, shared.skillCode)).toBe(skillId)
+    expect(await latestGitOperationId(plugin, shared)).toBe(pluginId)
+    expect(await pendingGitOperations(tx, 10)).toEqual([skillId])
+    expect(await pendingGitOperations(plugin, 10)).toEqual([pluginId])
+    expect(await getGitOperation(tx, pluginId)).toBeUndefined()
+    expect(await getGitOperation(plugin, skillId)).toBeUndefined()
+    const skillOp = await getGitOperation(tx, skillId)
+    const pluginOp = await getGitOperation(plugin, pluginId)
+    expect(await reservePath(tx, skillOp!, shared.targetPath, 'skill-lease')).toBe(true)
+    expect(await reservePath(plugin, pluginOp!, shared.targetPath, 'plugin-lease')).toBe(true)
+    await cancelGitOperation(tx, skillId)
+    expect(await getGitOperation(plugin, pluginId)).toMatchObject({ status: 'pending' })
+    const [cleanup] = await pendingGitOperations(tx, 10)
+    expect(await getGitOperation(tx, cleanup!)).toMatchObject({ kind: 'cleanup', oldPath: shared.targetPath })
+    expect(await pendingGitOperations(plugin, 10)).toEqual([])
   })
 })

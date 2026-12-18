@@ -111,8 +111,13 @@ test('项目卡片列表加载失败后可以重试，并显示空列表状态',
 test('项目详情显示安装标签和空状态，旧成员链接打开基本信息', async ({ page }) => {
   await page.route('**/api/v1/experts', route => route.fulfill({ json: { success: true, data: [] } }))
   await mockEmptyManagedPluginInstallations(page)
+  await page.route(url => url.pathname === '/api/v1/skills/installations',
+    route => route.fulfill({ json: { success: true, data: { items: [] } } }))
   const url = await createProject(page, `安装标签 ${randomUUID().slice(0, 8)}`, '验证项目详情标签')
-  await expect(detailTabs(page).getByRole('link')).toHaveText(['基本信息', '聊天信息', '项目资料', '已装插件', '已装专家'])
+  await expect(detailTabs(page).getByRole('link')).toHaveText(['基本信息', '聊天信息', '项目资料', '已装技能', '已装插件', '已装专家'])
+  await openTab(page, '已装技能')
+  await expect(page).toHaveURL(url + '?tab=skills')
+  await expect(main(page).getByText('当前项目还没有生效的技能。')).toBeVisible()
   await openTab(page, '已装插件')
   await expect(page).toHaveURL(url + '?tab=plugins')
   await expect(main(page).getByText('当前项目还没有生效的插件。')).toBeVisible()

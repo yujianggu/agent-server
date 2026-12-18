@@ -1,4 +1,4 @@
-import { managedSkillIdSchema } from '@agent-server/protocol'
+import { hasSkillInstructions, managedSkillIdSchema } from '@agent-server/protocol'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { isScalar, parseDocument } from 'yaml'
 import { ServiceError } from '../../service-error.js'
@@ -119,9 +119,7 @@ export function validateManagedSkillSource(id: string, source: GitSkillFiles, re
   const { name, body } = parseEntry(source)
   if (name !== id) throw new ServiceError('SKILL_ENTRY_NAME_MISMATCH', 422)
   if (ready) {
-    if (!body.split('\n').some(line => /[\p{L}\p{N}]/u.test(line) && !/^\s*#/.test(line))) {
-      throw new ServiceError('SKILL_BODY_REQUIRED', 422)
-    }
+    if (!hasSkillInstructions(body)) throw new ServiceError('SKILL_BODY_REQUIRED', 422)
     validateReferences(body, source)
   }
   return body.trim()

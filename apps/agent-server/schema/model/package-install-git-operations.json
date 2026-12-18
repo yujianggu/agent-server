@@ -1,0 +1,44 @@
+[
+  {
+    "name": "package_install_git_operations",
+    "sqliteAutoincrement": true,
+    "columns": [
+      {"name":"id","type":"bigint","nullable":false,"identity":true},
+      {"name":"package_kind","type":"text","nullable":false,"limit":16},
+      {"name":"owner_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"scope_type","type":"text","nullable":false,"limit":16},
+      {"name":"scope_id","type":"text","nullable":false,"limit":128},
+      {"name":"package_key","type":"text","nullable":false,"limit":64},
+      {"name":"package_code","type":"text","nullable":true,"limit":255},
+      {"name":"kind","type":"text","nullable":false,"limit":16},
+      {"name":"source","type":"text","nullable":false,"limit":16},
+      {"name":"source_commit","type":"text","nullable":true,"limit":64},
+      {"name":"version_number","type":"integer","nullable":true},
+      {"name":"release_request_id","type":"text","nullable":true,"limit":128},
+      {"name":"old_path","type":"text","nullable":true,"limit":1024},
+      {"name":"target_path","type":"text","nullable":true,"limit":1024},
+      {"name":"payload","type":"json","nullable":false},
+      {"name":"status","type":"text","nullable":false,"limit":16,"default":"pending"},
+      {"name":"attempt_count","type":"integer","nullable":false,"default":0},
+      {"name":"next_attempt_at","type":"instant","nullable":false,"precision":3},
+      {"name":"last_error","type":"text","nullable":true,"limit":500},
+      {"name":"created_at","type":"instant","nullable":false,"precision":3},
+      {"name":"updated_at","type":"instant","nullable":false,"precision":3},
+      {"name":"created_by_user_id","type":"text","nullable":false,"limit":128},
+      {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
+    ],
+    "constraints": [
+      {"name":"package_install_git_pkey","kind":"primary","columns":["id"]},
+      {"name":"package_install_git_operations_kind_check","kind":"check","expression":"package_kind IN ('skill', 'plugin')"},
+      {"name":"package_install_git_scope_check","kind":"check","expression":"(scope_type IN ('user', 'project') AND (scope_type <> 'user' OR owner_user_id = scope_id)) OR (scope_type = 'system' AND scope_id = '_system' AND (kind = 'cleanup' OR (kind = 'install' AND old_path IS NULL AND version_number IS NOT NULL AND version_number > 0)) AND package_code IS NOT NULL AND source IN ('market', 'repository'))"},
+      {"name":"package_install_git_source_check","kind":"check","expression":"source IN ('mine', 'market', 'repository')"},
+      {"name":"package_install_git_kind_check","kind":"check","expression":"(kind = 'download' AND source = 'repository' AND status = 'complete' AND old_path IS NULL AND target_path IS NULL) OR (kind = 'install' AND target_path IS NOT NULL AND source_commit IS NOT NULL) OR (kind = 'remove' AND target_path IS NULL) OR (kind = 'cleanup' AND target_path IS NULL AND old_path IS NOT NULL)"},
+      {"name":"package_install_git_status_check","kind":"check","expression":"status IN ('pending', 'complete', 'superseded') AND attempt_count >= 0"}
+    ],
+    "indexes": [
+      {"name":"package_install_git_location","unique":false,"columns":["package_kind","scope_type","scope_id","package_key","id"]},
+      {"name":"package_install_git_code_order","unique":false,"columns":["package_kind","scope_type","scope_id","package_code","id"]},
+      {"name":"package_install_git_due","unique":false,"columns":["package_kind","status","next_attempt_at","id"]}
+    ]
+  }
+]

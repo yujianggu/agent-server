@@ -13,26 +13,29 @@ import { repositorySkillKey, requireMarketItemId, resolveMarketItemId } from './
 
 type PublishedSkill = (tx: Transaction, id: string) => Promise<RepositorySkillPackage>
 type InstallRow = {
+  package_kind: PackageKind
   repository_item_id: number | string; installation_metadata: InstallationMetadata; skill_code: string
   version_number: number; latest_version: number | null; source_commit: string; installed_at: Date
   project_id: number | string | null; project_name?: string
 }
 
 function installationQuery(tx: Transaction) {
-  const { installations, code, kind } = storage(tx)
-  const join = `FROM ${installations} i
+  const { marketCode, kind } = storage(tx)
+  const join = `FROM managed_package_installations i
   LEFT JOIN market_items m ON m.id=i.repository_item_id AND m.status='published'
-    AND m.kind='${kind}' AND m.source_type='repository' AND m.${code}=i.${code}
+    AND m.kind=i.package_kind AND m.source_type='repository' AND m.${marketCode}=i.package_code
     AND m.sync_managed AND m.market_commit IS NOT NULL AND m.content_hash IS NOT NULL
   LEFT JOIN market_sources s ON s.source_code=m.source_code AND s.enabled`
-  const fields = `i.repository_item_id, i.installation_metadata, i.${code} AS skill_code, i.source_commit,
+  const fields = `i.package_kind, i.repository_item_id, i.installation_metadata, i.package_code AS skill_code, i.source_commit,
   i.version_number, i.installed_at, i.project_id, CASE WHEN s.source_code IS NOT NULL THEN m.version_number END AS latest_version`
-  return { installationJoin: join, installationFields: fields }
+  const filter = `i.package_kind='${kind}' AND i.source='repository'`
+  return { installationJoin: join, installationFields: fields, filter }
 }
 
 function installation(row: InstallRow): RepositorySkillInstallation {
   const { sourceCode, sourceName, title, summary, authorName, pluginSkills } = row.installation_metadata
   return {
+    ...(row.package_kind === 'plugin' ? { pluginCode: row.skill_code } : { skillCode: row.skill_code }),
     ...(pluginSkills && { pluginSkills }),
     itemId: String(row.repository_item_id), title, summary, authorName, sourceCode, sourceName,
     commit: row.source_commit, version: row.version_number, installedAt: row.installed_at.toISOString(),
@@ -52,10 +55,11 @@ async function authorize(tx: Transaction, actor: Actor, projectId?: string) {
 }
 
 function selectedRow(tx: Transaction, actor: Actor, id: string, projectId?: string) {
-  const { installationFields, installationJoin } = installationQuery(tx)
+  const { installationFields, installationJoin, filter } = installationQuery(tx)
   const scope = projectId ? 'i.project_id=CAST($1 AS BIGINT)' : 'i.user_id=$1'
-  return tx.rows<InstallRow>(`SELECT ${installationFields} ${installationJoin}
-    WHERE ${scope} AND i.repository_item_id=CAST($2 AS BIGINT)`, [projectId ?? actor.userId, id])
+  return tx.rows<InstallRow>(`SELECT ${installationFields}${projectId ? ', p.name AS project_name' : ''} ${installationJoin}
+    ${projectId ? 'JOIN projects p ON p.id=i.project_id' : ''}
+    WHERE ${filter} AND ${scope} AND i.repository_item_id=CAST($2 AS BIGINT)`, [projectId ?? actor.userId, id])
 }
 
 async function internalVersion(tx: Transaction, { item, source }: RepositorySkillPackage) {
@@ -99,15 +103,15 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
   list(actor: Actor, scope: 'user' | 'project', projectId?: string) {
     return this.transaction(async tx => {
       await authorize(tx, actor, projectId)
-      const { installationFields, installationJoin } = installationQuery(tx)
+      const { installationFields, installationJoin, filter } = installationQuery(tx)
       if (scope === 'user') {
         const rows = await tx.rows<InstallRow>(`SELECT ${installationFields} ${installationJoin}
-          WHERE i.user_id=$1 AND i.source='repository' ORDER BY i.installed_at DESC, i.repository_item_id`, [actor.userId])
+          WHERE ${filter} AND i.user_id=$1 ORDER BY i.installed_at DESC, i.repository_item_id`, [actor.userId])
         return rows.map(installation)
       }
       const rows = await tx.rows<InstallRow>(`SELECT ${installationFields}, p.name AS project_name ${installationJoin}
         JOIN projects p ON p.id = i.project_id
-        WHERE p.owner_user_id = $1 AND i.source='repository'
+        WHERE ${filter} AND p.owner_user_id = $1
           AND p.removed_at IS NULL AND p.personal_owner_id IS NULL
           AND ($2::bigint IS NULL OR i.project_id = CAST($2 AS BIGINT))
         ORDER BY i.installed_at DESC, i.repository_item_id, p.id`, [actor.userId, projectId ?? null])
@@ -170,7 +174,7 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
       const id = await requireMarketItemId(tx, reference)
       const [row] = await selectedRow(tx, actor, id, projectId)
       if (!row) throw new StoreError('NOT_FOUND', 404)
-      return this.coordinator().readExternal(tx, row.installation_metadata.sourceCode, row.skill_code, row.source_commit)
+      return this.coordinator().readExternal(tx, row.installation_metadata, row.skill_code, row.source_commit)
     })
   }
 
@@ -191,7 +195,8 @@ export class RepositorySkillInstallationQueries implements RepositorySkillInstal
       return { id, operationId: await this.coordinator().planRemove(tx, location) }
     })
     if (!result) return reference
-    await this.coordinator().run(result.operationId)
+    // Removal and its retryable Git job committed together. Cleanup cannot undo the removal.
+    await this.coordinator().run(result.operationId).catch(() => undefined)
     return result.id
   }
 }

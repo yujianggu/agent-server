@@ -7,18 +7,24 @@ import { renderDatabaseSchema, schemaTables } from './index.mjs'
 const table = name => schemaTables.find(model => model.name === name)
 const field = (name, key) => table(name).columns.find(column => column.name === key)
 
+test('skill and plugin releases share the market category directory', () => {
+  const releases = table('managed_package_releases')
+  const category = releases.constraints.find(key => key.kind === 'foreign' && key.columns.includes('category_id'))
+  deepStrictEqual(category?.references, { table: 'market_categories', columns: ['category_id'] })
+})
+
 test('market sync stores version pins and metadata without repository file snapshots', () => {
-  const installations = table('managed_skill_installations')
+  const installations = table('managed_package_installations')
   equal(table('repository_skill_snapshots'), undefined)
   const reference = installations.constraints.find(key => key.references?.table === 'market_items')
-  deepStrictEqual(reference?.columns, ['repository_item_id'])
-  deepStrictEqual(reference?.references.columns, ['id'])
+  deepStrictEqual(reference?.columns, ['package_kind', 'repository_item_id'])
+  deepStrictEqual(reference?.references.columns, ['kind', 'id'])
   equal(reference?.onDelete, undefined)
   equal(table('market_sources').sqliteAutoincrement, true)
   equal(field('market_sources', 'skills_root').default, '')
   equal(field('market_items', 'sync_managed').default, false)
   for (const [name, fields] of [
-    ['managed_skill_installations', ['installation_metadata']],
+    ['managed_package_installations', ['installation_metadata']],
     ['market_items', ['metadata_overrides']],
     ['market_source_sync_tasks', ['config_snapshot', 'plan']],
     ['market_source_sync_details', ['before_metadata', 'after_metadata']],
@@ -28,7 +34,7 @@ test('market sync stores version pins and metadata without repository file snaps
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     const sql = renderDatabaseSchema(engine)
     doesNotMatch(sql, /repository_skill_snapshots/)
-    for (const name of ['market_source_sync_tasks', 'market_source_sync_details', 'market_source_skill_exclusions']) {
+    for (const name of ['market_source_sync_tasks', 'market_source_sync_details', 'market_source_item_exclusions']) {
       match(sql, new RegExp(name))
     }
   }
@@ -43,7 +49,7 @@ function fixture(engine) {
     internal_branch, trigger_type, operator_username, ${audit})
     SELECT id, source_code, name, repo_url, default_branch, 'market/shared', 'manual', 'operator.name', ${actor}
     FROM market_sources WHERE source_code = 'examples'`
-  const exclusion = `INSERT INTO market_source_skill_exclusions (source_id, skill_code, ${audit})
+  const exclusion = `INSERT INTO market_source_item_exclusions (source_id, skill_code, ${audit})
     SELECT id, 'reports', ${actor} FROM market_sources WHERE source_code = 'examples'`
   const setup = `INSERT INTO market_sources (source_code, kind, name, git_provider, repo_url, default_branch, ${audit})
     VALUES ('examples', 'skill', 'Examples', 'github', 'https://github.com/example/repo', 'main', ${actor});
@@ -64,7 +70,7 @@ function fixture(engine) {
     ["UPDATE market_source_sync_details SET action = 'delete'", '23514', /CHECK constraint/],
     ["UPDATE market_source_sync_details SET status = 'bad'", '23514', /CHECK constraint/],
     ['UPDATE market_source_sync_details SET task_id = 999', '23503', /FOREIGN KEY constraint/],
-    ['UPDATE market_source_skill_exclusions SET source_id = 999', '23503', /FOREIGN KEY constraint/],
+    ['UPDATE market_source_item_exclusions SET source_id = 999', '23503', /FOREIGN KEY constraint/],
     ['UPDATE market_items SET version_number = 0', '23514', /CHECK constraint/],
   ]
   const finish = `UPDATE market_source_sync_tasks SET status = 'partial_success', phase = 'finished';
@@ -73,7 +79,7 @@ function fixture(engine) {
     DELETE FROM market_sources WHERE source_code = 'examples';`
   const query = `SELECT t.status, t.phase, t.total_count, t.skills_root,
     CAST(t.source_id AS TEXT) AS source_id, CAST(d.market_item_id AS TEXT) AS market_item_id,
-    CAST((SELECT COUNT(*) FROM market_source_skill_exclusions) AS INTEGER) AS exclusions
+    CAST((SELECT COUNT(*) FROM market_source_item_exclusions) AS INTEGER) AS exclusions
     FROM market_source_sync_tasks t LEFT JOIN market_source_sync_details d ON t.id = d.task_id ORDER BY t.id`
   return { setup, invalid, finish, query }
 }

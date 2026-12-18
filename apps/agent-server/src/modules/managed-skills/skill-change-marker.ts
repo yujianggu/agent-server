@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { lstat, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Database, Transaction } from '../../adapters/persistence/database.js'
-import { currentSkillToken } from './resource-changes.js'
+import { currentSkillToken, systemSkillOwner } from './resource-changes.js'
 import type { SkillInstallLocation } from './skill-change-plan.js'
 
 const invalid = Symbol('invalid marker')
@@ -37,6 +37,11 @@ async function stageMarker(path: string, changeToken: string) {
 
 // Serialize confirmations even if no change row exists. Recheck after staging.
 export async function skillTokenCurrent(tx: Transaction, userId: string, processedToken: string | null) {
+  if (userId === systemSkillOwner) {
+    // Also serializes confirmation with the very first system installation.
+    await tx.rows('SELECT id FROM schema_migrations FOR SHARE')
+    return await currentSkillToken(tx, userId) === processedToken
+  }
   const [user] = await tx.rows('SELECT user_id FROM users WHERE user_id = $1 FOR UPDATE', [userId])
   if (!user) return false
   return await currentSkillToken(tx, userId, true) === processedToken
@@ -53,13 +58,15 @@ async function fileInfo(path: string) {
   }
 }
 
-// The key is the actual isolated installation directory, not the shared Git checkout.
+type MarkerLocation = Pick<SkillInstallLocation, 'directory' | 'ensureDirectory' | 'hasInventory'>
+
+// Project and shared installations have separate receipts and confirmation progress.
 export class SkillChangeMarker {
   private readonly cache = new Map<string, { stamp: string; token: string }>()
 
   constructor(private readonly database: Database) {}
 
-  async check(location: SkillInstallLocation, changeToken: string | null): Promise<boolean> {
+  async check(location: MarkerLocation, changeToken: string | null): Promise<boolean> {
     const path = join(location.directory, '.change-token')
     if (!await location.ensureDirectory(false)) return changeToken !== null
     const stat = await fileInfo(path)
@@ -77,7 +84,7 @@ export class SkillChangeMarker {
     return token !== changeToken
   }
 
-  async acknowledge(location: SkillInstallLocation, userId: string, processedToken: string | null): Promise<boolean> {
+  async acknowledge(location: MarkerLocation, userId: string, processedToken: string | null): Promise<boolean> {
     const path = join(location.directory, '.change-token')
     if (!await location.ensureDirectory(true)) throw new Error('Missing skill directory')
     if (processedToken !== null && !changeTokenFormat.test(processedToken)) throw new Error('Invalid skill change token')

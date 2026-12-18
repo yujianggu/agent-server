@@ -94,7 +94,7 @@
     ]
   },
   {
-    "name": "market_source_skill_exclusions",
+    "name": "market_source_item_exclusions",
     "sqliteAutoincrement": true,
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
@@ -107,8 +107,8 @@
       {"name":"updated_by_user_id","type":"text","nullable":false,"limit":128}
     ],
     "constraints": [
-      {"name":"market_source_skill_exclusions_pkey","kind":"primary","columns":["id"]},
-      {"name":"market_exclusion_source_skill_key","kind":"unique","columns":["source_id","skill_code"]},
+      {"name":"market_source_item_exclusions_pkey","kind":"primary","columns":["id"]},
+      {"name":"market_exclusion_source_item_key","kind":"unique","columns":["source_id","skill_code"]},
       {"name":"market_exclusion_source_fkey","kind":"foreign","columns":["source_id"],"references":{"table":"market_sources","columns":["id"]},"onDelete":"cascade"},
       {"name":"market_exclusion_code_check","kind":"check","expression":"char_length(trim(skill_code)) > 0"}
     ],

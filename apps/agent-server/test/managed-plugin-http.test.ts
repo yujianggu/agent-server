@@ -20,7 +20,7 @@ function file(path: string, source: string) {
   return { path, content: Buffer.from(source).toString('base64') }
 }
 
-test('a pure skill plugin is published, installed, version-pinned and available to an expert', async t => {
+test('a mixed plugin is published, installed, version-pinned and available to an expert', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'managed-plugin-http-'))
   const remote = join(directory, 'remote.git')
   execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' })
@@ -86,8 +86,12 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   }
 
   function source(version: string, instructions: string, baseCommit: string | null = null) {
-    return { baseCommit, directories: [], files: [
-      file('.codex-plugin/plugin.json', JSON.stringify({ name: id, version, skills: './skills/' })),
+    return { baseCommit, directories: ['skills', 'hooks', 'scripts', 'assets'], files: [
+      file('.codex-plugin/plugin.json', JSON.stringify({ name: id, version, skills: './skills/',
+        apps: './.app.json', mcpServers: './.mcp.json' })),
+      file('.app.json', '{"apps":{"calendar":{}}}'), file('.mcp.json', '{"mcpServers":{"sample":{"command":"private-command"}}}'),
+      file('hooks/hooks.json', '{"hooks":{"start":["private-hook"]}}'),
+      { ...file('skills/review/scripts/example.py', 'print("private-script")'), executable: true }, file('CHANGELOG.md', '# 更新记录'),
       file('skills/review/SKILL.md', `---\nname: review\ndescription: Weekly review\n---\n${instructions}\n`),
     ] }
   }
@@ -98,7 +102,8 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   assert.equal((await request(path + '/sources', 'member')).status, 404)
   const initial = source('1.0.0', 'Summarize version one.')
   assert.equal((await request(path + '/sources', 'owner', 'PUT', { ...initial, operation: 'import', renameFrom: 'review' })).status, 400)
-  const invalid = { ...initial, operation: 'import', files: [...initial.files, file('.mcp.json', '{}')] }
+  const invalid = { ...initial, operation: 'import', files: initial.files.map(item =>
+    item.path === '.mcp.json' ? file(item.path, '{"mcpServers":[]}') : item) }
   const preview = await data<{commit: string}>(await request(path + '/sources', 'owner', 'PUT', invalid))
   assert.equal((await request(path + '/versions', 'owner', 'POST', { commit: preview.commit })).status, 422)
   const v1 = await data<{ commit: string }>(await request(path + '/sources', 'owner', 'PUT', { ...initial, baseCommit: preview.commit }))
@@ -146,7 +151,12 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   failAfterPublish = false
   await data(await request(path + '/publication', 'owner', 'PUT', nextRelease))
   assert.equal(marketHead(), interruptedCommit)
-  const installed = await data<{ files: ReturnType<typeof file>[] }>(await request(path + '/sources?view=installed', 'member'))
+  const installed = await data<{ files: (ReturnType<typeof file> & { executable?: boolean })[] }>(await request(path + '/sources?view=installed', 'member'))
+  for (const expected of initial.files.filter(item => item.path.endsWith('.py') || item.path.endsWith('.json'))) {
+    const stored = installed.files.find(item => item.path === expected.path)
+    assert.equal(stored?.content, expected.content)
+    if ('executable' in expected) assert.equal(stored?.executable, true)
+  }
   const skill = installed.files.find(entry => entry.path.endsWith('/SKILL.md'))
   assert.match(Buffer.from(skill!.content, 'base64').toString(), /version one/)
   const submission = await data<Submission>(await request('/conversations', 'member', 'POST', {
@@ -155,6 +165,7 @@ test('a pure skill plugin is published, installed, version-pinned and available 
   const conversation = '/conversations/' + submission.conversationId
   assert.equal((await lastFinishedTurn(conversation))?.status, 'completed')
   assert.match(receivedInstructions[0] ?? '', /Summarize version one/)
+  assert.doesNotMatch(receivedInstructions[0] ?? '', /private-(command|hook|script)/)
   await data(await request(path + '/installation', 'member', 'PUT', { source: 'market', version: 2 }))
   await data(await request(conversation + '/turns', 'member', 'POST', { text: 'Use the updated plugin.' }), 202)
   assert.equal((await lastFinishedTurn(conversation))?.status, 'completed')

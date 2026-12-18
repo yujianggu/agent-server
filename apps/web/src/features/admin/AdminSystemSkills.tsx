@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Plus, Search } from 'lucide-react'
 import {
   adminSystemSkillPageSchema, marketSourcesSchema, repositorySkillSourcesSchema,
-  type AdminSystemSkill, type SystemSkillCandidate, type SystemSkillPin,
+  type AdminSystemSkill, type MarketKind, type SystemSkillCandidate, type SystemSkillPin,
 } from '@agent-server/protocol'
 import { ApiError, request } from '../../api/client'
 import { Modal } from '../../app/Modal'
@@ -14,28 +14,30 @@ import { decodeManagedSkillSources } from '../plugins/managed-skill-sources'
 import { syncTime } from '../plugins/market-sync-format'
 import { useProjectRequest } from '../projects/queries'
 import { SystemSkillActions, useSystemSkillChanges } from './SystemSkillActions'
-import { systemInstallPath, systemSkillsPath, systemVersionLabel } from './system-skills'
+import { useInstallationDirectory } from './installation-directory'
+import { adminRoot, packageLabel, systemPath, systemVersionLabel } from './system-skills'
 import './admin-system-skills.css'
 
-type Filters = { keyword: string; sourceCode: string; status: string }
-const defaults = (installing: boolean): Filters => ({ keyword: '', sourceCode: '', status: installing ? 'available' : 'all' })
+type Filters = { view: string; keyword: string; sourceCode: string; status: string }
+const defaults = (installing: boolean): Filters => ({
+  view: installing ? 'market' : 'installed', keyword: '', sourceCode: '', status: installing ? 'available' : 'all',
+})
 
-function loadSources(signal: AbortSignal) {
-  return request('/admin/skills/sources?kind=skill', marketSourcesSchema, { signal })
-}
-
-function SystemFilters({ installing, title, apply }: {
-  installing: boolean; title: string; apply: (filters: Filters) => void
+function SystemFilters({ kind, installing, title, apply }: {
+  kind: MarketKind; installing: boolean; title: string; apply: (filters: Filters) => void
 }) {
+  const loadSources = useCallback((signal: AbortSignal) =>
+    request(adminRoot(kind) + '/sources?kind=' + kind, marketSourcesSchema, { signal }), [kind])
   const sources = useProjectRequest(loadSources, '无法读取市场来源。')
   return <>
     <MarketAdminSearch label={title + '查询'} locked={false} apply={fields => apply({
+      ...defaults(installing),
       keyword: String(fields.get('keyword') ?? '').trim(), sourceCode: String(fields.get('sourceCode') ?? ''),
       status: String(fields.get('status') ?? 'all'),
     })} reset={() => apply(defaults(installing))}>
       <label>关键词<span className="search-field">
         <Search size={16} aria-hidden="true" />
-        <input type="search" name="keyword" maxLength={120} placeholder="搜索技能代号或名称" />
+        <input type="search" name="keyword" maxLength={120} placeholder={'搜索' + packageLabel[kind] + '代号、名称或来源'} />
       </span></label>
       <label>来源<Select name="sourceCode" defaultValue="">
         <option value="">全部来源</option>
@@ -53,24 +55,28 @@ function SystemFilters({ installing, title, apply }: {
   </>
 }
 
-function SystemSkillDetail({ skillCode, item, close }: {
-  skillCode: string; item: SystemSkillCandidate | SystemSkillPin; close: () => void
+function SystemSkillDetail({ kind, skillCode, item, close }: {
+  kind: MarketKind; skillCode: string; item: SystemSkillCandidate | SystemSkillPin; close: () => void
 }) {
   const pin = 'revision' in item ? item : undefined
   const load = useCallback(async (signal: AbortSignal) => {
     const query = new URLSearchParams('revision' in item ? { revision: item.revision } : { itemId: item.itemId, commit: item.commit })
-    const files = await request(systemSkillsPath + '/files?' + query, repositorySkillSourcesSchema, { signal, cache: 'no-store' })
+    const files = await request(systemPath(kind) + '/files?' + query, repositorySkillSourcesSchema, { signal, cache: 'no-store' })
     if (files.commit !== item.commit) throw new ApiError(409, 'SKILL_INSTALLATION_CHANGED', '版本已变更，请刷新列表后重试。')
     return decodeManagedSkillSources(skillCode, files)
-  }, [item, skillCode])
+  }, [kind, item, skillCode])
   const sources = useProjectRequest(load, '无法读取该版本的源文件。')
-  return <Modal title={pin ? '系统安装详情' : '技能详情'} close={close} className="admin-drawer market-source-drawer system-skill-detail">
+  return <Modal title={pin ? '系统安装详情' : packageLabel[kind] + '详情'} close={close} className="admin-drawer market-source-drawer system-skill-detail">
     <div className="market-admin-form">
       <dl className="market-admin-source-details">
-        <div><dt>技能代号</dt><dd><code>{skillCode}</code></dd></div>
-        <div><dt>技能名称</dt><dd>{item.title}</dd></div>
+        <div><dt>{packageLabel[kind]}代号</dt><dd><code>{skillCode}</code></dd></div>
+        <div><dt>{packageLabel[kind]}名称</dt><dd>{item.title}</dd></div>
         <div><dt>来源</dt><dd>{item.sourceName}</dd></div>
         <div><dt>{pin ? '安装版本' : '市场版本'}</dt><dd>v{item.version}</dd></div>
+        {kind === 'plugin' && <>
+          <div><dt>清单版本</dt><dd>{item.packageVersion ?? '—'}</dd></div>
+          <div><dt>内置技能数</dt><dd>{item.pluginSkills?.length ?? '—'}</dd></div>
+        </>}
         {pin && <>
           <div><dt>安装人</dt><dd>{pin.installedBy}</dd></div>
           <div><dt>安装时间</dt><dd><time dateTime={pin.installedAt}>{syncTime(pin.installedAt)}</time></dd></div>
@@ -79,12 +85,12 @@ function SystemSkillDetail({ skillCode, item, close }: {
         <div className="market-admin-wide"><dt>提交号</dt><dd><code>{item.commit}</code></dd></div>
       </dl>
     </div>
-    <ManagedPackageSources sources={sources} kind="skill" label="正在读取技能源文件…" />
+    <ManagedPackageSources sources={sources} kind={kind} label={'正在读取' + packageLabel[kind] + '源文件…'} />
   </Modal>
 }
 
-function SystemSkillRow({ item, installing, disabled, review }: {
-  item: AdminSystemSkill; installing: boolean; disabled: boolean; review: ReturnType<typeof useSystemSkillChanges>['review']
+function SystemSkillRow({ kind, item, installing, disabled, review }: {
+  kind: MarketKind; item: AdminSystemSkill; installing: boolean; disabled: boolean; review: ReturnType<typeof useSystemSkillChanges>['review']
 }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
@@ -95,7 +101,7 @@ function SystemSkillRow({ item, installing, disabled, review }: {
     <td>
       <button type="button" className="admin-market-title text-button" aria-haspopup="dialog" ref={button}
         disabled={disabled} onClick={() => setOpen(true)}><code>{skillCode}</code></button>
-      {open && <SystemSkillDetail skillCode={skillCode} item={selected} close={() => {
+      {open && <SystemSkillDetail kind={kind} skillCode={skillCode} item={selected} close={() => {
         setOpen(false)
         requestAnimationFrame(() => button.current?.focus({ preventScroll: true }))
       }} />}
@@ -114,72 +120,53 @@ function SystemSkillRow({ item, installing, disabled, review }: {
   </tr>
 }
 
-function useSystemDirectory(installing: boolean) {
-  const [query, setQuery] = useState({ filters: defaults(installing), page: 1, pageSize: 10 })
-  const table = useRef<HTMLDivElement>(null)
-  const load = useCallback((signal: AbortSignal) => {
-    const params = new URLSearchParams({ view: installing ? 'market' : 'installed',
-      page: String(query.page), pageSize: String(query.pageSize) })
-    for (const [key, value] of Object.entries(query.filters)) if (value) params.set(key, value)
-    return request(systemSkillsPath + '?' + params, adminSystemSkillPageSchema, { signal, cache: 'no-store' })
-  }, [query, installing])
-  const result = useProjectRequest(load, '无法加载系统技能。')
-  const page = result.data ? Math.min(query.page, Math.max(1, Math.ceil(result.data.total / query.pageSize))) : query.page
-  useEffect(() => {
-    if (page !== query.page) setQuery(previous => ({ ...previous, page }))
-  }, [page, query.page])
-  useLayoutEffect(() => {
-    if (table.current) table.current.scrollTop = 0
-  }, [query])
-  return { ...result, table, query, setQuery, page }
-}
-
-export function AdminSystemSkills({ header, installing, navigate }: {
-  header: ReactNode; installing: boolean; navigate: Navigate
+export function AdminSystemSkills({ kind, header, installing, navigate }: {
+  kind: MarketKind; header: ReactNode; installing: boolean; navigate: Navigate
 }) {
-  const title = installing ? '安装系统技能' : '系统安装技能'
-  const { data, error, loading, reload, query, setQuery, page, table } = useSystemDirectory(installing)
+  const label = packageLabel[kind]
+  const title = (installing ? '安装系统' : '系统安装') + label
+  const { data, error, loading, reload, apply, table, pagination } = useInstallationDirectory(
+    systemPath(kind), adminSystemSkillPageSchema, defaults(installing), '无法加载系统' + label + '。',
+  )
   const [notice, setNotice] = useState('')
-  const { review, dialog } = useSystemSkillChanges(reload, setNotice)
+  const { review, dialog } = useSystemSkillChanges(reload, setNotice, kind)
   return <section className="admin-market-workspace admin-market-table-workspace">
     {header}
     <div className="admin-market-directory system-skills">
-      <SystemFilters installing={installing} title={title} apply={filters => {
+      <SystemFilters kind={kind} installing={installing} title={title} apply={filters => {
         setNotice('')
-        setQuery(previous => ({ ...previous, filters, page: 1 }))
+        apply(filters)
       }} />
       <div className="admin-market-toolbar">
-        {installing && <button type="button" className="market-admin-button" onClick={() => navigate(systemSkillsPath)}>
-          <ArrowLeft size={16} aria-hidden="true" />返回系统安装技能
+        {installing && <button type="button" className="market-admin-button" onClick={() => navigate(systemPath(kind))}>
+          <ArrowLeft size={16} aria-hidden="true" />返回系统安装{label}
         </button>}
         {notice && <p role="status" className="market-admin-notice">{notice}</p>}
-        {!installing && <button type="button" className="solid-button" onClick={() => navigate(systemInstallPath)}>
-          <Plus size={16} aria-hidden="true" />安装系统技能
+        {!installing && <button type="button" className="solid-button" onClick={() => navigate(systemPath(kind) + '/install')}>
+          <Plus size={16} aria-hidden="true" />安装系统{label}
         </button>}
       </div>
       <div className="admin-market-table-scroll" ref={table} role="region" aria-label={title + '列表'} tabIndex={0} aria-busy={loading}>
         <table className="admin-market-table" aria-label={title}>
           <thead><tr>
-            <th scope="col">技能代号</th><th scope="col">技能名称</th><th scope="col">来源</th>
+            <th scope="col">{label}代号</th><th scope="col">{label}名称</th><th scope="col">来源</th>
             {installing ? <><th scope="col">市场版本</th><th scope="col">系统安装状态</th></> : <>
               <th scope="col">安装版本</th><th scope="col">最新版本</th><th scope="col">安装人</th><th scope="col">安装时间</th>
             </>}
             <th scope="col">操作</th>
           </tr></thead>
           <tbody>
-            {data?.items.map(item => <SystemSkillRow key={installing ? item.candidate?.itemId : item.skillCode}
+            {data?.items.map(item => <SystemSkillRow kind={kind} key={installing ? item.candidate?.itemId : item.skillCode}
               item={item} installing={installing} disabled={loading} review={review} />)}
             {!data?.items.length && <tr><td colSpan={installing ? 6 : 8} className="admin-market-table-message">
-              {loading ? <span role="status">正在加载技能…</span> : error ? <span role="alert">{error}{' '}
+              {loading ? <span role="status">正在加载{label}…</span> : error ? <span role="alert">{error}{' '}
                 <button type="button" className="text-button" onClick={reload}>重试</button></span>
-                : installing ? '暂无符合条件的市场技能' : '暂无符合条件的系统安装技能'}
+                : (installing ? '暂无符合条件的市场' : '暂无符合条件的系统安装') + label}
             </td></tr>}
           </tbody>
         </table>
       </div>
-      <MarketAdminPagination label={title + '分页'} total={data?.total} page={page} pageSize={query.pageSize} filters={query.filters}
-        disabled={loading || !data} selectPage={next => setQuery(previous => ({ ...previous, page: next }))}
-        selectPageSize={pageSize => setQuery(previous => ({ ...previous, pageSize, page: 1 }))} />
+      <MarketAdminPagination label={title + '分页'} {...pagination} />
       {dialog}
     </div>
   </section>

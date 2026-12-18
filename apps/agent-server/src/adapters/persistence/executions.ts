@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { turnSkillNoticesSchema, type Turn, type TurnSkillNotice } from '@agent-server/protocol'
+import { turnPluginNoticeSchema, type TurnPluginNotice, turnSkillNoticesSchema, type Turn, type TurnSkillNotice } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
 import { authorizedVersion } from './library-catalog.js'
 import { resolveExpert } from './experts.js'
 import type { ExpertCapabilityRef } from '../../modules/experts/application/capabilities.js'
-import { withSystemSkillChanges } from '../../modules/managed-skills/resource-changes.js'
+import { currentResourceToken, systemResourceOwner } from '../../modules/managed-skills/resource-changes.js'
 import { skillTokenCurrent } from '../../modules/managed-skills/skill-change-marker.js'
 import { isMockProviderId } from '../../modules/turns/mock-provider-id.js'
 import {
@@ -85,6 +85,9 @@ type ClaimRow = {
   state: JobState
   owner_id: string
   skill_change_token: string | null
+  system_skill_change_token: string | null
+  plugin_change_token: string | null
+  system_plugin_change_token: string | null
   project_id: string | number
   username: string
   user_name: string
@@ -122,6 +125,8 @@ async function previousInputs(tx: Transaction, retryOf: string | null): Promise<
 async function nextCandidate(tx: Transaction) {
   const [candidate] = await tx.rows<ClaimRow>(`
     SELECT j.conversation_id, j.turn_id, j.state, c.owner_id, changes.change_token AS skill_change_token,
+      shared_changes.change_token AS system_skill_change_token,
+      plugins.change_token AS plugin_change_token, shared_plugins.change_token AS system_plugin_change_token,
       COALESCE(c.removed_project_id, c.project_id) AS project_id, c.library_space_id,
       u.username, u.display_name AS user_name, project.name AS project_name,
       CASE WHEN project.personal_owner_id IS NULL THEN 'project' ELSE 'personal' END AS project_kind,
@@ -137,6 +142,9 @@ async function nextCandidate(tx: Transaction) {
     JOIN conversations c ON c.id = j.conversation_id
     JOIN users u ON u.user_id = c.owner_id
     LEFT JOIN user_resource_changes changes ON changes.user_id = c.owner_id AND changes.resource_type = 'skill'
+    LEFT JOIN user_resource_changes shared_changes ON shared_changes.user_id = '${systemResourceOwner}' AND shared_changes.resource_type = 'skill'
+    LEFT JOIN user_resource_changes plugins ON plugins.user_id = c.owner_id AND plugins.resource_type = 'plugin'
+    LEFT JOIN user_resource_changes shared_plugins ON shared_plugins.user_id = '${systemResourceOwner}' AND shared_plugins.resource_type = 'plugin'
     JOIN projects project ON project.id = COALESCE(c.removed_project_id, c.project_id)
     JOIN turns t ON t.turn_id = j.turn_id
     JOIN messages m ON m.message_id = t.user_message_id
@@ -161,7 +169,8 @@ async function claimAvailable(tx: Transaction, workerId: string, leaseMs: number
   `, [candidate.turn_id, workerId, leaseMs, candidate.state, candidate.lease_version])
   if (!lease) return null
   const job = {
-    skillChangeToken: await withSystemSkillChanges(tx, candidate.skill_change_token),
+    pluginChangeToken: candidate.plugin_change_token, systemPluginChangeToken: candidate.system_plugin_change_token,
+    skillChangeToken: candidate.skill_change_token, systemSkillChangeToken: candidate.system_skill_change_token,
     userId: candidate.owner_id, username: candidate.username, projectId: String(candidate.project_id),
     userDisplayName: candidate.user_name, projectName: candidate.project_name, projectKind: candidate.project_kind,
     librarySpaceId: candidate.library_space_id === null ? null : String(candidate.library_space_id),
@@ -227,6 +236,36 @@ export class ExecutionJobs {
     })
   }
 
+  // Checks may finish after the reply. Serialize transitions on the conversation,
+  // and discard results superseded by a new turn, a new lease or a new selection.
+  pluginNotice(job: Execution, state: TurnPluginNotice['state']): Promise<void> {
+    return this.database.transaction(async tx => {
+      // Match project deletion's catalog-before-conversation lock order. This
+      // also fences the first installation, when there is no token row yet.
+      await tx.rows('SELECT id FROM schema_migrations FOR SHARE')
+      const chat = await visibleConversation(tx, job, job.conversationId, 'write')
+      if (chat.removed_project_id !== null || String(chat.project_id) !== job.projectId) return
+      const [previous] = await tx.rows<{ payload: unknown }>(`
+        SELECT payload FROM conversation_events WHERE conversation_id = CAST($1 AS BIGINT)
+          AND type = 'turn.plugin_notice' ORDER BY seq DESC LIMIT 1
+      `, [job.conversationId])
+      const prior = previous ? turnPluginNoticeSchema.parse(previous.payload).state : 'recovered'
+      if (prior === state) return
+
+      const [current] = await tx.rows(`
+        SELECT 1 FROM execution_jobs j WHERE j.conversation_id = CAST($1 AS BIGINT)
+          AND j.turn_id = $2 AND j.lease_version = $3
+          AND (j.state = 'closed' OR (j.state IN ('claimed', 'dispatched')
+            AND j.lease_owner = $4 AND j.lease_until > clock_timestamp()))
+          AND j.turn_id = (SELECT turn_id FROM conversation_events
+            WHERE conversation_id = CAST($1 AS BIGINT) AND type = 'turn.queued' ORDER BY seq DESC LIMIT 1)
+      `, [job.conversationId, job.turnId, job.leaseVersion, job.workerId])
+      if (!current || job.systemPluginChangeToken !== await currentResourceToken(tx, systemResourceOwner, 'plugin')
+        || job.pluginChangeToken !== await currentResourceToken(tx, job.userId, 'plugin')) return
+      await appendEvent(tx, job, 'turn.plugin_notice', turnPluginNoticeSchema.parse({ state }))
+    })
+  }
+
   skillNotices(job: Execution, notices: readonly TurnSkillNotice[]): Promise<void> {
     return this.database.transaction(async tx => {
       await authorizeJob(tx, job, 'claimed')
@@ -235,10 +274,11 @@ export class ExecutionJobs {
   }
 
   beginDispatch(job: Execution, libraryInputs: readonly LibraryInput[] = [], expertResources: readonly ExpertCapabilityRef[] = [],
-    verifiedSkillToken?: string | null): Promise<void> {
+    verifiedSkillToken?: string | null, verifiedSystemToken?: string | null): Promise<void> {
     return this.database.transaction(async (tx) => {
       const row = await authorizeJob(tx, job, 'claimed')
-      if (verifiedSkillToken !== undefined && !await skillTokenCurrent(tx, job.userId, verifiedSkillToken)) {
+      if ((verifiedSystemToken !== undefined && !await skillTokenCurrent(tx, systemResourceOwner, verifiedSystemToken))
+        || (verifiedSkillToken !== undefined && !await skillTokenCurrent(tx, job.userId, verifiedSkillToken))) {
         throw new StoreError('SKILL_SELECTION_CHANGED', 409)
       }
       const threads = await tx.rows(

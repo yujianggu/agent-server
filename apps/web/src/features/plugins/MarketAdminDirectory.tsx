@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
+import { Select } from '../../app/Select'
 import './market-admin-directory.css'
 
 export const marketStatusLabels = { draft: '草稿', published: '已上架', unlisted: '已下架' } as const
@@ -58,12 +59,12 @@ export function MarketAdminPagination({ label, total, page, pageSize, filters, d
 
   return <nav className="admin-market-pagination" aria-label={label}>
     <span className="admin-market-total" aria-live="polite">共 {total ?? '—'} 条</span>
-    <select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={event => {
+    <Select aria-label="每页条数" value={pageSize} disabled={disabled} onChange={event => {
       setJump(undefined)
       selectPageSize(Number(event.target.value))
     }}>
       {pageSizes.map(size => <option key={size} value={size}>{size} 条/页</option>)}
-    </select>
+    </Select>
     <div className="admin-market-page-numbers">
       <button type="button" className="icon-button" aria-label="上一页" disabled={disabled || page === 1}
         onClick={() => goToPage(page - 1)}><ChevronLeft size={17} aria-hidden="true" /></button>

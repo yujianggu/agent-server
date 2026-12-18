@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { zipSync, type Zippable } from 'fflate'
@@ -261,10 +261,9 @@ export function installedSkillKey(path: string): string | null {
   }
   const [owner, source, directory, version] = parts
   if (parts.length !== 4 || !owner || !source || !directory || !version) throw new GitSkillInvalid()
-  if (owner === '_system' && marketItemIdSchema.safeParse(source).success && validSkillSegment(directory)
-    && validVersion(version)) return null
-  if (validSkillSegment(directory) && normalizeUsername(owner) === owner && marketSourceCodeSchema.safeParse(source).success
-    && validVersion(version)) return null
+  const system = owner === '_system'
+  if (validSkillSegment(directory) && validVersion(version) && (system || normalizeUsername(owner) === owner)
+    && (marketSourceCodeSchema.safeParse(source).success || (system && marketItemIdSchema.safeParse(source).success))) return null
   const [code, id] = directory.split('--')
   if (!code || !id) throw new GitSkillInvalid()
   const external = source.startsWith('repo-')
@@ -361,7 +360,7 @@ export class ManagedSkillGit {
     let temporary: string | undefined
     try {
       await this.prepare?.()
-      await mkdir(this.workspaceRoot, { recursive: true, mode: 0o700 })
+      // Only the installed-branch checkout may initialize the persistent root.
       temporary = await mkdtemp(join(tmpdir(), 'agent-git-'))
       const init = await command(['init', '--template=', '--object-format=sha1', '--quiet', temporary])
       if (init.status !== 0) throw new GitSkillUnavailable()
@@ -683,23 +682,29 @@ class GitOperation {
   }
 
   async ensureInstalled(path: string, files: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill',
-    beforePush?: () => Promise<void>): Promise<void> {
+    beforePush?: (tree?: string) => Promise<void>, mode: 'immutable' | 'reclaim-system' = 'immutable'): Promise<void> {
     const key = installedSkillKey(path)
+    const reclaim = mode === 'reclaim-system'
+    if (reclaim && (!beforePush || !/^_system\/[a-z]/.test(path))) throw new GitSkillInvalid()
     const proposed = await this.versionTree(files, key === null || key.startsWith('repo_'), kind)
     const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
     await this.changeBranch(branch, async head => {
       const current = await this.treeAt(head, path)
-      if (current === proposed) return true
-      if (current) throw new GitSkillConflict()
+      // Reclaim advances the branch lease even for identical bytes, fencing stale pushes.
+      if (!reclaim && current === proposed) return true
+      if (!reclaim && current) throw new GitSkillConflict()
       const root = await this.putTree(head, path.split('/'), proposed)
-      return await this.pushCommit(branch, head, root, `Install ${path}`, beforePush) ? true : null
+      return await this.pushCommit(branch, head, root, `Install ${path}`, beforePush && (() => beforePush(proposed))) ? true : null
     })
   }
 
   async removeInstalled(path: string, expected?: GitSkillFiles, kind: 'skill' | 'plugin' = 'skill',
-    beforePush?: () => Promise<void>): Promise<void> {
+    beforePush?: () => Promise<void>, recordedTree?: string): Promise<void> {
     const key = installedSkillKey(path)
-    const expectedTree = expected === undefined ? undefined : await this.versionTree(expected, key === null || key.startsWith('repo_'), kind)
+    if (recordedTree !== undefined && (!oidPattern.test(recordedTree) || !path.startsWith('_system/') || !beforePush)) {
+      throw new GitSkillInvalid()
+    }
+    const expectedTree = expected === undefined ? recordedTree : await this.versionTree(expected, key === null || key.startsWith('repo_'), kind)
     const branch = kind === 'plugin' ? installedPluginBranch : installedBranch
     await this.changeBranch(branch, async head => {
       const current = await this.treeAt(head, path)

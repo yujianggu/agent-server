@@ -186,14 +186,17 @@ export class MarketSourceSync extends MarketSyncRecords {
       await this.guarded(job, tx => finishUnchanged(tx, job.source, job.task.id, scan.commit, baseline.hash))
       return
     }
-    if (job.plan && scan.commit !== job.plan.upstream) throw stale()
+    // A previous worker may still complete its push. On a plan mismatch, check the
+    // original receipt one more time instead of rescanning or pushing different files.
+    const mismatch = () => job.task.phase === 'writing_git' ? new AwaitingReceipt() : stale()
+    if (job.plan && scan.commit !== job.plan.upstream) throw mismatch()
     if (!job.plan) await this.phase(job, 'validating')
     return this.guarded(job, async (tx) => {
       const token = job.plan?.token ?? job.task.id + '-' + randomUUID()
       const prepared = await planChanges(tx, job.source, scan, token)
       if (job.plan) {
         // A different scan result must never replace an in-flight write with the same receipt.
-        if (!isDeepStrictEqual(job.plan, JSON.parse(JSON.stringify(prepared.plan)))) throw stale()
+        if (!isDeepStrictEqual(job.plan, JSON.parse(JSON.stringify(prepared.plan)))) throw mismatch()
         return prepared
       }
       await tx.run(

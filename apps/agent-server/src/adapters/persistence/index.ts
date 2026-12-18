@@ -26,7 +26,9 @@ export type { Actor, Execution } from './model.js'
 export class Store extends ConversationQueries implements TurnRepository {
   private readonly jobs: ExecutionJobs
   readonly systemSkills: SystemSkills
+  readonly systemPlugins: SystemSkills
   readonly adminSkillInstallations: AdminSkillInstallationQueries
+  readonly adminPluginInstallations: AdminSkillInstallationQueries
   readonly adminProjects: AdminProjectQueries
   readonly projectManagement: ProjectQueries
   readonly expertManagement: ExpertQueries
@@ -41,6 +43,8 @@ export class Store extends ConversationQueries implements TurnRepository {
     this.jobs = new ExecutionJobs(adapter)
     this.systemSkills = new SystemSkills(adapter, installedSync)
     this.adminSkillInstallations = new AdminSkillInstallationQueries(adapter)
+    this.systemPlugins = new SystemSkills(adapter, installedPlugins, 'plugin')
+    this.adminPluginInstallations = new AdminSkillInstallationQueries(adapter, 'plugin')
     this.adminProjects = new AdminProjectQueries(adapter)
     this.projectManagement = new ProjectQueries(adapter, installedSync, installedPlugins)
     this.expertManagement = new ExpertQueries(adapter)
@@ -49,6 +53,10 @@ export class Store extends ConversationQueries implements TurnRepository {
     this.businessDashboards = new BusinessDashboardQueries(adapter)
     this.businessSystems = new BusinessSystemQueries(adapter)
     this.schedules = new TaskQueries(adapter)
+  }
+
+  marketCategories(actor: Actor) {
+    return new ManagedSkillRepository(this.adapter).marketCategories(actor)
   }
 
   listSystemSkillInstallations(actor: Actor): Promise<SystemSkillInstallation[]> {
@@ -69,6 +77,7 @@ export class Store extends ConversationQueries implements TurnRepository {
   get authorizeExecution() { return this.jobs.authorizeExecution.bind(this.jobs) }
   get renew() { return this.jobs.renew.bind(this.jobs) }
   get recover() { return this.jobs.recover.bind(this.jobs) }
+  get pluginNotice() { return this.jobs.pluginNotice.bind(this.jobs) }
   get skillNotices() { return this.jobs.skillNotices.bind(this.jobs) }
   get bindThread() { return this.jobs.bindThread.bind(this.jobs) }
   get beginDispatch() { return this.jobs.beginDispatch.bind(this.jobs) }

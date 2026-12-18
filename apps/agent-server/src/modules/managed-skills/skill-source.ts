@@ -6,13 +6,12 @@ import { officialRepositoryUrl } from '../marketplace/links.js'
 import { installedBranch } from './draft-branch.js'
 import { ServiceError } from '../../service-error.js'
 import { GitSkillUnavailable, installedSkillPath } from './git-repository.js'
-import { systemSkillPath } from './install-paths.js'
 import { checkoutReadLease, readCheckoutGit, requireDirectory, requireManagedCheckout } from './installed-checkout.js'
 import { ManagedSkillRepository } from './repository.js'
 import { compareSkills, hasChanges, type SkillReference } from './skill-change-plan.js'
 import { StaleSkillTree, verifySkillTrees, type SkillSourceFailure } from './skill-source-tree.js'
 
-type Scope = { userId: string; projectId: string; projectKind: 'project' | 'personal' }
+type Scope = { system?: boolean; userId: string; projectId: string; projectKind: 'project' | 'personal' }
 export type SkillSourceLease = { generation: string; release(): void }
 export type AvailableSkills = SkillSourceLease & {
   targets: ReadonlyMap<string, string>
@@ -31,7 +30,8 @@ const invalid = () => new Error('Invalid installed skill source')
 async function resolvePins(database: Database, scope: Scope, pins: readonly SkillReference[],
   failures?: Map<string, SkillSourceFailure>) {
   const projectId = scope.projectKind === 'project' ? scope.projectId : undefined
-  const rows = await new ManagedSkillRepository(database).chatSkillSources(scope, projectId)
+  const repository = new ManagedSkillRepository(database)
+  const rows = scope.system ? await repository.systemChatSkillSources(scope) : await repository.chatSkillSources(scope, projectId)
   const requested = new Set(pins.map(pin => pin.skillCode))
   const selected = rows.filter(row => requested.has(row.reference.skillCode))
   if (hasChanges(compareSkills(null, selected.map(row => row.reference), pins))) throw invalid()
@@ -47,10 +47,10 @@ async function resolvePins(database: Database, scope: Scope, pins: readonly Skil
     return { remote: '', entries }
   }
   const remote = officialRepositoryUrl(binding.git_provider, binding.repo_url) + '.git'
-  for (const { reference, sourceCode, systemItemId } of selected) {
+  for (const { reference, sourceCode, systemPath } of selected) {
     try {
-      if (systemItemId) {
-        entries.push({ reference, path: systemSkillPath(systemItemId, reference.skillCode, reference.version) })
+      if (systemPath) {
+        entries.push({ reference, path: systemPath })
         continue
       }
       const source = reference.source === 'mine' ? 'mine' : reference.source === 'market' ? binding.source_code : sourceCode

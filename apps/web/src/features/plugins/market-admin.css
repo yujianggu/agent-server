@@ -37,7 +37,7 @@
 .market-admin-list code { color: var(--muted); font-size: 12px; }
 .market-admin-list .market-admin-actions { flex: none; }
 .market-admin-filter { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
-.market-admin-filter select, .market-admin-form :is(input:not([type="checkbox"]), select, textarea),
+.market-admin-filter select, .market-admin-form label > select, .market-admin-form :is(input:not([type="checkbox"]), textarea),
 .market-admin-source-details dd {
   width: 100%;
   min-width: 0;

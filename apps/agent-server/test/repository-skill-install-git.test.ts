@@ -1,4 +1,4 @@
-import { publishInternalVersion } from './synced-skill-fixture.js'
+import { makePendingInstallsDue, publishInternalVersion } from './synced-skill-fixture.js'
 import { randomUUID } from 'node:crypto'
 import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketItemSchema, createMarketSourceSchema, createProjectSchema } from '@agent-server/protocol'
@@ -41,7 +41,7 @@ async function setup(t: TestContext) {
   const card = await market.createItem(actor, createMarketItemSchema.parse({ kind: 'skill', sourceCode, title: 'Sample',
     summary: 'Sample', status: 'published', repoPath: 'sample' }))
   const publish = (revision: typeof initial, version: number) =>
-    database.transaction(tx => publishInternalVersion(tx, card.id, revision.commit, version))
+    database.transaction(tx => publishInternalVersion(tx, card.id, revision.commit, version, revision))
   await publish(initial, 1)
   return { actor, username, sourceCode, id: card.id, database, git, persistence, publish, sync, store: market.skillInstallations }
 }
@@ -112,7 +112,7 @@ test('a queued retry reads its original internal commit even after a later sync'
   git.read.mockRejectedValueOnce(new Error('Git unavailable'))
   await expect(store.install(actor, id)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await publish(updated, 2)
-  await database.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)]))
+  await database.transaction(tx => makePendingInstallsDue(tx, 'skill'))
   expect(await sync.recover()).toEqual({ processed: 1, failed: 0 })
   expect(git.read).toHaveBeenLastCalledWith('external/' + sourceCode, 'skills/sample', initial.commit)
   expect(await store.list(actor, 'user')).toMatchObject([{ commit: initial.commit, version: 1, latestVersion: 2 }])
@@ -171,7 +171,7 @@ test('a pending operation cannot activate after its card is unlisted', async t =
   await expect(store.install(actor, id)).rejects.toThrow()
   await database.transaction(async tx => {
     await tx.run("UPDATE market_items SET status='unlisted' WHERE id=CAST($1 AS BIGINT)", [id])
-    await tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)])
+    await makePendingInstallsDue(tx, 'skill')
   })
   await sync.recover()
   expect(await store.list(actor, 'user')).toEqual([])
@@ -195,6 +195,19 @@ test('a migrated card resumes its UUID Git intent using the canonical ID and kee
   expect(await store.list(actor, 'user')).toEqual([])
 })
 
+test.for(['install', 'refresh'] as const)('rejects a mismatched skill digest before Git writes during %s', async (action, t) => {
+  const { actor, id, git, store, publish } = await setup(t)
+  if (action === 'refresh') await store.install(actor, id)
+  await publish(updated, 2)
+  const previous = await store.list(actor, 'user')
+  git.ensureInstalled.mockClear()
+  git.read.mockResolvedValueOnce(snapshot('2', 'modified'))
+  await expect(store[action](actor, id)).rejects.toMatchObject({ code: 'SKILL_SOURCE_INVALID', status: 422 })
+  expect(await store.list(actor, 'user')).toEqual(previous)
+  expect(git.ensureInstalled).not.toHaveBeenCalled()
+  expect(git.removeInstalled).not.toHaveBeenCalled()
+})
+
 test('a mismatched internal commit cannot be activated or returned as installed bytes', async t => {
   const { actor, id, store, git } = await setup(t)
   git.read.mockResolvedValueOnce(updated)
@@ -212,7 +225,8 @@ test('an immutable internal entry with the wrong code never causes a permanent c
   git.read.mockResolvedValue(snapshot('1', 'bad entry', 'renamed'))
   await expect(store.install(actor, id)).rejects.toMatchObject({ code: 'SKILL_INSTALL_CODE_CHANGED' })
   expect((await sync.recover()).failed).toBe(0)
-  expect(await database.transaction(tx => tx.rows("SELECT id FROM skill_install_git_operations WHERE status='pending'"))).toEqual([])
+  expect(await database.transaction(tx => tx.rows(
+    "SELECT id FROM package_install_git_operations WHERE package_kind='skill' AND status='pending'"))).toEqual([])
   expect(git.ensureInstalled).not.toHaveBeenCalled()
   expect(git.removeInstalled).not.toHaveBeenCalled()
 })

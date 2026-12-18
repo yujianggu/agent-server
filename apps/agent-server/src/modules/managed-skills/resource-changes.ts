@@ -1,38 +1,47 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { Transaction } from '../../adapters/persistence/database.js'
+import type { PackageKind } from './records.js'
 
-// Call only after an effective change, inside the installation transaction.
-export async function markSkillChange(tx: Transaction, ownerUserId: string) {
+export const systemResourceOwner = '_system'
+export const systemSkillOwner = systemResourceOwner
+
+// The reserved key has no user account. Ordinary markers retain their user FK.
+async function writeResourceChange(tx: Transaction, key: string, owner: string | null, kind: PackageKind) {
   await tx.run(`
-    INSERT INTO user_resource_changes (user_id, resource_type, change_token)
-    VALUES ($1, 'skill', $2)
+    INSERT INTO user_resource_changes (user_id, owner_user_id, resource_type, change_token)
+    VALUES ($1, $2, $3, $4)
     ON CONFLICT (user_id, resource_type) DO UPDATE SET change_token = EXCLUDED.change_token
-  `, [ownerUserId, randomUUID()])
+  `, [key, owner, kind, randomUUID()])
 }
 
-// Only pinned system installs participate. Legacy display-only entries have no revision.
-export function systemRevision(tx: Transaction) {
-  return `installation_metadata ->> '${tx.engine === 'postgres' ? '' : '$.'}revision'`
+export function markResourceChange(tx: Transaction, ownerUserId: string, kind: PackageKind) {
+  return writeResourceChange(tx, ownerUserId, ownerUserId, kind)
 }
 
-// Derive the same marker for all three checkpoints without creating a row for every
-// user or having to backfill new accounts. The final removal restores the user token.
-export async function withSystemSkillChanges(tx: Transaction, userToken: string | null, lock = false) {
-  const revision = systemRevision(tx)
-  const rows = await tx.rows<{ revision: string }>(`
-    SELECT ${revision} AS revision FROM managed_skill_installations
-    WHERE scope_type='system' AND ${revision} IS NOT NULL
-    ORDER BY skill_code ${lock ? 'FOR SHARE' : ''}
-  `)
-  if (!rows.length) return userToken
-  const revisions = rows.map(row => row.revision)
-  return createHash('sha256').update(JSON.stringify([userToken, revisions])).digest('hex')
+export function markSystemResourceChange(tx: Transaction, kind: PackageKind) {
+  return writeResourceChange(tx, systemResourceOwner, null, kind)
 }
 
-export async function currentSkillToken(tx: Transaction, userId: string, lock = false) {
+export async function currentResourceToken(tx: Transaction, userId: string, kind: PackageKind, lock = false) {
   const [row] = await tx.rows<{ change_token: string }>(`
     SELECT change_token FROM user_resource_changes
-    WHERE user_id=$1 AND resource_type='skill' ${lock ? 'FOR UPDATE' : ''}
-  `, [userId])
-  return withSystemSkillChanges(tx, row?.change_token ?? null, lock)
+    WHERE user_id=$1 AND resource_type=$2 ${lock ? 'FOR UPDATE' : ''}
+  `, [userId, kind])
+  return row?.change_token ?? null
+}
+
+export function markSkillChange(tx: Transaction, ownerUserId: string) {
+  return markResourceChange(tx, ownerUserId, 'skill')
+}
+
+export function markSystemSkillChange(tx: Transaction) {
+  return markSystemResourceChange(tx, 'skill')
+}
+
+export function currentSkillToken(tx: Transaction, userId: string, lock = false) {
+  return currentResourceToken(tx, userId, 'skill', lock)
+}
+
+export function systemRevision(tx: Transaction) {
+  return `installation_metadata ->> '${tx.engine === 'postgres' ? '' : '$.'}revision'`
 }

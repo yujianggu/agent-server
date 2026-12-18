@@ -7,7 +7,8 @@ import { expect, type Page } from './fixture'
 import { systemSkillMarket } from './system-skill-fixture'
 
 export async function withManagedAdmin(page: Page, run: (fixture: {
-  origin: string; member: string; seedInstallations: () => Promise<void>; login: (email: string, target?: Page) => Promise<void>
+  origin: string; member: string; pluginRoot?: string; dropPluginTree?: (path: string) => Promise<void>
+  seedInstallations: () => Promise<void>; login: (email: string, target?: Page) => Promise<void>
 }) => Promise<void>, useSkillMarket = false) {
   // The shared preview server uses development identity. Use an isolated managed session for this flow.
   const { openDatabase } = await import('../../apps/agent-server/dist/adapters/persistence/database.js')
@@ -32,7 +33,7 @@ export async function withManagedAdmin(page: Page, run: (fixture: {
   const market = useSkillMarket ? await systemSkillMarket(database) : undefined
   const store = market?.store ?? new Store(database, undefined, async (_source, input) => input.repoPath.split('/').at(-1)!)
   const app = createAgentServer({
-    store, managedSkills: market?.managedSkills, provider: new MockProvider(),
+    store, managedSkills: market?.managedSkills, managedPlugins: market?.managedPlugins, provider: new MockProvider(),
     webRoot: process.env.AGENT_E2E_DIR ? resolve(process.env.AGENT_E2E_DIR, 'web') : resolve('apps/web/dist'),
     dictionaries: createDictionaryApi(database),
     workDirectories: createWorkDirectoryApi(database),
@@ -65,7 +66,7 @@ export async function withManagedAdmin(page: Page, run: (fixture: {
       const { seedAdminSkillInstallations } = await import('../../apps/agent-server/test/admin-skill-installations-fixture')
       await withAuditUser(memberId, () => seedAdminSkillInstallations(database, memberId))
     }
-    await run({ origin, member, login, seedInstallations })
+    await run({ origin, member, login, seedInstallations, pluginRoot: market?.pluginRoot, dropPluginTree: market?.dropPluginTree })
   } finally {
     await market?.close()
     await app.close()

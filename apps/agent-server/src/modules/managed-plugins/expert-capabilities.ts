@@ -36,12 +36,13 @@ async function listInstalled(repository: ManagedSkills['repository'], actor: Act
   ])
   // The editor has no project selected. Present each binding once; re-resolve its version for each turn.
   const options = new Map<string, { id: string; version: string; name: string }>()
-  for (const { skill, packageVersion } of [...personal, ...projects]) {
-    if (!skill.workId || !packageVersion) continue
+  for (const { skill, packageVersion, pluginSkills } of [...personal, ...projects]) {
+    if (!skill.workId || !packageVersion || pluginSkills?.length === 0) continue
     const id = prefix + skill.workId + '/' + skill.id
     if (!options.has(id)) options.set(id, { id, name: skill.name, version: packageVersion })
   }
   for (const card of [...(userCards ?? []), ...(projectCards ?? [])]) {
+    if (card.pluginSkills?.length === 0) continue
     const id = externalPrefix + card.itemId
     if (card.version && !options.has(id)) options.set(id, { id, name: card.title, version: 'v' + card.version })
   }
@@ -84,6 +85,7 @@ export function managedPluginExpertCapabilities({ repository, git }: ManagedSkil
         const pin = await current()
         if (pin.scope === 'project' && pin.projectId !== projectId) throw unavailable()
         const { packageVersion: version, packageDigest: digest, skills } = await loadPackage(actor, id, pin)
+        if (!skills.length) throw unavailable()
         // Reading Git can outlive a project override. Recheck priority as well as the individual install.
         const latest = await current()
         if (pin.scope !== latest.scope || pin.source !== latest.source || pin.commit !== latest.commit

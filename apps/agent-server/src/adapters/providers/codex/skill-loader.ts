@@ -15,6 +15,7 @@ interface AvailableSkills {
 interface Discovery {
   revision: number
   targets: Targets
+  shared?: Targets
   managedRoot?: string
   loaded: LoadedSkills
   nativeErrors: number
@@ -51,15 +52,17 @@ export async function verifyExplicitSkills(inputs: RpcObject[], loaded: LoadedSk
   }
 }
 
-export function isSkillLoadCurrent(connection: CodexConnection, cwd: string, targets: Targets) {
-  const entry = cache.get(connection)?.get(cwd)
-  if (!entry || connection.closed || entry.revision !== connection.skillRevision || targets.size !== entry.targets.size) {
-    return false
-  }
-  // The caller holds one immutable target map for each project generation.
-  if (targets === entry.targets) return true
-  for (const [code, path] of targets) if (entry.targets.get(code) !== path) return false
+function sameTargets(current?: Targets, previous?: Targets) {
+  if (current === previous) return true
+  if (!current || !previous || current.size !== previous.size) return false
+  for (const [code, path] of current) if (previous.get(code) !== path) return false
   return true
+}
+
+export function isSkillLoadCurrent(connection: CodexConnection, cwd: string, targets: Targets, shared?: Targets) {
+  const entry = cache.get(connection)?.get(cwd)
+  return !!entry && !connection.closed && entry.revision === connection.skillRevision &&
+    sameTargets(targets, entry.targets) && sameTargets(shared, entry.shared)
 }
 
 function inRoot(root: string, file: string) {
@@ -101,13 +104,20 @@ async function missingNative(raw: string, cwd: string, root: string) {
   return false
 }
 
-function identifyTargets(targets: Targets, previous?: Discovery, managedRoot?: string) {
-  const expected = new Map<string, string>()
-  for (const [code, dir] of targets) {
-    const path = join(dir, 'SKILL.md')
-    if (!isAbsolute(path) || expected.has(path) || (managedRoot && !inRoot(managedRoot, path))) throw invalid()
-    expected.set(path, code)
+type Target = { code: string; scope: 'repo' | 'user' }
+
+function identifyTargets(targets: Targets, shared?: Targets, previous?: Discovery, managedRoot?: string) {
+  // The same code can exist in both scopes. Only its verified path identifies a version.
+  const expected = new Map<string, Target>()
+  function register(entries: Targets, scope: Target['scope']) {
+    for (const [code, dir] of entries) {
+      const path = join(dir, 'SKILL.md')
+      if (!isAbsolute(path) || expected.has(path) || (managedRoot && !inRoot(managedRoot, path))) throw invalid()
+      expected.set(path, { code, scope })
+    }
   }
+  register(targets, 'repo')
+  if (shared) register(shared, 'user')
   const previousFiles = new Set(previous?.loaded.values())
   const seen = new Set<string>()
   async function identify(raw: unknown, diagnosticCwd?: string) {
@@ -119,80 +129,95 @@ function identifyTargets(targets: Targets, previous?: Discovery, managedRoot?: s
       return raw
     })
     if (raw !== path && (previousFiles.has(raw) || (managedRoot && inRoot(managedRoot, raw)))) throw invalid()
-    const code = expected.get(path)
-    if (code !== undefined) {
-      if (seen.has(code)) throw invalid()
-      seen.add(code)
+    const target = expected.get(path)
+    if (target) {
+      if (seen.has(path)) throw invalid()
+      seen.add(path)
     } else if (previousFiles.has(path) || (managedRoot && (inRoot(managedRoot, raw) || inRoot(managedRoot, path)))) {
       throw invalid()
     }
-    return { path, code }
+    return { path, target }
   }
-  return { identify, seen }
+  return { identify, missing: () => [...expected].filter(([path]) => !seen.has(path)) }
+}
+
+type Candidate = Target & { name: string; path: string }
+
+async function verifiedSkills(candidates: Candidate[], names: Map<string, number>, failures: Map<string, FailureCode>) {
+  const loaded = new Map<string, string>()
+  const identities = new Map<string, string>()
+  const sharedNames = new Set(candidates.filter(c => c.scope === 'user').map(c => normalized(c.name)))
+  for (const { code, scope, name, path } of candidates) {
+    const stat = await lstat(path, { bigint: true })
+    if (!stat.isFile() || stat.nlink !== 1n) throw invalid()
+    if (!stat.size || stat.size > managedSkillFileBytes) {
+      if (scope === 'user') throw invalid()
+      failures.set(code, 'SKILL_INVALID')
+      continue
+    }
+    identities.set(path, fingerprint(stat))
+    const key = normalized(name)
+    if (names.get(key) === 1) loaded.set(name, path)
+    // Codex may report both shared and project versions. Leave the original
+    // mention in the prompt without adding either path as an explicit input.
+    else if (!sharedNames.has(key)) failures.set(code, 'SKILL_NAME_CONFLICT')
+  }
+  fingerprints.set(loaded, identities)
+  return loaded
 }
 
 async function verify(group: ReturnType<typeof groupFor>, targets: Targets, previous?: Discovery,
-  managedRoot?: string, excluded?: ReadonlySet<string>): Promise<AvailableSkills> {
-  const { identify, seen } = identifyTargets(targets, previous, managedRoot)
+  managedRoot?: string, excluded?: ReadonlySet<string>, shared?: Targets) {
+  const { identify, missing } = identifyTargets(targets, shared, previous, managedRoot)
   const failures = new Map<string, FailureCode>()
   let nativeErrors = 0
   for (const error of group.errors) {
     if (typeof error.message !== 'string') throw invalid()
-    const { code } = await identify(error.path, group.cwd)
-    if (code === undefined) nativeErrors++
-    else failures.set(code, 'SKILL_INVALID')
+    const { target } = await identify(error.path, group.cwd)
+    if (!target) nativeErrors++
+    else if (target.scope === 'user') throw invalid()
+    else failures.set(target.code, 'SKILL_INVALID')
   }
   const names = new Map<string, number>()
-  const candidates = new Map<string, { name: string; path: string }>()
+  const candidates: Candidate[] = []
   for (const skill of group.skills) {
     if (typeof skill.enabled !== 'boolean' || typeof skill.name !== 'string') throw invalid()
-    const { code, path } = await identify(skill.path)
+    const { target, path } = await identify(skill.path)
     const key = normalized(skill.name)
     if (skill.enabled) names.set(key, (names.get(key) ?? 0) + 1)
-    if (code === undefined) {
-      // An enabled native namesake would receive the mention after quarantine.
+    if (!target) {
       if (skill.enabled && excluded?.has(key)) throw invalid()
       continue
     }
-    if (skill.scope !== 'repo' || skill.pluginId != null) throw invalid()
+    const { code, scope } = target
+    if (skill.scope !== scope || skill.pluginId != null) throw invalid()
     const name = marketSkillCodeSchema.safeParse(skill.name)
-    // A project confirming quarantine must be able to exclude the exact
-    // declared name, including when a native skill has the same name.
-    if (excluded && name.success && normalized(name.data.trim()) !== normalized(code)) throw invalid()
+    if ((excluded || scope === 'user') && name.success && normalized(name.data.trim()) !== normalized(code)) throw invalid()
+    if (scope === 'user' && !name.success) throw invalid()
+    if (!skill.enabled && (scope === 'user' || shared?.has(code))) continue
     if (!skill.enabled || !name.success) failures.set(code, 'SKILL_INVALID')
-    else candidates.set(code, { name: name.data, path })
+    else candidates.push({ ...target, name: name.data, path })
   }
-  for (const code of targets.keys()) if (!seen.has(code)) failures.set(code, 'SKILL_NOT_FOUND')
-  const loaded = new Map<string, string>()
-  const identities = new Map<string, string>()
-  for (const [code, { name, path }] of candidates) {
-    if (names.get(normalized(name)) !== 1) {
-      failures.set(code, 'SKILL_NAME_CONFLICT')
-      continue
-    }
-    const stat = await lstat(path, { bigint: true })
-    if (!stat.isFile() || stat.nlink !== 1n) throw invalid()
-    if (!stat.size || stat.size > managedSkillFileBytes) {
-      failures.set(code, 'SKILL_INVALID')
-      continue
-    }
-    loaded.set(name, path)
-    identities.set(path, fingerprint(stat))
+  let missingShared = false
+  for (const [, { code, scope }] of missing()) {
+    // Some Codex versions may return only the selected namesake.
+    if (shared?.has(code) && names.has(normalized(code))) continue
+    if (scope === 'user') missingShared = true
+    else failures.set(code, 'SKILL_NOT_FOUND')
   }
-  fingerprints.set(loaded, identities)
-  return { loaded, failures, nativeErrors }
+  return { loaded: await verifiedSkills(candidates, names, failures), failures, nativeErrors, missingShared }
 }
 
 async function discover(
   connection: CodexConnection, cwd: string, targets: Targets, force: boolean, managedRoot: string | undefined, strict: boolean,
-  excluded?: ReadonlySet<string>,
+  excluded?: ReadonlySet<string>, shared?: Targets,
 ): Promise<AvailableSkills> {
   const entries = cache.get(connection) ?? new Map<string, Discovery>()
   cache.set(connection, entries)
   const previous = entries.get(cwd)
-  if (!force && previous && previous.managedRoot === managedRoot && isSkillLoadCurrent(connection, cwd, targets)) {
+  if (!force && previous && previous.managedRoot === managedRoot && isSkillLoadCurrent(connection, cwd, targets, shared)) {
     entries.delete(cwd)
-    entries.set(cwd, { ...previous, targets })
+    entries.set(cwd, { ...previous, targets, shared })
     if (strict && previous.nativeErrors) throw invalid()
     return { loaded: previous.loaded, failures: new Map(), nativeErrors: previous.nativeErrors }
   }
@@ -200,21 +225,23 @@ async function discover(
   if (previous) entries.set(cwd, { ...previous, revision: -1 })
   const revision = connection.skillRevision
   let found: AvailableSkills = { loaded: new Map(), failures: new Map(), nativeErrors: 0 }
-  if (force || managedRoot || targets.size || previous) {
+  if (force || managedRoot || targets.size || shared?.size || previous) {
     const refresh = async () => {
       const { data } = await connection.request('skills/list', { cwds: [cwd], forceReload: true })
-      const result = await verify(groupFor(data, cwd), targets, previous, managedRoot, force ? excluded : undefined)
+      const result = await verify(groupFor(data, cwd), targets, previous, managedRoot, force ? excluded : undefined, shared)
       if (revision !== connection.skillRevision || connection.closed) throw invalid()
       return result
     }
-    found = await refresh()
-    if (!strict && [...found.failures.values()].includes('SKILL_NOT_FOUND')) found = await refresh()
+    let result = await refresh()
+    if (!strict && (result.missingShared || [...result.failures.values()].includes('SKILL_NOT_FOUND'))) result = await refresh()
+    if (result.missingShared) throw invalid()
+    found = { loaded: result.loaded, failures: result.failures, nativeErrors: result.nativeErrors }
     if (strict && (found.failures.size || found.nativeErrors)) throw invalid()
     if (found.failures.size) return found
   }
   if (revision !== connection.skillRevision || connection.closed) throw invalid()
   entries.delete(cwd)
-  entries.set(cwd, { revision, targets, managedRoot, loaded: found.loaded, nativeErrors: found.nativeErrors })
+  entries.set(cwd, { revision, targets, shared, managedRoot, loaded: found.loaded, nativeErrors: found.nativeErrors })
   if (entries.size > maxCachedProjects) entries.delete(entries.keys().next().value!)
   return found
 }
@@ -226,9 +253,9 @@ export async function prepareSkillLoad(
 }
 
 export function discoverAvailableSkills(
-  connection: CodexConnection, cwd: string, targets: Targets, force: boolean, managedRoot: string, excluded?: ReadonlySet<string>,
+  connection: CodexConnection, cwd: string, targets: Targets, force: boolean, managedRoot: string, excluded?: ReadonlySet<string>, shared?: Targets,
 ): Promise<AvailableSkills> {
-  return discover(connection, cwd, targets, force, managedRoot, false, excluded)
+  return discover(connection, cwd, targets, force, managedRoot, false, excluded, shared)
 }
 
 function* mentions(text: string) {

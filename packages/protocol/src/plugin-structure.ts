@@ -32,9 +32,9 @@ export type PluginStructure = {
   components: Component[]
   /** Invalid packages cannot be imported. */
   errors: string[]
-  /** Unsupported packages can be previewed, but cannot be activated. */
+  /** Installation blockers for packages that can still be previewed. */
   reasons: string[]
-  /** A structural check only. The server must still validate file modes, sizes, text and references. */
+  /** Structural installation eligibility only. Does not authorize running bundled code. */
   executable: boolean
 }
 
@@ -94,28 +94,69 @@ const implicit = new Map([
   ['.app.json', '应用'], ['.mcp.json', 'MCP'], ['hooks.json', '钩子'], ['hooks', '钩子'],
   ['scripts', '脚本'], ['commands', '命令'], ['ui', '界面'], ['agents', '代理'], ['mcp', 'MCP 服务'],
 ])
-const declared = [['apps', '应用'], ['mcpServers', 'MCP'], ['hooks', '钩子']] as const
+const componentLabels = { apps: '应用', mcpServers: 'MCP', hooks: '钩子' } as const
+type ConfigField = keyof typeof componentLabels
+type ConfigTexts = Readonly<Record<string, string | undefined>>
+const standardConfigs = new Map<string, ConfigField>([
+  ['.app.json', 'apps'], ['.mcp.json', 'mcpServers'], ['hooks.json', 'hooks'], ['hooks/hooks.json', 'hooks'],
+])
 
-function inspectComponents(files: Set<string>, manifest: Manifest | undefined, errors: string[]) {
-  const components = new Map<string, string>()
-  function requireFile(value: string) {
-    const path = relativePath(value, errors)
-    if (path && !files.has(path)) errors.push(`清单引用的文件「${path}」不存在。`)
-    return path
-  }
-  for (const [field, label] of declared) {
+function configFiles(manifest: Manifest | undefined, errors: string[], reasons: string[], files?: Set<string>) {
+  const configs = new Map(standardConfigs)
+  for (const field of Object.keys(componentLabels) as ConfigField[]) {
     const value = manifest?.[field]
-    if (typeof value === 'string') components.set(requireFile(value), label)
-    else if (value !== undefined) components.set(manifestPath, label)
+    if (typeof value !== 'string') continue
+    const path = relativePath(value, errors)
+    if (!path) continue
+    if (files && !files.has(path)) errors.push(`清单引用的文件「${path}」不存在。`)
+    if (configs.has(path) && configs.get(path) !== field) reasons.push(`清单的 ${field} 不能引用 ${path}。`)
+    else configs.set(path, field)
   }
+  return configs
+}
+
+/** Only these package-local files need decoding for the structural check. */
+export function pluginConfigPaths(manifestText: string) {
+  return [...configFiles(parseManifest(manifestText, []), [], []).keys()]
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function configState(field: ConfigField, text: string) {
+  let config: unknown
+  try { config = JSON.parse(text) } catch { return 'invalid' }
+  if (!isObject(config)) return 'invalid'
+  // Only a single empty wrapper or {} represents an empty connector.
+  const empty = /^\s*\{\s*(?:"(apps|mcpServers|hooks)"\s*:\s*\{\s*\}\s*)?\}\s*$/.exec(text)
+  if (empty && (!empty[1] || empty[1] === field)) return 'empty'
+  const entries = field === 'hooks' && !Object.hasOwn(config, field) ? config : config[field]
+  if (!isObject(entries) || !Object.keys(entries).length) return 'invalid'
+  return field === 'hooks' || Object.values(entries).every(isObject) ? 'configured' : 'invalid'
+}
+
+function inspectComponents(files: Set<string>, manifest: Manifest | undefined, errors: string[], reasons: string[],
+  texts: ConfigTexts) {
+  const components = new Map<string, string>()
+  const configs = configFiles(manifest, errors, reasons, files)
+  for (const [path, field] of configs) {
+    if (!files.has(path)) continue
+    const state = configState(field, texts[path] ?? '')
+    if (state === 'invalid') reasons.push(`请检查「${path}」中的 ${field} 配置。`)
+    if (state !== 'empty') components.set(path, componentLabels[field])
+  }
+  if (isObject(manifest?.hooks) && Object.keys(manifest.hooks).length) components.set(manifestPath, '钩子')
   const ui = manifest?.interface
   for (const ref of [ui?.logo, ui?.logoDark, ui?.composerIcon, ...(ui?.screenshots ?? [])]) {
-    if (ref !== undefined) requireFile(ref)
+    if (ref === undefined) continue
+    const path = relativePath(ref, errors)
+    if (path && !files.has(path)) errors.push(`清单引用的文件「${path}」不存在。`)
   }
   for (const path of files) {
     const parts = path.split('/')
     const offset = parts[0] === 'skills' ? 2 : 0
-    if (parts.slice(offset).join('/') === 'agents/openai.yaml') continue
+    if (configs.has(path) || parts.at(-1) === '.gitkeep' || parts.slice(offset).join('/') === 'agents/openai.yaml') continue
     const label = implicit.get(parts[offset]?.toLowerCase() ?? '')
     if (label) components.set(parts.slice(0, offset + 1).join('/'), label)
   }
@@ -123,24 +164,12 @@ function inspectComponents(files: Set<string>, manifest: Manifest | undefined, e
 }
 
 const documentationFile = /^(?:readme|license|notice)(?:\.(?:md|txt))?$/i
-const asset = /^[^.][^/]*\.(?:md|txt|json|yaml|yml|csv|png|jpg|jpeg|gif|webp|svg)$/i
-
-function isPassiveFile(path: string) {
-  if (path === manifestPath || path === 'agents/openai.yaml' || documentationFile.test(path)) return true
-  const parts = path.split('/')
-  if (!['skills', 'assets', 'references'].includes(parts[0]!)) return false
-  if (parts.some(part => !part || part.startsWith('.'))) return false
-  if (parts.slice(parts[0] === 'skills' ? 2 : 1).some(part => /^(?:scripts|hooks|commands|ui|mcp)$/i.test(part))) return false
-  const file = parts.at(-1)!
-  return documentationFile.test(file) || asset.test(file)
-}
 
 function inspectSkills(files: Set<string>, manifest: Manifest | undefined, errors: string[], reasons: string[]) {
   const root = relativePath(manifest?.skills ?? 'skills', errors, true)
   const prefix = root + '/'
-  const paths = [...files].filter(path => path.startsWith(prefix)).sort()
+  const paths = [...files].filter(path => path.startsWith(prefix) && path !== prefix + '.gitkeep').sort()
   const skills = paths.filter(path => path.endsWith('/SKILL.md')).map(path => ({ path, id: path.split('/').at(-2)! }))
-  if (!skills.length) reasons.push('此插件不包含可加载的技能。')
   if (skills.length > maxSkills) reasons.push(`共 ${skills.length} 个技能，当前最多可执行 ${maxSkills} 个。`)
   if (root !== 'skills' || (paths.length && !manifest?.skills)) reasons.push('当前仅支持显式声明 skills/ 目录的插件。')
   const seen = new Set<string>()
@@ -162,19 +191,17 @@ function inspectSkills(files: Set<string>, manifest: Manifest | undefined, error
 }
 
 /** File paths are relative to one plugin root. No component is fetched or evaluated. */
-export function inspectPluginStructure(paths: readonly string[], manifestText: string): PluginStructure {
+export function inspectPluginStructure(paths: readonly string[], manifestText: string, configs: ConfigTexts = {}): PluginStructure {
   const errors = pluginPathErrors(paths)
   const reasons: string[] = []
   const files = new Set(paths)
   if (!files.has(manifestPath)) errors.push(`缺少插件清单 ${manifestPath}。`)
   const manifest = parseManifest(manifestText, errors)
-  const components = inspectComponents(files, manifest, errors)
+  const components = inspectComponents(files, manifest, errors, reasons, configs)
   const skills = inspectSkills(files, manifest, errors, reasons)
   const unknown = Object.keys(manifest ?? {}).filter(key => !Object.hasOwn(manifestSchema.shape, key))
   if (unknown.length) reasons.push(`暂不支持清单字段 ${unknown.join('、')}。`)
-  if (components.length) reasons.push(`暂不支持运行${[...new Set(components.map(item => item.label))].join('、')}组件。`)
-  const other = paths.find(path => !isPassiveFile(path) && !components.some(item => path === item.path || path.startsWith(item.path + '/')))
-  if (other) reasons.push(`「${other}」只支持预览。`)
+  if (!skills.length && !components.length) reasons.push('请至少添加一个技能或配置一个插件组件。')
   const name = manifest?.name ?? ''
   return {
     name, version: manifest?.version ?? '', displayName: manifest?.interface?.displayName || name,

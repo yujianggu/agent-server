@@ -22,6 +22,11 @@ systemFacts:
     feature: 聊天选择专家与技能使用范围
     description: 新聊天提交时使用 codex，可选择默认专家。续聊可切换专家或本轮不使用专家。本机 Codex 支持在普通消息文本中用 $name 点名已核验的项目技能。输入区没有独立技能选择器，历史回合提供专家信息，未展示逐项技能调用结果。SKILL_PREPARATION_FAILED 提示检查技能来源和同名目录后重试。SKILL_SELECTION_CHANGED 提示技能配置已变化，请重试本轮。
     evidence: [E-CHAT-SKILLS]
+  - id: ChatPluginNotices
+    page: '/c/:conversationId'
+    feature: 插件仓库核验状态提示
+    description: 首次失败显示「插件仓库核验失败，可继续聊天。」同一会话核验恢复后显示「插件仓库核验已恢复。」连续相同状态不重复显示。提示可晚于回复送达，无回复时附在用户消息下方。刷新和历史分页保留提示。
+    evidence: [E-CHAT-PLUGIN-NOTICE]
   - id: ChatSkillNotices
     page: '/c/:conversationId'
     feature: 本机 Codex 受管技能的回合提示
@@ -30,7 +35,7 @@ systemFacts:
   - id: ProjectWorkspaceDetail
     page: '/projects/:id'
     feature: 成员端项目详情
-    description: 项目详情提供概览、对话、文件、插件和专家页签。可置顶或取消置顶，只有所有者看到移除入口。
+    description: 项目详情提供基本信息、聊天信息、项目资料、已装技能、已装插件和已装专家页签。可置顶或取消置顶，只有所有者看到移除入口。
     evidence: [E-PROJECT]
   - id: TaskHistoryAndControl
     page: '/tasks/:id'
@@ -60,17 +65,22 @@ systemFacts:
   - id: PluginAuthorLifecycle
     page: '/plugins?view=my-plugins'
     feature: 创建、安装、发布和退出使用
-    description: 我的插件支持卡片、搜索和空态创建。代号在同一作者名下唯一。安装时选择当前账号或本人项目，可直接安装已保存的草稿或已有版本。列表和操作使用平台版本，版本详情另列清单版本。安装过的最新版本可选择分类上架。未发布作品按安装和待处理任务限制永久删除，删除中可重试。曾发布的插件下架后可归档，归档弹窗展示个人和项目安装数量。恢复后保持下架。
+    description: 我的插件支持卡片、搜索和空态创建。代号在同一作者名下唯一。详情页草稿的源文件操作栏始终显示「导入插件ZIP」。同一行的第二个按钮在没有源文件时显示「初始化插件」，初始化成功或导入插件 ZIP 后切换为「新建技能」。移除所有内置技能后仍显示「新建技能」。历史版本不显示该操作栏。初始化创建插件清单、空的 MCP 和应用配置、README.md 和 CHANGELOG.md。推荐目录结构标明 skills/、hooks/、scripts/ 和 assets/ 初始为空。初始显示「包含 0 个技能」。草稿的“新建技能”下拉菜单依次提供“导入技能ZIP”、“从「我的技能」添加”和“新增技能”。「新建技能」弹窗要求填写技能名称、代号和说明，提示技能仅属于当前插件，不会出现在「我的技能」中。我的插件详情页在草稿和历史版本的技能数量旁提供说明图标，可悬停、点击或用键盘聚焦查看技能归属、版本、安装和卸载规则，以及从「我的技能」复制后独立维护的规则。草稿的「插件内容」面板显示清单版本、内置技能和移除操作，保留文件结构错误提示，省略其他组件列表和预览限制提示。空模板需添加有效技能或配置组件后才能安装和下载试跑包，允许保留空的 .app.json、.mcp.json 和 CHANGELOG.md。没有可安装版本时，悬停安装按钮可查看草稿受限原因。可导入完整插件 ZIP，安装时选择当前账号或本人项目，使用通过安装校验的草稿或已有版本。列表和操作使用平台版本，版本详情另列清单版本。安装过的最新版本可选择分类上架。未发布作品按安装和待处理任务限制永久删除，删除中可重试。曾发布的插件下架后可归档，归档弹窗展示个人和项目安装数量。恢复后保持下架。
     evidence: [E-PLUGIN-AUTHOR]
   - id: PluginInstallationViews
     page: /plugins
     feature: 查看个人、项目和系统安装及内置技能
-    description: 已安装插件按个人、项目、系统筛选，项目按名称分组。浏览器保留的插件及其内置技能标注为本地记录，仅在全部和个人归属中展示。安装详情按已安装的版本与提交读取源码。切换来源时须确认覆盖，移除时提交所见的安装信息。「已安装技能」的系统归属默认显示「暂无已安装技能」，仅展示带安装元数据的系统技能。已安装技能按所属插件和位置展示内置技能，可只读查看、打开所属插件列表，升级和移除随整包进行。
+    description: 已安装插件按个人、项目、系统筛选，项目按名称分组。外部插件与技能按作品代号搜索、展示和标识源码根目录，旧响应缺少代号时使用卡片主键。项目安装显示项目名。操作按市场卡片和安装位置定位。浏览器保留的插件及其内置技能标注为本地记录，仅在全部和个人归属中展示。个人和项目安装详情按已安装的版本与提交读取源码。系统安装插件仅展示来源、平台版本、清单版本和内置技能等只读信息。切换来源时须确认覆盖，移除时提交所见的安装信息。「已安装技能」的系统归属默认显示「暂无已安装技能」，仅展示带安装元数据的系统技能。已安装技能按所属插件和位置展示内置技能，可只读查看、打开所属插件列表，升级和移除随整包进行。
     evidence: [E-PLUGIN-INSTALLED]
+  - id: ProjectEffectiveSkills
+    page: '/projects/{id}?tab=skills'
+    feature: 项目生效技能
+    description: 已装技能按服务端生效清单列出独立技能，同代号优先显示当前项目版本，其次为个人、系统预装。排除其他项目、浏览器本地记录和插件内置技能。可查看和移除有权管理的项目或个人安装，移除个人安装前提示跨项目影响。外部安装可下载和更新。系统预装只读。
+    evidence: [E-SKILL-PROJECT]
   - id: ProjectEffectivePlugins
     page: '/projects/{id}?tab=plugins'
     feature: 项目生效插件
-    description: 项目详情的已装插件页签按服务端生效清单显示项目、个人或系统来源。卸载项目版本后重新读取清单，仍有个人安装时显示个人版本。移除个人版本前提示对其他项目的影响。本地记录独立展示，不参与项目执行。
+    description: 项目详情的已装插件页签按服务端生效清单显示项目、个人或系统来源。固定的系统插件须同时匹配代号和修订。卸载项目版本后重新读取清单，仍有个人安装时显示个人版本。移除个人版本前提示对其他项目的影响。本地记录独立展示，不参与项目执行。
     evidence: [E-PLUGIN-INSTALLED, E-PLUGIN-PROJECT]
   - id: SkillAuthorLifecycle
     page: '/plugins?view=my-skills'
@@ -84,8 +94,8 @@ systemFacts:
     evidence: [E-SKILL-CODE-DISCOVERY]
   - id: SkillInstallationReplacement
     page: /plugins
-    feature: 个人和项目同代号技能覆盖确认
-    description: 当前账号或所选项目已安装同代号的其他来源时，「覆盖安装技能」显示位置、原来源、技能代号和新技能名称。取消或关闭保留原安装。点击「确认覆盖安装」后，页面向原位置重提请求并携带 replacementToken。若服务端再次要求确认，页面重新提示。成功后刷新安装状态。卸载托管技能时提交当前来源和提交号，保护其他页面已切换的安装。
+    feature: 个人和项目同代号技能或插件覆盖确认
+    description: 当前账号或所选项目已安装同代号的其他来源时，覆盖确认框显示当前账号或具体项目名称、作品代号、目标名称、当前和目标来源与平台版本。来源有名称和代号时一并展示，缺少原版本号时标注「旧版」。取消或关闭保留原安装。点击「确认覆盖安装」后，页面向原位置重提请求并携带 replacementToken。若项目改名或所见来源等信息已变化，页面按新确认信息重新提示。成功后刷新安装状态。卸载托管技能时提交当前来源和提交号，保护其他页面已切换的安装。
     evidence: [E-SKILL-REPLACEMENT]
   - id: AuthorInstallationSummary
     page: /plugins
@@ -104,7 +114,7 @@ systemFacts:
   - id: PluginSourceStructure
     page: /plugins
     feature: 插件源文件、内置技能与组件预览
-    description: 插件默认打开清单，显示清单版本、内置技能数量、组件和兼容性提示。点击技能可定位到 SKILL.md。作者可在草稿中新建技能、从我的技能复制已确认版本及资源、导入单个技能 ZIP，或确认移除直接子技能。目录冲突不覆盖，后续修改独立技能不影响已复制的内容。含暂不支持的组件时可预览文件并查看原因，不能通过草稿安装。市场和已安装版本只读展示相应快照。
+    description: 插件默认打开清单，显示清单版本、内置技能数量、组件和兼容性提示。我的插件详情中，直接子技能标签优先显示 agents/openai.yaml 的展示名或 SKILL.md 一级标题中的中文名称，缺少名称时显示代号。悬停查看代号，点击定位到 SKILL.md。作者可在草稿中新建技能、从我的技能复制已确认版本及资源、导入单个技能 ZIP，或确认移除直接子技能。新建时生成 SKILL.md、agents/openai.yaml 和空的 assets、references、scripts 目录。添加后保存草稿并打开对应的 SKILL.md。目录冲突不覆盖，后续修改独立技能不影响已复制的内容。根目录的空应用和 MCP 配置不计入运行组件，CHANGELOG.md 按文档处理。应用、MCP、钩子和带执行位的脚本均可随包安装，不会自动运行。市场和已安装版本只读展示相应快照。
     evidence: [E-PLUGIN-STRUCTURE]
   - id: MySkillsWorkspaceEmptyState
     page: '/plugins?view=my-skills'
@@ -127,7 +137,7 @@ systemFacts:
     evidence: [E-ADMIN-ACCESS, E-ADMIN-NAVIGATION]
   - id: AdminNavigation
     feature: 后台管理导航
-    description: 项目管理、技能管理、插件管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」提供市场技能列表、系统安装技能和用户安装技能，「插件管理」提供市场卡片，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
+    description: 项目管理、技能管理、插件管理和系统配置分组默认收起，可独立展开。「项目管理」提供项目列表，「技能管理」提供市场技能列表、系统安装技能和用户安装技能，「插件管理」提供市场插件列表、系统安装插件和用户安装插件，「系统配置」提供数据字典、工作目录和各市场共用的市场来源配置。后台与插件共用分组控件，与聊天共用侧栏状态、宽度和切换按钮位置。首次加载时桌面显示侧栏，窄屏收起侧栏。展开按钮在内容滚动时保持可见。窄屏侧栏展开时覆盖内容区，点击遮罩或三级菜单项可收起。
     evidence: [E-ADMIN-NAVIGATION]
   - id: AdminProjectList
     page: /admin/projects
@@ -139,16 +149,35 @@ systemFacts:
     feature: 项目详情
     description: 点击项目名称或直接访问 /admin/projects/:id 时，在列表上打开右侧只读详情抽屉。从列表打开后关闭抽屉，筛选、分页和滚动位置得以保留。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PROJECT]
+  - id: MarketCardSelections
+    feature: 技能和插件市场卡片的下拉选项
+    description: 成员市场工具栏的来源和分类筛选使用通用单选下拉框。后台新建、修改抽屉与成员端市场管理弹窗的分类、来源、路径类型和 Git 引用类型也使用同一组件。技能与插件通过各自的接口读取共用的启用分类，提供「未分类」并保留原有分类，加载失败可重试。
+    evidence: [E-SINGLE-SELECT, E-MARKET-CARD-CONTROLS]
   - id: PluginMarketVersions
     page: /plugins
     feature: 插件市场筛选、预览和安装
-    description: 官方和外部插件共用来源标签、分类筛选、代号搜索和分页。来源启用且卡片已上架时对外展示。外部仓库卡片保留仓库链接，已同步的版本可查看整包源码、下载 ZIP 和选择个人或项目安装位置。预览列出内置技能和组件。外部插件市场和已安装详情核对目标版本的可执行性，内置技能缺少正文等问题显示原因并禁用安装或更新。安装、覆盖确认和更新均提交所见版本，版本变更后须刷新并重新确认。
-    evidence: [E-PLUGIN-MARKET-VERSIONS]
+    description: 官方和外部插件共用来源标签、分类筛选、代号搜索和分页。加载更多后刷新目录，按当前筛选从第一页重新取到已加载的页数。按卡片主键和作品代号匹配官方详情。刷新失败、卡片已下架或移出当前范围时，保留只读详情并提供重试。来源启用且卡片已上架时对外展示。外部仓库卡片保留仓库链接和复制入口。目录或 .codex-plugin/plugin.json 入口未同步时，禁用安装并提示「等待管理员同步」。已同步的版本可查看整包源码、下载 ZIP 和选择个人或项目安装位置。预览列出内置技能和组件。外部插件市场和已安装详情核对目标版本是否可安装，内置技能缺少正文等问题显示原因并禁用安装或更新。安装、覆盖确认和更新均提交所见版本，版本变更后须刷新并重新确认。更新成功后立即移除时，以该位置刚刚安装的提交为准。
+    evidence: [E-PLUGIN-MARKET-VERSIONS, E-MARKET-CARD-CONTROLS]
   - id: AdminPluginMarketCards
     page: /admin/plugins
-    feature: 插件管理的市场卡片
-    description: 插件管理分组下的市场卡片独立按关键词、来源和状态查询外部插件。卡片显示插件代号，已同步卡片的来源、路径和 Git 引用只读。外部草稿或已下架卡片可发起删除并核对所见信息。
-    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PLUGIN-CARDS]
+    feature: 市场插件列表
+    description: 关键词、来源和上架状态筛选外部插件。点击插件代号或无代号卡片名称打开只读详情，新建和修改也使用右侧抽屉。同步卡片的来源、路径和 Git 引用只读，详情按所见版本读取完整插件。编辑只提交变动字段。修改和上架核对卡片修订，手工卡片沿用的来源默认分支变化时也要求刷新。冲突后提示重新打开卡片核对。已排除的代号须先解除排除才能上架。系统安装、升级和替换共用安装子页的确认框。下架和删除均在表格右上角操作，根据当页勾选逐项确认、复核所见版本、提交和反馈。已上架、同步中、存在安装或待处理任务、资格不明的卡片不提交删除，删除同步卡片自动排除该代号。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PLUGIN-CARDS, E-ADMIN-MARKET-SKILL-BATCH, E-ADMIN-PLUGIN-INSTALLATIONS, E-SINGLE-SELECT]
+  - id: AdminSystemPlugins
+    page: /admin/plugins/system
+    feature: 系统安装插件
+    description: 搜索并按来源筛选系统安装，分页展示固定版本、可用版本、安装人和时间。点击代号查看固定版本详情和文件，单项确认升级或卸载。从安装子页返回后重新查询。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PLUGIN-INSTALLATIONS, E-SINGLE-SELECT]
+  - id: AdminSystemPluginPicker
+    page: /admin/plugins/system/install
+    feature: 安装系统插件
+    description: 安装子页保持系统安装插件菜单选中。按关键词、来源和安装状态筛选，默认未安装，包含同代号其他卡片。确认时核对当前和目标来源、平台版本、清单版本和内置技能数量。同卡片可升级，同代号不同卡片须确认替换。成功后留在当前页。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PLUGIN-INSTALLATIONS, E-SINGLE-SELECT]
+  - id: AdminPluginInstallations
+    page: /admin/plugins/installations
+    feature: 用户安装插件
+    description: 按用户、插件或项目搜索个人与项目安装，按安装位置和来源筛选，项目安装展示所有者。点击代号打开右侧只读详情。无勾选及写入操作，系统和浏览器本地记录不在此列。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-PLUGIN-INSTALLATIONS, E-SINGLE-SELECT]
   - id: AdminPluginMarketSync
     page: /admin/market/sources
     feature: 外部插件来源同步与排除名单
@@ -166,8 +195,8 @@ systemFacts:
     evidence: [E-ADMIN-MARKET-SYNC]
   - id: ExternalSkillVersions
     feature: 外部市场技能源码和版本更新
-    description: 来源启用且卡片已上架时对外展示。技能市场保留上游仓库链接。已同步的外部技能支持预览源码、下载所见版本 ZIP 和选择安装位置，未同步时提示等待管理员同步。个人或项目安装显示当前版本，有更新时提示可用版本。在已安装详情可下载该位置的固定版本或主动更新。外部技能安装、覆盖确认和更新均提交所见市场版本，版本变更后须刷新并重新确认。
-    evidence: [E-EXTERNAL-SKILL-VERSION]
+    description: 来源启用且卡片已上架时对外展示。技能市场保留上游仓库链接。刷新时沿用筛选，按新游标重取已加载页并更新当前详情。官方详情刷新失败或卡片已移出当前范围时只读，可重试。已同步的外部技能支持预览源码、下载所见版本 ZIP 和选择安装位置。目录或 SKILL.md 入口未同步时，禁用安装并提示「等待管理员同步」。个人或项目安装显示当前版本，有更新时提示可用版本。在已安装详情可下载该位置的固定版本或主动更新。外部技能安装、覆盖确认和更新均提交所见市场版本，版本变更后须刷新并重新确认。更新成功后立即移除时，以该位置刚刚安装的提交为准。
+    evidence: [E-EXTERNAL-SKILL-VERSION, E-MARKET-CARD-CONTROLS]
   - id: AdminSystemSkills
     page: /admin/skills/system
     feature: 系统安装技能
@@ -176,7 +205,7 @@ systemFacts:
   - id: AdminSystemSkillPicker
     page: /admin/skills/system/install
     feature: 安装系统技能
-    description: 子页不设菜单，侧栏保持选中系统安装技能。列出启用来源中已上架且有固定版本的官方和同步技能，默认筛选未安装卡片。点击代号查看目标源码。确认框展示当前与目标来源、版本、影响范围，同代号跨来源须确认替换。成功后留在本页，遇版本冲突需刷新后重新确认。
+    description: 子页不设菜单，侧栏保持选中系统安装技能。列出启用来源中已上架且有固定版本的官方和同步技能，默认筛选未安装卡片。点击代号查看目标源码。确认框展示当前与目标来源、版本、影响范围，同代号跨来源须确认替换。成功后留在本页，遇版本冲突需刷新后重新确认。若重建的卡片与当前安装共用同一版本目录，提示先卸载再安装。旧目录清理未完成时提示稍后重新安装。
     evidence: [E-ADMIN-NAVIGATION, E-ADMIN-SYSTEM-SKILLS]
   - id: AdminSkillInstallations
     page: /admin/skills/installations
@@ -186,8 +215,8 @@ systemFacts:
   - id: AdminMarketSkillDirectory
     page: /admin
     feature: 技能管理的市场技能列表
-    description: 也可从 /admin/skills 进入。列表按关键词、来源和上架状态查询仓库技能。技能代号在名称之前，点击代号或按 Enter 打开只读详情，关闭后焦点回到代号并保留列表状态。新建、详情与修改共用右侧抽屉布局，窄屏全宽。图标与技能名称并排，代号在名称下方，已有卡片显示上架状态。「作者：」后依次显示头像和作者名称。详情不展示图片地址，新建和修改时点击技能图标或作者头像可更换或清空对应的 HTTPS 地址。简介、分类和标签排在仓库信息之前。详情补充来源编码、管理方式、内部版本、上架时间和安装数量。列表展示系统安装状态，行操作提供修改，未上架时另提供上架。可安装的卡片与安装子页共用安装、升级和替换确认。列表、新建和修改均不提供卡片预览。
-    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-MARKET-SKILL-CODE, E-ADMIN-SYSTEM-SKILLS]
+    description: 也可从 /admin/skills 进入。列表按关键词、来源和上架状态查询仓库技能。技能代号在名称之前，点击代号或按 Enter 打开只读详情，关闭后焦点回到代号并保留列表状态。新建、详情与修改共用右侧抽屉布局，窄屏全宽。图标与技能名称并排，代号在名称下方，已有卡片显示上架状态。「作者：」后依次显示头像和作者名称。详情不展示图片地址，新建和修改时点击技能图标或作者头像可更换或清空对应的 HTTPS 地址。简介、分类和标签排在仓库信息之前。详情补充来源编码、管理方式、内部版本、上架时间和安装数量。列表展示系统安装状态，行操作提供修改，未上架时另提供上架。可安装的卡片与安装子页共用安装、升级和替换确认。同步管理且有内部版本的技能可在详情中按来源编码、卡片主键及所见版本只读预览源码。列表、新建和修改均不提供卡片预览。
+    evidence: [E-ADMIN-NAVIGATION, E-ADMIN-MARKET-SKILL-CODE, E-ADMIN-SYSTEM-SKILLS, E-MARKET-CARD-CONTROLS]
   - id: AdminMarketSkillUnlisting
     page: /admin
     feature: 市场技能列表的单条与批量下架
@@ -201,7 +230,7 @@ systemFacts:
   - id: AdminMarketSkillCode
     page: /admin
     feature: 技能市场卡片代号校验
-    description: 市场技能列表显示已保存的技能代号并支持按代号搜索。手工卡片可填写来源、路径和 Git 引用，保存时从 SKILL.md 读取代号。同步管理的卡片显示代号和版本，来源、路径和 Git 引用只读。同一来源中其他卡片已占用该代号时无法保存，草稿和已下架卡片也参与校验。
+    description: 市场技能列表显示已保存的技能代号并支持按代号搜索。手工卡片可填写来源、路径和 Git 引用，保存时从 SKILL.md 读取代号。同步管理的卡片显示代号和版本，来源、路径和 Git 引用只读。编辑只提交变动字段，修改和上架时校验卡片修订。已排除的代号须先解除排除才能上架。同一来源中其他卡片已占用该代号时无法保存，草稿和已下架卡片也参与校验。
     evidence: [E-ADMIN-MARKET-SKILL-CODE]
   - id: AdminMarketSourceDirectory
     page: /admin/market/sources
@@ -221,7 +250,7 @@ systemFacts:
   - id: AdminOfficialSourceConnection
     page: /admin/market/sources
     feature: 官方仓库凭据与市场来源连接测试
-    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，分支可选。表单和详情展示 draft/shared、market/shared 和安装分支（技能为 installed/shared，插件为 installed/plugins）。已配置的 Git 用户名和访问令牌不回显，绑定未变时均留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
+    description: 官方来源新增与修改须填写 Git 平台和 HTTPS 仓库地址，分支可选。表单和详情展示 draft/shared、market/shared 和安装分支（技能为 installed/shared，插件为 installed/plugins）。官方插件详情和修改显示已保存的 Git 用户名与固定令牌掩码。绑定及用户名未变时留空令牌可保留原凭据，修改用户名须提供新令牌。官方技能不回显凭据，绑定未变时两项留空可保留。「测试连接」检查读取，外部来源只允许匿名读取。仅官方来源显示「验证写入权限」，先确认远端拒绝匿名读取，再探测推送服务，不验证分支规则。修改连接字段后清除测试结果，来源须单独保存。
     evidence: [E-ADMIN-MARKET-KINDS]
   - id: AdminDictionaryTypeEdit
     page: /admin/dictionaries

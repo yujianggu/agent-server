@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { ChevronDown, FileUp, Plus, Server } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { FileUp, Server } from 'lucide-react'
 import { Modal } from '../../app/Modal'
 import { localPlugin, mcpPlugin, parseManifest, type PluginEntry } from './plugin-manifest'
-import './plugin-add.css'
+import { PluginAddMenu } from './PluginAddMenu'
 
 const choices = [
   { label: '上传插件清单', icon: FileUp },
@@ -11,55 +11,15 @@ const choices = [
 type Choice = typeof choices[number]['label']
 
 export function PluginAdd({ onAdd }: { onAdd: (entry: PluginEntry) => void }) {
-  const [open, setOpen] = useState(false)
-  const [choice, setChoice] = useState<Choice>()
-  const container = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const menuId = useId()
-
-  useEffect(() => {
-    if (!open) return
-    container.current?.querySelector<HTMLButtonElement>('[role=menuitem]')?.focus()
-    function dismiss(event: PointerEvent) {
-      if (!container.current?.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', dismiss)
-    return () => document.removeEventListener('pointerdown', dismiss)
-  }, [open])
-
-  function move(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
-      setOpen(false)
-      trigger.current?.focus()
-      return
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]'))
-    const index = items.indexOf(document.activeElement as HTMLButtonElement)
-    const next = event.key === 'ArrowUp' ? index - 1 : index + 1
-    event.preventDefault()
-    items[event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (next + items.length) % items.length]?.focus()
-  }
-
-  function close() {
-    setChoice(undefined)
-    requestAnimationFrame(() => trigger.current?.focus())
-  }
-
-  return <div className="plugin-add" ref={container} onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
-  }}>
-    <button className="plugin-add-trigger" ref={trigger} aria-haspopup="menu" aria-expanded={open}
-      aria-controls={open ? menuId : undefined} type="button" onClick={() => setOpen(value => !value)}
-      onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } }}>
-      <Plus size={17} aria-hidden="true" />添加本地记录<ChevronDown size={14} aria-hidden="true" />
-    </button>
-    {open && <div className="plugin-add-menu" id={menuId} role="menu" aria-label="添加插件" onKeyDown={move}>
-      {choices.map(({ label, icon: Icon }) => <button type="button" key={label} role="menuitem"
-        onClick={() => { setOpen(false); setChoice(label) }}><Icon size={16} />{label}</button>)}
-    </div>}
-    {choice && <PluginEntryDialog title={choice} close={close} onSave={onAdd} />}
-  </div>
+  const [dialog, setDialog] = useState<{ title: Choice; trigger: HTMLButtonElement }>()
+  return <>
+    <PluginAddMenu title="添加本地记录" label="添加插件" choices={choices}
+      onChoose={({ label }, trigger) => setDialog({ title: label, trigger })} />
+    {dialog && <PluginEntryDialog title={dialog.title} close={() => {
+      setDialog(undefined)
+      requestAnimationFrame(() => dialog.trigger.focus())
+    }} onSave={onAdd} />}
+  </>
 }
 
 export function PluginEntryDialog({ title, initial, close, onSave }: {

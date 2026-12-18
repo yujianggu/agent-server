@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { adminCreateMarketSourceSchema, type AdminCreateMarketSourceInput, type MarketSource } from '@agent-server/protocol'
 import { sourceSyncStatus, syncTime } from './market-sync-format'
-import { MarketSourceAccess, readCredential } from './MarketSourceAccess'
+import { MarketSourceAccess, readCredential, tokenMask } from './MarketSourceAccess'
 
 type MarketOptions = {
   data?: { code: string; name: string }[]
@@ -96,7 +96,10 @@ function MarketSourceDetails({ source, marketName, close }: { source: MarketSour
         <div><dt>本地版本分支</dt><dd>external/{source.sourceCode}</dd></div>
       </> : <>
         <div className="market-admin-wide"><dt>业务分支</dt><dd><ManagedBranches kind={source.kind} readOnly /></dd></div>
-        <div className="market-admin-wide"><dt>认证方式</dt><dd>Access Token（{source.credentialConfigured ? '已配置' : '未配置'}）</dd></div>
+        {source.kind === 'plugin' ? <>
+          <div><dt>Git 用户名</dt><dd>{source.gitUsername ?? (source.credentialConfigured ? '无法读取' : '未配置')}</dd></div>
+          <div><dt>Access Token</dt><dd>{source.credentialConfigured ? tokenMask : '未配置'}</dd></div>
+        </> : <div className="market-admin-wide"><dt>认证方式</dt><dd>Access Token（{source.credentialConfigured ? '已配置' : '未配置'}）</dd></div>}
       </>}
       <div><dt>排序</dt><dd>{source.sortOrder}</dd></div>
       <div><dt>状态</dt><dd>{source.enabled ? '已启用' : '已停用'}</dd></div>
@@ -134,8 +137,8 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
   const branch = editedBranch ?? (repository ? 'main' : '')
   const probeBranch = repository ? branch.trim() || undefined : undefined
   const gitProvider = repository ? provider || 'github' : provider ?? ''
-  const savedCode = !repository && source?.sourceType === 'official' && source.credentialConfigured &&
-    source.kind === kind && source.gitProvider === gitProvider && source.repoUrl === repoUrl.trim() ? source.sourceCode : undefined
+  const savedSource = !repository && source?.sourceType === 'official' && source.credentialConfigured &&
+    source.kind === kind && source.gitProvider === gitProvider && source.repoUrl === repoUrl.trim() ? source : undefined
   const canSave = !!kind && (!marketKinds.loading || kind === source?.kind)
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -143,7 +146,7 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
     if (busy || !canSave) return
     const data = new FormData(event.currentTarget)
     const read = (name: string) => String(data.get(name) ?? '').trim()
-    const credential = repository ? undefined : readCredential(data, !!savedCode)
+    const credential = repository ? undefined : readCredential(data, savedSource)
     const result = adminCreateMarketSourceSchema.safeParse({
       sourceCode: source?.sourceCode ?? read('sourceCode'), name: read('name'), kind, sourceType,
       gitProvider, repoUrl, defaultBranch: branch.trim() || null, ...(credential ? { credential } : {}),
@@ -186,7 +189,7 @@ export function AdminMarketSourceForm({ source, readOnly, busy, marketKinds, clo
         root={kind === 'plugin' ? source?.pluginsRoot : source?.skillsRoot} />}
       {!repository && <div className="market-admin-wide"><ManagedBranches kind={kind} /></div>}
       <MarketSourceAccess key={JSON.stringify([sourceType, kind, gitProvider, repoUrl, probeBranch])} defaultBranch={probeBranch}
-        gitProvider={gitProvider} repoUrl={repoUrl} kind={kind} sourceType={sourceType} savedCode={savedCode} />
+        gitProvider={gitProvider} repoUrl={repoUrl} kind={kind} sourceType={sourceType} savedSource={savedSource} />
       <label>排序<input name="sortOrder" type="number" min="0" step="1" max="2147483647" required defaultValue={source?.sortOrder ?? 0} /></label>
       {repository ? <RepositoryVisibility source={source} /> :
         <label className="market-admin-checkbox"><input name="enabled" type="checkbox" defaultChecked={source?.enabled ?? true} />启用来源</label>}

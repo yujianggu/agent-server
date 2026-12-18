@@ -48,7 +48,7 @@ test.for(engines)('retries a failed deletion and rejects stale writes after reus
   await expect(skills.create(author, input)).rejects.toMatchObject({ code: 'SKILL_ID_TAKEN' })
   await skills.remove(author, code, workId, cleanup)
   expect(cleanup).toHaveBeenCalledTimes(2)
-  expect(await database.transaction(tx => tx.rows('SELECT id FROM managed_skill_installable_versions'))).toEqual([])
+  expect(await database.transaction(tx => tx.rows("SELECT id FROM managed_package_versions WHERE package_kind='skill'"))).toEqual([])
   const next = await skills.create(author, input)
   expect(next.workId).not.toBe(workId)
   const stale = { code: 'SKILL_WORK_CHANGED' }

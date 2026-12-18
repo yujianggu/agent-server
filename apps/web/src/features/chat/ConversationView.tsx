@@ -130,7 +130,7 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
   const replies = new Set(view.messages.map(message => message.turnId))
   const withoutReply = new Map<string, Turn[]>()
   for (const turn of view.turns) {
-    if (!turn.skillNotices?.length || replies.has(turn.id)) continue
+    if ((!turn.skillNotices?.length && !turn.pluginNotice) || replies.has(turn.id)) continue
     const list = withoutReply.get(turn.userMessageId) ?? []
     withoutReply.set(turn.userMessageId, [...list, turn])
   }
@@ -168,7 +168,7 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
       return
     }
     if (atBottom) element.scrollTop = element.scrollHeight
-  }, [atBottom, lastMessage?.text, view.messages.length, active?.status, latest?.status, latest?.skillNotices, loadingEarlier])
+  }, [atBottom, lastMessage?.text, view.messages.length, active?.status, latest?.status, latest?.skillNotices, latest?.pluginNotice, loadingEarlier])
 
   function detectBottom() {
     const element = feed.current
@@ -205,10 +205,10 @@ export function ConversationFeed({ view, connecting, loadingEarlier, loadEarlier
         {view.messages.map(message => {
           const turn = message.turnId ? turnsById.get(message.turnId) : undefined
           return <Fragment key={message.id}>
-            {turn && <SkillNotices turn={turn} />}
+            {turn && <TurnNotices turn={turn} />}
             <MessageItem message={message} notify={notify} setFeedback={setFeedback} turn={turn}
               saveReply={active?.id === message.turnId ? undefined : saveReply} />
-            {withoutReply.get(message.id)?.map(attempt => <SkillNotices key={attempt.id} turn={attempt} />)}
+            {withoutReply.get(message.id)?.map(attempt => <TurnNotices key={attempt.id} turn={attempt} />)}
           </Fragment>
         })}
         {active && <p className="turn-status" role="status">
@@ -237,7 +237,17 @@ const skillReasons = {
   conflict: '存在同名技能或目录。',
 }
 
-const SkillNotices = memo(function SkillNotices({ turn }: { turn: Turn }) {
+const TurnNotices = memo(function TurnNotices({ turn }: { turn: Turn }) {
+  if (!turn.pluginNotice && !turn.skillNotices?.length) return null
+  return <div className="skill-notices" role="status">
+    {turn.pluginNotice && <p className={'skill-notice ' + turn.pluginNotice.state}>
+      {turn.pluginNotice.state === 'recovered' ? '插件仓库核验已恢复。' : '插件仓库核验失败，可继续聊天。'}
+    </p>}
+    <SkillNotices turn={turn} />
+  </div>
+})
+
+function SkillNotices({ turn }: { turn: Turn }) {
   const [expanded, setExpanded] = useState(false)
   if (!turn.skillNotices?.length) return null
   const latest = [...new Map(turn.skillNotices.map(item => [item.skillCode, item])).values()]
@@ -251,13 +261,11 @@ const SkillNotices = memo(function SkillNotices({ turn }: { turn: Turn }) {
         技能 <bdi>${skillCode}</bdi>（v{version}）{state === 'recovered' ? '已恢复。' : explicit ? '暂时不可用。' : '暂时不可用，本轮已跳过。'}
         {state === 'unavailable' && reason && skillReasons[reason]}
       </p>)
-  return <div className="skill-notices" role="status">
-    {latest.length <= 3 ? list() : <details onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>{summary}</summary>
-      {expanded && list()}
-    </details>}
-  </div>
-})
+  return latest.length <= 3 ? list() : <details onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {expanded && list()}
+  </details>
+}
 
 function MessageItem({ message, turn, notify, saveReply, setFeedback }: {
   message: Message

@@ -1,10 +1,10 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { Box, Pencil, UserRound } from 'lucide-react'
-import { marketItemSchema, type MarketItem } from '@agent-server/protocol'
+import { Box, Pencil, Puzzle, UserRound } from 'lucide-react'
+import { marketItemSchema, type MarketItem, type MarketKind } from '@agent-server/protocol'
 import { CatalogImage } from './CatalogImage'
 import { marketStatusLabels } from './MarketAdminDirectory'
 
-type Props = { item?: MarketItem; readOnly?: boolean }
+type Props = { item?: MarketItem; kind?: MarketKind; readOnly?: boolean }
 type ImageField = 'iconUrl' | 'authorAvatarUrl'
 
 const imageLabels = {
@@ -12,7 +12,7 @@ const imageLabels = {
   authorAvatarUrl: { action: '更换作者头像', label: '作者头像地址' },
 }
 
-function useProfileImages({ item, readOnly }: Props) {
+function useProfileImages({ item, kind, readOnly }: Props) {
   const [images, setImages] = useState({ iconUrl: item?.iconUrl ?? null, authorAvatarUrl: item?.authorAvatarUrl ?? null })
   const [editing, setEditing] = useState<ImageField>()
   const editorId = useId()
@@ -40,7 +40,7 @@ function useProfileImages({ item, readOnly }: Props) {
     const url = images[field]
     const image = <CatalogImage key={url} url={url} className={className} fallback={fallback} />
     if (readOnly) return image
-    const { action } = imageLabels[field]
+    const action = field === 'iconUrl' && kind === 'plugin' ? '更换插件图标' : imageLabels[field].action
     return <button type="button" className="skill-card-image-button" title={action} aria-label={action}
       aria-expanded={editing === field} aria-controls={editorId} onClick={event => {
         if (editing === field) return finish()
@@ -56,16 +56,20 @@ function useProfileImages({ item, readOnly }: Props) {
   return { imageControl, images, editing, editorId, input, applyAddress, finish }
 }
 
-export function MarketSkillProfile({ item, readOnly }: Props) {
+export function MarketSkillProfile({ item, readOnly, kind = item?.kind }: Props) {
+  const noun = kind === 'plugin' ? '插件' : '技能'
+  const Icon = kind === 'plugin' ? Puzzle : Box
+  const code = kind === 'plugin' ? item?.pluginCode : item?.skillCode
+  const manifest = kind === 'plugin' ? 'plugin.json' : 'SKILL.md'
   const authorId = useId()
-  const { imageControl, images, editing, editorId, input, applyAddress, finish } = useProfileImages({ item, readOnly })
-  return <section className="skill-card-profile market-admin-wide" aria-label="技能信息">
+  const { imageControl, images, editing, editorId, input, applyAddress, finish } = useProfileImages({ item, kind, readOnly })
+  return <section className="skill-card-profile market-admin-wide" aria-label={noun + '信息'}>
     <div className="skill-card-heading">
-      {imageControl('iconUrl', 'skill-card-icon', <Box size={28} />)}
+      {imageControl('iconUrl', 'skill-card-icon', <Icon size={28} />)}
       <div className="skill-card-name">
         {readOnly ? <h3>{item?.title}</h3> :
-          <label>技能名称<input name="title" maxLength={80} required defaultValue={item?.title} autoFocus /></label>}
-        <p>技能代号 {item?.skillCode ? <code>{item.skillCode}</code> : '保存时从 SKILL.md 读取'}</p>
+          <label>{noun}名称<input name="title" maxLength={80} required defaultValue={item?.title} autoFocus /></label>}
+        <p>{noun}代号 {code ? <code>{code}</code> : readOnly ? '—' : '保存时从 ' + manifest + ' 读取'}</p>
       </div>
       {item && <span className={'admin-market-status' + (item.status === 'published' ? ' admin-market-status-active' : '')}>
         {marketStatusLabels[item.status]}

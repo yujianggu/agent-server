@@ -288,3 +288,66 @@ test('an oversized list only degrades after removing links and receiving a clean
   f.request.mockRejectedValue(new RpcFailure('oversized'))
   await expect(f.run(token)).rejects.toMatchObject({ code: 'SKILL_PREPARATION_FAILED' })
 })
+
+test('system leases span the turn and refresh independently of project installation state', async t => {
+  const f = await fixture(t)
+  f.effectiveChatSkills.mockResolvedValue([])
+  const release = vi.fn()
+  const target = new Map([['notes', f.root]])
+  const system = { acquire: vi.fn(async () => ({ targets: target, token: 'shared-1', release })) }
+  const context = { ...f.resolver.forTurn(project, null)!, system }
+  const run = () => prepareProjectSkills(f.connection, f.cwd, f.location, context, AbortSignal.timeout(4000))
+  const path = join(f.root, 'SKILL.md')
+  f.request.mockResolvedValue({ data: [{ cwd: f.cwd, errors: [], skills: [
+    { name: 'notes', description: 'Shared', path, scope: 'user', enabled: true },
+  ] }] })
+  const first = await run()
+  expect(first.systemToken).toBe('shared-1')
+  expect(first.token).toBeNull()
+  expect(first.loaded.get('notes')).toBe(path)
+  expect(release).not.toHaveBeenCalled()
+  first.release()
+  first.release()
+  expect(release).toHaveBeenCalledTimes(1)
+  const again = await run()
+  again.release()
+  expect(f.request).toHaveBeenCalledTimes(1)
+  system.acquire.mockResolvedValue({ targets: target, token: 'reinstalled', release })
+  const reinstalled = await run()
+  reinstalled.release()
+  expect(reinstalled.systemToken).toBe('reinstalled')
+  expect(f.request).toHaveBeenCalledTimes(2)
+  system.acquire.mockResolvedValue({ targets: new Map(), token: 'shared-2', release })
+  await expect(run()).rejects.toMatchObject({ code: 'SKILL_PREPARATION_FAILED' })
+  expect(release).toHaveBeenCalledTimes(4)
+  f.request.mockResolvedValue({ data: [{ cwd: f.cwd, errors: [], skills: [] }] })
+  const removed = await run()
+  removed.release()
+  expect(removed.systemToken).toBe('shared-2')
+  expect(removed.loaded.size).toBe(0)
+  expect(release).toHaveBeenCalledTimes(5)
+  await expect(realpath(f.link)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(f.marker)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+test('Codex namesakes remain installed in both scopes without injecting a preferred path', async t => {
+  const f = await fixture(t)
+  const token = await f.change()
+  const shared = join(f.root, 'shared')
+  await mkdir(shared)
+  const path = join(shared, 'SKILL.md')
+  await writeFile(path, '---\nname: notes\ndescription: Shared\n---\nBody')
+  const acquire = async () => ({ targets: new Map([['notes', shared]]), token: 'system', release() {} })
+  const context = { ...f.resolver.forTurn(project, token)!, system: { acquire } }
+  const original = f.request.getMockImplementation()!
+  f.request.mockImplementation(async () => {
+    const result = await original()
+    result.data[0]!.skills.push({ name: 'notes', description: 'Shared', path, scope: 'user', enabled: true })
+    return result
+  })
+  const turn = await prepareProjectSkills(f.connection, f.cwd, f.location, context, AbortSignal.timeout(4000), { userText: '$notes' })
+  turn.release()
+  expect(turn.loaded.has('notes')).toBe(false)
+  expect(await realpath(f.link)).toBe(f.root)
+  expect(await readFile(f.marker, 'utf8')).toBe(token)
+})

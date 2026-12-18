@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { inspectPluginStructure, pluginPathErrors } from '@agent-server/protocol'
+import { inspectPluginStructure, pluginConfigPaths, pluginPathErrors } from '@agent-server/protocol'
 import { ServiceError } from '../../service-error.js'
 import type { GitSkillFiles } from '../managed-skills/git-repository.js'
 import { validateManagedSkillSource } from '../managed-skills/validate-source.js'
@@ -25,6 +25,17 @@ function readManifest(source: GitSkillFiles) {
   } catch { invalidPackage() }
 }
 
+export function inspectPluginFiles(source: GitSkillFiles, manifestText = readManifest(source)) {
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const configs = pluginConfigPaths(manifestText).map(path => {
+    const file = source.files.find(item => item.path === path)
+    if (!file) return [path, undefined] as const
+    try { return [path, decoder.decode(Buffer.from(file.content, 'base64'))] as const }
+    catch { return [path, undefined] as const }
+  })
+  return inspectPluginStructure(source.files.map(file => file.path), manifestText, Object.fromEntries(configs))
+}
+
 function validateSkill(source: GitSkillFiles, skill: { id: string; path: string }, ready: boolean) {
   const prefix = skill.path.slice(0, -'SKILL.md'.length)
   const files = source.files.filter(file => file.path.startsWith(prefix))
@@ -47,13 +58,12 @@ function validateSkill(source: GitSkillFiles, skill: { id: string; path: string 
 
 export function validateManagedPlugin(id: string, source: GitSkillFiles, ready: boolean) {
   checkPluginFiles(source)
-  const structure = inspectPluginStructure(source.files.map(file => file.path), readManifest(source))
+  const structure = inspectPluginFiles(source)
   if (structure.errors.length) invalidPackage()
   if (structure.name !== id) throw new ServiceError('PLUGIN_MANIFEST_NAME_MISMATCH', 422)
-  const executable = structure.executable && !source.files.some(file => file.executable)
-  if (ready && !executable) invalidPackage()
-  // An unsupported draft has no loadable instructions, even if some of its files are skills.
-  const skills = executable ? structure.skills.map(skill => validateSkill(source, skill, ready)) : []
+  if (ready && !structure.executable) invalidPackage()
+  // Preserve all files and modes in the snapshot. Only skill entries supply expert instructions.
+  const skills = structure.executable ? structure.skills.map(skill => validateSkill(source, skill, ready)) : []
   const files = source.files.map(({ path, content, executable }) => executable ? [path, content, true] as const : [path, content] as const)
     .sort(([left], [right]) => left < right ? -1 : left === right ? 0 : 1)
   const packageDigest = createHash('sha256').update(JSON.stringify([[...source.directories].sort(), files])).digest('hex')

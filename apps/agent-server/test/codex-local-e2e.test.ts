@@ -16,7 +16,8 @@ import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { withAuditUser } from '../src/audit-actor.js'
 import { createManagedSkills } from '../src/modules/managed-skills/runtime.js'
-import { markSkillChange } from '../src/modules/managed-skills/resource-changes.js'
+import { sourceHash } from '../src/modules/managed-skills/skill-source-digest.js'
+import { markSkillChange, markSystemSkillChange } from '../src/modules/managed-skills/resource-changes.js'
 import { createRunner } from '../src/modules/turns/application/runner.js'
 import { fixtureGitPath, insertOfficialMarketSources } from './official-market-fixture.js'
 import { seedAdminSkillInstallations } from './admin-skill-installations-fixture.js'
@@ -178,12 +179,14 @@ test.runIf(process.env.AGENT_TEST_LOCAL_CODEX === '1')('local CLI injects, reads
   } finally { await provider.close() }
 }, 60_000)
 
-test.runIf(process.env.AGENT_TEST_LOCAL_CODEX === '1')('a claimed personal chat installs its DB pin from Git and dispatches on the real CLI', async t => {
+test.runIf(process.env.AGENT_TEST_LOCAL_CODEX === '1')('a claimed chat installs both shared and personal pins from Git for the real CLI', async t => {
   const { model, start, base, root, cwd } = await fixture(t)
   const db = await openDatabase({})
   t.onTestFinished(async () => { vi.unstubAllEnvs(); await db.close() })
   vi.stubEnv('AGENT_MARKET_REPOSITORY_HOSTS', 'git.example.org')
   vi.stubEnv('PATH', fixtureGitPath(base))
+  const codex = join(base, 'home', '.codex')
+  vi.stubEnv('CODEX_HOME', codex)
   const store = new Store(db)
   const actor = { userId: scope.userId }
   await insertOfficialMarketSources(db)
@@ -199,8 +202,19 @@ test.runIf(process.env.AGENT_TEST_LOCAL_CODEX === '1')('a claimed personal chat 
   await (await managed.git()).ensureInstalled('alice/mine/report-tools/v2', {
     directories: [], files: [{ path: 'SKILL.md', content: Buffer.from(entry).toString('base64') }],
   })
+  const systemEntry = '---\nname: shared-test\ndescription: Shared skill\n---\n' + body(8)
+  const systemFiles = { directories: [], files: [{ path: 'SKILL.md', content: Buffer.from(systemEntry).toString('base64') }] }
+  await (await managed.git()).ensureInstalled('_system/reports/shared-test/v1', systemFiles)
+  await db.transaction(async tx => {
+    const pin = { itemId: '322', sourceCode: 'reports', sourceName: 'Reports', sourceType: 'repository',
+      title: 'Shared', summary: 'Example', version: 1, commit: 'c'.repeat(40), contentHash: sourceHash(systemFiles),
+      pathLayout: 'source', revision: randomUUID() }
+    await tx.run(`INSERT INTO managed_package_installations (package_kind, scope_type, source, package_code, installed_at, installation_metadata)
+      VALUES ('skill', 'system','system','shared-test',now(),$1::jsonb)`, [pin])
+    await markSystemSkillChange(tx)
+  })
   const worker = createRunner(store, start(), 30, vi.fn(), undefined, undefined, false, undefined, managed.skillChanges)
-  const chat = await store.submit(actor, 'e2e-personal', { text: 'Use $report-tools', providerId: 'codex' })
+  const chat = await store.submit(actor, 'e2e-personal', { text: 'Use $report-tools and $shared-test', providerId: 'codex' })
   worker.start()
   try {
     await vi.waitFor(async () => {
@@ -212,6 +226,9 @@ test.runIf(process.env.AGENT_TEST_LOCAL_CODEX === '1')('a claimed personal chat 
     expect(JSON.stringify(model.requests[0]?.input)).toContain(body(2))
     const target = join(cwd, 'users', 'alice', detail.conversation.projectId, '.agents/skills/report-tools')
     const cache = await realpath(join(root, '.git/agent-server-skills'))
+    expect(JSON.stringify(model.requests[0]?.input)).toContain(body(8))
+    expect(await realpath(join(codex, 'skills', 'agent-server-shared-test'))).toMatch(cache + '/')
+    await expect(lstat(join(target, '..', 'shared-test'))).rejects.toMatchObject({ code: 'ENOENT' })
     const snapshot = await realpath(target)
     expect(snapshot.startsWith(cache + '/')).toBe(true)
     expect(snapshot.slice(cache.length + 1)).toMatch(/^[a-f0-9]{64}$/)

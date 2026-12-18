@@ -3,6 +3,7 @@ import type { ManagedSkillSources, MarketItemStatus } from '@agent-server/protoc
 export type SyncEntry = {
   skillCode: string
   compatibility?: string
+  plugin?: { packageVersion: string; packageDigest: string; pluginSkills: { id: string; path: string }[] }
   repoPath: string
   title: string
   summary: string
@@ -62,9 +63,20 @@ function removalActions(discovery: RepositoryDiscovery, published: ExistingSyncC
     skillCode: current.skillCode, version: current.version }))
 }
 
-export function planSourceSync(discovery: RepositoryDiscovery, existing: readonly ExistingSyncCard[], excluded: ReadonlySet<string>) {
+// Older cards may use a package directory and its entry file as two different paths.
+// A directory shared by multiple IDs cannot be claimed by any one of them.
+export function directoryConflict(existing: readonly Pick<ExistingSyncCard, 'id' | 'repoPath'>[]) {
+  const owners = new Map<string, string | null>()
+  for (const { id, repoPath } of existing) owners.set(repoPath, owners.has(repoPath) ? null : id)
+  return (path: string, id?: string) => {
+    const owner = owners.get(path)
+    return owner !== undefined && owner !== id ? '此路径已关联其他代号，已保留原卡片。' : undefined
+  }
+}
+
+export function planSourceSync(discovery: RepositoryDiscovery, existing: readonly ExistingSyncCard[], excluded: ReadonlySet<string>,
+  conflictAt = directoryConflict(existing)) {
   const byCode = new Map(existing.map(card => [card.skillCode, card]))
-  const byPath = new Map(existing.map(card => [card.repoPath, card]))
   const seen = new Set<string>()
   const duplicates = new Set<string>()
   const paths = new Set<string>()
@@ -75,10 +87,9 @@ export function planSourceSync(discovery: RepositoryDiscovery, existing: readonl
   }
   const actions = discovery.entries.map(entry => {
     const current = byCode.get(entry.skillCode)
-    const occupant = byPath.get(entry.repoPath)
     const conflict = duplicates.has(entry.skillCode) ? '多个目录声明了相同的代号。'
-      : occupant && occupant !== current ? '此路径已关联其他代号，已保留原卡片。'
-      : current?.version === null && current.repoPath !== entry.repoPath ? '手动创建的同代号卡片使用其他路径。' : undefined
+      : conflictAt(entry.repoPath, current?.id)
+        ?? (current?.version === null && current.repoPath !== entry.repoPath ? '手动创建的同代号卡片使用其他路径。' : undefined)
     return entryAction(entry, current, conflict, excluded.has(entry.skillCode))
   })
   for (const error of discovery.errors ?? []) {

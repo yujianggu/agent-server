@@ -67,18 +67,46 @@ function skillReporter(job: Execution, store: TurnRepository, report: ReportEven
   return { record, flush }
 }
 
+export interface PluginChecks {
+  inspect(scope: Pick<Execution, 'userId' | 'projectId' | 'projectKind'>,
+    tokens: { user: string | null; system: string | null }, signal: AbortSignal): Promise<void>
+}
+
 export function createRunner(
   store: TurnRepository & Pick<ConversationRepository, 'libraryContext'>,
   provider: TurnProvider, pollMs: number, report: ReportEvent,
   attachments?: AttachmentService, library?: LibraryService, allowLibraryExecution = false,
   expertCapabilities: ExpertCapabilityCatalog = createExpertCapabilityCatalog(),
-  skillChanges?: SkillChanges,
+  skillChanges?: SkillChanges, pluginChanges?: PluginChecks,
 ) {
   const workerId = randomUUID()
   const lifetime = new AbortController()
   const active = new Map<string, { controller: AbortController, result: Promise<void> }>()
   let worker: Promise<void> | undefined
   let closing: Promise<void> | undefined
+
+  // A repository check has its own lifetime. It never gates dispatch or supplies provider inputs.
+  const checks = new Set<Promise<void>>()
+  function checkPlugins(job: Execution) {
+    if (!pluginChanges || lifetime.signal.aborted) return
+    const { userId, projectId, projectKind, turnId, pluginChangeToken: user, systemPluginChangeToken: system } = job
+    if (user === undefined || system === undefined) return
+    const task = Promise.resolve()
+      .then(() => pluginChanges.inspect({ userId, projectId, projectKind }, { user, system }, lifetime.signal))
+      .then(() => 'recovered' as const, () => {
+        if (!lifetime.signal.aborted) report('turn.plugin_change_check_failed', { turnId })
+        return 'unavailable' as const
+      })
+      .then(async state => {
+        // An account without either marker can drive a machine-wide retry.
+        // That background work is unrelated to this conversation.
+        if (lifetime.signal.aborted || (!user && !system)) return
+        await store.pluginNotice(job, state)
+      })
+      .catch(() => report('turn.plugin_notice_failed', { turnId }))
+      .finally(() => checks.delete(task))
+    checks.add(task)
+  }
 
   async function perform(job: Execution, controller: AbortController) {
     const notices = skillReporter(job, store, report)
@@ -133,6 +161,7 @@ export function createRunner(
         if (!job.threadId || !provider.reconcile) throw new ProviderFailure('PROVIDER_OUTCOME_UNKNOWN', 'unknown')
         await provider.reconcile({ ...mapping, threadId: job.threadId, providerTurnId: job.recovery.providerTurnId })
       } else {
+        checkPlugins(job)
         const token = job.skillChangeToken
         const inspectSkills: ProviderInput['inspectSkills'] = skillChanges && token !== undefined
           ? async location => {
@@ -166,13 +195,13 @@ export function createRunner(
             await store.bindThread(job, threadId)
             boundThread = threadId
           },
-          beforeDispatch: async verifiedToken => {
+          beforeDispatch: async (verifiedToken, systemToken) => {
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
             await authorizeLibrary()
             if (hasCapabilities) await expertCapabilities.resolve(job, expert, capabilities?.refs, projectId)
             if (controller.signal.aborted) throw new ProviderFailure('TURN_STOPPED')
             await notices.flush()
-            await store.beginDispatch(job, libraryInputs, capabilities?.refs, verifiedToken)
+            await store.beginDispatch(job, libraryInputs, capabilities?.refs, verifiedToken, systemToken)
             dispatched = true
           },
           delta: text => store.delta(job, text),
@@ -251,6 +280,7 @@ export function createRunner(
     await provider.close?.()
     // The provider close resolves outstanding execution before the shared store is closed.
     await pending
+    await Promise.all(checks)
   }
 
   return {

@@ -148,6 +148,20 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     expect(await market.officialCredential(actor, source)).toEqual(credential)
   })
 
+  test('both external and official system plugin snapshots lock the official plugin binding', async t => {
+    const { database, market } = await fixture(t)
+    await market.createSource(actor, { ...plugin, credential })
+    const rebind = (repoUrl: string) => market.updateSource(actor, plugin.sourceCode, { repoUrl, credential }, 'allSources')
+    await database.transaction(tx => tx.run(`INSERT INTO managed_package_installations
+      (package_kind, scope_type, package_code, source, installed_at, installation_metadata)
+      VALUES ('plugin', 'system', 'example', 'system', $1, $2::jsonb)`, [new Date(), JSON.stringify({ sourceType: 'repository' })]))
+    const other = 'https://git.example.org/team/other'
+    await expect(rebind(other)).rejects.toMatchObject(locked)
+    await database.transaction(tx => tx.run(`UPDATE managed_package_installations SET installation_metadata=$1::jsonb
+      WHERE package_kind='plugin' AND source='system'`, [JSON.stringify({ sourceType: 'official' })]))
+    await expect(rebind(other)).rejects.toMatchObject(locked)
+  })
+
   test('locks the official skill binding for pending cleanups from both external and managed sources', async t => {
     const { database, market } = await fixture(t)
     await market.createSource(actor, { ...source, credential })
@@ -159,7 +173,7 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     })
     // Old replacement cleanups stored the incoming source even when removing an official directory.
     const setLegacyPayload = (payload: object) => database.transaction(tx => tx.run(
-      "UPDATE skill_install_git_operations SET payload = $1::jsonb WHERE status = 'pending'", [JSON.stringify(payload)]
+      "UPDATE package_install_git_operations SET payload = $1::jsonb WHERE package_kind='skill' AND status = 'pending'", [JSON.stringify(payload)]
     ))
     await setLegacyPayload({ oldSkillKey: 'managed_42' })
     expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ skillCount: 0, deletionBlocker: 'official' }])
@@ -169,7 +183,8 @@ describe.each(engines)('official package storage on $engine', ({ databaseUrl }) 
     await expect(rebind()).rejects.toMatchObject(locked)
     await setLegacyPayload({})
     await expect(rebind()).rejects.toMatchObject(locked)
-    await database.transaction(tx => tx.run("UPDATE skill_install_git_operations SET status='complete' WHERE status='pending'"))
+    await database.transaction(tx => tx.run(
+      "UPDATE package_install_git_operations SET status='complete' WHERE package_kind='skill' AND status='pending'"))
     await expect(rebind()).resolves.toMatchObject({ repoUrl: 'https://git.example.org/team/other' })
     expect(await market.sources(actor, 'skill', true, true)).toMatchObject([{ deletionBlocker: 'official' }])
     await expect(market.deleteSource(actor, source.sourceCode)).rejects.toMatchObject(cannotDelete)

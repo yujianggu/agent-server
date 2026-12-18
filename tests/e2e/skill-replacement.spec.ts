@@ -35,7 +35,9 @@ test('同代号外部技能覆盖需要逐次确认，成功后原来源卡片�
   await page.route('**/api/v1/market/items/2/installation', async route => {
     replies.push(route.request().postDataJSON())
     if (replies.length <= 2) {
-      const skillReplacement = { skillCode: 'shared', currentSource: replies.length === 1 ? 'repository' : 'market',
+      const skillReplacement = { skillCode: 'shared', project: null, currentSource: replies.length === 1 ? 'repository' : 'market',
+        currentVersion: 1, currentSourceInfo: replies.length === 1 ? { sourceName: '外部仓库', sourceCode: 'external' } : null,
+        targetSource: 'repository', targetVersion: 2, targetSourceInfo: { sourceName: '新团队仓库', sourceCode: 'team' },
         replacementToken: (replies.length === 1 ? 'a' : 'b').repeat(64) }
       await route.fulfill({ status: 409, json: { success: false, error: { code: 'SKILL_INSTALL_REPLACEMENT_REQUIRED',
         requestId: 'sample', message: '需要确认', details: { skillReplacement } } } })
@@ -65,6 +67,9 @@ test('同代号外部技能覆盖需要逐次确认，成功后原来源卡片�
   const dialog = page.getByRole('dialog', { name: '覆盖安装技能' })
   await expect(dialog).toContainText('shared')
   await expect(dialog).toContainText('外部仓库')
+  await expect(dialog).toContainText('新团队仓库')
+  await expect(dialog).toContainText('v1')
+  await expect(dialog).toContainText('v2')
   await dialog.getByRole('button', { name: '确认覆盖安装' }).click()
   await expect(dialog).toContainText('官方技能市场')
   expect(replies).toEqual([{ expectedVersion: 2 }, { expectedVersion: 2, replacementToken: 'a'.repeat(64) }])

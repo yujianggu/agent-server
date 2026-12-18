@@ -10,12 +10,12 @@ function model(name) {
 }
 
 export const schemaTables = [
-  'core', 'catalog', 'market', 'market-source-sync', 'skill-market-categories', 'managed-skills',
-  'managed-plugins', 'home-work-items', 'business-dashboards', 'data-dictionaries',
-  'skill-install-git-operations', 'plugin-install-git-operations', 'server-work-directories', 'auth-identity-providers',
+  'core', 'catalog', 'market', 'market-source-sync', 'market-categories', 'managed-packages',
+  'home-work-items', 'business-dashboards', 'data-dictionaries',
+  'package-install-git-operations', 'server-work-directories', 'auth-identity-providers',
   'user-resource-changes', 'market-publication-operations',
 ].flatMap(model)
-export const schemaVersion = 79
+export const schemaVersion = 85
 
 const auditNow = { postgres: "(CURRENT_TIMESTAMP(3) AT TIME ZONE 'UTC')", mysql: 'UTC_TIMESTAMP(3)', sqlite: epochMilliseconds }
 
@@ -57,12 +57,12 @@ function qualitySafetyCategorySeedStatements(engine) {
     ['category_id', 'domain_id', 'name', 'sort_order'], [categoryId, 'quality-safety', name, order]))
 }
 
-function skillMarketCategorySeedStatements(engine) {
+function marketCategorySeedStatements(engine) {
   const categories = [
     ['development', '开发'], ['testing', '测试'], ['operations', '运维'], ['data-analysis', '数据分析'],
     ['office', '办公'], ['collaboration', '协作'], ['review', '审核'], ['other', '其他'],
   ]
-  return categories.map(([id, name], index) => insertMissingSeed(engine, 'skill_market_categories',
+  return categories.map(([id, name], index) => insertMissingSeed(engine, 'market_categories',
     ['category_id', 'name', 'name_key', 'sort_order', 'enabled'], [id, name, name, (index + 1) * 10, true]))
 }
 
@@ -111,7 +111,7 @@ function marketKindSeedStatements(engine) {
 
 export function schemaStatements(engine) {
   return [...statementsFor(engine, schemaTables), ...expertMarketTaxonomySeedStatements(engine),
-    ...skillMarketCategorySeedStatements(engine),
+    ...marketCategorySeedStatements(engine),
     ...marketKindSeedStatements(engine), ...workDirectorySeedStatements(engine), projectRootDirectorySeedStatement(engine), marker(schemaVersion, auditNow[engine])]
 }
 

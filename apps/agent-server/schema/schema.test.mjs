@@ -9,7 +9,7 @@ const auditFields = ['created_at', 'updated_at', 'created_by_user_id', 'updated_
 const tables = schemaTables.map(({ name }) => name).sort()
 
 test('the single-platform model has no workspace storage and preserves direct ownership', () => {
-  equal(schemaVersion, 79)
+  equal(schemaVersion, 85)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     doesNotMatch(renderDatabaseSchema(engine), /\b(?:workspace_id|workspace_memberships|workspaces)\b/, engine)
   }
@@ -27,19 +27,17 @@ test('the single-platform model has no workspace storage and preserves direct ow
 })
 
 test('managed versions keep confirmation metadata without manual trial fields', () => {
-  for (const name of ['managed_skill_installable_versions', 'managed_plugin_versions']) {
-    const { columns } = schemaTables.find(table => table.name === name)
-    for (const field of ['scenario', 'trial_result']) equal(columns.some(column => column.name === field), false)
-    for (const field of ['confirmed_by', 'confirmed_at']) equal(columns.find(column => column.name === field)?.nullable, false)
-  }
+  const { columns } = schemaTables.find(table => table.name === 'managed_package_versions')
+  for (const field of ['scenario', 'trial_result']) equal(columns.some(column => column.name === field), false)
+  for (const field of ['confirmed_by', 'confirmed_at']) equal(columns.find(column => column.name === field)?.nullable, false)
 })
 
-test('skill deletion reserves its identity until cleanup and cannot reuse a SQLite row ID', () => {
-  const skill = schemaTables.find(table => table.name === 'managed_skills')
-  equal(skill.sqliteAutoincrement, true)
-  for (const name of ['deleting_at', 'draft_commit', 'draft_started_at']) equal(skill.columns.find(column => column.name === name)?.nullable, true)
+test('package deletion reserves its identity until cleanup and cannot reuse a SQLite row ID', () => {
+  const packages = schemaTables.find(table => table.name === 'managed_packages')
+  equal(packages.sqliteAutoincrement, true)
+  for (const name of ['deleting_at', 'draft_commit', 'draft_started_at']) equal(packages.columns.find(column => column.name === name)?.nullable, true)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
-    match(renderDatabaseSchema(engine), /managed_skills_lifecycle_check/)
+    match(renderDatabaseSchema(engine), /managed_packages_lifecycle_check/)
   }
 })
 
@@ -52,33 +50,43 @@ test('market credentials only have encrypted storage on official sources', () =>
   }
 })
 
-test('managed skills belong directly to their creator and plugins follow the same rule', () => {
+test('package kinds are explicit and each creator owns a code per kind', () => {
   equal(tables.includes('managed_skill_spaces'), false)
-  const skills = schemaTables.find(table => table.name === 'managed_skills')
-  equal(skills.columns.some(column => column.name === 'owner_user_id'), false)
-  equal(skills.columns.some(column => column.name === 'skill_id'), false)
-  deepStrictEqual(skills.indexes[0].columns, ['created_by_user_id', 'archived_at', 'updated_at DESC', 'skill_code'])
-  deepStrictEqual(skills.constraints.filter(key => key.kind === 'unique').map(key => key.columns),
-    [['created_by_user_id', 'skill_code'], ['id', 'skill_code']])
-  for (const [name, field] of [['managed_skills', 'created_by_user_id'], ['managed_plugins', 'created_by_user_id']]) {
-    const table = schemaTables.find(table => table.name === name)
-    const author = table.constraints.find(key => key.kind === 'foreign' && key.columns.includes(field))
-    deepStrictEqual(author?.references, { table: 'users', columns: ['user_id'] }, name)
+  const packages = schemaTables.find(table => table.name === 'managed_packages')
+  for (const name of ['managed_packages', 'managed_package_versions', 'managed_package_releases',
+    'managed_package_installations', 'package_install_git_operations']) {
+    const model = schemaTables.find(table => table.name === name)
+    const kind = model.columns.find(column => column.name === 'package_kind')
+    equal(kind.nullable, false)
+    equal(kind.default, undefined)
   }
+  equal(packages.columns.some(column => ['owner_user_id', 'package_id'].includes(column.name)), false)
+  deepStrictEqual(packages.indexes[0].columns, ['package_kind', 'created_by_user_id', 'archived_at', 'updated_at DESC', 'package_code'])
+  const byCode = packages.constraints.find(key => key.kind === 'unique' && key.columns.includes('created_by_user_id'))
+  deepStrictEqual(byCode.columns, ['package_kind', 'created_by_user_id', 'package_code'])
+  const author = packages.constraints.find(key => key.kind === 'foreign' && key.columns.includes('created_by_user_id'))
+  deepStrictEqual(author?.references, { table: 'users', columns: ['user_id'] })
 })
 
-test('managed skill references retain database identity and match the author’s skill code', () => {
-  for (const name of ['managed_skill_installable_versions', 'managed_skill_market_publications', 'managed_skill_installations', 'market_items']) {
+test('market cards and installations verify the package kind, identity and code', () => {
+  for (const name of ['managed_package_versions', 'managed_package_releases', 'managed_package_installations']) {
     const table = schemaTables.find(entry => entry.name === name)
-    const withCode = table.columns.some(column => column.name === 'skill_code')
-    deepStrictEqual(table.columns.find(column => column.name === 'skill_id'), { name: 'skill_id', type: 'bigint', nullable: withCode })
-    const key = table.constraints.find(item => item.references?.table === 'managed_skills')
-    deepStrictEqual(key?.columns, withCode ? ['skill_id', 'skill_code'] : ['skill_id'])
-    deepStrictEqual(key?.references.columns, withCode ? ['id', 'skill_code'] : ['id'])
+    const withCode = name === 'managed_package_installations'
+    deepStrictEqual(table.columns.find(column => column.name === 'package_id'), { name: 'package_id', type: 'bigint', nullable: withCode })
+    const key = table.constraints.find(item => item.references?.table === 'managed_packages')
+    const code = withCode ? ['package_code'] : []
+    deepStrictEqual(key?.columns, ['package_kind', 'package_id', ...code])
+    deepStrictEqual(key?.references.columns, ['package_kind', 'id', ...code])
+  }
+  const cards = schemaTables.find(table => table.name === 'market_items')
+  for (const kind of ['skill', 'plugin']) {
+    const key = cards.constraints.find(item => item.references?.table === 'managed_packages' && item.columns.includes(kind + '_id'))
+    deepStrictEqual(key?.columns, ['kind', kind + '_id', kind + '_code'])
+    deepStrictEqual(key?.references.columns, ['package_kind', 'id', 'package_code'])
   }
   const mysql = renderDatabaseSchema('mysql')
-  equal(mysql.match(/FOREIGN KEY \(`skill_id`, `skill_code`\) REFERENCES `managed_skills` \(`id`, `skill_code`\)/g)?.length, 2)
-  match(mysql, /`_skill_install_system_key` VARCHAR\(255\) GENERATED ALWAYS AS .*THEN `skill_code`/)
+  match(mysql, /`_package_install_system_key` VARCHAR\(255\) GENERATED ALWAYS AS .*THEN `package_code`/)
+  match(mysql, /UNIQUE INDEX `package_install_system_key` ON `managed_package_installations` \(`package_kind`, `_package_install_system_key`\)/)
 })
 
 test('PostgreSQL schema renders UTC timestamps and seeds them independently of session time zone', async () => {
@@ -118,7 +126,7 @@ test('project relationships reference the generated bigint project identity and 
   deepStrictEqual(projects.columns.find(column => column.name === 'owner_user_id'),
     { name: 'owner_user_id', type: 'text', nullable: false, limit: 128 })
 
-  for (const name of ['conversations', 'project_catalog_items', 'project_library_files', 'project_pins', 'managed_skill_installations']) {
+  for (const name of ['conversations', 'project_catalog_items', 'project_library_files', 'project_pins', 'managed_package_installations']) {
     const table = schemaTables.find(table => table.name === name)
     equal(table.columns.find(column => column.name === 'project_id').type, 'bigint', name)
     const reference = table.constraints.find(key => key.references?.table === 'projects')
@@ -231,17 +239,17 @@ test('business dashboards use generated folder and report identities with scoped
 })
 
 test('installation codes are unique per user or project, and ordered Git requests are indexed by code', () => {
-  const installed = schemaTables.find(table => table.name === 'managed_skill_installations')
-  const operations = schemaTables.find(table => table.name === 'skill_install_git_operations')
+  const installed = schemaTables.find(table => table.name === 'managed_package_installations')
+  const operations = schemaTables.find(table => table.name === 'package_install_git_operations')
   for (const table of [installed, operations]) {
-    deepStrictEqual(table.columns.find(column => column.name === 'skill_code'),
-      { name: 'skill_code', type: 'text', nullable: table === operations, limit: 255 })
+    deepStrictEqual(table.columns.find(column => column.name === 'package_code'),
+      { name: 'package_code', type: 'text', nullable: table === operations, limit: 255 })
   }
-  const byCode = installed.constraints.filter(key => key.kind === 'unique' && key.columns.includes('skill_code'))
-  deepStrictEqual(byCode.map(key => key.columns), [['user_id', 'skill_code'], ['project_id', 'skill_code']])
-  const ordered = operations.indexes.find(index => index.columns.includes('skill_code'))
+  const byCode = installed.constraints.filter(key => key.kind === 'unique' && key.columns.includes('package_code'))
+  deepStrictEqual(byCode.map(key => key.columns), [['package_kind', 'user_id', 'package_code'], ['package_kind', 'project_id', 'package_code']])
+  const ordered = operations.indexes.find(index => index.columns.includes('package_code'))
   equal(ordered.unique, false)
-  deepStrictEqual(ordered.columns, ['scope_type', 'scope_id', 'skill_code', 'id'])
+  deepStrictEqual(ordered.columns, ['package_kind', 'scope_type', 'scope_id', 'package_code', 'id'])
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     const sql = renderDatabaseSchema(engine)
     for (const key of [...byCode, ordered]) match(sql, new RegExp(key.name))
@@ -252,7 +260,7 @@ test('installation codes are unique per user or project, and ordered Git request
 test('scheduled tasks and Git operations use their generated primary keys', () => {
   const task = schemaTables.find(table => table.name === 'scheduled_tasks')
   const runs = schemaTables.find(table => table.name === 'scheduled_task_runs')
-  const operations = schemaTables.find(table => table.name === 'skill_install_git_operations')
+  const operations = schemaTables.find(table => table.name === 'package_install_git_operations')
   equal(task.columns.some(column => column.name === 'task_id'), false)
   equal(task.sqliteAutoincrement, true)
   equal(runs.columns.find(column => column.name === 'task_id').type, 'bigint')
@@ -269,8 +277,8 @@ test('scheduled tasks and Git operations use their generated primary keys', () =
   equal(reference.onDelete, 'cascade')
 })
 
-test('dashboards, scheduled tasks and skill installation operations store UTC milliseconds', () => {
-  const records = schemaTables.filter(table => /^(business_dashboard_|scheduled_task)|^skill_install_git_operations$/.test(table.name))
+test('dashboards, scheduled tasks and package installation operations store UTC milliseconds', () => {
+  const records = schemaTables.filter(table => /^(business_dashboard_|scheduled_task)|^package_install_git_operations$/.test(table.name))
   const ddl = postgresStatements(records).join('\n')
   doesNotMatch(ddl, /TIMESTAMPTZ|WITH TIME ZONE/i)
   for (const column of ['created_at', 'updated_at', 'started_at', 'start_at', 'next_run_at', 'next_attempt_at']) {
@@ -292,11 +300,11 @@ test('work items, expert folders and market items use their generated bigint key
     equal(mapping.onDelete, 'cascade')
   }
   for (const [name, column] of [['experts', 'folder_id'],
-    ['managed_skill_installations', 'repository_item_id']]) {
+    ['managed_package_installations', 'repository_item_id']]) {
     equal(model(name).columns.find(field => field.name === column).type, 'bigint')
   }
   const changed = new Set(['home_work_items', 'home_work_item_legacy_ids', 'expert_folders', 'expert_folder_legacy_ids',
-    'experts', 'market_items', 'market_item_legacy_ids', 'managed_skill_installations'])
+    'experts', 'market_items', 'market_item_legacy_ids', 'managed_package_installations'])
   doesNotMatch(postgresStatements(schemaTables.filter(table => changed.has(table.name))).join('\n'),
     /TIMESTAMPTZ|WITH TIME ZONE/i)
 })
@@ -306,8 +314,8 @@ INSERT INTO users (user_id, display_name) VALUES ('member', '市场成员');
 INSERT INTO business_system_categories (category_id, name) VALUES ('delivery', '交付');
 `
 
-test('PostgreSQL schema creates 79 tables with a single id primary key and audit columns', async () => {
-  equal(tables.length, 79)
+test('PostgreSQL schema creates 74 tables with a single id primary key and audit columns', async () => {
+  equal(tables.length, 74)
   const db = new PGlite()
   try {
     await db.exec(renderDatabaseSchema('postgres'))
@@ -336,7 +344,7 @@ test('PostgreSQL schema creates 79 tables with a single id primary key and audit
   }
 })
 
-test('SQLite creates the same 79 primary keys and enforces natural keys and foreign keys', () => {
+test('SQLite creates the same 74 primary keys and enforces natural keys and foreign keys', () => {
   const inspect = `WITH app_tables AS (SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%')
     SELECT t.name AS table_name,
       (SELECT group_concat(name) FROM pragma_table_info(t.name) WHERE pk > 0) AS key_columns,
@@ -575,8 +583,15 @@ test('standalone schemas require no audit functions or triggers', () => {
     equal(routines.length, operations.length, engine)
     for (const [index, operation] of operations.entries()) {
       const routine = routines[index]
-      const kind = index < 2 ? 'skill' : 'plugin'
-      match(routine, new RegExp('CREATE TRIGGER `' + kind + '_install_scope_check_' + operation + '` BEFORE ' + operation.toUpperCase() + ' ON `managed_' + kind + '_installations`'))
+      if (index >= 2) {
+        match(routine, /user_resource_changes_owner_check_/)
+        match(routine, /NEW\.`user_id` = '_system' AND NEW\.`owner_user_id` IS NULL/)
+        match(routine, /NEW\.`resource_type` IN \('skill', 'plugin'\)/)
+        match(routine, /NEW\.`owner_user_id` = NEW\.`user_id`/)
+        match(routine, /SIGNAL SQLSTATE '45000'/)
+        continue
+      }
+      match(routine, new RegExp('CREATE TRIGGER `package_install_scope_check_' + operation + '` BEFORE ' + operation.toUpperCase() + ' ON `managed_package_installations`'))
       match(routine, /NEW\.`scope_type` = 'user' AND NEW\.`user_id` IS NOT NULL AND NEW\.`project_id` IS NULL/)
       match(routine, /NEW\.`scope_type` = 'project' AND NEW\.`user_id` IS NULL AND NEW\.`project_id` IS NOT NULL/)
       match(routine, /NEW\.`scope_type` = 'system' AND NEW\.`user_id` IS NULL AND NEW\.`project_id` IS NULL/)
@@ -613,7 +628,11 @@ test('formerly standalone identifiers remain unique business keys', () => {
 test('user resource change tokens have one portable key per user and resource type', () => {
   const table = schemaTables.find(t => t.name === 'user_resource_changes')
   deepStrictEqual(table?.constraints.find(c => c.kind === 'unique')?.columns, ['user_id', 'resource_type'])
-  deepStrictEqual(table.constraints.find(c => c.kind === 'foreign').references, { table: 'users', columns: ['user_id'] })
+  const fk = table.constraints.find(c => c.kind === 'foreign')
+  deepStrictEqual(fk.references, { table: 'users', columns: ['user_id'] })
+  deepStrictEqual(fk.columns, ['owner_user_id'])
+  equal(fk.onDelete, 'cascade')
+  match(table.constraints.find(c => c.name === 'user_resource_changes_owner_check').expression, /'_system'/)
   for (const engine of ['postgres', 'mysql', 'sqlite']) {
     match(renderDatabaseSchema(engine), /user_resource_changes_user_type_key/)
   }

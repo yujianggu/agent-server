@@ -34,7 +34,8 @@ test.for(engines)('preserves audit metadata across no-op and real changes ($name
          WHERE trigger_schema = ${tx.engine === 'mysql' ? 'DATABASE()' : 'current_schema()'} ORDER BY trigger_name`
     const triggers = await tx.rows(query)
     expect(triggers).toEqual(tx.engine === 'mysql' ? [
-      { trigger_name: 'skill_install_scope_check_insert' }, { trigger_name: 'skill_install_scope_check_update' },
+      { trigger_name: 'package_install_scope_check_insert' }, { trigger_name: 'package_install_scope_check_update' },
+      { trigger_name: 'user_resource_changes_owner_check_insert' }, { trigger_name: 'user_resource_changes_owner_check_update' },
     ] : [])
     const [marker] = await tx.rows('SELECT * FROM schema_migrations')
     expect(marker).toMatchObject({

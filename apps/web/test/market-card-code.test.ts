@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createMarketItemSchema, type MarketItem } from '@agent-server/protocol'
 import { expect, test } from 'vitest'
+import { marketCardChanges } from '../src/features/plugins/market-skill-batch'
 import { MarketAdminPreview, MarketItemForm } from '../src/features/plugins/MarketAdminForms'
 
 const fields = createMarketItemSchema.parse({ kind: 'skill', sourceCode: 'reports', title: '周报', summary: '整理记录' })
@@ -46,4 +47,13 @@ test('synced plugin cards show a read-only plugin code without treating it as a 
   expect(html).toContain('weekly-tools')
   expect(html).not.toContain('技能代号')
   expect(html).not.toContain('name="pluginCode"')
+})
+
+test('card edits send changed fields only and never rewrite synchronized locations or publication state', () => {
+  const item = { ...card, tags: ['a', 'b'], status: 'published' as const, syncManaged: true }
+  const input = { ...fields, repoPath: 'other', tags: [...item.tags], category: 'office' }
+  expect(marketCardChanges(item, input)).toEqual({ category: 'office' })
+  expect(marketCardChanges({ ...item, syncManaged: false }, input)).toEqual({ category: 'office', repoPath: 'other' })
+  expect(marketCardChanges(item, { ...input, category: null })).toEqual({})
+  expect(marketCardChanges(item, { ...input, category: null, tags: [] })).toEqual({ tags: [] })
 })

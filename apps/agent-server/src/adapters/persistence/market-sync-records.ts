@@ -93,7 +93,7 @@ export async function assertNoSync(tx: Transaction, code: string) {
 
 export async function addExclusion(tx: Transaction, sourceId: string, skillCode: string, reason?: string) {
   await tx.run(
-    `INSERT INTO market_source_skill_exclusions (source_id,skill_code,reason)
+    `INSERT INTO market_source_item_exclusions (source_id,skill_code,reason)
     VALUES (CAST($1 AS BIGINT),$2,$3) ON CONFLICT (source_id,skill_code) DO NOTHING`,
     [sourceId, skillCode, reason ?? null]
   )
@@ -191,7 +191,7 @@ export class MarketSyncRecords {
       await requireSyncAdmin(tx, actor)
       const s = await syncSource(tx, code)
       const rows = await tx.rows<{ skill_code: string; reason: string | null }>(
-        `SELECT skill_code,reason FROM market_source_skill_exclusions
+        `SELECT skill_code,reason FROM market_source_item_exclusions
         WHERE source_id=CAST($1 AS BIGINT) ORDER BY skill_code`,
         [s.id]
       )
@@ -223,7 +223,7 @@ export class MarketSyncRecords {
             [code, skillCode]
           )
         } else {
-          await tx.run('DELETE FROM market_source_skill_exclusions WHERE source_id=CAST($1 AS BIGINT) AND skill_code=$2', [
+          await tx.run('DELETE FROM market_source_item_exclusions WHERE source_id=CAST($1 AS BIGINT) AND skill_code=$2', [
             s.id,
             skillCode,
           ])

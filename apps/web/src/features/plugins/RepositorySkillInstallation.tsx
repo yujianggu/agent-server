@@ -105,12 +105,13 @@ export function RepositoryInstallDialog({ item, installations, workspaceKey, clo
 export function InstalledRepositorySources({ installation, kind = 'skill', initialPath }: {
   installation: RepositorySkillInstallation; kind?: MarketKind; initialPath?: string
 }) {
-  const { itemId, title, projectId, commit } = installation
+  const { itemId, projectId, commit } = installation
+  const root = installation.pluginCode ?? installation.skillCode ?? installation.title
   const load = useCallback(async (signal: AbortSignal) => {
     const snapshot = await marketApi.installedSources(itemId, projectId, signal)
     if (snapshot.commit !== commit) throw new ApiError(409, 'PACKAGE_VERSION_CHANGED', '安装记录已更新，请刷新已安装列表。')
-    return decodeManagedSkillSources(title, snapshot)
-  }, [itemId, title, projectId, commit])
+    return decodeManagedSkillSources(root, snapshot)
+  }, [itemId, root, projectId, commit])
   const sources = useProjectRequest(load, '无法读取已安装版本的源文件。')
   return <ManagedPackageSources sources={sources} kind={kind} initialPath={initialPath} label="正在读取已安装版本…" />
 }

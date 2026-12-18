@@ -1,17 +1,31 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import type { PluginStructure } from '@agent-server/protocol'
-import { PluginSkillDialog, type PluginSkillAction, type SavePluginChange } from './PluginSkillDialog'
-import { inspectPluginSources, pluginEntryPath } from './plugin-sources'
+import type { OpenPluginSkillDialog } from './PluginSkillDialog'
+import { SkillHelp } from './SkillHelp'
+import { inspectPluginSources, pluginEntryPath, pluginSkillLabel } from './plugin-sources'
 import type { SkillSources } from './skill-sources'
 import './plugin-structure.css'
 
-export function usePluginStructure(sources?: SkillSources, checkRoot = true) {
-  const [loaded, setLoaded] = useState<{ sources: SkillSources; report: PluginStructure }>()
+type PanelReport = PluginStructure & { labels?: ReadonlyMap<string, string> }
+
+async function panelReport(sources: SkillSources, checkRoot: boolean, showNames: boolean): Promise<PanelReport> {
+  const report = await inspectPluginSources(sources, checkRoot)
+  if (!showNames) return report
+  const labels = await Promise.all(report.skills.map(async skill => {
+    // Optional display metadata must never block navigation to the source.
+    const label = await pluginSkillLabel(sources, skill).catch(() => skill.id)
+    return [skill.path, label] as const
+  }))
+  return { ...report, labels: new Map(labels) }
+}
+
+export function usePluginStructure(sources?: SkillSources, checkRoot = true, showNames = false) {
+  const [loaded, setLoaded] = useState<{ sources: SkillSources; report: PanelReport }>()
   useEffect(() => {
     if (!sources?.files.length) return
     let active = true
-    void inspectPluginSources(sources, checkRoot).then(report => {
+    void panelReport(sources, checkRoot, showNames).then(report => {
       if (active) setLoaded({ sources, report })
     }, () => {
       if (active) setLoaded({ sources, report: {
@@ -20,56 +34,45 @@ export function usePluginStructure(sources?: SkillSources, checkRoot = true) {
       } })
     })
     return () => { active = false }
-  }, [sources, checkRoot])
+  }, [sources, checkRoot, showNames])
   return loaded && loaded.sources === sources ? loaded.report : undefined
 }
 
-const addOptions = ['新建技能', '从我的技能添加', '导入技能包'] as const
-
-export function PluginStructurePanel({ sources, disabled, onSelect, save }: {
-  sources: SkillSources; disabled: boolean; onSelect: (path: string) => void; save?: SavePluginChange
+export function PluginStructurePanel({ sources, disabled, onSelect, edit, authorView }: {
+  sources: SkillSources; disabled: boolean; onSelect: (path: string) => void; edit?: OpenPluginSkillDialog
+  authorView: boolean
 }) {
-  const report = usePluginStructure(sources, !!save)
-  // Keep the dialog tied to the snapshot and base commit that the author saw.
-  const [dialog, setDialog] = useState<{ action: PluginSkillAction; sources: SkillSources; save: SavePluginChange }>()
-  function open(action: PluginSkillAction) {
-    if (save) setDialog({ action, sources, save })
-  }
-  return <>
-    {report ? <PluginContents report={report} disabled={disabled} onSelect={onSelect} edit={save && open} />
-      : <p className="skill-source-muted" role="status">正在读取插件清单…</p>}
-    {dialog && <PluginSkillDialog {...dialog} close={() => setDialog(undefined)} />}
-  </>
-}
-
-function PluginContents({ report, disabled, onSelect, edit }: {
-  report: PluginStructure; disabled: boolean; onSelect: (path: string) => void; edit?: (action: PluginSkillAction) => void
-}) {
-  const issues = report.errors.length ? report.errors : report.reasons
+  const report = usePluginStructure(sources, !!edit, authorView)
+  if (!report) return <p className="skill-source-muted" role="status">正在读取插件清单…</p>
+  const issues = edit || report.errors.length ? report.errors : report.reasons
   return <section className="plugin-structure" aria-label="插件内容">
     <div className="plugin-structure-heading">
       <button type="button" className="skill-source-reference" disabled={disabled} onClick={() => onSelect(pluginEntryPath)}>
         插件清单{report.version && ' ' + report.version}
       </button>
-      <strong>包含 {report.skills.length} 个技能</strong>
-      {edit && <div className="skill-source-actions">
-        {addOptions.map(title => <button key={title} type="button" className="skill-source-button"
-          disabled={disabled} onClick={() => edit({ title })}>{title}</button>)}
-      </div>}
+      <span className="plugin-skill-count">
+        <strong>包含 {report.skills.length} 个技能</strong>
+        {authorView && <SkillHelp label="查看插件内技能说明">
+          插件内新建的技能仅属于当前插件，不会出现在「我的技能」中。<br />
+          内置技能与插件共用版本，随插件一起安装和卸载。<br />
+          从「我的技能」添加的是所选版本的副本，原技能的更新不会同步到插件。
+        </SkillHelp>}
+      </span>
     </div>
     {!!report.skills.length && <ul aria-label="内置技能">
       {report.skills.map(({ id, path }) => {
         const direct = path === 'skills/' + id + '/SKILL.md'
+        const label = direct ? report.labels?.get(path) ?? id : path.slice(0, -'/SKILL.md'.length)
         return <li key={path}>
-          <button type="button" disabled={disabled} title={path} onClick={() => onSelect(path)}>
-            {direct ? id : path.slice(0, -'/SKILL.md'.length)}
+          <button type="button" disabled={disabled} title={direct && authorView ? id : path} onClick={() => onSelect(path)}>
+            {label}
           </button>
           {edit && direct && <button type="button" disabled={disabled} aria-label={'移除 ' + id}
-            onClick={() => edit({ title: '移除内置技能', id, path })}><X size={14} aria-hidden="true" /></button>}
+            onClick={event => edit({ title: '移除内置技能', id, path, label }, event.currentTarget)}><X size={14} aria-hidden="true" /></button>}
         </li>
       })}
     </ul>}
-    {!!report.components.length && <p>其他组件 · {report.components.map(item => item.label + '（' + item.path + '）').join('、')}</p>}
+    {!edit && !!report.components.length && <p>其他组件 · {report.components.map(item => item.label + '（' + item.path + '）').join('、')}</p>}
     {!!issues.length && <div className="plugin-structure-notice" role="status">
       <strong>{report.errors.length ? '请检查插件文件' : '仅供预览，暂不可安装'}</strong>
       {issues.map((reason, index) => <p key={index}>{reason}</p>)}

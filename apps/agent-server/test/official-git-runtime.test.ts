@@ -56,5 +56,5 @@ test('official Git configuration is live, separates package kinds and never fall
   await expect(skill()).rejects.toMatchObject({ code: 'MARKET_OFFICIAL_SOURCE_DISABLED' })
   await toggle(true)
   expect(await (await skill()).read('draft/shared', path)).toEqual(saved)
-  expect(await readdir(join(root, 'workspace'))).toEqual([])
+  await expect(readdir(join(root, 'workspace'))).rejects.toMatchObject({ code: 'ENOENT' })
 })

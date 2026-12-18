@@ -31,7 +31,7 @@ async function readBlob(path: string, remaining: number, immutable: boolean) {
 
 // Compare actual bytes and mode, not Git's stat cache. Include hidden and
 // untracked entries so nothing outside the committed version enters a turn.
-async function readTree(target: string, known: Map<string, string>, signal?: AbortSignal, immutable = false) {
+export async function readTree(target: string, known: Map<string, string>, signal?: AbortSignal, immutable = false) {
   const files: GitSkillFiles['files'] = []
   const directories: string[] = []
   let remaining = managedSkillSourceBytes
@@ -78,13 +78,13 @@ function validateSnapshot(source: GitSkillFiles, pin: SkillReference) {
 
 type Selected = { path: string; reference: SkillReference }
 
-function parseTrees(list: string, entries: readonly Selected[]) {
+export function parseTrees(list: string, entries: readonly Pick<Selected, 'path'>[]) {
   const known = new Map(entries.map(({ path }) => [path, new Map<string, string>()]))
   for (const line of list.split('\0')) {
     if (!line) continue
     const tab = line.indexOf('\t')
     const name = line.slice(tab + 1)
-    // Both <login>/<source> and _system/<itemId> precede the code and version.
+    // Both user and system installs have four path segments, including legacy system paths.
     const target = name.split('/', 4).join('/')
     const tree = known.get(target)
     if (!tree || tab < 0 || name.length <= target.length + 1) throw invalid()

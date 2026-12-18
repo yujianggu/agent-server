@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { isBuiltin } from 'node:module'
 import { expect, test, vi } from 'vitest'
 import { openDatabase } from '../src/adapters/persistence/database.js'
+import { insertOfficialMarketSources } from './official-market-fixture.js'
 import { Store } from '../src/adapters/persistence/index.js'
 import { ManagedPluginRepository } from '../src/modules/managed-plugins/repository.js'
 import { ManagedSkillRepository } from '../src/modules/managed-skills/repository.js'
@@ -62,6 +63,12 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   const release1 = { version: 1, categoryId: 'office', requestId: 'release-1' }
   const publish = await plugins.publish(author, plugin.id, release1, async () => firstMarketCommit)
   expect(publish).toMatchObject({ packageVersion: first.packageVersion, packageDigest: first.packageDigest })
+  await expect(plugins.install(author, plugin.id, { source: 'market', version: 1 })).rejects.toMatchObject({
+    status: 409, details: { skillReplacement: {
+      skillCode: plugin.id, project: null, currentSource: 'mine', currentVersion: 1, currentSourceInfo: null,
+      targetSource: 'market', targetVersion: 1, targetSourceInfo: { sourceCode: 'local-official', sourceName: '官方插件' },
+    } },
+  })
   expect(await plugins.publish(author, plugin.id, release1, async () => { throw new Error('duplicate mirror') })).toEqual(publish)
   expect((await plugins.market(outsider, plugin.id)).installation).toBeNull()
   expect(await plugins.catalog(member, { limit: 10 })).toMatchObject({ items: [{ publication: publish }] })
@@ -98,4 +105,40 @@ test.for(engines)('scopes plugin identities, version metadata and installations 
   expect(await plugins.publication(author, plugin.id)).toMatchObject({ status: 'unlisted' })
   await plugins.uninstall(member, plugin.id)
   expect(await plugins.installations(member)).toEqual([])
+})
+
+test.for(engines)('keeps same-code releases and installs isolated in shared storage on $engine', async ({ databaseUrl }, t) => {
+  const database = await openDatabase({ databaseUrl })
+  const store = new Store(database)
+  t.onTestFinished(() => store.close())
+  for (const actor of [author, member]) await store.ensureLocalActor(actor)
+  await insertOfficialMarketSources(database)
+  const skills = new ManagedSkillRepository(database)
+  const plugins = new ManagedPluginRepository(database)
+  const skill = { ...plugin, name: '周报技能' }
+  const skillRow = await skills.create(author, skill)
+  const pluginRow = await plugins.create(author, plugin)
+  expect(skillRow.workId).not.toBe(pluginRow.workId)
+  expect(await skills.mine(author)).toMatchObject([{ name: skill.name }])
+  expect(await plugins.mine(author)).toMatchObject([{ name: plugin.name }])
+
+  await skills.createVersion(author, skill.id, { commit: second.commit })
+  await plugins.createVersion(author, plugin.id, first)
+  const release = { version: 1, categoryId: 'office', requestId: 'shared-request' }
+  for (const [repository, commit] of [[skills, firstMarketCommit], [plugins, secondMarketCommit]] as const) {
+    await repository.install(author, skill.id, { source: 'mine', version: 1 })
+    await repository.publish(author, skill.id, release, async () => commit)
+    await repository.install(member, skill.id, { source: 'market', version: 1 })
+  }
+  expect(await skills.installations(member)).toMatchObject([{ commit: firstMarketCommit }])
+  expect(await plugins.installations(member)).toMatchObject([{ commit: secondMarketCommit, packageDigest: first.packageDigest }])
+  expect(await database.transaction(tx => tx.rows(`SELECT package_kind, package_code FROM managed_package_installations
+    WHERE user_id = $1 ORDER BY package_kind`, [member.userId]))).toEqual([
+    { package_kind: 'plugin', package_code: plugin.id }, { package_kind: 'skill', package_code: skill.id },
+  ])
+  await plugins.unlist(author, plugin.id)
+  await plugins.uninstall(member, plugin.id)
+  expect(await plugins.installations(member)).toEqual([])
+  expect(await skills.publication(author, skill.id)).toMatchObject({ status: 'published', commit: firstMarketCommit })
+  expect(await skills.installations(member)).toMatchObject([{ commit: firstMarketCommit }])
 })

@@ -388,7 +388,7 @@ functions:
     objects: [User, Expert, ExpertRevision, ExpertShare, ExpertInstallation]
     evidence: [EExpertAccess, EExpertTurn]
   - id: ResolveExpertCapabilities
-    description: 解析部署目录及调用人安装的托管和外部插件。外部插件按安装记录读取本地固定提交，停用来源不撤销已有安装的使用权限。项目内优先选择项目安装，按主键、代号、来源、版本、提交及摘要复核实际绑定，合并相同内容的技能指导。
+    description: 解析部署目录及调用人安装的托管和外部插件。仅含组件的安装不提供专家绑定，混合插件只加载内置技能正文。外部插件按安装记录读取本地固定提交，停用来源不撤销已有安装的使用权限。项目内优先选择项目安装，按主键、代号、来源、版本、提交及摘要复核实际绑定，合并相同内容的技能指导。
     implementation: createExpertCapabilityCatalog / withInstalledExpertPlugins / managedPluginExpertCapabilities
     objects: [ExpertRevision, Project, PluginInstallation, PluginVersion, MarketItem]
     evidence: [EExpertCapability, EExpertTurn, ERepositoryInstall, EMarketSyncGit]

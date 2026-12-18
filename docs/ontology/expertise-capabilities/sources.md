@@ -16,9 +16,10 @@
 | --- | --- |
 | [技能与插件开发](packages/README.md#实现证据) | `ESkillModel`、`EPluginModel`、`EPackageApi`、`EPackageFlow`、`EPackageDraftPath`、`EPublicationModel`、`EPublicationApi`、`EPublicationRecovery`、`EPublicationGit` |
 | [删除、归档与恢复](lifecycle/README.md#实现证据) | `ESkillLifecycle`、`ESkillDraftDeletion` |
-| [市场卡片与技能代号](market/README.md#实现证据) | `EMarketModel`、`EMarketApi`、`EMarketQuery`、`EMarketSkillDelete`、`EMarketSkillCode`、`EMarketSkillSeed` |
+| [市场卡片与技能代号](market/README.md#实现证据) | `EMarketModel`、`EMarketPlugin`、`EMarketApi`、`EMarketQuery`、`EMarketSkillDelete`、`EMarketSkillCode`、`EMarketSkillSeed`、`EMarketPluginSeed` |
 | [市场来源与 Git 凭据](repositories/README.md#实现证据) | `EOfficialMarketSources`、`EMarketKindDictionary`、`EPrivateRepository`、`EMarketCredential`、`EPackageRuntime`、`ESkillRepoDirectory` |
 | [外部技能和插件同步与版本](sync/README.md#实现证据) | `EMarketSync`、`EMarketDiscovery`、`EMarketSyncModel`、`EMarketSyncGit` |
-| [系统安装技能](installations/README.md#实现证据) | `ESystemSkillDirectory`、`ESystemSkillWrites`、`ESystemSkillChanges` |
+| [系统安装技能和插件](installations/README.md#实现证据) | `ESystemPluginInstallation`、`ESystemInstallJournal`、`ESystemSkillDirectory`、`ESystemSkillWrites`、`ESystemSkillChanges` |
+| [插件变更、核验与修复](installations/README.md#实现证据) | `EUserResourceChange`、`EPluginCheckout`、`EPluginRepair` |
 | [个人与项目安装](installations/README.md#实现证据) | `EAdminSkillInstallations`、`ERepositoryInstall`、`EEffectiveInstallations`、`ESkillReplacement`、`EInstallPath`、`EInstallProjection`、`EInstallConcurrency`、`EPluginInstallGit`、`EUserResourceChange` |
 | [聊天选版与本机项目技能准备](installations/README.md#实现证据) | `ESkillChangeMarker`、`EChatSkillPlan`、`EChatSkillFiles`、`EChatSkillSnapshot`、`EChatSkillLinks`、`EChatSkillIsolation` |

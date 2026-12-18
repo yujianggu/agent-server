@@ -8,7 +8,7 @@ import { conversationUrl, InternalLink, type Navigate } from '../../app/navigati
 import { projectGlyph, projectRoute, projectTabs, projectUrl, type ProjectPinActions } from './model'
 import { ProjectDirectory, type ProjectDirectoryData } from './ProjectDirectory'
 import { ProjectFiles } from './ProjectFiles'
-import { ProjectInstalledExperts, ProjectInstalledPlugins } from './ProjectInstallations'
+import { ProjectInstalledExperts, ProjectInstalledPlugins, ProjectInstalledSkills } from './ProjectInstallations'
 import { useProjectPages, useProjectRequest } from './queries'
 import { ProjectStatus } from './ProjectStatus'
 
@@ -85,6 +85,7 @@ function ProjectDetails({ id, tab, workspaceKey, navigate, pin, startChat, revis
       {tab === 'overview' && <ProjectOverview project={project} navigate={navigate} startChat={startChat} />}
       {tab === 'chats' && <ProjectChats id={project.id} navigate={navigate} revision={revision} startChat={() => startChat(project)} />}
       {tab === 'files' && <ProjectFiles id={project.id} startChat={(file) => startChat(project, file)} />}
+      {tab === 'skills' && <ProjectInstalledSkills projectId={id} workspaceKey={workspaceKey} />}
       {tab === 'plugins' && <ProjectInstalledPlugins projectId={id} workspaceKey={workspaceKey} />}
       {tab === 'experts' && <ProjectInstalledExperts navigate={navigate} />}
     </>}

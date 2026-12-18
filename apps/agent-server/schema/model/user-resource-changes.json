@@ -5,6 +5,7 @@
     "columns": [
       {"name":"id","type":"bigint","nullable":false,"identity":true},
       {"name":"user_id","type":"text","nullable":false,"limit":128},
+      {"name":"owner_user_id","type":"text","nullable":true,"limit":128},
       {"name":"resource_type","type":"text","nullable":false,"limit":32},
       {"name":"change_token","type":"text","nullable":false,"limit":64},
       {"name":"created_at","type":"instant","nullable":false,"precision":3},
@@ -15,7 +16,8 @@
     "constraints": [
       {"name":"user_resource_changes_pkey","kind":"primary","columns":["id"]},
       {"name":"user_resource_changes_user_type_key","kind":"unique","columns":["user_id","resource_type"]},
-      {"name":"user_resource_changes_user_fkey","kind":"foreign","columns":["user_id"],"references":{"table":"users","columns":["user_id"]},"onDelete":"cascade"},
+      {"name":"user_resource_changes_user_fkey","kind":"foreign","columns":["owner_user_id"],"references":{"table":"users","columns":["user_id"]},"onDelete":"cascade"},
+      {"name":"user_resource_changes_owner_check","kind":"check","mysqlTrigger":true,"expression":"(user_id = '_system' AND owner_user_id IS NULL AND resource_type IN ('skill', 'plugin')) OR (user_id <> '_system' AND owner_user_id IS NOT NULL AND owner_user_id = user_id)"},
       {"name":"user_resource_changes_type_check","kind":"check","expression":"resource_type IN ('skill', 'plugin', 'expert')"},
       {"name":"user_resource_changes_token_check","kind":"check","expression":"char_length(trim(change_token)) > 0"}
     ],

@@ -6,16 +6,17 @@ import { expect, test, vi, type TestContext } from 'vitest'
 import { createMarketSourceSchema } from '@agent-server/protocol'
 import { openDatabase, type Database } from '../src/adapters/persistence/database.js'
 import { createMarketRuntime, marketStoragePath } from '../src/market-runtime.js'
+import { sourceHash } from '../src/modules/managed-skills/skill-source-digest.js'
 import { publicGit, validatePublicMarketRoot } from '../src/modules/marketplace/public-git.js'
 import { publicError } from '../src/transport/http/boundary.js'
 import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
 import { fixtureGitPath, insertOfficialMarketSources } from './official-market-fixture.js'
 
-async function configureOfficialSkillGit(t: TestContext, db: Database, base: string) {
+async function configureOfficialGit(t: TestContext, db: Database, base: string, kind: string) {
   t.onTestFinished(() => { vi.unstubAllEnvs() })
   vi.stubEnv('AGENT_MARKET_REPOSITORY_HOSTS', 'git.example.org')
   vi.stubEnv('PATH', fixtureGitPath(base))
-  execFileSync('git', ['init', '--quiet', '--bare', join(base, 'skills.git')])
+  execFileSync('git', ['init', '--quiet', '--bare', join(base, kind + 's.git')])
   await insertOfficialMarketSources(db)
 }
 
@@ -36,9 +37,10 @@ function discovery(kind: 'skill' | 'plugin', revision: string): RepositoryDiscov
     file('.codex-plugin/plugin.json', JSON.stringify({ name: 'sample', version: '1.0.0', skills: './skills/' })),
     file('skills/sample/SKILL.md', entry),
   ]
+  const directories = kind === 'skill' ? [] : ['.codex-plugin', 'skills', 'skills/sample']
   return { commit, entries: [{
     skillCode: 'sample', title: 'Sample', repoPath: kind + 's/sample', authorName: null, summary: 'Example',
-    upstreamVersion: null, contentHash: revision.repeat(64), files: { directories: [], commit, files },
+    upstreamVersion: null, contentHash: sourceHash({ directories, files }), files: { directories, commit, files },
   }] }
 }
 
@@ -52,7 +54,7 @@ for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' keeps
     return { database, ...createMarketRuntime(database, root, paths, discover) }
   }
   let runtime = await start()
-  t.onTestFinished(() => runtime.store.close())
+  t.onTestFinished(async () => { await runtime.stopInstalledCheckouts(); await runtime.store.close() })
   await runtime.store.ensureLocalActor(actor)
   await runtime.database.transaction(tx => tx.run("UPDATE users SET platform_role='admin',username='owner' WHERE user_id=$1", [actor.userId]))
   const { market } = runtime.store
@@ -78,25 +80,23 @@ for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' keeps
   const snapshot = await sourceSync.files(actor, id, 1)
   expect(snapshot.files).toEqual(discovery(kind, 'a').entries[0]!.files.files)
   expect((await sourceSync.archive(actor, id, 1)).length).toBeGreaterThan(0)
-  const remote = join(base, 'skills.git')
+  const remote = join(base, kind + 's.git')
   const official = (...args: string[]) => execFileSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8' }).trim()
-  const installed = 'installed/shared:owner/public-skill/sample'
-  if (kind === 'skill') {
-    await expect(installs.install(actor, id)).rejects.toMatchObject({ code: 'MARKET_OFFICIAL_SOURCE_UNCONFIGURED' })
-    expect(await installs.list(actor, 'user')).toEqual([])
-    await configureOfficialSkillGit(t, runtime.database, base)
-  }
+  const branch = kind === 'skill' ? 'installed/shared' : 'installed/plugins'
+  const installed = branch + ':owner/' + code + '/sample'
+  const entry = kind === 'skill' ? '/SKILL.md' : '/skills/sample/SKILL.md'
+  await expect(installs.install(actor, id)).rejects.toMatchObject({ code: 'MARKET_OFFICIAL_SOURCE_UNCONFIGURED' })
+  expect(await installs.list(actor, 'user')).toEqual([])
+  await configureOfficialGit(t, runtime.database, base, kind)
   expect(await installs.install(actor, id)).toMatchObject({ version: 1, commit: snapshot.commit })
-  if (kind === 'skill') expect(official('show', installed + '/v1/SKILL.md')).toContain('summary a')
+  expect(official('show', installed + '/v1' + entry)).toContain('summary a')
   expect(discover).toHaveBeenCalledTimes(1)
   discover.mockResolvedValue(discovery(kind, 'b'))
   expect(await run()).toBe(id)
   expect((await installs.sources(actor, id)).commit).toBe(snapshot.commit)
   expect((await installs.refresh(actor, id)).version).toBe(2)
-  if (kind === 'skill') {
-    expect(official('ls-tree', '--name-only', installed)).toBe('v2')
-    expect(official('show', installed + '/v2/SKILL.md')).toContain('summary b')
-  }
+  expect(official('ls-tree', '--name-only', installed)).toBe('v2')
+  expect(official('show', installed + '/v2' + entry)).toContain('summary b')
   await runtime.store.market.updateSource(actor, code, { enabled: false }, 'allSources')
   expect((await installs.sources(actor, id)).files).toEqual(discovery(kind, 'b').entries[0]!.files.files)
   await installs.uninstall(actor, id)
@@ -108,10 +108,8 @@ for (const kind of ['skill', 'plugin'] as const) test('public ' + kind + ' keeps
   git('update-ref', '-d', 'refs/heads/external/' + code)
   await expect(local.verifyExternalBase(code, snapshot.commit!)).rejects.toMatchObject({ code: 'MARKET_HISTORY_UNAVAILABLE' })
   expect(git('remote')).toBe('')
-  if (kind === 'skill') {
-    expect(git('branch', '--list', 'installed/shared')).toBe('')
-    expect(official('ls-tree', 'installed/shared')).toBe('')
-  } else expect(git('ls-tree', 'installed/plugins')).toBe('')
+  expect(git('branch', '--list', branch)).toBe('')
+  expect(official('ls-tree', branch)).toBe('')
   expect(git('show', snapshot.commit + ':' + kind + 's/sample/' + snapshot.files[0]!.path)).toBe(
     Buffer.from(snapshot.files[0]!.content, 'base64').toString())
 }, 60000)

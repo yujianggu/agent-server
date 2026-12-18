@@ -7,15 +7,17 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { unzipSync } from 'fflate'
 import { expect, test, vi, type TestContext } from 'vitest'
-import { marketExclusionsSchema, marketSyncRecordSchema, marketSyncTasksSchema, marketSyncTaskSchema,
+import { marketItemSchema, marketExclusionsSchema, marketSyncRecordSchema, marketSyncTasksSchema, marketSyncTaskSchema,
   repositorySkillInstallationSchema, repositorySkillInstallationsSchema, repositorySkillSourcesSchema } from '@agent-server/protocol'
 import { createDatabaseAccounts } from '../src/adapters/persistence/auth-accounts.js'
 import { createDatabaseSessionAuth } from '../src/adapters/persistence/auth-sessions.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
+import type { LoadMarketSkillCode } from '../src/adapters/persistence/market.js'
 import { MockProvider } from '../src/adapters/providers/index.js'
 import { ManagedSkillGit } from '../src/modules/managed-skills/git-repository.js'
 import { SkillInstallSync } from '../src/modules/managed-skills/install-sync.js'
+import { sourceHash } from '../src/modules/managed-skills/skill-source-digest.js'
 import type { RepositoryDiscovery } from '../src/modules/marketplace/source-sync-plan.js'
 import { createAgentServer } from '../src/server.js'
 import { createManagedAuth } from '../src/transport/http/auth.js'
@@ -30,10 +32,10 @@ const markdown = (version: number) => '---\nname: pdf\ndescription: PDF tools\n-
 function discovery(version: number): RepositoryDiscovery {
   const content = markdown(version)
   const commit = createHash('sha1').update(content).digest('hex')
+  const files = { commit, directories: [], files: [{ path: 'SKILL.md', content: Buffer.from(content).toString('base64') }] }
   return { commit, entries: [{
     skillCode: 'pdf', title: 'PDF ' + version, summary: 'PDF tools', authorName: 'Team', repoPath: 'skills/pdf',
-    upstreamVersion: 'v' + version, contentHash: createHash('sha256').update(content).digest('hex'),
-    files: { commit, directories: [], files: [{ path: 'SKILL.md', content: Buffer.from(content).toString('base64') }] },
+    upstreamVersion: 'v' + version, contentHash: sourceHash(files), files,
   }] }
 }
 
@@ -44,7 +46,15 @@ async function data(response: Response) {
   return result.data
 }
 
-async function fixture(t: TestContext) {
+async function unlistSkill(admin: Awaited<ReturnType<typeof fixture>>['admin'], id: string) {
+  const path = '/admin/skills/items/' + id
+  const { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef, version } =
+    marketItemSchema.parse(await data(await admin(path)))
+  const expected = { sourceCode, skillCode, title, status, repoPath, repoPathType, repoRefType, repoRef, expectedVersion: version }
+  await data(await admin(path, 'PATCH', { status: 'unlisted', expected }))
+}
+
+async function fixture(t: TestContext, loadCode?: LoadMarketSkillCode) {
   const root = await mkdtemp(join(tmpdir(), 'market-sync-http-'))
   t.onTestFinished(() => rm(root, { recursive: true, force: true }))
   const remote = join(root, 'market')
@@ -53,7 +63,7 @@ async function fixture(t: TestContext) {
   const db = await openDatabase({})
   const discover = vi.fn(async (_source: unknown, _root: string, _pinned?: string, baseline?: string): Promise<RepositoryDiscovery> =>
     baseline === discovery(1).commit ? { commit: baseline, entries: [], unchanged: true } : discovery(1))
-  const store = new Store(db, new SkillInstallSync(db, git), undefined, { git: async () => git, discover })
+  const store = new Store(db, new SkillInstallSync(db, git), loadCode, { git: async () => git, discover })
   const sessions = createDatabaseSessionAuth(db)
   const accounts = createDatabaseAccounts(db)
   const managedAuth = createManagedAuth({ accounts, sessions, publicOrigin })
@@ -186,7 +196,7 @@ test('disabled repositories sync privately and only platform admins can preview 
   await data(await admin(source, 'PATCH', { enabled: true }))
   expect(await data(await member(item + '/sources?version=1'))).toEqual(files)
   expect(discover).toHaveBeenCalledTimes(1)
-  await data(await admin('/admin/skills/items/' + id, 'PATCH', { status: 'unlisted' }))
+  await unlistSkill(admin, id)
   expect(await stats()).toMatchObject([{ enabled: true, skillCount: 1, publishedCount: 0, deletionBlocker: 'cards' }])
   expect((await member(item + '/sources?version=1')).status).toBe(404)
   expect(await data(await admin(current))).toEqual(files)
@@ -224,7 +234,7 @@ test('market downloads follow the published version while installed files stay p
   expect(await files(install + '/sources')).toEqual(first)
   await expectZip(await member(install + '/download'), 1)
   expect(await data(await member(install + '/refresh', 'POST'))).toMatchObject({ version: 2, commit: second.commit })
-  await data(await admin('/admin/skills/items/' + id, 'PATCH', { status: 'unlisted' }))
+  await unlistSkill(admin, id)
   expect((await member(item + '/sources?version=2')).status).toBe(404)
   expect((await member(item + '/download?version=2')).status).toBe(404)
   expect((await member(install, 'PUT')).status).toBe(404)
@@ -232,4 +242,51 @@ test('market downloads follow the published version while installed files stay p
   expect(await files(install + '/sources')).toEqual(second)
   await expectZip(await member(install + '/download'), 2)
   expect(network).not.toHaveBeenCalled()
+})
+
+async function cardAdmin(t: TestContext, kind: 'plugin' | 'skill') {
+  const { admin } = await fixture(t, async (_, input) => createHash('sha256').update(input.repoPath).digest('hex'))
+  const items = '/admin/' + kind + 's/items'
+  const addSource = (sourceCode: string) => admin('/admin/market/sources', 'POST', {
+    kind, sourceType: 'repository', sourceCode, name: sourceCode, gitProvider: 'github',
+    repoUrl: 'https://github.com/team/catalog', defaultBranch: 'main',
+  }).then(data)
+  const create = (sourceCode: string, fields: object) =>
+    admin(items, 'POST', { kind, sourceCode, title: 'Report', summary: 'Generate report.', ...fields })
+  const patch = (card: { id: string; revision?: string }, fields: object) =>
+    admin(items + '/' + card.id, 'PATCH', { ...fields, expectedRevision: card.revision })
+  return { admin, items, addSource, create, patch }
+}
+
+async function conflict(response: Response, code: string) {
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({ error: { code } })
+}
+
+test.for(['plugin', 'skill'] as const)('a %s directory and its entry file reserve the same location in either order', { timeout: 30_000 }, async (kind, t) => {
+  const { addSource, create, patch } = await cardAdmin(t, kind)
+  const file = { repoPath: 'tool/' + (kind === 'plugin' ? '.codex-plugin/plugin.json' : 'SKILL.md'), repoPathType: 'file' }
+  const directory = { repoPath: 'tool', repoPathType: 'directory', repoRefType: 'branch', repoRef: 'legacy' }
+  for (const [code, first, second] of [['file', file, directory], ['directory', directory, file]] as const) {
+    await addSource(code)
+    await data(await create(code, first))
+    await conflict(await create(code, second), 'MARKET_ITEM_CONFLICT')
+    const other = marketItemSchema.parse(await data(await create(code, { repoPath: 'other' })))
+    await conflict(await patch(other, second), 'MARKET_ITEM_CONFLICT')
+  }
+})
+
+test.for(['plugin', 'skill'] as const)('only %s cards using the source branch invalidate their revision on a branch change', { timeout: 30_000 }, async (kind, t) => {
+  const { admin, items, addSource, create, patch } = await cardAdmin(t, kind)
+  await addSource('branch')
+  const implicit = marketItemSchema.parse(await data(await create('branch', { repoPath: 'implicit' })))
+  const explicit = marketItemSchema.parse(await data(await create('branch', { repoPath: 'explicit', repoRefType: 'tag', repoRef: 'v1' })))
+  await data(await admin('/admin/market/sources/branch', 'PATCH', { defaultBranch: 'legacy' }))
+  await conflict(await patch(implicit, { status: 'published' }), 'MARKET_ITEM_CHANGED')
+  await conflict(await patch(implicit, { title: 'Changed' }), 'MARKET_ITEM_CHANGED')
+  const latest = marketItemSchema.parse(await data(await admin(items + '/' + implicit.id)))
+  expect(latest.revision).not.toBe(implicit.revision)
+  expect(latest.browseUrl).toContain('legacy')
+  await data(await patch(latest, { status: 'published' }))
+  await data(await patch(explicit, { status: 'published' }))
 })

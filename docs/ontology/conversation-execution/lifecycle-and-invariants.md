@@ -19,6 +19,7 @@
 | --- | --- | --- |
 | 提交事务成功 | 新回合为 `queued` | 作业为 `queued`。同事务保存适用的用户消息、回合、事件及提交回执。 |
 | 首次领取排队作业 | `queued → running` | `queued → claimed`，按数据库时钟取得租约，追加 `turn.started`。 |
+| 异步插件仓库核验失败或恢复 | 保持原状态 | 最新回合可在回复结束后追加 `turn.plugin_notice`。复核会话归属、作业版本及选择标记，按会话去重。 |
 | 本机 Codex 隔离失效的技能或发现技能已恢复 | 保持 `running` | 作业仍为 `claimed` 且租约有效时，独立事务批量写入 `turn.skill_notice`。隔离已验证且用户未点名不可用项时可继续准备。 |
 | 显式点名的受管技能仍不可用，或无法安全隔离 | `running → failed` | 结束本轮并关闭作业，无需等待上游结果。错误分别为 `SKILL_EXPLICIT_UNAVAILABLE` 和 `SKILL_PREPARATION_FAILED`。[技能异常与重试](README.md#技能异常与重试) |
 | 本机 Codex 派发前发现技能标记已变化 | 保持 `running` | 保持 `claimed`。复用已绑定线程，重新读取当前标记并重试准备一次。[派发复核证据](sources.md) |

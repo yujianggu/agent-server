@@ -19,6 +19,7 @@
     "config:project-root": "node apps/agent-server/dist/configure-project-root.js",
     "auth:admin": "node apps/agent-server/dist/auth-admin.js",
     "db:schema": "node scripts/database-schema.mjs",
+    "market:seed-plugins": "node --import tsx scripts/seed-plugins.mjs",
     "market:seed-openai": "node --import tsx scripts/seed-openai-skills.mjs",
     "typecheck": "npm run build -w @agent-server/protocol && npm run typecheck --workspaces --if-present",
     "pretest": "npm run build -w @agent-server/protocol",

@@ -489,14 +489,20 @@ function validateDataEntities({ file, documents, topics, schemaByName }, issue) 
     }
   }
   const seen = new Set()
-  const rows = document.content.matchAll(/^\|[ \t]*`(\w+)`[ \t]*\|[ \t]*(?:`(\w+)`|—)[ \t]*\|(.*)$/gm)
-  for (const [, name, definition, details] of rows) {
+  const rows = document.content.matchAll(/^\|[ \t]*`(\w+)`[ \t]*\|[ \t]*(`\w+`(?:、`\w+`)*|—)[ \t]*\|(.*)$/gm)
+  for (const [, name, cell, details] of rows) {
     if (seen.has(name)) issue(file, `duplicate data entity table ${name}`)
     seen.add(name)
     if (!schemaByName.has(name)) issue(file, `unknown data entity table ${name}`)
     const ids = definitions.get(name)
-    if (definition && !ids?.has(definition)) issue(file, `${name} does not map to ${definition}`)
-    if (!definition) {
+    if (cell !== '—') {
+      const listed = new Set()
+      for (const [, id] of cell.matchAll(/`(\w+)`/g)) {
+        if (listed.has(id)) issue(file, `duplicate definition ${id} for ${name}`)
+        if (!ids?.has(id)) issue(file, `${name} does not map to ${id}`)
+        listed.add(id)
+      }
+    } else {
       if (ids?.size) issue(file, `${name} must reference its ontology definition`)
       const purpose = details.split('[', 1)[0].trim()
       if (!purpose || !markdownLinks(file, details, issue).some(link => link.inline)) {

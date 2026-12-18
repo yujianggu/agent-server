@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CircleCheck, FileText, Folder, FolderOpen, FolderPlus, Upload, X } from 'lucide-react'
+import { CircleCheck, Copy, FilePlus2, FileText, FileUp, Folder, FolderOpen, FolderPlus, Upload, X } from 'lucide-react'
 import { ApiError } from '../../api/client'
 import { Modal } from '../../app/Modal'
-import { importPluginArchive, initializePluginSources, pluginEntryPath } from './plugin-sources'
+import { PluginAddMenu } from './PluginAddMenu'
+import { usePluginSkillDialog } from './PluginSkillDialog'
+import { importPluginArchive, initializePluginSources, pluginEntryPath, standardPluginDirectories } from './plugin-sources'
 import { SkillSourceBrowser, SkillSourceDraftRecovery } from './SkillSourceBrowser'
 import type { SkillFileDraft } from './skill-source-drafts'
 import { importSkillArchive, initializeSkillSources, readSkillSourceText, skillEntryPath, standardSkillDirectories,
@@ -12,20 +14,30 @@ import './skill-source-workspace.css'
 
 type PendingImport = { filename: string; next: SkillSources; baseCommit: string | null; replacing: boolean; renameFrom?: string }
 
+const addOptions = [
+  { label: '导入技能ZIP', title: '导入技能包', icon: FileUp },
+  { label: '从「我的技能」添加', title: '从我的技能添加', icon: Copy },
+  { label: '新增技能', title: '新建技能', icon: FilePlus2 },
+] as const
+
 const directoryLabels = { agents: '代理配置', assets: '资源文件', references: '参考资料', scripts: '辅助脚本' }
+const pluginDirectoryLabels = { skills: '内置技能', hooks: '生命周期钩子', scripts: '公共脚本', assets: '静态资源' }
 const recommendedFiles = {
   skill: [[skillEntryPath, '技能入口'],
     ...standardSkillDirectories.map(path => [path + '/', directoryLabels[path]] as const), ['LICENSE.txt', '许可证']],
-  plugin: [[pluginEntryPath, '插件清单'], ['skills/', '插件内的技能目录'], ['skills/<skill-id>/SKILL.md', '技能入口']],
+  plugin: [[pluginEntryPath, '插件清单'], ['.mcp.json', 'MCP 服务'], ['.app.json', '应用连接'],
+    ...standardPluginDirectories.map(path => [path + '/', pluginDirectoryLabels[path] + '（初始为空）'] as const),
+    ['README.md', '插件说明'], ['CHANGELOG.md', '更新记录']],
 } as const
 
 function EmptySources({ skillId, kind }: { skillId: string; kind: 'skill' | 'plugin' }) {
-  const noun = kind === 'plugin' ? '插件' : '技能'
   return <div className="skill-source-empty">
     <div className="skill-source-empty-intro">
       <span className="skill-source-empty-icon"><FolderOpen size={21} aria-hidden="true" /></span>
       <h3>暂无源文件</h3>
-      <p>导入{noun} ZIP，或初始化标准目录和基础文件。</p>
+      <p>{kind === 'plugin'
+        ? '初始化后可添加技能或配置插件组件，也可直接导入插件 ZIP。'
+        : '导入技能 ZIP，或初始化标准目录和基础文件。'}</p>
     </div>
     <div className="skill-source-example">
       <h3>推荐目录结构</h3>
@@ -47,7 +59,9 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
 }) {
   const plugin = kind === 'plugin'
   const noun = plugin ? '插件' : '技能'
+  const importLabel = plugin ? '导入插件ZIP' : '导入 ZIP'
   const entryPath = plugin ? pluginEntryPath : skillEntryPath
+  const pluginSkill = usePluginSkillDialog(sources, savePluginChange)
   const upload = useRef<HTMLInputElement>(null)
   const running = useRef(false)
   const mounted = useRef(false)
@@ -146,7 +160,7 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
   function initialize() {
     void perform('initialize', async () => {
       const next = (plugin ? initializePluginSources : initializeSkillSources)(sources, summary, name)
-      const message = plugin ? '已创建插件清单与示例技能。' : '已创建标准目录、SKILL.md 和 LICENSE.txt。安装前请在 SKILL.md 的标题下补充技能说明并保存。'
+      const message = plugin ? '已创建插件目录，可添加技能。' : '已创建标准目录、SKILL.md 和 LICENSE.txt。安装前请在 SKILL.md 的标题下补充技能说明并保存。'
       await saveSources(commit, next, message, entryPath, 'initialize')
     })
   }
@@ -209,15 +223,17 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
   </div>
 
   return <>
-    <div className="skill-source-actions skill-source-draft-actions">
+    <div className="skill-source-actions skill-source-draft-actions" data-kind={kind} role="group" aria-label={noun + '源文件操作'}>
       <button type="button" className="skill-source-button solid-button" onClick={() => upload.current?.click()} disabled={!!busy}>
-        <Upload size={16} aria-hidden="true" />{busy === 'import' && !pendingImport ? '正在导入…' : '导入 ZIP'}
+        <Upload size={16} aria-hidden="true" />{busy === 'import' && !pendingImport ? '正在导入…' : importLabel}
       </button>
       <input ref={upload} type="file" hidden aria-label={`选择${noun} ZIP 压缩包`} accept=".zip,application/zip" onChange={chooseArchive} disabled={!!busy} />
-      {!sources.files.length && <button type="button" className="skill-source-button" onClick={initialize} disabled={!!busy}>
+      {!sources.files.length ? <button type="button" className="skill-source-button" onClick={initialize} disabled={!!busy}>
         <FolderPlus size={16} aria-hidden="true" />{busy === 'initialize' ? '正在初始化…' : plugin ? '初始化插件' : '初始化 Skill'}
-      </button>}
+      </button> : plugin && entry && <PluginAddMenu title="新建技能" choices={addOptions} disabled={!!busy || !draftsReady}
+        onChoose={({ title }, trigger) => pluginSkill.open({ title }, trigger)} />}
     </div>
+    {pluginSkill.dialog}
     <div>
       {error && !pendingImport && <p role="alert" className="skill-source-notice skill-error">{error}</p>}
       {file ? <SkillSourceBrowser key={importRevision} sources={sources} file={file} disabled={!!busy}
@@ -227,7 +243,7 @@ export function SkillSourceWorkspace({ workspaceKey, skillId, draftKey, sources,
           if (notice?.kind === 'save') setNotice(undefined)
           setError(''); setFocusPath(undefined); setSelectedPath(path)
         }}
-        onPluginChange={plugin ? savePluginChange : undefined} onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
+        onPluginEdit={plugin ? pluginSkill.open : undefined} onDraftChange={changeDraft} onSave={saveFile} onCreate={createEntry} /> : <EmptySources skillId={skillId} kind={kind} />}
       {notice?.kind === 'structure' && feedback}
       {missingFileDrafts.length > 0 && <section className="skill-source-detached-drafts" aria-label="缺少源文件的草稿">
         <h3>缺少源文件的草稿</h3>

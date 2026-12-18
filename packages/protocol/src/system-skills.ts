@@ -1,24 +1,45 @@
 import { z } from 'zod'
-import { managedSkillCommitSchema, managedSkillVersionNumberSchema } from './managed-skills.js'
+import { managedSkillCommitSchema, managedSkillIdSchema, managedSkillVersionNumberSchema } from './managed-skills.js'
 import { marketItemIdSchema, marketSkillCodeSchema, marketSourceCodeSchema } from './market.js'
 import { bigintIdSchema, timestamp } from './primitives.js'
 
 const label = (max: number) => z.string().min(1).max(max).refine(value => !value.includes('\0'))
-export const systemSkillCandidateSchema = z.strictObject({
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const candidate = z.strictObject({
+  packageVersion: label(64).optional(), packageDigest: digest.optional(),
+  pluginSkills: z.array(z.strictObject({ id: managedSkillIdSchema, path: label(192) })).max(16).optional(),
   itemId: marketItemIdSchema, sourceCode: marketSourceCodeSchema, sourceName: label(80),
   sourceType: z.enum(['official', 'repository']), title: label(80), summary: label(500),
   version: managedSkillVersionNumberSchema, commit: managedSkillCommitSchema,
 })
+function completePackage(value: z.infer<typeof candidate>) {
+  const plugin = value.packageVersion !== undefined
+  return plugin === (value.packageDigest !== undefined) && plugin === (value.pluginSkills !== undefined)
+}
+export const systemSkillCandidateSchema = candidate.refine(completePackage)
 export type SystemSkillCandidate = z.infer<typeof systemSkillCandidateSchema>
 
-export const systemSkillMetadataSchema = systemSkillCandidateSchema.extend({
-  revision: z.uuid(), skillId: bigintIdSchema.optional(), contentHash: z.string().regex(/^[a-f0-9]{64}$/),
-}).refine(pin => (pin.sourceType === 'official') === (pin.skillId !== undefined))
-export type SystemSkillMetadata = z.infer<typeof systemSkillMetadataSchema>
+const metadata = candidate.extend({
+  // Unmarked installs still live under their original numeric market item ID.
+  pathLayout: z.literal('source').optional(),
+  // Older external system plugins were never projected to the official repository.
+  installedRepository: z.literal('official').optional(),
+  installedByUserId: label(128).optional(),
+  revision: z.uuid(), skillId: bigintIdSchema.optional(), pluginId: bigintIdSchema.optional(), contentHash: digest,
+}).refine(completePackage)
 
-export const systemSkillPinSchema = systemSkillCandidateSchema.extend({
+export const systemSkillMetadataSchema = metadata.refine(pin => !pin.packageVersion && !pin.pluginId
+  && (pin.sourceType === 'official') === (pin.skillId !== undefined))
+export const systemPluginMetadataSchema = metadata.refine(pin => !!pin.packageVersion && !pin.skillId
+  && pin.pathLayout === 'source' && (pin.sourceType === 'official') === (pin.pluginId !== undefined))
+export function systemPackageMetadata(kind: 'skill' | 'plugin') {
+  return kind === 'plugin' ? systemPluginMetadataSchema : systemSkillMetadataSchema
+}
+export type SystemSkillMetadata = z.infer<typeof metadata>
+
+export const systemSkillPinSchema = candidate.extend({
   revision: z.uuid(), installedAt: timestamp, installedBy: z.string(),
-})
+}).refine(completePackage)
 export type SystemSkillPin = z.infer<typeof systemSkillPinSchema>
 export const adminSystemSkillSchema = z.strictObject({
   skillCode: marketSkillCodeSchema, installed: systemSkillPinSchema.nullable(),

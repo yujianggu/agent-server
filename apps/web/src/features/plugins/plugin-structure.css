@@ -5,8 +5,11 @@
 .plugin-structure-heading, .plugin-structure ul, .plugin-structure li {
   display: flex; align-items: center; gap: 8px;
 }
-.plugin-structure-heading { flex-wrap: wrap; gap: 8px 16px; }
-.plugin-structure-heading .skill-source-actions { margin-inline-start: auto; }
+.plugin-structure-heading { position: relative; flex-wrap: wrap; gap: 8px 16px; }
+.plugin-skill-count { display: inline-flex; align-items: center; gap: 4px; }
+.plugin-skill-count .skill-id-tooltip {
+  inset-block: 100% auto; max-width: min(100%, 22rem); padding: 10px 12px; line-height: 1.65;
+}
 .plugin-structure-heading strong { color: var(--ink); font-weight: 550; }
 .plugin-structure ul {
   list-style: none; flex-wrap: wrap; margin: 0; padding: 0; max-height: 9rem; overflow-y: auto;
@@ -24,6 +27,5 @@
 }
 .plugin-skill-form select { width: 100%; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
 .plugin-skill-form label { min-width: 0; }
-@container (max-width: 560px) {
-  .plugin-structure-heading .skill-source-actions { margin-inline-start: 0; width: 100%; }
-}
+.plugin-skill-summary { display: flex; align-items: center; justify-content: space-between; }
+.plugin-skill-summary small { color: var(--muted); font-weight: 400; }

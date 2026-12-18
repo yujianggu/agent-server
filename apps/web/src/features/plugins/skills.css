@@ -19,11 +19,7 @@
 }
 .installed-skill-project > summary:hover { background: var(--wash); }
 .installed-skill-project > .market-card-grid { margin-block-start: 8px; }
-.skill-scope-filter {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 39px; padding-inline: 9px 6px;
-  border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap;
-}
-.skill-scope-filter select { border: 0; background: transparent; color: var(--ink); font: inherit; padding-block: 6px; }
+.skill-scope-filter { width: 120px; max-width: 100%; font-size: 13px; }
 .skill-empty { color: #717477; padding: 12px 8px; }
 .my-skills-page > .market-header { border-block-end: 0; padding-block-end: 0; }
 .my-skills-page > .market-header p, .my-skills-empty p { text-wrap: balance; }

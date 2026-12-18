@@ -4,6 +4,7 @@ import { currentSkillToken } from './resource-changes.js'
 import { SkillChangeMarker } from './skill-change-marker.js'
 import { compareSkills, hasChanges, type SkillChangePlan, type SkillReference, type SkillInstallLocation } from './skill-change-plan.js'
 
+import { SystemSkillSync } from './system-skill-sync.js'
 import type { SkillSource } from './skill-source.js'
 
 export interface RecoveryOptions {
@@ -15,6 +16,7 @@ export interface RecoveryOptions {
 export interface ProjectSkillContext {
   root: string
   claimedToken: string | null
+  system?: { acquire(signal: AbortSignal): ReturnType<SystemSkillSync['acquire']> }
   check(location: SkillInstallLocation, token: string | null): Promise<boolean>
   current(): Promise<string | null>
   pin: SkillSource['pin']
@@ -40,10 +42,14 @@ interface ChatScope {
 
 export class SkillChangeResolver {
   private readonly marker: SkillChangeMarker
+  private readonly shared?: SystemSkillSync
 
   constructor(private readonly database: Database, private readonly repository: Pick<ManagedSkillRepository, 'effectiveChatSkills'>,
-    private readonly local?: { root: string; source: SkillSource }) {
+    private readonly local?: { root: string; source: SkillSource; systemDirectory?: string }) {
     this.marker = new SkillChangeMarker(database)
+    if (local?.systemDirectory) {
+      this.shared = new SystemSkillSync(database, local.root, local.systemDirectory, local.source)
+    }
   }
 
   private async current(userId: string) {
@@ -56,8 +62,10 @@ export class SkillChangeResolver {
     const { root, source } = this.local
     const { userId } = scope
     const projectId = scope.projectKind === 'project' ? scope.projectId : undefined
+    const shared = this.shared
     return {
       root, claimedToken,
+      system: shared && { acquire: signal => shared.acquire(scope, signal) },
       check: (location, token) => this.marker.check(location, token),
       current: () => this.current(userId),
       pin: signal => source.pin(signal),

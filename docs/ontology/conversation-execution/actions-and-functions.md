@@ -51,7 +51,9 @@ HTTP 幂等记录按用户、目标范围、操作和键定位。首次提交的
 | `visibleConversation` | 按会话主键查询，并核验账号状态、会话与项目归属及关联资料空间访问权。 |
 | `submitInTransaction`、`claimRequest` 与 `recordRequest` | 核查消息、回合、作业、事件和回执是否在同一事务完成，以及是否正确区分幂等命中与新提交。 |
 | `ExecutionJobs.authorizeExecution`、`ExecutionJobs.beginDispatch` | 区分作业领取与派发。派发前验证租约、权限、上游线程及本机技能标记，并持久化即将用于上游的输入。 |
-| `nextCandidate`、`SkillChangeResolver.inspect` | 作业领取时合并用户标记与系统安装修订，新回合授权后核对当前安装环境、固定版本和待处理差异。 |
+| `nextCandidate`、`createRunner.checkPlugins`、`PluginChangeResolver.inspect` | 领取作业时分别读取系统与所有者插件标记。新回合授权后异步核验本地插件仓库，跳过已派发回合的恢复。 |
+| `ExecutionJobs.pluginNotice`、`turnsWithNotices` | 同一会话的最新回合按核验结果变化追加 `turn.plugin_notice`。历史回放和分页将状态投影到回合的 `pluginNotice`。 |
+| `nextCandidate`、`SkillChangeResolver.inspect` | 作业领取时分别读取用户与系统技能标记，新回合授权后核对当前安装环境、固定版本和待处理差异。 |
 | `codexSkillLocation`、`prepareProjectSkills`、`discoverAvailableSkills` | 检查项目实体目录、受管链接及原生发现结果，区分可隔离的单项故障和阻止派发的错误。 |
 | `ProviderInput.skillNotice`、`skillReporter`、`ExecutionJobs.skillNotices` | 记录内部诊断。在独立短事务内批量写入应展示的状态变化，供 SSE 和历史读取。 |
 | `explicitSkillInputs`、`bindSkillReader` | 检查用户显式点名如何转换为原生输入，以及只读工具如何限制当前线程、回合和可用技能。 |

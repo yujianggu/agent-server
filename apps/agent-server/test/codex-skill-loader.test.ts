@@ -268,3 +268,48 @@ it('rejects ambiguous or out-of-root targets before treating them as missing', a
   targets.set('other', cwd)
   await expect(discover()).rejects.toThrow()
 })
+
+it('verifies shared paths and scope, rechecks missing entries and never authorizes stale paths', async () => {
+  const { connection, cwd, skill, file, managed, result, request, targets } = await setup()
+  const shared = new Map([['example', targets.get('code')!]])
+  const load = () => discoverAvailableSkills(connection, cwd, new Map(), true, managed, new Set(), shared)
+  const entry = { ...skill, scope: 'user' }
+  request.mockResolvedValueOnce(result([])).mockResolvedValueOnce(result([entry]))
+  const found = await load()
+  expect(found.loaded.get('Example')).toBe(file)
+  await verifyExplicitSkills(explicitSkillInputs('$Example', found.loaded), found.loaded)
+  expect(isSkillLoadCurrent(connection, cwd, new Map(), shared)).toBe(true)
+  expect(isSkillLoadCurrent(connection, cwd, new Map())).toBe(false)
+  for (const response of [result([skill]), result([{ ...entry, name: 'other' }]), result([]),
+    result([{ ...entry, pluginId: 'plugin' }]), result([entry, entry]), result([], [{ path: file, message: 'invalid' }])]) {
+    request.mockResolvedValue(response)
+    await expect(load()).rejects.toThrow()
+  }
+})
+
+it('leaves enabled namesakes to Codex and honors a single native selection regardless of scope', async () => {
+  const { connection, cwd, skill, file, managed, result, request, targets } = await setup()
+  const sharedDir = join(managed, 'shared')
+  await mkdir(sharedDir)
+  const sharedFile = join(sharedDir, 'SKILL.md')
+  await writeFile(sharedFile, 'shared version')
+  const shared = new Map([['example', sharedDir]])
+  const project = new Map([['example', targets.get('code')!]])
+  const system = { ...skill, path: sharedFile, scope: 'user' }
+  const load = () => discoverAvailableSkills(connection, cwd, project, true, managed, new Set(), shared)
+  for (const entries of [[skill, system], [system, skill]]) {
+    request.mockResolvedValueOnce(result(entries))
+    const selection = await load()
+    expect(selection.failures.size).toBe(0)
+    expect(explicitSkillInputs('$Example', selection.loaded)).toEqual([])
+    for (const path of [file, sharedFile]) {
+      await expect(verifyExplicitSkills([{ type: 'skill', name: 'Example', path }], selection.loaded)).rejects.toThrow()
+    }
+  }
+  for (const preferred of [skill, system]) {
+    request.mockResolvedValueOnce(result([preferred]))
+    const selection = await load()
+    expect(selection.failures.size).toBe(0)
+    expect(selection.loaded.get('Example')).toBe(preferred.path)
+  }
+})

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
+import { strToU8, zipSync } from 'fflate'
 import { expect, test } from './fixture'
 
-test('受管插件可初始化、编辑、下载、安装和上架同一个版本', async ({ page }) => {
+test('纯技能插件可导入、编辑、下载、安装和上架同一个版本', async ({ page }) => {
   test.slow()
   const id = `weekly-${crypto.randomUUID()}`
   const endpoint = `/api/v1/plugins/${id}`
@@ -22,7 +23,7 @@ test('受管插件可初始化、编辑、下载、安装和上架同一个版�
   await create.getByRole('button', { name: '保存插件' }).click()
   await expect(main.getByRole('heading', { name, exact: true })).toBeVisible()
   await expect(main.getByRole('button', { name: '安装插件', exact: true })).toBeDisabled()
-  // Finish the initialization reload during the next save, then hold its follow-up reload.
+  // Finish the import reload during the next save, then hold its follow-up reload.
   const draftPath = `${endpoint}/sources?view=draft`
   let releaseInitial!: () => void
   const initialGate = new Promise<void>(resolve => { releaseInitial = resolve })
@@ -34,13 +35,20 @@ test('受管插件可初始化、编辑、下载、安装和上架同一个版�
     await initialGate
     await route.fulfill({ response })
   }, { times: 1 })
-  const initialized = waitForSourceSave()
-  await main.getByRole('button', { name: '初始化插件' }).click()
-  expect((await initialized).status()).toBe(200)
+  const manifest = { name: id, description: '将工作记录整理成周报。', version: '1.2.0', skills: './skills/' }
+  const upload = main.getByLabel('选择插件 ZIP 压缩包')
+  await upload.setInputFiles({ name: 'weekly.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({
+    '.codex-plugin/plugin.json': strToU8(JSON.stringify({ ...manifest, version: '1.0.0' }, null, 2)),
+    [`skills/${id}/SKILL.md`]: strToU8(`---\nname: ${id}\ndescription: 整理周报\n---\n\n先确认用户要处理的内容。`),
+  })) })
+  const imported = waitForSourceSave()
+  await page.getByRole('dialog', { name: '导入源文件' }).getByRole('button', { name: '确认导入' }).click()
+  expect((await imported).status()).toBe(200)
+  const actions = main.getByRole('group', { name: '插件源文件操作' })
+  await expect(actions.getByRole('button')).toHaveText(['导入插件ZIP', '新建技能'])
   const source = main.getByRole('region', { name: '文档阅读区' })
   const editor = source.getByRole('textbox', { name: '文件内容' })
   await expect(editor).toContainText('"version": "1.0.0"')
-  const manifest = { name: id, description: '将工作记录整理成周报。', version: '1.2.0', skills: './skills/' }
   await editor.fill(JSON.stringify(manifest, null, 2))
   await page.route(`**${draftPath}`, async route => {
     await editedGate
@@ -86,6 +94,8 @@ test('受管插件可初始化、编辑、下载、安装和上架同一个版�
   const sourceVersion = main.getByLabel('源文件版本')
   await sourceVersion.selectOption({ label: 'v1' })
   await expect(main.getByRole('button', { name: '保存文件', exact: true })).toHaveCount(0)
+  await expect(actions).toHaveCount(0)
+  await expect(main.getByRole('region', { name: 'v1 源文件' }).getByRole('button', { name: '查看插件内技能说明' })).toBeVisible()
 
   await expect(main.getByText('用户维度 · v1', { exact: true })).toBeVisible()
 
@@ -116,7 +126,6 @@ test('受管插件可初始化、编辑、下载、安装和上架同一个版�
   await editor.fill(JSON.stringify({ ...manifest, version: '1.3.0' }, null, 2))
   await editor.press('ControlOrMeta+s')
   await expect(source.getByText('已保存', { exact: true })).toBeVisible()
-  const upload = main.getByLabel('选择插件 ZIP 压缩包')
   const replace = page.getByRole('dialog', { name: '替换源文件' })
   await upload.setInputFiles(zip)
   await replace.getByRole('button', { name: '取消', exact: true }).click()

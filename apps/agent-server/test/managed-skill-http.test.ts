@@ -117,7 +117,8 @@ test('permanent deletion releases only the author code and rejects stale tabs af
   await data(await request(path, 'owner', 'DELETE'))
   assert.notEqual(ref(remote, 'draft/shared'), head)
   assert.deepEqual(await data(await request(path + '/sources', 'other')), other)
-  const versions = await database.transaction(tx => tx.rows('SELECT 1 FROM managed_skill_installable_versions WHERE skill_id=CAST($1 AS BIGINT)', [first.workId]))
+  const versions = await database.transaction(tx => tx.rows(
+    "SELECT 1 FROM managed_package_versions WHERE package_kind='skill' AND package_id=CAST($1 AS BIGINT)", [first.workId]))
   assert.deepEqual(versions, [])
   const second = await create()
   assert.notEqual(second.workId, first.workId)
@@ -225,6 +226,31 @@ test('production managed skill installs pin complete files in the owner director
   assert.match(show(memberPath + '/SKILL.md'), /first version/)
 }, 60_000)
 
+test('personal and project skill removals survive disabled sources and missing credentials', async t => {
+  const { database, request, identities, projects, remote, repository } = await start(t, 'runtime', {})
+  const id = 'offline-removal'
+  const install = '/' + id + '/installation'
+  const project = await projects.create(identities.owner, randomUUID(), { name: '项目卸载', description: '', icon: 'folder' })
+  const projectInstall = install + '?projectId=' + project.id
+  await data(await request('', 'owner', 'POST', { id, name: '报告', summary: '安装投影' }), 201)
+  const draft = await data<{ commit: string }>(await request('/' + id + '/sources', 'owner', 'PUT', skillFiles(id, 'first')))
+  await data(await request(projectInstall, 'owner', 'PUT', { source: 'mine', approval: { commit: draft.commit } }))
+  await data(await request('/' + id + '/publication', 'owner', 'PUT', { version: 1, categoryId: 'review', requestId: randomUUID() }))
+  const market = await data<{ commit: string }>(await request(install, 'member', 'PUT', { source: 'market', version: 1 }))
+  const head = ref(remote, 'installed/shared')
+  await database.transaction(tx => tx.run("UPDATE market_sources SET enabled=FALSE WHERE source_code='official-skill'"))
+  await data(await request(install, 'member', 'DELETE', { expectedSource: 'market', expectedCommit: market.commit }))
+  assert.equal(await repository.installation(identities.member, id), null)
+  await database.transaction(tx => tx.run("UPDATE market_sources SET enabled=TRUE, git_credential_ciphertext=NULL WHERE source_code='official-skill'"))
+  assert.equal((await request(projectInstall, 'member', 'DELETE')).status, 403)
+  await data(await request(projectInstall, 'owner', 'DELETE', { expectedSource: 'mine', expectedCommit: draft.commit }))
+  assert.equal(await repository.installation(identities.owner, id, project.id), null)
+  assert.equal(ref(remote, 'installed/shared'), head)
+  const pending = await database.transaction(tx => tx.rows(
+    "SELECT scope_type FROM package_install_git_operations WHERE package_kind='skill' AND kind='remove' AND status='pending' ORDER BY scope_type"))
+  assert.deepEqual(pending, [{ scope_type: 'project' }, { scope_type: 'user' }])
+}, 60_000)
+
 test('same-code skills from different authors keep distinct source directories for v1 and replace only the selected scope', async t => {
   const { request, database, identities, usernames, projects, remote } = await start(t, 'runtime')
   const code = 'weekly-report'
@@ -237,7 +263,7 @@ test('same-code skills from different authors keep distinct source directories f
     const { commit } = await data<{ commit: string }>(await request(path + '/sources', author, 'PUT', skillFiles(code, author + ' content')))
     await data(await request(install, author, 'PUT', { source: 'mine', approval: { commit } }))
     const [row] = await database.transaction(tx => tx.rows<{ id: string | number }>(
-      'SELECT id FROM managed_skills WHERE created_by_user_id=$1 AND skill_code=$2', [identities[author].userId, code]))
+      "SELECT id FROM managed_packages WHERE package_kind='skill' AND created_by_user_id=$1 AND package_code=$2", [identities[author].userId, code]))
     return String(row!.id)
   }
   const mine = await create('owner')
@@ -282,9 +308,9 @@ test('a missing pinned draft leaves the previous installation effective and the 
 })
 
 async function registerSystemSkill(database: Database, code: string) {
-  await database.transaction(tx => tx.run(`INSERT INTO managed_skill_installations
-    (skill_code, scope_type, source, installed_at, installation_metadata)
-    VALUES ($1, 'system', 'system', now(), $2::jsonb)`, [code, JSON.stringify({ title: '审核助手', summary: '检查记录' })]))
+  await database.transaction(tx => tx.run(`INSERT INTO managed_package_installations
+    (package_kind, package_code, scope_type, source, installed_at, installation_metadata)
+    VALUES ('skill', $1, 'system', 'system', now(), $2::jsonb)`, [code, JSON.stringify({ title: '审核助手', summary: '检查记录' })]))
 }
 
 test('system installations are read-only and shared across platform users without managed Git', async t => {
@@ -568,8 +594,8 @@ test('pins a private install, publishes a market snapshot and preserves old inst
   const assertOfficialPin = async (version: number, commit: string) => {
     const cards = await database.transaction(tx => tx.rows(`SELECT m.version_number, m.market_commit,
       p.version_number AS release_version, p.market_commit AS release_commit
-      FROM market_items m JOIN managed_skill_market_publications p
-        ON p.skill_id=m.skill_id AND p.request_id=m.request_id
+      FROM market_items m JOIN managed_package_releases p
+        ON p.package_kind=m.kind AND p.package_id=m.skill_id AND p.request_id=m.request_id
       WHERE m.source_type='official' AND m.kind='skill' AND m.skill_code=$1`, [id]))
     assert.deepEqual(cards, [{ version_number: version, market_commit: commit, release_version: version, release_commit: commit }])
   }

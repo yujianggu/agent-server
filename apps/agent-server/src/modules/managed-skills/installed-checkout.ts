@@ -15,6 +15,9 @@ const gitFlags = [
   '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
 ]
 
+// Do not let a damaged nested checkout discover its parent's .git directory.
+const checkoutArgs = (root: string) => ['-C', root, '--git-dir=.git', '--work-tree=.']
+
 async function git(args: string[], auth?: GitAuthentication, signal?: AbortSignal) {
   const { stdout } = await promisify(execFile)('git', [...gitFlags, ...args],
     { cwd: '/', env: gitEnvironment(auth), signal, timeout: 120_000, maxBuffer: 1024 * 1024 })
@@ -36,23 +39,53 @@ async function configDigest(root: string) {
   return createHash('sha256').update(await readFile(path)).digest('hex')
 }
 
+// A managed checkout is a standalone clone. Worktree redirects, shared
+// object stores and symlinked refs can make Git read or update another repo
+// even when the stamped .git/config itself has not changed.
+const gitDirectories = new Set(['objects', 'objects/info', 'objects/pack', 'refs', 'refs/heads',
+  'refs/heads/installed', 'refs/remotes', 'refs/remotes/origin', 'refs/remotes/origin/installed'])
+const redirects = new Set(['commondir', 'gitdir', 'objects/info/alternates', 'objects/info/http-alternates'])
+async function checkGitLayout(git: string, prefix = '') {
+  const directory = join(git, prefix)
+  await requireDirectory(directory)
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = prefix + entry.name
+    if (entry.isSymbolicLink() || redirects.has(path)) throw new Error('Redirected checkout')
+    if (gitDirectories.has(path)) await checkGitLayout(git, path + '/')
+  }
+}
+
 export async function requireManagedCheckout(root: string) {
-  await requireDirectory(join(root, '.git'))
+  await checkGitLayout(join(root, '.git'))
   const stamp = join(root, marker)
   if (!(await lstat(stamp)).isFile() || await readFile(stamp, 'utf8') !== await configDigest(root)) {
     throw new Error('Unmanaged checkout or changed configuration')
   }
 }
 
+// An existing empty directory or dangling link still belongs to its creator.
+async function checkoutExists(root: string) {
+  try {
+    await lstat(root)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
 // Publish only a complete clone. Never recursively remove the configured destination.
 async function clone(root: string, branch: string, auth: GitAuthentication, signal?: AbortSignal) {
+  await mkdir(dirname(root), { recursive: true, mode: 0o700 })
   const stage = await mkdtemp(join(dirname(root), '.installed-'))
   try {
     await git(['clone', '--quiet', '--template=', '--single-branch', '--branch', branch,
       '--no-tags', '--no-local', '--no-recurse-submodules', '--', auth.remote, stage], auth, signal)
-    if (await git(['-C', stage, 'symbolic-ref', 'HEAD']) !== 'refs/heads/' + branch) throw new Error('Unexpected branch')
+    if (await git([...checkoutArgs(stage), 'symbolic-ref', 'HEAD']) !== 'refs/heads/' + branch) throw new Error('Unexpected branch')
     await writeFile(join(stage, marker), await configDigest(stage), { mode: 0o600, flag: 'wx' })
-    await requireDirectory(root, true)
+    await requireDirectory(stage, true)
+    if (await checkoutExists(root)) throw new Error('Checkout destination appeared during clone')
+    signal?.throwIfAborted()
     await rename(stage, root)
   } catch (error) {
     await rm(stage, { recursive: true, force: true })
@@ -62,19 +95,17 @@ async function clone(root: string, branch: string, auth: GitAuthentication, sign
 
 async function refresh(root: string, branch: string, auth: GitAuthentication, signal?: AbortSignal) {
   signal?.throwIfAborted()
-  await mkdir(root, { recursive: true, mode: 0o700 })
+  if (!await checkoutExists(root)) return clone(root, branch, auth, signal)
   await requireDirectory(root, true)
-  if (!(await readdir(root)).length) return clone(root, branch, auth, signal)
-
   await requireManagedCheckout(root)
-  const local = (...args: string[]) => git(['-C', root, ...args])
+  const local = (...args: string[]) => git([...checkoutArgs(root), ...args])
   if (await local('config', '--local', '--get', 'remote.origin.url') !== auth.remote ||
       await local('symbolic-ref', 'HEAD') !== 'refs/heads/' + branch ||
       await local('status', '--porcelain', '--ignored', '--untracked-files=normal')) {
     throw new Error('Checkout changed locally')
   }
   const ref = 'refs/remotes/origin/' + branch
-  await git(['-C', root, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
+  await git([...checkoutArgs(root), 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head',
     auth.remote, 'refs/heads/' + branch + ':' + ref], auth, signal)
   const target = await local('rev-parse', '--verify', ref + '^{commit}')
   if (target === await local('rev-parse', 'HEAD')) return
@@ -122,13 +153,13 @@ export async function checkoutReadLease(root: string, signal?: AbortSignal) {
 }
 
 export function readCheckoutGit(root: string, args: string[], signal?: AbortSignal) {
-  return git(['-C', root, '--literal-pathspecs', ...args], undefined, signal)
+  return git([...checkoutArgs(root), '--literal-pathspecs', ...args], undefined, signal)
 }
 
 // Recovery reads raw objects from the same checkout. No filters, worktree writes or path arguments.
 export async function readCheckoutBlobs(root: string, oids: readonly string[], signal?: AbortSignal) {
   if (!oids.length || oids.some(oid => !/^[a-f0-9]{40}$/.test(oid))) throw new Error('Invalid checkout blob')
-  const result = promisify(execFile)('git', [...gitFlags, '-C', root, 'cat-file', '--batch'], {
+  const result = promisify(execFile)('git', [...gitFlags, ...checkoutArgs(root), 'cat-file', '--batch'], {
     cwd: '/', env: gitEnvironment(), signal, encoding: 'buffer', timeout: 120_000,
     maxBuffer: managedSkillSourceBytes + oids.length * 80,
   })

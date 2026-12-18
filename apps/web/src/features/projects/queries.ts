@@ -6,6 +6,10 @@ export function useProjectRequest<T>(load: (signal: AbortSignal) => Promise<T>, 
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ load: typeof load; data?: T; error: string; loading: boolean }>()
   const reload = useCallback(() => setAttempt((value) => value + 1), [])
+  const updateData = useCallback((update: (data: T) => T) => {
+    setResult(current => current?.load === load && current.data !== undefined
+      ? { ...current, data: update(current.data) } : current)
+  }, [load])
 
   useEffect(() => {
     if (!enabled) return
@@ -21,7 +25,7 @@ export function useProjectRequest<T>(load: (signal: AbortSignal) => Promise<T>, 
   }, [attempt, enabled, fallback, load, revision])
 
   const current = result?.load === load ? result : undefined
-  return { data: current?.data, error: current?.error ?? '', loading: current?.loading ?? enabled, reload }
+  return { data: current?.data, error: current?.error ?? '', loading: current?.loading ?? enabled, reload, updateData }
 }
 
 export function useProjects(active: boolean) {

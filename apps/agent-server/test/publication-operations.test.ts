@@ -238,7 +238,7 @@ test('a recorded Git commit survives a failed visibility transaction and is veri
     close: () => db.close(),
     transaction: action => db.transaction(tx => {
       const guarded: Transaction = { ...tx, async run(sql, values) {
-        if (!interrupted && /INSERT INTO managed_skill_market_publications/i.test(sql)) {
+        if (!interrupted && /INSERT INTO managed_package_releases/i.test(sql)) {
           interrupted = true
           throw new Error('simulated lost SQL connection')
         }
@@ -259,7 +259,7 @@ test('a recorded Git commit survives a failed visibility transaction and is veri
   })
   expect(observed).toEqual([marketCommit])
   expect(await repo.publication(author, code)).toMatchObject({ status: 'published', commit: marketCommit })
-  expect(await db.transaction(tx => tx.rows('SELECT request_id FROM managed_skill_market_publications')))
+  expect(await db.transaction(tx => tx.rows("SELECT request_id FROM managed_package_releases WHERE package_kind='skill'")))
     .toEqual([{ request_id: input.requestId }])
 })
 
@@ -270,7 +270,7 @@ test('revoked publication eligibility after Git succeeds cannot expose a new car
   let disabled = false
   await repo.recoverPublications(async (_owned, _version, beforePush) => {
     await beforePush()
-    await db.transaction(tx => tx.run("UPDATE skill_market_categories SET enabled=FALSE WHERE category_id='office'"))
+    await db.transaction(tx => tx.run("UPDATE market_categories SET enabled=FALSE WHERE category_id='office'"))
     disabled = true
     return marketCommit
   })
@@ -459,5 +459,5 @@ test.for(engines)('coalesced requests keep one task identity and receive durable
   await repo.enqueuePublication(author, code, next)
   await repo.recoverPublications(async () => marketCommit)
   expect(await repo.enqueuePublication(author, code, next)).toEqual(await repo.publicationOperation(author, code))
-  expect(await db.transaction(tx => tx.rows('SELECT request_id FROM managed_skill_market_publications'))).toHaveLength(2)
+  expect(await db.transaction(tx => tx.rows("SELECT request_id FROM managed_package_releases WHERE package_kind='skill'"))).toHaveLength(2)
 })

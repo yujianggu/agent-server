@@ -1,4 +1,4 @@
-import { managedSkillVersionNumberSchema, marketItemIdSchema, marketSkillCodeSchema } from '@agent-server/protocol'
+import { managedSkillVersionNumberSchema, marketSkillCodeSchema, marketSourceCodeSchema, type SystemSkillMetadata } from '@agent-server/protocol'
 import { storage } from './records.js'
 import type { Transaction } from '../../adapters/persistence/database.js'
 import { insertGitOperation, type GitOperation } from '../../adapters/persistence/skill-install-git-operations.js'
@@ -11,12 +11,17 @@ import type { EffectiveRow, InstallLocation, InstallPin } from './install-state.
 
 const invalid = () => new ServiceError('SKILL_SOURCE_INVALID', 422)
 
-// The reserved first segment is never a valid account username. A recreated
-// market card gets a new identity even if its code and version are reused.
-export function systemSkillPath(itemId: string, skillCode: string, version: number) {
-  if (!marketItemIdSchema.safeParse(itemId).success || !marketSkillCodeSchema.safeParse(skillCode).success
+// The reserved first segment is never a valid account username.
+export function systemSkillPath(sourceCode: string, skillCode: string, version: number) {
+  if (!marketSourceCodeSchema.safeParse(sourceCode).success || !marketSkillCodeSchema.safeParse(skillCode).success
     || !managedSkillVersionNumberSchema.safeParse(version).success) throw invalid()
-  return `_system/${itemId}/${safeSkillSegment(skillCode)}/v${version}`
+  return `_system/${sourceCode}/${safeSkillSegment(skillCode)}/v${version}`
+}
+
+// Only validated metadata can select the legacy numeric layout. Never guess from the checkout.
+export function storedSystemSkillPath(pin: SystemSkillMetadata, skillCode: string) {
+  return pin.pathLayout === 'source' ? systemSkillPath(pin.sourceCode, skillCode, pin.version)
+    : `_system/${pin.itemId}/${safeSkillSegment(skillCode)}/v${pin.version}`
 }
 
 async function installationUsername(tx: Transaction, ownerUserId: string) {
@@ -59,10 +64,10 @@ export async function pinPath(tx: Transaction, location: InstallLocation, pin: I
 // Only a matching completed install proves that a scope still uses a legacy path.
 export async function storedPath(tx: Transaction, location: InstallLocation, row: EffectiveRow) {
   const pin = { source: row.source, version: row.version_number, commit: row.source_commit, metadata: row.installation_metadata }
-  const { target, legacy } = await installPaths(tx, location, pin, row.skill_code)
-  const [completed] = await tx.rows<{ target_path: string }>(`SELECT target_path FROM ${storage(tx).operations}
-    WHERE scope_type=$1 AND scope_id=$2 AND skill_key=$3 AND owner_user_id=$4 AND source_commit=$5 AND source=$6
-      AND kind='install' AND status='complete' ORDER BY id DESC LIMIT 1`,
+  const { target, legacy } = await installPaths(tx, location, pin, row.package_code)
+  const [completed] = await tx.rows<{ target_path: string }>(`SELECT target_path FROM package_install_git_operations
+    WHERE package_kind='${storage(tx).kind}' AND scope_type=$1 AND scope_id=$2 AND package_key=$3 AND owner_user_id=$4
+      AND source_commit=$5 AND source=$6 AND kind='install' AND status='complete' ORDER BY id DESC LIMIT 1`,
   [location.projectId ? 'project' : 'user', location.projectId ?? location.ownerUserId,
     location.skillKey, location.ownerUserId, pin.commit, pin.source])
   return completed && legacy.includes(completed.target_path) ? completed.target_path : target
@@ -77,8 +82,8 @@ export async function resumeInstallPath(tx: Transaction, op: GitOperation) {
   const { target, legacy } = await installPaths(tx, op, pin, op.skillCode)
   if (target === op.targetPath) return
   if (!legacy.includes(op.targetPath)) throw invalid()
-  await tx.run(`UPDATE ${storage(tx).operations} SET target_path=$2
-    WHERE id=CAST($1 AS BIGINT) AND status='pending' AND kind='install'`, [op.id, target])
+  await tx.run(`UPDATE package_install_git_operations SET target_path=$2
+    WHERE package_kind='${storage(tx).kind}' AND id=CAST($1 AS BIGINT) AND status='pending' AND kind='install'`, [op.id, target])
   await insertGitOperation(tx, { ...op, kind: 'cleanup', oldPath: op.targetPath, targetPath: null,
     payload: { ...op.payload, verify: true, verifyTarget: true } })
 }
@@ -95,7 +100,7 @@ export async function ownsCleanupPath(tx: Transaction, owner: string, path: stri
     const [claimed] = await tx.rows('SELECT 1 FROM users WHERE username=$1', [segment])
     if (claimed) return false
   }
-  const [installed] = await tx.rows(`SELECT 1 FROM ${storage(tx).operations}
-    WHERE owner_user_id=$1 AND target_path=$2 AND kind='install' AND status='complete' LIMIT 1`, [owner, path])
+  const [installed] = await tx.rows(`SELECT 1 FROM package_install_git_operations
+    WHERE package_kind='${storage(tx).kind}' AND owner_user_id=$1 AND target_path=$2 AND kind='install' AND status='complete' LIMIT 1`, [owner, path])
   return !!installed
 }

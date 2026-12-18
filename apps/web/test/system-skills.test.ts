@@ -80,3 +80,40 @@ test('only the system directory offers removal and both entry points gate writes
   expect(render(other, 'market')).not.toContain('卸载')
   expect(render({ ...skill, candidate: { ...candidate, version: 1 } }, 'market')).toContain('已安装')
 })
+
+test('plugin admin has three entries and a separate picker with the shared filters', () => {
+  const render = (path: string, allowed = true) => renderToStaticMarkup(createElement(AdminWorkspace, {
+    route: '/admin/plugins' + path, allowed, navigate() {}, sidebarOpen: true, setSidebarOpen() {},
+  }))
+  const overview = render('/overview')
+  expect(overview).toMatch(/市场插件列表.*系统安装插件.*用户安装插件/)
+  expect(overview).not.toContain('安装系统插件')
+  const system = render('/system')
+  expect(system).toMatch(/安装系统插件.*<table.*插件代号.*插件名称.*安装人.*安装时间/)
+  expect(system).toMatch(/class="form-select"><select name="sourceCode"/)
+  const picker = render('/system/install/')
+  expect(picker).toMatch(/href="\/admin\/plugins\/system".*系统安装插件.*安装系统插件/)
+  expect(picker).toContain('返回系统安装插件')
+  expect(picker).toMatch(/class="form-select"><select name="status".*value="available" selected=""/)
+  expect(picker).not.toContain('安装人')
+  const users = render('/installations')
+  expect(users).toMatch(/class="form-select"><select name="scope"/)
+  expect(users).toMatch(/class="form-select"><select name="source".*我的插件/)
+  expect(users).toContain('用户安装插件')
+  expect(users).toMatch(/class="form-select"><select aria-label="每页条数"/)
+  expect(users).not.toContain('我的技能')
+  expect(users).not.toContain('type="checkbox"')
+  expect(users).not.toContain('卸载')
+  expect(render('/system/install', false)).toContain('没有后台管理权限')
+  expect(render('/system/unknown')).toContain('页面不存在')
+})
+
+test('plugin writes retain the reviewed package and conflicts name the correct object', () => {
+  const target = { ...candidate, packageVersion: '1.0.2', packageDigest: 'c'.repeat(64), pluginSkills: [] }
+  const update = systemChangeRequest({ ...skill, candidate: target }, '升级')
+  expect(JSON.parse(update.body as string)).toEqual({ skillCode: 'report', candidate: target, expectedRevision: installed.revision })
+  for (const code of ['MARKET_INSTALLATION_CHANGED', 'PLUGIN_VERSION_CHANGED', 'PLUGIN_MARKET_VERSION_CHANGED']) {
+    expect(systemSkillFailure(new ApiError(409, code, '变更'), '升级', 'plugin'))
+      .toMatchObject({ refresh: true, message: expect.stringContaining('插件版本') })
+  }
+})

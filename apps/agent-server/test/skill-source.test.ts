@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi, type TestContext } from 'vitest'
@@ -9,7 +9,7 @@ import { prepareProjectSkills } from '../src/adapters/providers/codex/project-sk
 import { codexSkillLocation } from '../src/adapters/providers/codex/skill-location.js'
 import { stageSkills } from '../src/adapters/providers/codex/skill-installer.js'
 import { compareSkills } from '../src/modules/managed-skills/skill-change-plan.js'
-import { markSkillChange } from '../src/modules/managed-skills/resource-changes.js'
+import { currentSkillToken, markSkillChange, markSystemSkillChange } from '../src/modules/managed-skills/resource-changes.js'
 import { SkillChangeResolver } from '../src/modules/managed-skills/skill-change-resolver.js'
 import { openDatabase } from '../src/adapters/persistence/database.js'
 import { Store } from '../src/adapters/persistence/index.js'
@@ -46,7 +46,7 @@ async function fixture(t: TestContext) {
   await withAuditUser(personal.userId, () => seedAdminSkillInstallations(db, personal.userId))
   await db.transaction(async tx => {
     await tx.run("UPDATE users SET username='alice' WHERE user_id=$1", [personal.userId])
-    await tx.run("UPDATE managed_skill_installations SET installation_metadata=$1::jsonb WHERE scope_type='project'",
+    await tx.run("UPDATE managed_package_installations SET installation_metadata=$1::jsonb WHERE package_kind='skill' AND scope_type='project'",
       [JSON.stringify({ sourceCode: 'reports', contentHash: hash })])
   })
   execFileSync('git', ['init', '--bare', '-q', join(base, 'skills.git')])
@@ -163,11 +163,11 @@ test('uses the configured official code and refuses a checkout bound to a differ
   const { db, root, source, origin, mine } = await fixture(t)
   const commit = 'e'.repeat(40)
   await db.transaction(async tx => {
-    await tx.run(`INSERT INTO managed_skill_market_publications
-      (skill_id, request_id, version_number, market_commit, category_id, category, category_key, published_at)
-      VALUES (123, 'released', 2, $1, 'review', '审核', 'review', now())`, [commit])
-    await tx.run(`UPDATE managed_skill_installations SET source='market', source_commit=$1, release_request_id='released'
-      WHERE scope_type='user'`, [commit])
+    await tx.run(`INSERT INTO managed_package_releases
+      (package_kind, package_id, request_id, version_number, market_commit, category_id, category, category_key, published_at)
+      VALUES ('skill', 123, 'released', 2, $1, 'review', '审核', 'review', now())`, [commit])
+    await tx.run(`UPDATE managed_package_installations SET source='market', source_commit=$1, release_request_id='released'
+      WHERE package_kind='skill' AND scope_type='user'`, [commit])
   })
   const market = [{ ...mine[0]!, source: 'market', sourceCommit: commit }]
   await origin.ensureInstalled('alice/official-skill/report-tools/v2', snapshot)
@@ -225,7 +225,8 @@ test('new managed pins bind the complete projected bytes, even when the same ver
 
 test('rejects corrupted managed hashes instead of treating the installation as unpinned', async t => {
   const { db, repository } = await fixture(t)
-  await db.transaction(tx => tx.run("UPDATE managed_skill_installations SET installation_metadata=$1::jsonb WHERE scope_type='user'",
+  await db.transaction(tx => tx.run(
+    "UPDATE managed_package_installations SET installation_metadata=$1::jsonb WHERE package_kind='skill' AND scope_type='user'",
     [JSON.stringify({ contentHash: 'invalid' })]))
   await expect(repository.effectiveChatSkills(personal)).rejects.toMatchObject({ code: 'SKILL_SOURCE_INVALID' })
 })
@@ -233,13 +234,13 @@ test('rejects corrupted managed hashes instead of treating the installation as u
 async function twoSkills(t: TestContext) {
   const f = await fixture(t)
   await withAuditUser(personal.userId, () => f.db.transaction(async tx => {
-    await tx.run(`INSERT INTO managed_skills (id, skill_code, name, summary) VALUES (124, 'notes', 'Notes', 'Notes')`)
-    await tx.run(`INSERT INTO managed_skill_installable_versions
-      (skill_id, version_number, draft_commit, name, summary, confirmed_by, confirmed_at)
-      VALUES (124, 1, $1, 'Notes', 'Notes', $2, now())`, ['e'.repeat(40), personal.userId])
-    await tx.run(`INSERT INTO managed_skill_installations
-      (scope_type, user_id, skill_id, skill_code, version_number, source, source_commit, installed_at)
-      VALUES ('user', $1, 124, 'notes', 1, 'mine', $2, now())`, [personal.userId, 'e'.repeat(40)])
+    await tx.run(`INSERT INTO managed_packages (package_kind, id, package_code, name, summary) VALUES ('skill', 124, 'notes', 'Notes', 'Notes')`)
+    await tx.run(`INSERT INTO managed_package_versions
+      (package_kind, package_id, version_number, draft_commit, name, summary, confirmed_by, confirmed_at)
+      VALUES ('skill', 124, 1, $1, 'Notes', 'Notes', $2, now())`, ['e'.repeat(40), personal.userId])
+    await tx.run(`INSERT INTO managed_package_installations
+      (package_kind, scope_type, user_id, package_id, package_code, version_number, source, source_commit, installed_at)
+      VALUES ('skill', 'user', $1, 124, 'notes', 1, 'mine', $2, now())`, [personal.userId, 'e'.repeat(40)])
   }))
   await f.origin.ensureInstalled('alice/mine/report-tools/v2', snapshot)
   const pins = await f.repository.effectiveChatSkills(personal)
@@ -363,7 +364,8 @@ test('a project can load its new branch during two active personal turns, includ
   const path = 'alice/mine/report-tools/v2'
   await origin.ensureInstalled(path, snapshot)
   await refresh()
-  const resolver = new SkillChangeResolver(db, repository, { root, source })
+  const systemDirectory = join(root, '..', 'codex', 'skills')
+  const resolver = new SkillChangeResolver(db, repository, { root, source, systemDirectory })
   await db.transaction(tx => markSkillChange(tx, personal.userId))
   const token = await resolver.forTurn(personal, null)!.current()
   const setup = async (scope: typeof project | typeof personal) => {
@@ -403,48 +405,151 @@ test('a project can load its new branch during two active personal turns, includ
   }
 }, 30_000)
 
-test('a shared pin loads from an isolated path and its last removal cleans the local chat inventory', async t => {
+const systemLayouts = [
+  { path: '_system/reports/report-tools/v3', pin: { sourceCode: 'reports', sourceType: 'repository', pathLayout: 'source' } },
+  { path: '_system/official-skill/report-tools/v3',
+    pin: { sourceCode: 'official-skill', sourceType: 'official', skillId: '123', pathLayout: 'source' } },
+  { path: '_system/321/report-tools/v3', pin: { sourceCode: 'reports', sourceType: 'repository' } },
+]
+
+async function sharedFixture(t: TestContext, { path, pin }: typeof systemLayouts[number]) {
   const { root, db, source, origin, repository } = await fixture(t)
   const other = { ...personal, userId: 'other' }
-  await new Store(db).ensureLocalActor(other)
+  const store = new Store(db)
+  await store.ensureLocalActor(other)
+  await db.transaction(tx => tx.run("UPDATE users SET platform_role='admin' WHERE user_id=$1", [personal.userId]))
   const metadata = { revision: '00000000-0000-4000-8000-000000000001', title: 'Reports', summary: 'Reports',
-    itemId: '321', sourceCode: 'reports', sourceName: 'Reports', sourceType: 'repository',
+    itemId: '321', sourceName: 'Reports', ...pin,
     version: 3, commit: 'b'.repeat(40), contentHash: hash }
-  await db.transaction(tx => tx.run(`INSERT INTO managed_skill_installations
-    (skill_code, scope_type, source, installed_at, installation_metadata)
-    VALUES ($1, 'system', 'system', now(), $2::jsonb)`, [code, metadata]))
-  const pins = await repository.effectiveChatSkills(other)
-  expect(pins).toHaveLength(1)
-  const path = '_system/321/report-tools/v3'
+  await db.transaction(async tx => {
+    await tx.run(`INSERT INTO managed_package_installations
+      (package_kind, package_code, scope_type, source, installed_at, installation_metadata)
+      VALUES ('skill', $1, 'system', 'system', now(), $2::jsonb)`, [code, metadata])
+    await markSystemSkillChange(tx)
+  })
   await origin.ensureInstalled(path, snapshot)
-  const lease = await source.acquire(other, pins)
+  const systemDirectory = join(root, '..', 'codex', 'skills')
+  await mkdir(systemDirectory, { recursive: true })
+  const resolver = new SkillChangeResolver(db, repository, { root, source, systemDirectory })
+  const link = join(systemDirectory, 'agent-server-' + code)
+  const state = join(root, '.git', 'agent-server-system')
+  const systemToken = () => db.transaction(tx => currentSkillToken(tx, '_system'))
+  const inventory = async () => JSON.parse(await readFile(join(state, 'installed.json'), 'utf8'))
+  const marker = () => readFile(join(state, '.change-token'), 'utf8').then(value => value.trim())
+  const remove = () => store.systemSkills.remove(personal, { skillCode: code, expectedRevision: metadata.revision })
+  return { root, other, repository, source, resolver, link, systemToken, inventory, marker, remove }
+}
+
+test.for(systemLayouts)('a shared pin loads from $path and uninstall updates only the shared Codex directory',
+  { timeout: 30_000 }, async (layout, t) => {
+  const { path } = layout
+  const { root, other, repository, source, resolver, link, systemToken, inventory, marker, remove } = await sharedFixture(t, layout)
+  const pins = (await repository.systemChatSkillSources(other)).map(row => row.reference)
+  expect(pins).toHaveLength(1)
+  expect(await repository.effectiveChatSkills(other)).toEqual([])
+  const lease = await source.acquire({ ...other, system: true }, pins)
   try { expect(lease.targets.get(code)).toBe(await realpath(join(root, path))) }
   finally { lease.release() }
-  await expect(source.acquire(personal, pins)).rejects.toThrow()
+  await expect(source.acquire(other, pins)).rejects.toThrow()
 
-  const resolver = new SkillChangeResolver(db, repository, { root, source })
   const cwd = join(root, '..', 'chat')
   await mkdir(cwd)
   const location = codexSkillLocation(cwd)
-  const link = join(location.directory, code)
   const request = vi.fn().mockResolvedValueOnce({ data: [{ cwd, errors: [], skills: [
-    { name: code, scope: 'repo', enabled: true, path: join(link, 'SKILL.md') },
+    { name: code, scope: 'user', enabled: true, path: join(link, 'SKILL.md') },
   ] }] }).mockResolvedValueOnce({ data: [{ cwd, errors: [], skills: [] }] })
   const connection = { skillRevision: 0, request } as unknown as CodexConnection
-  const start = async () => {
-    const token = await resolver.forTurn(other, null)!.current()
-    return prepareProjectSkills(connection, cwd, location, resolver.forTurn(other, token)!, AbortSignal.timeout(5000))
-  }
+  const context = () => resolver.forTurn(other, null)!
+  const start = () => prepareProjectSkills(connection, cwd, location, context(), AbortSignal.timeout(5000))
+  const shared = await context().system!.acquire(AbortSignal.timeout(5000))
+  try {
+    expect(shared.token).toBe(await systemToken())
+    expect(await marker()).toBe(shared.token)
+    expect(await inventory()).toMatchObject({ pending: false, links: [{ code }] })
+    expect((await lstat(link)).isSymbolicLink()).toBe(true)
+    expect(await realpath(link)).toBe(shared.targets.get(code))
+    expect(await realpath(link)).not.toBe(await realpath(join(root, path)))
+  } finally { shared.release() }
   const first = await start()
   first.release()
   expect(first.loaded.get(code)).toEqual(await realpath(join(link, 'SKILL.md')))
-  expect(first.token).toBeTruthy()
+  expect(first.token).toBeNull()
+  expect(first.systemToken).toBe(shared.token)
+  await expect(lstat(join(location.directory, code))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(join(location.directory, '.change-token'))).rejects.toMatchObject({ code: 'ENOENT' })
 
-  await db.transaction(tx => tx.run("DELETE FROM managed_skill_installations WHERE scope_type='system'"))
-  await expect(source.acquire(other, pins)).rejects.toThrow()
+  await remove()
+  await expect(source.acquire({ ...other, system: true }, pins)).rejects.toThrow()
   const next = await start()
   next.release()
   expect(next.token).toBeNull()
   expect(next.loaded.size).toBe(0)
+  const removed = await marker()
+  expect(removed).toBe(await systemToken())
+  expect(removed).not.toBe(shared.token)
+  expect(next.systemToken).toBe(removed)
+  expect(await inventory()).toMatchObject({ pending: false, links: [] })
+  expect(request).toHaveBeenCalledTimes(2)
   await expect(lstat(link)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(join(location.directory, '.change-token'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+test('other users reuse a shared snapshot and uninstall waits for the final turn to release it', async t => {
+  const { resolver, source, other, link, marker, remove, systemToken } = await sharedFixture(t, systemLayouts[0]!)
+  const verify = vi.spyOn(source, 'acquireAvailable')
+  const acquire = (scope: typeof personal, signal = AbortSignal.timeout(5000)) =>
+    resolver.forTurn(scope, null)!.system!.acquire(signal)
+  const first = await acquire(personal)
+  const second = await acquire(other)
+  try {
+    expect(second.token).toBe(first.token)
+    expect(second.targets.get(code)).toBe(first.targets.get(code))
+    expect(verify).toHaveBeenCalledTimes(1)
+    await remove()
+    first.release()
+    // While another account still holds the snapshot, even a cancelled waiter must leave it intact.
+    await expect(acquire(personal, AbortSignal.timeout(200))).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(await marker()).toBe(second.token)
+    expect(await realpath(link)).toBe(second.targets.get(code))
+    expect(await readFile(join(link, 'assets/a'), 'utf8')).toBe('pinned')
+  } finally {
+    first.release()
+    second.release()
+  }
+  const next = await acquire(personal)
+  next.release()
+  expect(next.targets.size).toBe(0)
+  expect(next.token).toBe(await systemToken())
+  expect(next.token).not.toBe(second.token)
+  await expect(lstat(link)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 30_000)
+
+test('shared cache revalidates a replaced read-only entry before a different account uses it', async t => {
+  const { resolver, other, link } = await sharedFixture(t, systemLayouts[0]!)
+  const first = await resolver.forTurn(personal, null)!.system!.acquire(AbortSignal.timeout(5000))
+  first.release()
+  const file = join(link, 'SKILL.md')
+  const body = await readFile(file, 'utf8')
+  await chmod(file, 0o600)
+  await writeFile(file, 'unexpected content')
+  await chmod(file, 0o400)
+  const next = await resolver.forTurn(other, null)!.system!.acquire(AbortSignal.timeout(5000))
+  try {
+    expect(await readFile(file, 'utf8')).toBe(body)
+    expect(next.targets.get(code)).not.toBe(first.targets.get(code))
+  } finally { next.release() }
+}, 30_000)
+
+test('first synchronization after uninstall records the empty state on an existing clone', async t => {
+  const { resolver, other, marker, root, remove, systemToken, source, repository } = await sharedFixture(t, systemLayouts[0]!)
+  const pins = (await repository.systemChatSkillSources(other)).map(row => row.reference)
+  const lease = await source.acquire({ ...other, system: true }, pins)
+  lease.release()
+  await remove()
+  const first = await resolver.forTurn(personal, null)!.system!.acquire(AbortSignal.timeout(5000))
+  expect(await marker()).toBe(await systemToken())
+  const second = await resolver.forTurn(other, null)!.system!.acquire(AbortSignal.timeout(1000))
+  second.release()
+  first.release()
+  expect((await lstat(join(root, '.git'))).isDirectory()).toBe(true)
 }, 30_000)

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { GitSkillFiles } from './git-repository.js'
 
-// Same encoding as repository-skill-files.ts for the sorted upstream inventory.
-// Deliberately exclude the workspace path, Git commit and installation source.
+// Shared by marketplace discovery and installed snapshot verification.
+// Exclude the parent path and Git commit so unrelated commits and moves keep the version.
 export function sourceHash({ directories, files }: GitSkillFiles) {
   const hash = createHash('sha256').update(JSON.stringify([...directories].sort()))
   const ordered = [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)

@@ -1,4 +1,4 @@
-import { publishInternalVersion } from './synced-skill-fixture.js'
+import { makePendingInstallsDue, publishInternalVersion } from './synced-skill-fixture.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { isBuiltin } from 'node:module'
 import { expect, test, vi, type TestContext } from 'vitest'
@@ -68,16 +68,16 @@ async function fixture(t: TestContext, { databaseUrl, codes = ['report', 'report
   const publish = async (id: string, files: ReturnType<typeof snapshot>, version = 1) => {
     const branch = 'external/upstream-' + (id === a ? 'first' : 'second')
     internal.set(branch + '/' + files.commit, files)
-    await db.transaction(tx => publishInternalVersion(tx, id, files.commit, version, JSON.stringify(files)))
+    await db.transaction(tx => publishInternalVersion(tx, id, files.commit, version, files))
   }
   const install = async (id: string, files: ReturnType<typeof snapshot>, token?: string, projectId?: string) => {
     await publish(id, files)
     return store.install(actor, id, projectId, token)
   }
   const rows = (projectId?: string) => db.transaction(tx => tx.rows<{
-    id: number | string; source: string; skill_id: string | null; skill_code: string; repository_item_id: number | string | null; source_commit: string
-  }>(`SELECT id, source, skill_id, skill_code, repository_item_id, source_commit FROM managed_skill_installations
-    WHERE ${projectId ? 'project_id=CAST($1 AS BIGINT)' : 'user_id=$1'} ORDER BY id`, [projectId ?? actor.userId]))
+    id: number | string; source: string; package_id: string | null; package_code: string; repository_item_id: number | string | null; source_commit: string
+  }>(`SELECT id, source, package_id, package_code, repository_item_id, source_commit FROM managed_package_installations
+    WHERE package_kind='skill' AND ${projectId ? 'project_id=CAST($1 AS BIGINT)' : 'user_id=$1'} ORDER BY id`, [projectId ?? actor.userId]))
   return { db, platform, sync, git, paths, a, b, store, install, publish, rows }
 }
 
@@ -85,10 +85,11 @@ async function managedFixture(t: TestContext) {
   const setup = await fixture(t)
   const { db, sync } = setup
   await withAuditUser(actor.userId, () => db.transaction(async tx => {
-    await tx.run("INSERT INTO managed_skills (id,skill_code,name,summary) VALUES (CAST($1 AS BIGINT),'report','My report','Summary')",
+    await tx.run(`INSERT INTO managed_packages (package_kind, id, package_code, name, summary)
+      VALUES ('skill', CAST($1 AS BIGINT),'report','My report','Summary')`,
       [location.skillKey])
-    await tx.run(`INSERT INTO managed_skill_installable_versions (skill_id,version_number,draft_commit,name,summary,
-      confirmed_by,confirmed_at) VALUES (CAST($2 AS BIGINT),1,$1,'My report','Summary','owner',now())`, [pin.commit, location.skillKey])
+    await tx.run(`INSERT INTO managed_package_versions (package_kind, package_id,version_number,draft_commit,name,summary,
+      confirmed_by,confirmed_at) VALUES ('skill', CAST($2 AS BIGINT),1,$1,'My report','Summary','owner',now())`, [pin.commit, location.skillKey])
   }))
   const mine = async (replacementToken?: string) => sync.run(await db.transaction(async tx => {
     await lockInstallCatalog(tx)
@@ -112,8 +113,8 @@ test.for(engines)('replaces by normalized SKILL.md name within a scope even on i
   await store.install(other, a)
   const [original] = await rows()
   const [projectOriginal] = await rows(ownerProject.id)
-  expect(original?.skill_code).toBe('résumé')
-  expect(projectOriginal?.skill_code).toBe('résumé')
+  expect(original?.package_code).toBe('résumé')
+  expect(projectOriginal?.package_code).toBe('résumé')
   const [originalPath] = git.ensureInstalled.mock.calls[0]!
   const segment = '~' + createHash('sha256').update('résumé').digest('hex')
   expect(originalPath).toBe(`${username}/upstream-first/${segment}/v1`)
@@ -125,7 +126,7 @@ test.for(engines)('replaces by normalized SKILL.md name within a scope even on i
   await install(b, replacement, token)
   expect(git.ensureInstalled).toHaveBeenLastCalledWith(
     `${username}/upstream-second/${segment}/v1`, expect.anything())
-  expect(await rows()).toMatchObject([{ id: original!.id, source: 'repository', skill_id: null }])
+  expect(await rows()).toMatchObject([{ id: original!.id, source: 'repository', package_id: null }])
   expect(await store.sources(actor, b)).toMatchObject({ files: replacement.files })
   await expect(store.sources(actor, a)).rejects.toMatchObject({ code: 'NOT_FOUND' })
   expect(await store.sources(other, a)).toMatchObject({ files: initial.files })
@@ -154,7 +155,28 @@ test('long repository codes use a safe directory without changing the stored cod
   await install(a, upstream)
   const segment = '~' + createHash('sha256').update(code).digest('hex')
   expect([...paths]).toEqual([`${username}/upstream-first/${segment}/v1`])
-  expect(await rows()).toMatchObject([{ skill_code: code }])
+  expect(await rows()).toMatchObject([{ package_code: code }])
+})
+
+test('replacement compares the project and both pinned sources, asking again after a project rename', async t => {
+  const { a, b, db, platform, store, install, publish } = await fixture(t, { databaseUrl: 'sqlite::memory:' })
+  const project = await platform.projectManagement.create(actor, randomUUID(), { name: '研发', description: '测试', icon: 'folder' })
+  await install(a, first, undefined, project.id)
+  await publish(b, second, 3)
+  const replace = (token?: string) => store.install(actor, b, project.id, token)
+  const conflict = await replace().catch((error: ServiceError) => error)
+  expect(conflict).toMatchObject({ status: 409, details: { skillReplacement: {
+    project: { id: project.id, name: '研发' }, skillCode: 'report',
+    currentSource: 'repository', currentVersion: 1, currentSourceInfo: { sourceCode: 'upstream-first', sourceName: 'Origin first' },
+    targetSource: 'repository', targetVersion: 3, targetSourceInfo: { sourceCode: 'upstream-second', sourceName: 'Origin second' },
+  } } })
+  const token = (conflict as ServiceError).details!.skillReplacement!.replacementToken
+  await db.transaction(tx => tx.run('UPDATE projects SET name=$1 WHERE id=CAST($2 AS BIGINT)', ['研发二组', project.id]))
+  await expect(replace(token)).rejects.toMatchObject({ status: 409, details: { skillReplacement: {
+    project: { id: project.id, name: '研发二组' }, replacementToken: expect.not.stringMatching(token),
+  } } })
+  const confirmed = await confirmation(replace(), 'repository')
+  expect(await replace(confirmed)).toMatchObject({ projectId: project.id, itemId: b, version: 3 })
 })
 
 test('different names with the same display title insert rows and a refresh only updates its own row', async t => {
@@ -162,7 +184,7 @@ test('different names with the same display title insert rows and a refresh only
   await install(a, first)
   await install(b, snapshot('another', 'other skill'))
   const before = await rows()
-  expect(before.map(row => row.skill_code)).toEqual(['report', 'another'])
+  expect(before.map(row => row.package_code)).toEqual(['report', 'another'])
   const updated = snapshot('Report', 'edited', 'b'.repeat(40))
   await publish(a, updated, 2)
   await store.refresh(actor, a)
@@ -174,7 +196,7 @@ test('replaces repository and mine in both directions without allowing stale uni
   await install(a, first)
   const [original] = await rows()
   await mine(await confirmation(mine(), 'repository'))
-  expect(await rows()).toMatchObject([{ id: original!.id, skill_id: location.skillKey, source: 'mine', repository_item_id: null }])
+  expect(await rows()).toMatchObject([{ id: original!.id, package_id: location.skillKey, source: 'mine', repository_item_id: null }])
   await store.uninstall(actor, a)
   expect([...paths]).toEqual([`${username}/mine/report/v1`])
   const token = await confirmation(install(b, second), 'mine')
@@ -183,9 +205,26 @@ test('replaces repository and mine in both directions without allowing stale uni
     await lockInstallCatalog(tx)
     return sync.planRemove(tx, location)
   }))
-  expect(await rows()).toMatchObject([{ id: original!.id, skill_id: null, source: 'repository' }])
+  expect(await rows()).toMatchObject([{ id: original!.id, package_id: null, source: 'repository' }])
   expect(await store.sources(actor, b)).toMatchObject({ files: second.files })
   expect([...paths]).toEqual([`${username}/upstream-second/report/v1`])
+})
+
+test('a managed uninstall reports committed removal even when Git cleanup must retry', async t => {
+  const { db, sync, mine, git, paths, rows } = await managedFixture(t)
+  const repository = new ManagedSkillRepository(db, sync)
+  await mine()
+  const expected = { expectedSource: 'mine' as const, expectedCommit: pin.commit }
+  await expect(repository.uninstall(actor, 'report', undefined, { ...expected, expectedCommit: 'b'.repeat(40) }))
+    .rejects.toMatchObject({ code: 'MARKET_INSTALLATION_CHANGED' })
+  expect(await rows()).toHaveLength(1)
+  git.removeInstalled.mockRejectedValueOnce(new Error('cleanup interrupted'))
+  await expect(repository.uninstall(actor, 'report', undefined, expected)).resolves.toBeUndefined()
+  expect(await rows()).toEqual([])
+  expect(paths.size).toBe(1)
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
+  expect(await sync.recover()).toMatchObject({ failed: 0 })
+  expect(paths.size).toBe(0)
 })
 
 test('the prior work stays protected until cleanup following a cross-source replacement', async t => {
@@ -196,7 +235,7 @@ test('the prior work stays protected until cleanup following a cross-source repl
   git.removeInstalled.mockRejectedValueOnce(new Error('cleanup interrupted'))
   await install(a, first, token)
   expect(await repository.usage(actor, 'report')).toMatchObject({ users: 0, pending: true })
-  await db.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)]))
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
   await sync.recover()
   expect(await repository.usage(actor, 'report')).toMatchObject({ users: 0, pending: false })
 })
@@ -211,7 +250,7 @@ test('an interrupted replacement keeps the earlier files until a retry activates
   expect(await rows()).toEqual([original])
   expect(await store.sources(actor, a)).toMatchObject({ files: first.files })
   expect(git.removeInstalled).not.toHaveBeenCalled()
-  await db.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)]))
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
   await sync.recover()
   expect(await rows()).toMatchObject([{ id: original!.id }])
   expect(await store.sources(actor, b)).toMatchObject({ files: second.files })
@@ -225,10 +264,10 @@ test('a later managed install supersedes a failed same-name repository operation
   git.ensureInstalled.mockRejectedValueOnce(new Error('Git unavailable'))
   await expect(install(b, second, token)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await mine(await confirmation(mine(), 'repository'))
-  await db.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)]))
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
   await sync.recover()
   await expect(install(b, second, token)).rejects.toMatchObject({ status: 409 })
-  expect(await rows()).toMatchObject([{ source: 'mine', skill_id: location.skillKey }])
+  expect(await rows()).toMatchObject([{ source: 'mine', package_id: location.skillKey }])
   expect([...paths]).toEqual([`${username}/mine/report/v1`])
 })
 
@@ -237,7 +276,7 @@ test('an earlier queued external install cannot overwrite a newer same-name inst
   git.read.mockRejectedValueOnce(new Error('offline'))
   await expect(install(a, first)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await install(b, second)
-  await db.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)]))
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
   await sync.recover()
   expect(git.ensureInstalled).toHaveBeenCalledTimes(1)
   expect(await rows()).toHaveLength(1)
@@ -252,7 +291,7 @@ test.for(['install', 'refresh'] as const)('choosing the old source via %s cancel
   git.ensureInstalled.mockRejectedValueOnce(new Error('offline'))
   await expect(install(b, second, token)).rejects.toMatchObject({ code: 'SKILL_GIT_UNAVAILABLE' })
   await store[operation](actor, a)
-  await db.transaction(tx => tx.run("UPDATE skill_install_git_operations SET next_attempt_at=$1 WHERE status='pending'", [new Date(0)]))
+  await db.transaction(tx => makePendingInstallsDue(tx, 'skill'))
   await sync.recover()
   expect(await rows()).toEqual(before)
 })

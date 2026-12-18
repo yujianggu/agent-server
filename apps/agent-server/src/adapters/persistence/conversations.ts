@@ -1,4 +1,4 @@
-import { conversationEventSchema, conversationIdSchema, turnSkillNoticesSchema, type Turn, type TurnSkillNotice } from '@agent-server/protocol'
+import { conversationEventSchema, conversationIdSchema, turnPluginNoticeSchema, turnSkillNoticesSchema, type Turn } from '@agent-server/protocol'
 import type { Conversation, ConversationDetail, ConversationEvent, ConversationMessagesPage, FileRef, Message, Page, Project, TurnFeedback, ViewStateInput } from '@agent-server/protocol'
 import type { Database, Transaction } from './database.js'
 import { createPlatformUser } from './create-platform-user.js'
@@ -54,21 +54,22 @@ async function messagePage(tx: Transaction, id: string, before: number | null, l
 // public events so a reconnect can resume at the conversation's normal cursor.
 async function turnsWithNotices(tx: Transaction, id: string, rows: TurnRow[]): Promise<Turn[]> {
   if (!rows.length) return []
-  const events = await tx.rows<{ turn_id: string; payload: unknown }>(`
-    SELECT turn_id, payload FROM conversation_events
-    WHERE conversation_id=CAST($1 AS BIGINT) AND type='turn.skill_notice'
+  const events = await tx.rows<{ turn_id: string; type: string; payload: unknown }>(`
+    SELECT turn_id, type, payload FROM conversation_events
+    WHERE conversation_id=CAST($1 AS BIGINT) AND type IN ('turn.skill_notice', 'turn.plugin_notice')
       AND turn_id IN (${rows.map((_, i) => '$' + (i + 2)).join(', ')}) ORDER BY seq
   `, [id, ...rows.map(row => row.turn_id)])
-  const byTurn = new Map<string, TurnSkillNotice[]>()
+  const byTurn = new Map<string, Pick<Turn, 'skillNotices' | 'pluginNotice'>>()
   for (const event of events) {
-    const notices = byTurn.get(event.turn_id) ?? []
-    notices.push(...turnSkillNoticesSchema.parse(event.payload).notices)
+    const notices = byTurn.get(event.turn_id) ?? {}
+    if (event.type === 'turn.plugin_notice') {
+      notices.pluginNotice = turnPluginNoticeSchema.parse(event.payload)
+    } else {
+      (notices.skillNotices ??= []).push(...turnSkillNoticesSchema.parse(event.payload).notices)
+    }
     byTurn.set(event.turn_id, notices)
   }
-  return rows.map(row => {
-    const skillNotices = byTurn.get(row.turn_id)
-    return skillNotices ? { ...turn(row), skillNotices } : turn(row)
-  })
+  return rows.map(row => ({ ...turn(row), ...byTurn.get(row.turn_id) }))
 }
 
 async function requireStandaloneChat(tx: Transaction, id: string) {
@@ -234,13 +235,13 @@ export class ConversationQueries implements ConversationRepository {
       const row = await visibleConversation(tx, actor, id)
       const page = await messagePage(tx, id, sequence, limit)
       const replies = page.items.flatMap(item => item.turnId ? [item.turnId] : [])
-      // An explicitly requested skill may fail before an assistant message exists.
+      // A turn can have notices even when there is no assistant reply.
       const users = page.items.filter(item => item.role === 'user').map(item => item.id)
       const predicates = [
         ...(replies.length ? [`t.turn_id IN (${replies.map((_, i) => '$' + (i + 2)).join(', ')})`] : []),
         ...(users.length ? [`(t.user_message_id IN (${users.map((_, i) => '$' + (i + replies.length + 2)).join(', ')})
           AND EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=t.conversation_id
-            AND e.turn_id=t.turn_id AND e.type='turn.skill_notice'))`] : []),
+            AND e.turn_id=t.turn_id AND e.type IN ('turn.skill_notice', 'turn.plugin_notice')))`] : []),
       ]
       const rows = predicates.length ? await tx.rows<TurnRow>(`
         SELECT ${rowColumns('turns', 't.')} FROM turns t JOIN messages m ON m.message_id = t.user_message_id

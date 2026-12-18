@@ -67,3 +67,15 @@ test('a malformed entry cannot withdraw a previously published skill, while vali
   expect(actions).toContainEqual(expect.objectContaining({ kind: 'create', skillCode: 'good' }))
   expect(actions.some(a => a.kind === 'unlist')).toBe(false)
 })
+
+test('a normalized directory shared by multiple cards is never taken over in either order', () => {
+  const current = card('report', { version: null, contentHash: null })
+  const other = card('legacy', { repoPath: current.repoPath, version: null, contentHash: null })
+  for (const cards of [[other, current], [current, other]]) {
+    const actions = plan([entry('report'), entry('next')], cards)
+    expect(actions).toMatchObject([
+      { kind: 'error', skillCode: 'report', errorCode: 'MARKET_SYNC_CONFLICT' },
+      { kind: 'create', skillCode: 'next' },
+    ])
+  }
+})

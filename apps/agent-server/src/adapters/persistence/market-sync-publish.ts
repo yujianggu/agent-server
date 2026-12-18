@@ -1,6 +1,7 @@
 import type { MarketSyncDetail, MarketItemStatus } from '@agent-server/protocol'
 import { packageDirectory } from '../../modules/marketplace/repository-skill-files.js'
 import {
+  directoryConflict,
   planSourceSync,
   type RepositoryDiscovery,
   type SourceSyncAction,
@@ -28,7 +29,7 @@ type Card = {
   updated_at: Date
 }
 type Action = Omit<SourceSyncAction, 'entry'> & { entry?: Omit<SyncEntry, 'files'> }
-export type Plan = { token: string; actions: Action[]; upstream: string; verifyOnly?: boolean }
+export type Plan = { token: string; actions: Action[]; upstream: string; verifyOnly?: boolean; cleanupDrafts?: boolean }
 export type Receipt = { source: Source; plan: Plan; commit: string | null; taskId: string }
 
 function codeColumn(source: Source) {
@@ -45,8 +46,7 @@ async function cards(tx: Transaction, source: Source) {
   )
 }
 
-export async function planChanges(tx: Transaction, source: Source, scan: RepositoryDiscovery, token: string) {
-  const rows = await cards(tx, source)
+function existingCards(source: Source, rows: Card[]) {
   const prior = rows.map((r) => ({
     id: String(r.id),
     skillCode: r.skill_code,
@@ -56,22 +56,32 @@ export async function planChanges(tx: Transaction, source: Source, scan: Reposit
     contentHash: r.content_hash,
     manual: r.status === 'unlisted' && r.unlisted_reason !== 'upstream_removed' && r.unlisted_reason !== 'excluded',
   }))
+  // The database reserves the literal path too, even if it is a manifest on another ref.
+  const files = rows.flatMap((row, index) => row.repo_path === prior[index]!.repoPath
+    ? [] : [{ id: String(row.id), repoPath: row.repo_path }])
+  return { prior, conflictAt: directoryConflict([...prior, ...files]) }
+}
+
+export async function planChanges(tx: Transaction, source: Source, scan: RepositoryDiscovery, token: string) {
+  const rows = await cards(tx, source)
+  const { prior, conflictAt } = existingCards(source, rows)
   const excluded = await tx.rows<{ skill_code: string }>(
-    `SELECT skill_code FROM market_source_skill_exclusions
+    `SELECT skill_code FROM market_source_item_exclusions
     WHERE source_id=CAST($1 AS BIGINT)`,
     [source.id]
   )
-  const { actions } = planSourceSync(scan, prior, new Set(excluded.map((row) => row.skill_code)))
+  const excludedCodes = new Set(excluded.map(row => row.skill_code))
+  const { actions } = planSourceSync(scan, prior, excludedCodes, conflictAt)
+  const cleanupDrafts = prior.some(card => card.version === null && excludedCodes.has(card.skillCode))
   const changes = actions.flatMap<{ skillCode: string; files: SyncEntry['files'] | null }>((action) => {
     const { kind, entry, current, skillCode } = action
     if (kind === 'unlist') return [{ skillCode, files: null }]
     if (!entry || (kind !== 'restore' && current?.contentHash === entry.contentHash && current.version !== null)) return []
     return [{ skillCode, files: entry.files }]
   })
-  // A deleted card has no current row. Its exclusion keeps the directory removed on the
-  // next successful sync. Git skips the commit if the resulting tree is identical.
+  // A replacement draft has no snapshot of its own and cannot retain the deleted tree.
   if (source.lastCommit && actions.some((a) => a.kind !== 'error')) {
-    const retained = new Set(rows.map((row) => row.skill_code))
+    const retained = new Set(prior.filter(card => card.version !== null).map(card => card.skillCode))
     for (const row of excluded) {
       if (!retained.has(row.skill_code)) changes.push({ skillCode: row.skill_code, files: null })
     }
@@ -83,7 +93,7 @@ export async function planChanges(tx: Transaction, source: Source, scan: Reposit
     const { files: _, ...metadata } = entry
     return { ...action, entry: metadata }
   })
-  return { changes, plan: { token, actions: compact, upstream: scan.commit } }
+  return { changes, plan: { token, actions: compact, upstream: scan.commit, ...(cleanupDrafts && { cleanupDrafts }) } }
 }
 
 function metadata(card: Card | undefined) {
@@ -181,7 +191,8 @@ async function detail(tx: Transaction, taskId: string, a: Action, before?: Card,
       before?.market_commit ?? null,
       after?.market_commit ?? null,
       before ? JSON.stringify(metadata(before)) : null,
-      after ? JSON.stringify(metadata(after)) : null,
+      // Pin the validated inventory to this exact synchronization, without retaining source files.
+      after ? JSON.stringify({ ...metadata(after), ...a.entry?.plugin }) : null,
       a.errorCode ?? null,
       a.message ?? a.entry?.compatibility ?? (a.kind === 'manual' ? '保留手动下架状态' : a.kind === 'excluded' ? '已排除该作品' : null),
     ]
@@ -201,17 +212,31 @@ export async function recordFailedChanges(tx: Transaction, taskId: string, sourc
 
 export async function publishChanges(tx: Transaction, receipt: Receipt) {
   const { taskId, source, plan, commit } = receipt
-  const known = new Map((await cards(tx, source)).map((row) => [row.skill_code, row]))
+  const rows = await cards(tx, source)
+  const known = new Map(rows.map((row) => [row.skill_code, row]))
+  const { conflictAt } = existingCards(source, rows)
   const counts = { create: 0, update: 0, unchanged: 0, unlist: 0, relist: 0, skip: 0, failed: 0 }
   for (const a of plan.actions) {
     const before = known.get(a.skillCode)
     if (a.current && String(before?.id) !== a.current.id) throw new Error('Market card identity changed')
+    // An older durable plan may already have a verified Git receipt for a colliding path.
+    // Preserve the original card and finish the other actions without replaying the push.
+    const conflict = a.entry && conflictAt(a.entry.repoPath, a.current?.id)
+    if (conflict) {
+      const failure: Action = { kind: 'error', errorCode: 'MARKET_SYNC_CONFLICT', message: conflict,
+        skillCode: a.skillCode, repoPath: a.entry?.repoPath, version: before?.version_number ?? null }
+      await detail(tx, taskId, failure, before, before)
+      counts.failed++
+      continue
+    }
     const after = await applyCard(tx, receipt, a, before)
     counts[await detail(tx, taskId, a, before, after)]++
   }
   const total = plan.actions.length
   const status = !counts.failed ? 'success' : counts.failed === total ? 'failed' : 'partial_success'
-  const snapshot = status === 'success' ? { ...source, syncInputHash: await syncInputHash(tx, source) } : source
+  // Replaying an old receipt does not prove that its plan cleaned up a replacement draft.
+  const snapshot = status === 'success'
+    ? { ...source, syncInputHash: await syncInputHash(tx, source, plan.cleanupDrafts === true) } : source
   const now = new Date()
   await tx.run(
     `UPDATE market_source_sync_tasks SET status=$2,phase='finished',after_commit=$3,total_count=$4,
@@ -236,7 +261,9 @@ export async function publishChanges(tx: Transaction, receipt: Receipt) {
     ]
   )
   if (status === 'failed') {
-    await tx.run("UPDATE market_sources SET sync_status='failed' WHERE source_code=$1", [source.sourceCode])
+    // A verified write advances the Git base even when no card could be published.
+    await tx.run("UPDATE market_sources SET sync_status='failed',last_market_commit=$2 WHERE source_code=$1",
+      [source.sourceCode, commit])
   } else {
     await tx.run(
       `UPDATE market_sources SET sync_status=$2,last_sync_commit=$3,last_market_commit=$4,last_synced_at=$5

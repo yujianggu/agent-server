@@ -327,6 +327,41 @@ test('only platform administrators can probe trusted official repository address
   expect(await (await post(path, source, cookie)).json()).toMatchObject({ error: { code: 'MARKET_REPOSITORY_HOST_UNTRUSTED' } })
 })
 
+test('only platform source configuration exposes the official plugin username and never its token', async t => {
+  const { email, token, actor, accounts, request, post, sessionHeaders, database } =
+    await fixture(t, undefined, undefined, undefined, true)
+  await post('/auth/invitations/accept', { token, password })
+  const cookie = credential(await post('/auth/login', { email, password }))
+  const headers = await sessionHeaders(cookie)
+  const path = '/admin/market/sources'
+  expect((await request(path, { headers })).status).toBe(403)
+  expect(await accounts.setPlatformRole(actor.userId, 'admin')).toBe(true)
+  vi.stubEnv('AGENT_MARKET_TOKEN_KEY', randomBytes(32).toString('base64url'))
+  t.onTestFinished(() => { vi.unstubAllEnvs() })
+  const auth = { username: 'plugin-operator', token: randomUUID() }
+  const created = await post(path, {
+    sourceCode: 'official-plugin', name: '官方插件', sourceType: 'official', kind: 'plugin',
+    gitProvider: 'gitlab', repoUrl: 'https://git.example.org/group/plugins', credential: auth,
+  }, cookie)
+  expect(created.status).toBe(201)
+  const list = async (url: string) => {
+    const response = await request(url, { headers })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  const admin = await list(path)
+  expect(admin).toMatchObject({ data: { sources: [{ gitUsername: auth.username, credentialConfigured: true }] } })
+  const other = [await created.json(), await list('/market/sources?kind=plugin'), await list('/admin/plugins/sources')]
+  expect(JSON.stringify(other)).not.toContain(auth.username)
+  for (const secret of [auth.token, 'git_credential_ciphertext']) {
+    expect(JSON.stringify([admin, ...other])).not.toContain(secret)
+  }
+  await database.transaction(tx => tx.run('UPDATE market_sources SET git_credential_ciphertext = $1', ['broken']))
+  const broken = await list(path)
+  expect(broken).toMatchObject({ data: { sources: [{ credentialConfigured: true }] } })
+  expect(JSON.stringify(broken)).not.toContain(auth.username)
+})
+
 test('platform administrators can change source type but only delete unused repository sources', async t => {
   const { email, token, actor, accounts, request, post, sessionHeaders } =
     await fixture(t, undefined, undefined, undefined, true)
@@ -417,7 +452,7 @@ test('only platform admins can delete or unlist the exact external skill card th
   const path = '/admin/skills/items'
   const input = { sourceCode: 'repo', kind: 'skill', title: '示例', repoPath: 'example', summary: '外部技能' }
   const expected = { sourceCode: input.sourceCode, title: input.title, repoPath: input.repoPath, repoPathType: 'directory',
-    repoRefType: null, repoRef: null, skillCode: 'example', status: 'draft' }
+    repoRefType: null, repoRef: null, skillCode: 'example', status: 'draft', expectedVersion: null }
   const headers = { ...await sessionHeaders(cookie), Origin: publicOrigin, 'Content-Type': 'application/json' }
   const remove = (id: string, body: object = expected) => {
     const json = JSON.stringify(body)
@@ -435,6 +470,7 @@ test('only platform admins can delete or unlist the exact external skill card th
   const id = await create()
   expect((await remove(randomUUID())).status).toBe(400)
   expect((await remove(id, {})).status).toBe(400)
+  expect((await remove(id, { ...expected, expectedVersion: undefined })).status).toBe(400)
   for (const stale of [{ sourceCode: 'other' }, { skillCode: 'other' }, { title: '过期' }, { repoPath: 'old' },
     { repoRefType: 'tag', repoRef: 'v1' }, { status: 'unlisted' }, { expectedVersion: 1 }]) {
     expect(await (await remove(id, { ...expected, ...stale })).json()).toMatchObject({ error: { code: 'MARKET_ITEM_CHANGED' } })
@@ -446,11 +482,17 @@ test('only platform admins can delete or unlist the exact external skill card th
   expect((await request(path + '/' + replacement, { headers })).status).toBe(200)
 
   const patch = (body: object) => request(path + '/' + replacement, { method: 'PATCH', headers, body: JSON.stringify(body) })
-  expect((await patch({ status: 'published' })).status).toBe(200)
+  const readCard = async () => (await (await request(path + '/' + replacement, { headers })).json() as { data: { revision: string } }).data
+  const draft = await readCard()
+  expect((await patch({ status: 'published' })).status).toBe(400)
+  expect((await patch({ status: 'published', expectedRevision: draft.revision })).status).toBe(200)
+  const published = await readCard()
+  expect((await patch({ status: 'unlisted' })).status).toBe(400)
+  expect((await patch({ status: 'unlisted', expectedRevision: published.revision })).status).toBe(400)
   const snapshot = { ...expected, status: 'published', expectedVersion: null }
   const unlist = (review: object) => patch({ status: 'unlisted', expected: review })
   expect((await unlist({ ...snapshot, status: 'draft' })).status).toBe(400)
-  expect((await patch({ repoPath: 'changed' })).status).toBe(200)
+  expect((await patch({ repoPath: 'changed', expectedRevision: published.revision })).status).toBe(200)
   expect(await (await unlist(snapshot)).json()).toMatchObject({ error: { code: 'MARKET_ITEM_CHANGED' } })
   expect(await (await request(path + '/' + replacement, { headers })).json()).toMatchObject({ data: { status: 'published' } })
   expect((await unlist({ ...snapshot, repoPath: 'changed' })).status).toBe(200)
@@ -963,14 +1005,32 @@ test('plugin admin pages scope reads and reviewed deletions to plugin cards only
   const input = { sourceCode: 'repo', kind: 'plugin', title: '示例', repoPath: 'example', summary: '外部插件' }
   const result = await post(path, input, cookie)
   expect(result.status).toBe(201)
-  const { data: card } = await result.json() as { data: { id: string; pluginCode: string } }
+  const { data: card } = await result.json() as { data: { id: string; pluginCode: string; revision: string } }
   expect((await request(path + '?kind=skill&page=1', { headers })).status).toBe(403)
   expect(await (await request(path + '?page=1&q=example', { headers })).json()).toMatchObject({
-    data: { items: [{ id: card.id, pluginCode: 'example' }], total: 1 },
+    data: { items: [{ id: card.id, pluginCode: 'example', installationCount: 0, deletionBlocker: null }], total: 1 },
   })
   expect((await request('/admin/skills/items/' + card.id, { headers })).status).toBe(404)
-  const body = JSON.stringify({ sourceCode: 'repo', title: input.title, repoPath: input.repoPath, repoPathType: 'directory',
-    repoRefType: null, repoRef: null, pluginCode: card.pluginCode, status: 'draft' })
-  const response = await request(path + '/' + card.id, { method: 'DELETE', headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) }, body })
-  expect(response.status).toBe(200)
+  const snapshot = { sourceCode: 'repo', title: input.title, repoPath: input.repoPath, repoPathType: 'directory',
+    repoRefType: null, repoRef: null, pluginCode: card.pluginCode, status: 'published', expectedVersion: null }
+  const submit = (method: string, value: object) => {
+    const body = JSON.stringify(value)
+    return request(path + '/' + card.id, { method, headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) }, body })
+  }
+  expect((await submit('PATCH', { category: '办公' })).status).toBe(400)
+  expect((await submit('PATCH', { status: 'published' })).status).toBe(400)
+  expect((await submit('PATCH', { status: 'published', expectedRevision: card.revision })).status).toBe(200)
+  expect((await submit('PATCH', { status: 'unlisted' })).status).toBe(400)
+  expect((await submit('PATCH', { status: 'unlisted', expectedRevision: card.revision })).status).toBe(400)
+  expect((await submit('PATCH', { category: '办公', expectedRevision: card.revision })).status).toBe(409)
+  const unlist = (expected: object) => submit('PATCH', { status: 'unlisted', expected })
+  expect((await unlist({ ...snapshot, skillCode: 'example' })).status).toBe(400)
+  expect((await unlist({ ...snapshot, expectedVersion: undefined })).status).toBe(400)
+  for (const change of [{ expectedVersion: 1 }, { title: '过期' }, { pluginCode: null }]) {
+    expect(await (await unlist({ ...snapshot, ...change })).json()).toMatchObject({ error: { code: 'MARKET_ITEM_CHANGED' } })
+  }
+  expect((await unlist(snapshot)).status).toBe(200)
+  expect((await submit('DELETE', { ...snapshot, status: 'unlisted', expectedVersion: undefined })).status).toBe(400)
+  expect((await submit('DELETE', { ...snapshot, status: 'unlisted', expectedVersion: 1 })).status).toBe(409)
+  expect((await submit('DELETE', { ...snapshot, status: 'unlisted' })).status).toBe(200)
 })

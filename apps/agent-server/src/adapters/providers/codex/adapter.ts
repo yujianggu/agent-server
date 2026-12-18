@@ -252,13 +252,13 @@ export class CodexProvider implements TurnProvider {
         throw unavailable()
       }
       await this.dispatch({ input, connection, threadId, cwd, messages: new CodexMessages(input),
-        loaded: skills?.loaded }, skills?.token)
+        loaded: skills?.loaded }, skills?.token, skills?.systemToken)
     } finally {
       skills?.release()
     }
   }
 
-  private async dispatch(dispatch: Dispatch, token?: string | null) {
+  private async dispatch(dispatch: Dispatch, token?: string | null, systemToken?: string | null) {
     const { input, connection, threadId } = dispatch
     await input.bindThread(threadId)
     checkStopped(input.signal)
@@ -274,7 +274,7 @@ export class CodexProvider implements TurnProvider {
           throw new ProviderFailure('SKILL_PREPARATION_FAILED')
         }
       }
-      await input.beforeDispatch(token)
+      await input.beforeDispatch(token, systemToken)
       checkStopped(input.signal)
       await this.execute(dispatch, inbox)
     } finally {
